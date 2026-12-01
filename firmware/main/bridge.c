@@ -72,7 +72,10 @@ static const char *TAG = "CAREKEY_ZERO";
 #define BRIDGE_DEVICE_NAME "ESP32蓝牙键盘终端"
 #endif
 #ifndef BRIDGE_USB_PRODUCT_NAME
-#define BRIDGE_USB_PRODUCT_NAME "ESP32蓝牙键盘终端"
+#define BRIDGE_USB_PRODUCT_NAME "USB HID Keyboard"
+#endif
+#ifndef BRIDGE_USB_MANUFACTURER
+#define BRIDGE_USB_MANUFACTURER "Generic"
 #endif
 #ifndef BRIDGE_SERIAL_NUMBER
 #define BRIDGE_SERIAL_NUMBER "AUTO"
@@ -83,6 +86,7 @@ static const char *TAG = "CAREKEY_ZERO";
 
 static char s_serial_str[32];
 static char s_device_name[64];
+static char s_usb_product_name[64];
 
 static void init_device_name(void)
 {
@@ -97,8 +101,11 @@ static void init_device_name(void)
         snprintf(s_serial_str, sizeof(s_serial_str), "%s", BRIDGE_SERIAL_NUMBER);
     }
 
+    /* BLE 广播名保留中文前缀以匹配 CareKey App；USB 产品名使用规整英文以提升旧版 Windows 兼容性 */
     snprintf(s_device_name, sizeof(s_device_name), "%s-%s",
              BRIDGE_DEVICE_NAME, s_serial_str);
+    snprintf(s_usb_product_name, sizeof(s_usb_product_name), "%s",
+             BRIDGE_USB_PRODUCT_NAME);
 }
 
 /* ---------- 协议 UUID（与 CareKey Lite / Clinical App 一致） ---------- */
@@ -171,9 +178,12 @@ static volatile bool s_ascii_alt_in_gbk = (DEFAULT_ASCII_ALT_IN_GBK != 0);
 static volatile bool s_num_lock_on = false;
 static volatile bool s_num_lock_known = false;
 static volatile bool s_num_lock_fallback_on = false;
+static volatile bool s_caps_lock_on = false;
+static volatile bool s_caps_lock_known = false;
 
 static volatile bool s_hid_failed = false;
 static volatile bool s_stop_requested = false;
+static volatile bool s_ble_disconnected = false;
 static volatile bool s_typing_active = false;
 
 /* HID 发送互斥锁与按键状态（仅在持有 s_hid_mtx 时读写 s_key_down / s_key_down_since） */
@@ -408,6 +418,8 @@ static void usb_keepalive_task(void *arg)
             ESP_LOGI(TAG, "USB mount state changed: %d -> %d", (int)prev_mounted, (int)now_mounted);
             s_num_lock_known = false;
             s_num_lock_fallback_on = false;
+            s_caps_lock_known = false;
+            s_caps_lock_on = false;
             if (!now_mounted && s_hid_mtx) {
                 xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
                 s_key_down = false;
@@ -850,7 +862,14 @@ static void type_codepoint(uint32_t cp)
             return;
         }
         uint8_t mod = 0, usage = 0;
-        if (ascii_to_hid((char)cp, &mod, &usage)) hid_press(mod, usage);
+        if (ascii_to_hid((char)cp, &mod, &usage)) {
+            /* 主机 CapsLock 开启时，自动反转英文字母的 Shift，保持大小写准确且不篡改主机大写灯 */
+            bool is_alpha = ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z'));
+            if (is_alpha && s_caps_lock_known && s_caps_lock_on) {
+                mod ^= MOD_LSHIFT;
+            }
+            hid_press(mod, usage);
+        }
         return;
     }
     if (s_unicode_mode == UNI_MODE_ALTX) {
@@ -986,12 +1005,13 @@ static void handle_command(char *line)
         s_ascii_alt_in_gbk = (enabled == 1);
         notify_status("OK");
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[128];
+        char dbuf[144];
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d aalt=%d sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
+                 (int)s_caps_lock_known, (int)s_caps_lock_on,
                  (int)s_ascii_alt_in_gbk, s_serial_str);
         notify_status(dbuf);
     } else if (!strcasecmp(cmd, "STOP")) {
@@ -1013,6 +1033,7 @@ static void data_task(void *arg)
             rb_clear();
             s_typing_active = false;
             s_stop_requested = false;
+            s_ble_disconnected = false;
             hid_send_report_ex(0, NULL, 1000u);
             notify_status("OK:STOPPED");
             ESP_LOGI(TAG, "STOP consumed: output interrupted, line & ring buffer cleared");
@@ -1020,6 +1041,18 @@ static void data_task(void *arg)
         }
         uint8_t ch;
         if (!rb_pop(&ch)) {
+            /* 蓝牙断开且环形缓冲已读空时，丢弃末尾未以换行结束的断包残片，防止污染下次重连 */
+            if (s_ble_disconnected) {
+                if (len > 0) {
+                    ESP_LOGW(TAG, "BLE disconnect cleanup: discarded incomplete fragment (%u bytes)",
+                             (unsigned)len);
+                    len = 0;
+                }
+                if (s_key_down) {
+                    hid_send_report_ex(0, NULL, 500u);
+                }
+                s_ble_disconnected = false;
+            }
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
@@ -1117,6 +1150,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE connect status=%d handle=%d", event->connect.status, event->connect.conn_handle);
         if (event->connect.status == 0) {
             s_conn_handle = event->connect.conn_handle;
+            s_ble_disconnected = false;
         } else {
             start_advertising();
         }
@@ -1125,6 +1159,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->disconnect.conn.conn_handle == s_conn_handle) {
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         }
+        s_ble_disconnected = true;
         ESP_LOGI(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         start_advertising();
         break;
@@ -1150,10 +1185,10 @@ static const uint8_t hid_report_descriptor[] = {
 
 static const char *hid_string_descriptor[5] = {
     (char[]){0x09, 0x04},              /* 语言：en-US */
-    "PhoneKeyboard",                   /* 厂商 */
-    s_device_name,                     /* 产品名（产品名-唯一序列号） */
+    BRIDGE_USB_MANUFACTURER,           /* 厂商（规整英文） */
+    s_usb_product_name,                /* 产品名（规整英文，避免旧版 Windows 中文乱码） */
     s_serial_str,                      /* 唯一序列号（默认取 BLE MAC 后 4 位） */
-    "USB HID Keyboard",                /* HID 接口 */
+    "HID Keyboard",                    /* HID 接口 */
 };
 
 static const uint8_t hid_configuration_descriptor[] = {
@@ -1170,8 +1205,10 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
     if (report_type == HID_REPORT_TYPE_OUTPUT && buffer && bufsize > 0) {
         s_num_lock_on = (buffer[0] & 0x01u) != 0;
         s_num_lock_known = true;
+        s_caps_lock_on = (buffer[0] & 0x02u) != 0;
+        s_caps_lock_known = true;
         ESP_LOGI(TAG, "Host LED report: NumLock=%d CapsLock=%d",
-                 s_num_lock_on ? 1 : 0, (buffer[0] & 0x02u) ? 1 : 0);
+                 s_num_lock_on ? 1 : 0, s_caps_lock_on ? 1 : 0);
     }
 }
 
@@ -1185,7 +1222,7 @@ static void usb_hid_init(void)
         .configuration_descriptor = hid_configuration_descriptor,
     };
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
-    ESP_LOGI(TAG, "USB HID keyboard installed (%s)", s_device_name);
+    ESP_LOGI(TAG, "USB HID keyboard installed (usb=%s, ble=%s)", s_usb_product_name, s_device_name);
 }
 
 /* ================= BLE（NimBLE 数据通道）================= */

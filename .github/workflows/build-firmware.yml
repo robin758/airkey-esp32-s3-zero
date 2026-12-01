@@ -102,7 +102,8 @@ jobs:
             "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
             "-DSDKCONFIG_DEFAULTS=${{ steps.opts.outputs.defaults }}" \
             "-DBRIDGE_DEVICE_NAME=ESP32蓝牙键盘终端" \
-            "-DBRIDGE_USB_PRODUCT_NAME=ESP32蓝牙键盘终端" \
+            "-DBRIDGE_USB_PRODUCT_NAME=USB HID Keyboard" \
+            "-DBRIDGE_USB_MANUFACTURER=Generic" \
             "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \
             "-DRGB_LED_COLOR_ORDER_RGB=${{ steps.opts.outputs.rgb_order_rgb }}" \
             "-DDEFAULT_ASCII_ALT_IN_GBK=${{ steps.opts.outputs.ascii_alt }}" \

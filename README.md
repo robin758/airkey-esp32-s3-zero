@@ -53,6 +53,6 @@ Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
 - [x] 完成需求整理与文档落盘
 - [x] 完成双 App（`CareKey Lite` / `CareKey Clinical`）BLE 协议兼容性核查
 - [x] 完成 Waveshare ESP32-S3-Zero 硬件逐项兼容性核查
-- [x] 完成 P0 + P1 固件代码优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 NumLock、GPIO21 RGB 状态灯、MAC 后 4 位唯一命名、可选 `ASCII_ALT` 模式）
+- [x] 完成 P0 + P1 固件代码优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 NumLock/CapsLock、`CapsLock` 自动大小写补偿、断线残片自动清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位唯一命名、可选 `ASCII_ALT` 模式）
 - [x] 配置 GitHub Actions 云端自动编译工作流与本地刷机脚本
 - [ ] 待完成 ESP32-S3-Zero 真机烧录与 Windows HIS 实测验收
