@@ -1,0 +1,151 @@
+name: Build ESP32-S3-Zero Firmware
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/build-firmware.yml'
+  workflow_dispatch:
+    inputs:
+      board:
+        description: 'Hardware variant (zero_4mb = standard 4MB/2MB, zero_n8r8 = 8MB/8MB)'
+        required: true
+        default: 'zero_4mb'
+        type: choice
+        options:
+          - zero_4mb
+          - zero_n8r8
+      rgb_order:
+        description: 'Onboard GPIO21 WS2812 color order'
+        required: true
+        default: 'rgb'
+        type: choice
+        options:
+          - rgb
+          - grb
+      serial_number:
+        description: 'Serial suffix (AUTO = last 4 hex chars of BLE MAC, or custom e.g. 0001)'
+        required: true
+        default: 'AUTO'
+        type: string
+      ascii_alt_in_gbk:
+        description: 'Type visible ASCII via Alt+Numpad in GBK mode (bypass Chinese IME)'
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.2.2
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve build options
+        id: opts
+        shell: bash
+        run: |
+          BOARD="${{ inputs.board || 'zero_4mb' }}"
+          RGB_ORDER="${{ inputs.rgb_order || 'rgb' }}"
+          SERIAL_NUMBER="${{ inputs.serial_number || 'AUTO' }}"
+          ASCII_ALT_BOOL="${{ inputs.ascii_alt_in_gbk || 'false' }}"
+
+          if [[ "$RGB_ORDER" == "grb" ]]; then
+            RGB_ORDER_RGB=0
+          else
+            RGB_ORDER_RGB=1
+          fi
+
+          if [[ "$ASCII_ALT_BOOL" == "true" ]]; then
+            ASCII_ALT=1
+          else
+            ASCII_ALT=0
+          fi
+
+          if [[ "$BOARD" == "zero_n8r8" ]]; then
+            DEFAULTS="$GITHUB_WORKSPACE/firmware/sdkconfig.defaults;$GITHUB_WORKSPACE/firmware/sdkconfig.zero_n8r8.defaults"
+            FLASH_SIZE="8MB"
+          else
+            DEFAULTS="$GITHUB_WORKSPACE/firmware/sdkconfig.defaults"
+            FLASH_SIZE="4MB"
+          fi
+
+          echo "board=$BOARD" >> "$GITHUB_OUTPUT"
+          echo "rgb_order=$RGB_ORDER" >> "$GITHUB_OUTPUT"
+          echo "rgb_order_rgb=$RGB_ORDER_RGB" >> "$GITHUB_OUTPUT"
+          echo "serial_number=$SERIAL_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "ascii_alt=$ASCII_ALT" >> "$GITHUB_OUTPUT"
+          echo "defaults=$DEFAULTS" >> "$GITHUB_OUTPUT"
+          echo "flash_size=$FLASH_SIZE" >> "$GITHUB_OUTPUT"
+
+      - name: Build & merge ESP32-S3-Zero firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/esp/idf/export.sh
+
+          BUILD_DIR="$GITHUB_WORKSPACE/build"
+          DIST_DIR="$GITHUB_WORKSPACE/dist"
+          mkdir -p "$BUILD_DIR" "$DIST_DIR"
+
+          idf.py -C "$GITHUB_WORKSPACE/firmware" -B "$BUILD_DIR" \
+            "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
+            "-DSDKCONFIG_DEFAULTS=${{ steps.opts.outputs.defaults }}" \
+            "-DBRIDGE_DEVICE_NAME=ESP32蓝牙键盘终端" \
+            "-DBRIDGE_USB_PRODUCT_NAME=ESP32蓝牙键盘终端" \
+            "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \
+            "-DRGB_LED_COLOR_ORDER_RGB=${{ steps.opts.outputs.rgb_order_rgb }}" \
+            "-DDEFAULT_ASCII_ALT_IN_GBK=${{ steps.opts.outputs.ascii_alt }}" \
+            build
+
+          MERGED_NAME="ESP32-S3-Zero-${{ steps.opts.outputs.board }}-bridge-merged.bin"
+          (
+            cd "$BUILD_DIR"
+            python -m esptool --chip esp32s3 merge_bin \
+              -o "$DIST_DIR/$MERGED_NAME" \
+              @flash_args
+          )
+
+          cp "$BUILD_DIR/bootloader/bootloader.bin" "$DIST_DIR/"
+          cp "$BUILD_DIR/partition_table/partition-table.bin" "$DIST_DIR/"
+          cp "$BUILD_DIR/esp32_bridge_firmware.bin" "$DIST_DIR/"
+          cp "$BUILD_DIR/flash_args" "$DIST_DIR/"
+
+          (
+            cd "$DIST_DIR"
+            sha256sum "$MERGED_NAME" bootloader.bin partition-table.bin esp32_bridge_firmware.bin > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+          MERGED_SIZE=$(stat -c%s "$DIST_DIR/$MERGED_NAME")
+          MERGED_SHA=$(awk -v f="$MERGED_NAME" '$2==f {print $1}' "$DIST_DIR/SHA256SUMS.txt")
+          {
+            echo "## ESP32-S3-Zero Firmware Build Summary"
+            echo ""
+            echo "| Option | Value |"
+            echo "| :--- | :--- |"
+            echo "| Board | \`${{ steps.opts.outputs.board }}\` (${{ steps.opts.outputs.flash_size }} Flash, DIO 80MHz) |"
+            echo "| RGB LED Order | \`${{ steps.opts.outputs.rgb_order }}\` (GPIO21) |"
+            echo "| Serial Suffix | \`${{ steps.opts.outputs.serial_number }}\` |"
+            echo "| ASCII Alt in GBK | \`${{ steps.opts.outputs.ascii_alt }}\` |"
+            echo "| Merged Binary | \`$MERGED_NAME\` ($MERGED_SIZE bytes) |"
+            echo "| Flash Offset | \`0x0\` |"
+            echo "| SHA-256 | \`$MERGED_SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-s3-zero-${{ steps.opts.outputs.board }}-firmware
+          path: dist/
+          retention-days: 30

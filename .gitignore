@@ -1,0 +1,18 @@
+# Build & artifact outputs
+build/
+dist/
+firmware/build/
+firmware/managed_components/
+firmware/dependencies.lock
+firmware/sdkconfig
+firmware/sdkconfig.old
+
+# Local reference prebuilt binaries (kept locally, not tracked in repo)
+prebuilt/
+
+# OS & editor junk
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
