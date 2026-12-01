@@ -83,6 +83,9 @@ static const char *TAG = "CAREKEY_ZERO";
 #ifndef DEFAULT_ASCII_ALT_IN_GBK
 #define DEFAULT_ASCII_ALT_IN_GBK 0
 #endif
+#ifndef DEFAULT_HEX_MODE_FOR_MACOS
+#define DEFAULT_HEX_MODE_FOR_MACOS 1
+#endif
 
 static char s_serial_str[32];
 static char s_device_name[64];
@@ -174,6 +177,7 @@ static uint8_t s_unicode_mode = UNI_MODE_ALTX;
 static uint8_t s_speed = 5;
 static uint32_t s_scale = 455;                 /* 与默认速度 5 档对齐 */
 static volatile bool s_ascii_alt_in_gbk = (DEFAULT_ASCII_ALT_IN_GBK != 0);
+static volatile bool s_hex_mode_for_macos = (DEFAULT_HEX_MODE_FOR_MACOS != 0);
 
 static volatile bool s_num_lock_on = false;
 static volatile bool s_num_lock_known = false;
@@ -851,6 +855,53 @@ static void type_alt_hex(uint32_t codepoint)
     release_alt_after_combo();
 }
 
+/* 主键盘区十六进制字符 -> USB HID usage（无 Shift，专供 macOS Option+4位十六进制） */
+static uint8_t main_hex_key(char ch)
+{
+    if (ch == '0') return 0x27;
+    if (ch >= '1' && ch <= '9') return (uint8_t)(0x1E + (ch - '1'));
+    if (ch >= 'A' && ch <= 'F') return (uint8_t)(KEY_A + (ch - 'A'));
+    if (ch >= 'a' && ch <= 'f') return (uint8_t)(KEY_A + (ch - 'a'));
+    return 0;
+}
+
+static void type_macos_hex_unit(uint16_t utf16_unit)
+{
+    if (s_stop_requested) return;
+    char digits[8];
+    snprintf(digits, sizeof(digits), "%04X", (unsigned)utf16_unit);
+    /* macOS Unicode 十六进制输入：按住 Option(Left Alt) + 主键盘 4 位十六进制（不按 NumLock、不加 '+'） */
+    if (!hid_send_report(MOD_LALT, NULL)) {
+        s_hid_failed = true;
+        return;
+    }
+    mark_typing_led(300);
+    vTaskDelay(pdMS_TO_TICKS(scaled(T_CHAR_GAP_MS)));
+    for (int i = 0; i < 4; i++) {
+        if (s_stop_requested) break;
+        uint8_t usage = main_hex_key(digits[i]);
+        if (!usage || !alt_hold_key(usage)) break;
+    }
+    release_alt_after_combo();
+}
+
+/* macOS Unicode 十六进制输入（支持 BMP 汉字及 UTF-16 代理对字符） */
+static void type_macos_hex(uint32_t codepoint)
+{
+    if (s_stop_requested) return;
+    if (codepoint <= 0xFFFFu) {
+        type_macos_hex_unit((uint16_t)codepoint);
+    } else if (codepoint <= 0x10FFFFu) {
+        uint32_t v = codepoint - 0x10000u;
+        uint16_t high = (uint16_t)(0xD800u + (v >> 10));
+        uint16_t low  = (uint16_t)(0xDC00u + (v & 0x3FFu));
+        type_macos_hex_unit(high);
+        if (!s_stop_requested) {
+            type_macos_hex_unit(low);
+        }
+    }
+}
+
 static void type_codepoint(uint32_t cp)
 {
     if (cp == 0 || s_stop_requested) return;
@@ -882,7 +933,11 @@ static void type_codepoint(uint32_t cp)
             type_alt_numpad_decimal(gbk, false);
         }
     } else if (s_unicode_mode == UNI_MODE_HEX) {
-        type_alt_hex(cp);
+        if (s_hex_mode_for_macos) {
+            type_macos_hex(cp);
+        } else {
+            type_alt_hex(cp);
+        }
     } else if (s_unicode_mode == UNI_MODE_DECIMAL) {
         type_alt_numpad_decimal(cp, true);
     } else {
@@ -1004,15 +1059,21 @@ static void handle_command(char *line)
         if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
         s_ascii_alt_in_gbk = (enabled == 1);
         notify_status("OK");
+    } else if (!strcasecmp(cmd, "MAC_HEX")) {
+        trim_trailing_spaces(arg);
+        int enabled = atoi(arg);
+        if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
+        s_hex_mode_for_macos = (enabled == 1);
+        notify_status("OK");
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[144];
+        char dbuf[160];
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
-                 (int)s_ascii_alt_in_gbk, s_serial_str);
+                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, s_serial_str);
         notify_status(dbuf);
     } else if (!strcasecmp(cmd, "STOP")) {
         trigger_emergency_stop("STOP command");

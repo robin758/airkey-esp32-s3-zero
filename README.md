@@ -31,6 +31,13 @@ Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择 `ESP32-S3-Zero-zero_4mb-bridge-merged.bin` 点击 Program。
    - **命令行刷机**：安装轻量工具 `pip3 install esptool` 后执行 `./scripts/flash_zero.sh <merged.bin路径>`。
 
+## Windows / macOS 双系统中文输入说明
+
+同一份固件默认同时支持 Windows 与 macOS，无需重刷，只需在手机 App 切换中文模式：
+
+- **Windows（医院 HIS 首选）**：手机 App 选 **`GBK`** 模式，电脑无需更改任何设置，自动开启小键盘 `NumLock` 输出汉字。
+- **macOS**：在 Mac 输入法里启用并切换到系统自带的 **「Unicode 十六进制输入」**，手机 App 选 **`十六进制`** 模式即可直接打出汉字和标点（默认 `DEFAULT_HEX_MODE_FOR_MACOS=1`）。
+
 ## RGB 状态灯说明（GPIO21）
 
 | 状态 | 灯光表现 |
