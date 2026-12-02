@@ -2,8 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
     <application
         android:icon="@drawable/ic_lite_launcher"
         android:label="@string/lite_app_name"
@@ -11,27 +9,8 @@
         tools:replace="android:icon,android:label,android:roundIcon">
 
         <activity
-            android:name=".PatientListActivity"
-            tools:node="remove" />
-
-        <activity
             android:name=".LiteKeyboardActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="true"
             android:label="@string/lite_app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.CareKeyLiteGlass"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".LiteConnectionActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.CareKeyLiteGlass" />
+            tools:replace="android:label" />
     </application>
 </manifest>

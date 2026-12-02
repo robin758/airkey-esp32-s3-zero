@@ -2,10 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 蓝牙权限 -->
+    <!-- 纯离线蓝牙键盘与剪贴板桥接：零网络权限 -->
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
-    <!-- neverForLocation：不依赖定位即可做 BLE 扫描；Android 12+ 若缺这个标记且无定位权限，扫描会静默返回空 -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation"
@@ -14,16 +13,11 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 发送 HID 期间保持屏幕常亮 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 前台服务：键盘注册期间保持前台，防止系统注销 HID 导致断连 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- 前台服务：大模型输出期间保活（dataSync 类型） -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
-    <!-- BLE 功能声明 -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
 
     <application
@@ -34,22 +28,17 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.HIDBLEKeyboard"
+        android:theme="@style/Theme.CareKeyLite"
         tools:targetApi="31">
 
         <activity
-            android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".PatientListActivity"
+            android:name=".LiteKeyboardActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.HIDBLEKeyboard">
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.CareKeyLite"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -57,72 +46,15 @@
         </activity>
 
         <activity
-            android:name=".PatientDetailActivity"
+            android:name=".LiteConnectionActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
             android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".NoteEditorActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard"
-            android:windowSoftInputMode="adjustResize" />
-
-        <activity
-            android:name=".TerminalSettingsActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".WritingRulesActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".MedicalRecordWorkspaceActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:hardwareAccelerated="true"
-            android:screenOrientation="sensorPortrait"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".LlmSettingsActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".ConnectionActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".KeysActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
-
-        <activity
-            android:name=".LogActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize"
-            android:exported="false"
-            android:theme="@style/Theme.HIDBLEKeyboard" />
+            android:theme="@style/Theme.CareKeyLite" />
 
         <service
             android:name=".HidKeyboardService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
-
-        <!-- 大模型输出保活：切后台/锁屏也把回复跑完 -->
-        <service
-            android:name=".LlmRunService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
     </application>
 
 </manifest>

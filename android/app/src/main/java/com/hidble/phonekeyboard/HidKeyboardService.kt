@@ -27,8 +27,8 @@ class HidKeyboardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("医键住院管理 · 蓝牙输出运行中")
-            .setContentText("病例可发送到电脑，键盘连接保持中")
+            .setContentTitle("CareKey Lite · 蓝牙输出运行中")
+            .setContentText("蓝牙键盘连接保持中，可随时向电脑输入文字")
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setOngoing(true)
             .build()
