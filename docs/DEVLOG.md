@@ -54,7 +54,25 @@
   - 重构设备连接页（`LiteConnectionActivity`），升级为圆角磨玻璃卡片列表，支持按 RSSI 渲染 3 档信号强度格数图标与 `ESP32 终端` / `直连电脑` 类型徽章。
 - **BLE `0x1237` 运行时动态订阅/退订开关**：
   - `BoardBleManager.setClipboardReceiveEnabled()` 支持不断连蓝牙即时向 `0x1237` CCCD 写入 `DISABLE_NOTIFICATION_VALUE` 或 `ENABLE_INDICATION_VALUE`，开关关闭后 ESP32 立即感知并向 PC 回报未订阅状态；同步新增「前台自动写入手机剪贴板」独立开关。
-- **云端构建**：GitHub Actions Run `46813763204` 一次编译通过（1m41s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`（待真机安装实测）。
+- **云端构建**：GitHub Actions Run `46813763204` 一次编译通过（1m41s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`。
+
+### 6. 双链路状态指示、高频效率增强、硬件防刺眼/断电记忆与离线 PC 脚本一键部署（Commit `54312f5`）
+- **ESP32-S3-Zero 固件增强**（`firmware/main/bridge.c`）：
+  - **双链路 USB 状态实时上报**：订阅 BLE `0x1236` 时立即回报一次 `STATUS:USB=1/0`，`tud_mounted()` 挂载/拔出跳变时实时推送，供手机端同时区分「手机 ↔ ESP32 蓝牙」与「ESP32 ↔ 电脑 USB」两段链路；
+  - **2 分钟空闲自动息灯（夜班护眼）**：引入 `LED_IDLE_OFF_MS = 120000`，仅在静默待机超时后自动熄灭 WS2812 RGB 灯，任意蓝牙/USB 事件、命令或剪贴板回传瞬时唤醒；
+  - **NVS 断电记忆**：使用 `nvs_flash`（命名空间 `carekey`）在值变化时按需持久化 `umod`、`speed`、`aalt`、`mhex` 四项偏好，重启自动恢复且避免无效擦写。
+- **CareKey Lite 2.0 效率与运维增强（`v4.0-test30-lite11-glass`）**：
+  - **冷启动静默自动重连 + 双链路顶部胶囊**：主界面冷启动后在后台静默尝试直连上次 ESP32，顶部状态药丸新增「手机↔板」与「板↔电脑」双状态圆点及文案（如 `蓝牙已连 · USB 已连` / `蓝牙已连 · 电脑未连`）；
+  - **一键粘贴与高频控制微键**：输入框工具栏新增「粘贴」胶囊（轻点粘贴进输入框、长按直接粘贴并发送），以及 `回车`、`退格`、`Tab`、`撤销`、`全选` 5 个高频微键（选 macOS 十六进制模式时 `撤销`/`全选` 自动切换为 `Cmd+Z`/`Cmd+A`，Windows 模式自动走 `Ctrl+Z`/`Ctrl+A`）；
+  - **防输入法干扰开关与硬件 DEBUG 诊断弹窗**：设置抽屉新增 `ASCII_ALT`（GBK 下用 `Alt` 码发英文防中文输入法劫持）开关，并接入硬件 `DEBUG` 实时参数读取弹窗（展示固件 USB 挂载、NumLock/CapsLock、模式与速率状态）。
+- **离线 PC 脚本部署（免 U 盘免联网通过键盘键入生成脚本）**：
+  - 新增构建生成器 `scripts/gen_android_bootstrap_assets.py`：将 `tools/windows/CareKey_Clipboard_Win.bat` 与 `tools/macos/CareKey_Clipboard_Mac.command` 经 `gzip + base64` 压缩封装为 **100% 纯 ASCII 自校验引导脚本**（内置 SHA-256 完整性校验与自动还原，规避 Windows 记事本 ANSI/UTF-8 编码损坏并将总打字量缩减约 60%–70%），生成 `android/app/src/main/assets/pc_scripts/Deploy_CareKey_Win.bat`（12,693 字符 / 163 行）与 `Deploy_CareKey_Mac.command`（9,925 字符 / 141 行）；
+  - 设置抽屉新增「离线部署电脑脚本」入口：提供 Windows / macOS 选择与改后缀引导，确认后 3 秒倒计时供用户将电脑光标点入空白记事本/文本编辑器，随即按行批量发送 `TEXT:<line>` + `KEY:ENTER`（支持实时行数进度显示与随时红色急停）；电脑端保存改后缀双击运行即可自动校验并原地还原出完整 `CareKey_Clipboard_Win.bat` 或 `CareKey_Clipboard_Mac.command`（自动 `chmod +x`）；
+  - `.github/workflows/build-android.yml` 与 `.github/workflows/verify-tools.yml` 同步集成自动刷新生成与跨平台还原字节级比对校验（Windows `fc /b`、macOS `cmp -s`）。
+- **最新云端构建与校验（全绿并已拉回 `dist/` 完成 SHA-256 校验，待真机实测）**：
+  - **Verify PC Clipboard Scripts**（Run `46816407515`）：Win/macOS 单文件脚本自检 + 离线引导脚本还原字节一致校验 + WebHID CRC16 全绿；
+  - **Build CareKey Lite Android APK**（Run `46816407599`，1m39s）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`（12 MB）；
+  - **Build ESP32-S3-Zero Firmware**（Run `46816407567`）：产出 `keyboard_only`（784 KB）与 `bidirectional_hid`（788 KB）双 Profile 合并固件。
 
 ---
 

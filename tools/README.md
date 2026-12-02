@@ -45,3 +45,16 @@ Windows 和 macOS 各自**只需拷贝唯一 1 个自包含脚本**，纯明文�
 
 目录：`tools/web/`
 - 运行 `./tools/web/serve.sh` 后，在 Chrome/Edge 打开 `http://localhost:8765/clipboard-debug.html` 可进行网页端测试。
+
+---
+
+## 四、无网 / 无 U 盘电脑离线部署（通过手机 App 键盘一键键入）
+
+如果目标 Windows 或 macOS 电脑未联网且无法拷入脚本，可直接用手机上的 **CareKey Lite 2.0** 通过 ESP32-S3-Zero 模拟键盘将内置纯 ASCII 引导脚本打入电脑：
+
+1. 在电脑端将输入法切换为**英文状态**，打开一个空白纯文本文档（Windows 用记事本，macOS 用「文本编辑」并按 `Shift+Cmd+T` 切为纯文本）；
+2. 在手机 App 点击顶部右侧设置按钮 → 滑到底部 **「离线部署电脑脚本」** → 选择 **Windows** 或 **macOS**；
+3. 确认后有 **3 秒倒计时**，趁此将电脑光标点入空白文档，手机即自动按行键入纯 ASCII 自校验引导脚本（约 140–160 行，可随时点击急停）；
+4. 键入完毕后保存文件并修改扩展名：
+   - Windows：另存为 `Deploy_CareKey_Win.bat`（无需担心 ANSI/UTF-8 编码，因内容 100% 纯 ASCII）→ 双击运行 → 自动校验 SHA-256 并在同目录还原出 `CareKey_Clipboard_Win.bat`；
+   - macOS：保存为 `Deploy_CareKey_Mac.command`，终端执行一次 `chmod +x Deploy_CareKey_Mac.command`（或 `bash Deploy_CareKey_Mac.command`）→ 自动校验 SHA-256 并在同目录还原出可直接双击的 `CareKey_Clipboard_Mac.command`。

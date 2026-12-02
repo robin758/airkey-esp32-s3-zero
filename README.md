@@ -24,20 +24,21 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
 - `tools/` — Windows 唯一单文件 `CareKey_Clipboard_Win.bat`、macOS 唯一单文件 `CareKey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 `CareKey Lite` 扩展的双向版 Android 客户端源码（支持 `0x1237` 接收电脑剪贴板、自动写入剪贴板、历史记录与后台通知，向下兼容单向固件）
-- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC 脚本自动化校验）
-- `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh) 及原版参考脚本
+- `android/` — 基于 `CareKey Lite` 重构的 2.0 液态磨玻璃双向 Android 客户端源码（支持双链路 BLE+USB 状态指示、静默自动重连、`0x1237` 动态开关、一键粘贴与快捷编辑微键、`ASCII_ALT` / `DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC/离线引导脚本自动化校验）
+- `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 及原版参考脚本
 
 ## 双固件 Profile 说明
 
 - **`keyboard_only`（纯单向标准键盘）**：仅枚举 1 个标准 `HID Keyboard Device`，保持原单向安全边界。
 - **`bidirectional_hid`（双向剪贴板扩展，用于个人电脑或经授权环境）**：使用独立 USB PID（`0x303A:0x4012`），枚举为 `HID Keyboard (接口 0)` + `Vendor Raw HID 64B (接口 1, UsagePage 0xFF00)`，无 U 盘/MTP/串口，并在 BLE `0x1234` 下新增 `0x1237` 特征值，实现「Windows/macOS 剪贴板 → ESP32-S3-Zero → Android 手机」双向回传（单条上限 32 KB，CRC-16/CCITT-FALSE 校验）。
+- 两个 Profile 均内置 `STATUS:USB=0/1` 实时挂载上报、2 分钟空闲自动息灯（夜班护眼）与 NVS 偏好断电记忆（模式/速率/`ASCII_ALT`）。
 
 ## 云端编译与烧录（无需本地装 ESP-IDF / Android SDK）
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`（晨雾白液态磨玻璃 2.0 UI，内置 BLE `0x1237` 动态开关，同时兼容单向与双向固件）。
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`（晨雾白液态磨玻璃 2.0 UI，支持双链路状态指示、BLE `0x1237` 动态开关与离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -58,9 +59,9 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 | HID 发送超时 / 异常 / 回传失败 | 紫红闪烁 |
 | 电脑剪贴板回传成功（0.5 秒） | 亮白青双闪 |
 | 正在输出文字 | 绿灯快闪 |
-| 手机 BLE 已连接就绪 | 蓝青灯常亮 |
-| USB 已挂载，等待手机连接 | 琥珀黄慢闪 |
-| 仅供电未挂载 USB | 暗红慢闪 |
+| 手机 BLE 已连接就绪 | 蓝青灯常亮（空闲 2 分钟自动息灯，有操作即亮） |
+| USB 已挂载，等待手机连接 | 琥珀黄慢闪（空闲 2 分钟自动息灯） |
+| 仅供电未挂载 USB | 暗红慢闪（空闲 2 分钟自动息灯） |
 
 > 若真机测试红绿颜色互换，在 GitHub Actions 点击 **Run workflow** 将 `rgb_order` 切换为 `grb` 重新构建即可。
 
@@ -72,6 +73,6 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 - [x] 完成需求整理、硬件兼容性核查、双 App 协议核查与代码审计文档
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
-- [x] 完成双向剪贴板回传全栈开发：`bidirectional_hid` 固件（`0x303A:0x4012` + BLE `0x1237`）、Windows/macOS 唯一单文件零依赖脚本（`Ctrl+Alt+C` / `Control+Option+C` 一键复制并发送）、WebHID 调试页与 CareKey Lite 双向 Android App
-- [x] 完成 GitHub Actions 三条工作流云端构建与自动校验（双 Profile 固件、双向 APK、Win/macOS 脚本自检全绿）
+- [x] 完成双向剪贴板回传全栈开发：`bidirectional_hid` 固件（`0x303A:0x4012` + BLE `0x1237` + `STATUS:USB` + 2 分钟自动息灯 + NVS 断电记忆）、Windows/macOS 唯一单文件零依赖脚本（`Ctrl+Alt+C` / `Control+Option+C` 一键复制并发送）、WebHID 调试页与 CareKey Lite 2.0 液态磨玻璃 Android App（含双链路指示、静默重连、一键粘贴/微键、`ASCII_ALT`/`DEBUG` 与离线 PC 脚本一键键入部署）
+- [x] 完成 GitHub Actions 三条工作流云端构建与自动校验（双 Profile 固件、双向 APK、Win/macOS 脚本与离线引导脚本还原字节一致自检全绿）
 - [ ] 待完成 ESP32-S3-Zero 真机烧录、单向打字与 Windows/macOS 双向剪贴板端到端实测验收
