@@ -48,6 +48,8 @@ class BoardBleManager(private val context: Context) {
         private const val SUB_STEP_NONE = 0
         private const val SUB_STEP_STATUS = 1
         private const val SUB_STEP_CLIPBOARD = 2
+        private const val SUB_STEP_CLIPBOARD_TOGGLE_ON = 3
+        private const val SUB_STEP_CLIPBOARD_TOGGLE_OFF = 4
 
         /** 板子默认广播名（可同时用服务 UUID 匹配） */
         const val BOARD_NAME_HINT = "ESP32蓝牙键盘终端-0001"
@@ -184,8 +186,48 @@ class BoardBleManager(private val context: Context) {
 
     fun isConnected(): Boolean = ready
     fun isClipboardBridgeReady(): Boolean = ready && clipboardSubscribed
+    fun hasClipboardCharacteristic(): Boolean = ready && clipboardCharacteristic != null
     fun currentAddress(): String? = connectedAddress
     fun currentDeviceName(): String? = connectedDeviceName
+
+    /**
+     * 运行时同步开启/关闭 BLE 0x1237 订阅（不中断键盘连接）。
+     * 关闭后写入 CCCD = DISABLE_NOTIFICATION_VALUE，ESP32 会立刻感知并向 PC 回报未订阅状态。
+     */
+    @Synchronized
+    fun setClipboardReceiveEnabled(enabled: Boolean): Boolean {
+        val currentGatt = gatt ?: return false
+        val clip = clipboardCharacteristic ?: return false
+        if (!ready) return false
+        if (enabled && clipboardSubscribed) return true
+        if (!enabled && !clipboardSubscribed) return true
+
+        val descriptor = clip.getDescriptor(CCCD_UUID) ?: return false
+        if (enabled) {
+            if (!currentGatt.setCharacteristicNotification(clip, true)) return false
+            val props = clip.properties
+            val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
+                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            } else {
+                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            }
+            pendingSubscribeStep = SUB_STEP_CLIPBOARD_TOGGLE_ON
+            val ok = writeCccdDescriptor(currentGatt, descriptor, cccdValue)
+            if (!ok) pendingSubscribeStep = SUB_STEP_NONE
+            return ok
+        } else {
+            PcClipboardStore.resetAssembler()
+            currentGatt.setCharacteristicNotification(clip, false)
+            pendingSubscribeStep = SUB_STEP_CLIPBOARD_TOGGLE_OFF
+            val ok = writeCccdDescriptor(currentGatt, descriptor, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
+            if (!ok) {
+                pendingSubscribeStep = SUB_STEP_NONE
+                clipboardSubscribed = false
+                handler.post { onConnectionStateChanged?.invoke(true) }
+            }
+            return ok
+        }
+    }
 
     /** 发送一条协议命令（自动按 MTU 分包，行尾补 \n） */
     @Synchronized
@@ -557,6 +599,18 @@ class BoardBleManager(private val context: Context) {
                     }
                     markReady(gatt)
                 }
+                SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
+                    pendingSubscribeStep = SUB_STEP_NONE
+                    clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
+                    Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
+                    handler.post { onConnectionStateChanged?.invoke(true) }
+                }
+                SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
+                    pendingSubscribeStep = SUB_STEP_NONE
+                    clipboardSubscribed = false
+                    Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
+                    handler.post { onConnectionStateChanged?.invoke(true) }
+                }
                 else -> {
                     if (status == BluetoothGatt.GATT_SUCCESS) {
                         markReady(gatt)
@@ -591,7 +645,7 @@ class BoardBleManager(private val context: Context) {
 
     private fun subscribeClipboardIfPresent(gatt: BluetoothGatt) {
         val clip = clipboardCharacteristic
-        if (clip == null) {
+        if (clip == null || !PcClipboardStore.isReceiveEnabled(context)) {
             clipboardSubscribed = false
             markReady(gatt)
             return
@@ -655,6 +709,9 @@ object BoardLink {
 
     fun isConnected(): Boolean = manager?.isConnected() == true
     fun isClipboardBridgeReady(): Boolean = manager?.isClipboardBridgeReady() == true
+    fun hasClipboardCharacteristic(): Boolean = manager?.hasClipboardCharacteristic() == true
+    fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =
+        manager?.setClipboardReceiveEnabled(enabled) == true
     fun connectedAddress(): String? = manager?.currentAddress()
     fun connectedName(): String? = manager?.currentDeviceName()
 

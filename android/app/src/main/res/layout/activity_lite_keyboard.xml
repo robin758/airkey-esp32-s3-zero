@@ -1,391 +1,684 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/background"
-    android:orientation="vertical">
+    android:background="@color/glass_canvas_base">
 
-    <ScrollView
+    <!-- 柔和弥散光晕底幕（Android 12+ 硬件加速模糊） -->
+    <com.hidble.phonekeyboard.AmbientGlassBackgroundView
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:clipToPadding="false"
-        android:fillViewport="true"
-        android:scrollbars="none">
+        android:layout_height="match_parent" />
 
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- ==================== TAB 1：输入工作台 ==================== -->
         <LinearLayout
+            android:id="@+id/liteTabWorkspace"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:padding="16dp">
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
 
+            <!-- 顶部极简双药丸状态栏 (56dp) -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="60dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:paddingTop="8dp">
 
-                <TextView
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="@drawable/bg_avatar"
-                    android:gravity="center"
-                    android:text="⌨"
-                    android:textColor="@color/clinical_teal"
-                    android:textSize="21sp" />
-
+                <!-- 左侧：设备连接状态药丸（点击进入连接页） -->
                 <LinearLayout
+                    android:id="@+id/liteStatusPill"
                     android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
+                    android:layout_height="40dp"
                     android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:layout_marginEnd="10dp"
+                    android:background="@drawable/bg_glass_pill"
+                    android:clickable="true"
+                    android:elevation="6dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                    android:outlineSpotShadowColor="@color/glass_shadow_tint"
+                    android:paddingStart="13dp"
+                    android:paddingEnd="14dp">
+
+                    <View
+                        android:id="@+id/liteConnectionDotView"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:background="@drawable/bg_glass_dot_off" />
 
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:id="@+id/liteTerminalPillText"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:text="全终端 Lite 键盘"
-                        android:textColor="@color/text_primary"
-                        android:textSize="21sp"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="未连接设备 · 点击配对"
+                        android:textColor="@color/glass_text_primary"
+                        android:textSize="13sp"
                         android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 右侧：参数设置药丸（点击打开底部毛玻璃设置抽屉） -->
+                <LinearLayout
+                    android:id="@+id/liteSettingsPill"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_glass_pill"
+                    android:clickable="true"
+                    android:elevation="6dp"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                    android:outlineSpotShadowColor="@color/glass_shadow_tint"
+                    android:paddingStart="13dp"
+                    android:paddingEnd="13dp">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:contentDescription="设置"
+                        android:src="@drawable/ic_glass_tune" />
 
                     <TextView
+                        android:id="@+id/liteModeBadgeText"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:text="扫描设备 · 自动记住 · 下次主动连接"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
+                        android:layout_marginStart="6dp"
+                        android:text="GBK · 5档"
+                        android:textColor="@color/glass_text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
-            <LinearLayout
+            <ScrollView
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:background="@drawable/bg_hero"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="当前连接设备"
-                    android:textColor="#A9CCD3"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:fillViewport="true"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="96dp">
 
-                    <TextView
-                        android:id="@+id/liteConnectionDot"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="● "
-                        android:textColor="@color/disconnected"
-                        android:textSize="16sp" />
-
+                    <!-- 主输入磨玻璃卡片 -->
                     <LinearLayout
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:background="@drawable/bg_glass_card"
+                        android:elevation="10dp"
+                        android:orientation="vertical"
+                        android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                        android:outlineSpotShadowColor="@color/glass_shadow_tint"
+                        android:padding="16dp">
 
-                        <TextView
-                            android:id="@+id/liteTerminalName"
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="手机蓝牙 HID"
-                            android:textColor="@color/text_primary"
-                            android:textSize="17sp"
-                            android:textStyle="bold" />
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                        <TextView
-                            android:id="@+id/liteTerminalDetail"
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="发送至电脑"
+                                android:textColor="@color/glass_text_primary"
+                                android:textSize="17sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/liteCharCountText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0 字"
+                                android:textColor="@color/glass_text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <com.hidble.phonekeyboard.ScrollableEditText
+                            android:id="@+id/liteTextInput"
+                            android:layout_width="match_parent"
+                            android:layout_height="196dp"
+                            android:layout_marginTop="10dp"
+                            android:background="@android:color/transparent"
+                            android:gravity="top|start"
+                            android:hint="输入或粘贴要发送到电脑的文字..."
+                            android:importantForAutofill="no"
+                            android:inputType="textMultiLine"
+                            android:lineSpacingMultiplier="1.35"
+                            android:paddingTop="4dp"
+                            android:paddingBottom="4dp"
+                            android:scrollbars="vertical"
+                            android:textColor="@color/glass_text_primary"
+                            android:textColorHint="@color/glass_text_hint"
+                            android:textSize="15sp" />
+
+                        <!-- 横向可滑常用语快捷胶囊条 -->
+                        <HorizontalScrollView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
-                            android:text="尚未连接"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="10sp" />
+                            android:layout_marginTop="10dp"
+                            android:scrollbars="none">
+
+                            <LinearLayout
+                                android:id="@+id/litePhraseChipsContainer"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal" />
+                        </HorizontalScrollView>
                     </LinearLayout>
-                </LinearLayout>
 
-                <Button
-                    android:id="@+id/liteManageConnectionButton"
-                    style="@style/PrimaryButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:layout_marginTop="12dp"
-                    android:text="扫描、配对或主动连接" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="输入内容"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <com.hidble.phonekeyboard.ScrollableEditText
-                    android:id="@+id/liteTextInput"
-                    android:layout_width="match_parent"
-                    android:layout_height="150dp"
-                    android:layout_marginTop="10dp"
-                    android:background="@drawable/bg_input"
-                    android:gravity="top|start"
-                    android:hint="输入要发送到电脑的文字"
-                    android:importantForAutofill="no"
-                    android:inputType="textMultiLine"
-                    android:padding="12dp"
-                    android:scrollbars="vertical"
-                    android:textColor="@color/text_primary"
-                    android:textColorHint="@color/text_hint"
-                    android:textSize="14sp" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <Button
-                        android:id="@+id/liteSendButton"
-                        style="@style/PrimaryButton"
-                        android:layout_width="0dp"
-                        android:layout_height="52dp"
-                        android:layout_weight="1.15"
-                        android:text="发送" />
-
-                    <Button
-                        android:id="@+id/litePauseButton"
-                        style="@style/KeyButton"
-                        android:layout_width="0dp"
-                        android:layout_height="52dp"
-                        android:layout_weight="0.8"
-                        android:text="暂停" />
-
-                    <Button
-                        android:id="@+id/liteStopButton"
-                        style="@style/KeyButton"
-                        android:layout_width="0dp"
-                        android:layout_height="52dp"
-                        android:layout_weight="0.8"
-                        android:text="停止" />
-
-                    <Button
-                        android:id="@+id/liteClearButton"
-                        style="@style/KeyButton"
-                        android:layout_width="0dp"
-                        android:layout_height="52dp"
-                        android:layout_weight="0.8"
-                        android:text="清空" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/liteSendState"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:text="连接设备后即可发送"
-                    android:textColor="@color/text_hint"
-                    android:textSize="10sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
+                    <!-- 待机态操作栏：大气液态青发送主按钮 + 圆形清空按钮 -->
+                    <LinearLayout
+                        android:id="@+id/liteIdleActionRow"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="来自电脑剪贴板"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:layout_marginTop="14dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/litePcClipStatus"
-                        android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:id="@+id/liteSendPrimaryButton"
+                            android:layout_width="0dp"
+                            android:layout_height="52dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_glass_primary_btn"
+                            android:clickable="true"
+                            android:elevation="10dp"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                            android:outlineSpotShadowColor="@color/glass_shadow_tint">
+
+                            <ImageView
+                                android:layout_width="18dp"
+                                android:layout_height="18dp"
+                                android:contentDescription="发送"
+                                android:src="@drawable/ic_glass_send" />
+
+                            <TextView
+                                android:id="@+id/liteSendPrimaryText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:text="发送至电脑"
+                                android:textColor="@color/glass_on_accent"
+                                android:textSize="16sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <FrameLayout
+                            android:id="@+id/liteClearIconButton"
+                            android:layout_width="52dp"
+                            android:layout_height="52dp"
+                            android:layout_marginStart="10dp"
+                            android:background="@drawable/bg_glass_pill"
+                            android:clickable="true"
+                            android:elevation="6dp"
+                            android:focusable="true"
+                            android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                            android:outlineSpotShadowColor="@color/glass_shadow_tint">
+
+                            <ImageView
+                                android:layout_width="20dp"
+                                android:layout_height="20dp"
+                                android:layout_gravity="center"
+                                android:contentDescription="清空"
+                                android:src="@drawable/ic_glass_clear" />
+                        </FrameLayout>
+                    </LinearLayout>
+
+                    <!-- 发送进行态动态变形卡片（平时 GONE，开打瞬间浮现进度条+暂停+红色急停） -->
+                    <LinearLayout
+                        android:id="@+id/liteActiveSendingCard"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="未连接"
-                        android:textColor="@color/text_hint"
-                        android:textSize="11sp" />
-                </LinearLayout>
+                        android:layout_marginTop="14dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:elevation="10dp"
+                        android:orientation="vertical"
+                        android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                        android:outlineSpotShadowColor="@color/glass_shadow_tint"
+                        android:padding="16dp"
+                        android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/litePcClipMeta"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="前台收到将自动写入手机剪贴板；后台将通过通知提醒"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="10sp" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/litePcClipPreview"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_input"
-                    android:ellipsize="end"
-                    android:maxLines="4"
-                    android:minHeight="62dp"
-                    android:padding="10dp"
-                    android:text="暂未收到电脑发来的剪贴板内容"
-                    android:textColor="@color/text_hint"
-                    android:textSize="13sp" />
+                            <TextView
+                                android:id="@+id/liteSendingProgressLabel"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="正在输入到电脑 · 0 / 0 字"
+                                android:textColor="@color/glass_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                            <TextView
+                                android:id="@+id/liteSendingPercentText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0%"
+                                android:textColor="@color/glass_accent"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
 
-                    <Button
-                        android:id="@+id/litePcClipCopyButton"
-                        style="@style/PrimaryButton"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_weight="1"
-                        android:text="复制" />
+                        <ProgressBar
+                            android:id="@+id/liteSendingProgressBar"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="match_parent"
+                            android:layout_height="8dp"
+                            android:layout_marginTop="10dp"
+                            android:max="100"
+                            android:progress="0"
+                            android:progressBackgroundTint="@color/glass_divider"
+                            android:progressTint="@color/glass_accent" />
 
-                    <Button
-                        android:id="@+id/litePcClipFillButton"
-                        style="@style/KeyButton"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
-                        android:layout_weight="1.1"
-                        android:text="填入输入框" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/litePcClipHistoryButton"
-                        style="@style/KeyButton"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
-                        android:layout_weight="0.95"
-                        android:text="历史(0)" />
-                </LinearLayout>
-            </LinearLayout>
+                            <LinearLayout
+                                android:id="@+id/litePauseToggleButton"
+                                android:layout_width="0dp"
+                                android:layout_height="46dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_glass_pill"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:orientation="horizontal">
 
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:padding="16dp">
+                                <ImageView
+                                    android:layout_width="16dp"
+                                    android:layout_height="16dp"
+                                    android:contentDescription="暂停"
+                                    android:src="@drawable/ic_glass_pause" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                                <TextView
+                                    android:id="@+id/litePauseToggleText"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="6dp"
+                                    android:text="暂停"
+                                    android:textColor="@color/glass_text_primary"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
 
+                            <LinearLayout
+                                android:id="@+id/liteEmergencyStopButton"
+                                android:layout_width="0dp"
+                                android:layout_height="46dp"
+                                android:layout_marginStart="10dp"
+                                android:layout_weight="1.15"
+                                android:background="@drawable/bg_glass_danger_btn"
+                                android:clickable="true"
+                                android:elevation="6dp"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:layout_width="14dp"
+                                    android:layout_height="14dp"
+                                    android:contentDescription="急停"
+                                    android:src="@drawable/ic_glass_stop" />
+
+                                <TextView
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="7dp"
+                                    android:text="急停 STOP"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="14sp"
+                                    android:textStyle="bold" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 轻量状态反馈 -->
                     <TextView
-                        android:layout_width="wrap_content"
+                        android:id="@+id/liteSendState"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="输入速度"
-                        android:textColor="@color/text_secondary"
+                        android:layout_marginTop="8dp"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp"
+                        android:text="点击左上角药丸连接 ESP32-S3-Zero 或电脑"
+                        android:textColor="@color/glass_text_secondary"
                         android:textSize="12sp" />
 
-                    <SeekBar
-                        android:id="@+id/liteSpeedSeekBar"
-                        android:layout_width="0dp"
+                    <!-- 紧凑「来自电脑」最新剪贴板悬浮磨玻璃卡（点击切入收件箱） -->
+                    <LinearLayout
+                        android:id="@+id/liteLatestClipCard"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="10dp"
-                        android:layout_marginEnd="10dp"
-                        android:layout_weight="1"
-                        android:max="10"
-                        android:min="1"
-                        android:progress="5"
-                        android:progressBackgroundTint="@color/card_stroke"
-                        android:progressTint="@color/clinical_teal"
-                        android:thumbTint="@color/clinical_teal" />
+                        android:layout_marginTop="12dp"
+                        android:background="@drawable/bg_glass_card"
+                        android:clickable="true"
+                        android:elevation="8dp"
+                        android:focusable="true"
+                        android:orientation="vertical"
+                        android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+                        android:outlineSpotShadowColor="@color/glass_shadow_tint"
+                        android:padding="14dp">
 
-                    <TextView
-                        android:id="@+id/liteSpeedValue"
-                        android:layout_width="28dp"
-                        android:layout_height="wrap_content"
-                        android:gravity="center"
-                        android:text="5"
-                        android:textColor="@color/clinical_teal"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <ImageView
+                                android:id="@+id/litePcClipIcon"
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:contentDescription="状态"
+                                android:src="@drawable/ic_glass_check_circle" />
+
+                            <TextView
+                                android:id="@+id/litePcClipTitle"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:layout_weight="1"
+                                android:text="来自电脑剪贴板"
+                                android:textColor="@color/glass_text_primary"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/litePcClipBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:background="@drawable/bg_glass_badge_ok"
+                                android:paddingStart="9dp"
+                                android:paddingTop="3dp"
+                                android:paddingEnd="9dp"
+                                android:paddingBottom="3dp"
+                                android:text="未连接"
+                                android:textColor="@color/glass_ok"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/litePcClipPreview"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:ellipsize="end"
+                            android:lineSpacingMultiplier="1.3"
+                            android:maxLines="2"
+                            android:text="电脑选中文字按 Ctrl+Alt+C 即可自动传到这里"
+                            android:textColor="@color/glass_text_secondary"
+                            android:textSize="13sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="end|center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/litePcClipMeta"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="前台自动写入手机剪贴板"
+                                android:textColor="@color/glass_text_hint"
+                                android:textSize="11sp" />
+
+                            <TextView
+                                android:id="@+id/litePcClipCopyBtn"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:background="@drawable/bg_glass_chip"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingStart="13dp"
+                                android:paddingEnd="13dp"
+                                android:text="复制"
+                                android:textColor="@color/glass_text_primary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/litePcClipFillBtn"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:layout_marginStart="8dp"
+                                android:background="@drawable/bg_glass_chip"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:paddingStart="13dp"
+                                android:paddingEnd="13dp"
+                                android:text="填入"
+                                android:textColor="@color/glass_accent"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
+            </ScrollView>
+        </LinearLayout>
+
+        <!-- ==================== TAB 2：电脑剪贴板收件箱 ==================== -->
+        <LinearLayout
+            android:id="@+id/liteTabInbox"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="60dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="20dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="16dp">
 
                 <TextView
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:text="中文输入模式"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
-
-                <Spinner
-                    android:id="@+id/liteUnicodeModeSpinner"
-                    android:layout_width="match_parent"
-                    android:layout_height="46dp"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_input"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp" />
-
-                <Button
-                    android:id="@+id/litePhraseButton"
-                    style="@style/KeyButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:layout_marginTop="10dp"
-                    android:text="常用语" />
+                    android:layout_weight="1"
+                    android:text="电脑剪贴板"
+                    android:textColor="@color/glass_text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
-                    android:text="第 8 档为稳定上限，第 9、10 档为极速档；出现丢字时手动降低一档。"
-                    android:textColor="@color/clinical_warning"
-                    android:textSize="9sp" />
+                    android:id="@+id/liteInboxSettingsBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="13dp"
+                    android:paddingEnd="13dp"
+                    android:text="开关"
+                    android:textColor="@color/glass_text_primary"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/liteInboxClearBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_glass_pill"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:paddingStart="13dp"
+                    android:paddingEnd="13dp"
+                    android:text="清空"
+                    android:textColor="@color/glass_accent"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
             </LinearLayout>
 
             <TextView
+                android:id="@+id/liteInboxBanner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:gravity="center"
-                android:text="Lite 双向版 · 支持蓝牙打字与电脑剪贴板回传"
-                android:textColor="@color/text_hint"
-                android:textSize="9sp" />
+                android:layout_marginStart="16dp"
+                android:layout_marginTop="6dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/bg_glass_banner_mint"
+                android:paddingStart="14dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="10dp"
+                android:text="电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）即可实时发到这里"
+                android:textColor="@color/glass_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="10dp"
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/liteInboxRecycler"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="96dp" />
+
+                <LinearLayout
+                    android:id="@+id/liteInboxEmptyView"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:layout_marginStart="28dp"
+                    android:layout_marginEnd="28dp"
+                    android:layout_marginBottom="40dp"
+                    android:background="@drawable/bg_glass_card"
+                    android:gravity="center"
+                    android:orientation="vertical"
+                    android:padding="24dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="暂无来自电脑的剪贴板"
+                        android:textColor="@color/glass_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center"
+                        android:text="连上刷有双向固件的 ESP32-S3-Zero 后，在电脑选中文字按 Ctrl+Alt+C 即可即时收到。"
+                        android:textColor="@color/glass_text_secondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </FrameLayout>
         </LinearLayout>
-    </ScrollView>
-</LinearLayout>
+    </LinearLayout>
+
+    <!-- 底部悬浮液态玻璃双 Tab 导航胶囊 -->
+    <LinearLayout
+        android:layout_width="232dp"
+        android:layout_height="52dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="18dp"
+        android:background="@drawable/bg_glass_nav_capsule"
+        android:elevation="14dp"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:outlineAmbientShadowColor="@color/glass_shadow_tint"
+        android:outlineSpotShadowColor="@color/glass_shadow_tint"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/liteNavInputTab"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_glass_nav_active"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="输入"
+            android:textColor="@color/glass_accent"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <FrameLayout
+            android:id="@+id/liteNavInboxTab"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:id="@+id/liteNavInboxLabel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="收件箱"
+                android:textColor="@color/glass_text_secondary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <View
+                android:id="@+id/liteNavInboxDot"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="9dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/bg_glass_dot_ok"
+                android:visibility="gone" />
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

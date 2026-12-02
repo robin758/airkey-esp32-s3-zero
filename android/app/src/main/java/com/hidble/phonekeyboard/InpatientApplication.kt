@@ -3,6 +3,7 @@ package com.hidble.phonekeyboard
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
+import androidx.appcompat.app.AppCompatDelegate
 import java.util.concurrent.atomic.AtomicInteger
 
 class InpatientApplication : Application() {
@@ -11,10 +12,20 @@ class InpatientApplication : Application() {
         private val startedActivities = AtomicInteger(0)
 
         fun isAppInForeground(): Boolean = startedActivities.get() > 0
+
+        fun applySavedTheme(mode: Int) {
+            val nightMode = when (mode) {
+                PcClipboardStore.THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                PcClipboardStore.THEME_SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                else -> AppCompatDelegate.MODE_NIGHT_NO
+            }
+            AppCompatDelegate.setDefaultNightMode(nightMode)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        applySavedTheme(PcClipboardStore.getThemeMode(this))
         KeyboardRuntime.initialize(this)
         PcClipboardStore.initialize(this)
 

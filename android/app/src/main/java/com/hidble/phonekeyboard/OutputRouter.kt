@@ -94,7 +94,7 @@ object OutputRouter {
     fun applySettingsToBoard(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         BoardLink.setSpeed(prefs.getInt(KEY_SPEED_LEVEL, 5))
-        BoardLink.setUnicodeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_ALTX))
+        BoardLink.setUnicodeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
     }
 
     private suspend fun reconnectBoardAndWait(

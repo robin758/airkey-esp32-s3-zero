@@ -41,8 +41,15 @@ object PcClipboardStore {
     private const val TAG = "PcClipboardStore"
     private const val PREFS_NAME = "hidble_prefs"
     private const val KEY_HISTORY = "pc_clipboard_history"
+    private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
+    private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
+    private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色(晨雾白), 1=深色(曜石青), 2=跟随系统
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
+
+    const val THEME_LIGHT = 0
+    const val THEME_DARK = 1
+    const val THEME_SYSTEM = 2
 
     private const val PKT_START: Int = 0xC1
     private const val PKT_DATA: Int = 0xC2
@@ -90,6 +97,48 @@ object PcClipboardStore {
     fun allItems(): List<ReceivedClipboardItem> = synchronized(lock) { history.toList() }
 
     fun lastError(): String? = synchronized(lock) { lastAssemblerError }
+
+    fun isReceiveEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_RECEIVE_ENABLED, true)
+
+    fun setReceiveEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_RECEIVE_ENABLED, enabled)
+            .apply()
+        if (!enabled) resetAssembler()
+        notifyListeners()
+    }
+
+    fun isAutoCopyEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_COPY_ENABLED, true)
+
+    fun setAutoCopyEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_COPY_ENABLED, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    fun getThemeMode(context: Context): Int =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_THEME_MODE, THEME_LIGHT)
+
+    fun setThemeMode(context: Context, mode: Int) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_THEME_MODE, mode.coerceIn(THEME_LIGHT, THEME_SYSTEM))
+            .apply()
+    }
 
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
@@ -140,6 +189,7 @@ object PcClipboardStore {
         if (packet.isEmpty()) return
         val appContext = context.applicationContext
         initialize(appContext)
+        if (!isReceiveEnabled(appContext)) return
 
         val pktType = packet[0].toInt() and 0xFF
         var completedItem: ReceivedClipboardItem? = null
@@ -228,11 +278,16 @@ object PcClipboardStore {
 
         mainHandler.post {
             if (InpatientApplication.isAppInForeground()) {
-                val copied = copyToSystemClipboard(appContext, item.text)
-                val toastText = if (copied) {
-                    "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
+                val autoCopy = isAutoCopyEnabled(appContext)
+                val toastText = if (autoCopy) {
+                    val copied = copyToSystemClipboard(appContext, item.text)
+                    if (copied) {
+                        "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
+                    } else {
+                        "已收到电脑剪贴板（${item.text.length} 字），请点击复制"
+                    }
                 } else {
-                    "已收到电脑剪贴板（${item.text.length} 字），请点击卡片复制"
+                    "已收到电脑剪贴板（${item.text.length} 字），已存至收件箱"
                 }
                 Toast.makeText(appContext, toastText, Toast.LENGTH_SHORT).show()
             } else {

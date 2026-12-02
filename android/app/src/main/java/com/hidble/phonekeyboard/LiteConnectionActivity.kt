@@ -13,11 +13,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
@@ -39,11 +40,11 @@ class LiteConnectionActivity : AppCompatActivity() {
         var rssi: Int
     )
 
-    private lateinit var statusDot: TextView
+    private lateinit var statusDot: View
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
-    private lateinit var reconnectButton: Button
-    private lateinit var scanPairButton: Button
+    private lateinit var reconnectButton: TextView
+    private lateinit var scanPairButton: TextView
     private lateinit var scanState: TextView
     private lateinit var emptyText: TextView
     private lateinit var deviceList: ListView
@@ -110,7 +111,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == RESULT_OK) {
-            Toast.makeText(this, "蓝牙已开启，请再次点击操作", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "蓝牙已开启，请再次点击扫描", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(this, "需要开启蓝牙才能扫描和连接", Toast.LENGTH_SHORT).show()
         }
@@ -131,9 +132,22 @@ class LiteConnectionActivity : AppCompatActivity() {
         emptyText = findViewById(R.id.liteUnifiedEmptyText)
         deviceList = findViewById(R.id.liteUnifiedDeviceList)
 
-        findViewById<Button>(R.id.liteConnectionBackButton).setOnClickListener { finish() }
-        reconnectButton.setOnClickListener { reconnectRemembered(false) }
-        scanPairButton.setOnClickListener { startUnifiedScan() }
+        findViewById<View>(R.id.liteConnectionBackButton).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            finish()
+        }
+        findViewById<View>(R.id.liteScanRefreshButton).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            startUnifiedScan()
+        }
+        reconnectButton.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            reconnectRemembered(false)
+        }
+        scanPairButton.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            startUnifiedScan()
+        }
 
         deviceAdapter = UnifiedDeviceAdapter()
         deviceList.adapter = deviceAdapter
@@ -197,17 +211,15 @@ class LiteConnectionActivity : AppCompatActivity() {
                         )
                     }
                     Toast.makeText(this, "连接成功", Toast.LENGTH_SHORT).show()
-                    refreshUnifiedStatus()
-                } else {
-                    refreshUnifiedStatus()
                 }
+                refreshUnifiedStatus()
             }
         }
         boardManager.onError = { message ->
             runOnUiThread {
                 statusTitle.text = "连接失败"
                 statusDetail.text = message
-                statusDot.setTextColor(ContextCompat.getColor(this, R.color.disconnected))
+                statusDot.setBackgroundResource(R.drawable.bg_glass_dot_warn)
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
@@ -228,10 +240,11 @@ class LiteConnectionActivity : AppCompatActivity() {
         deviceAdapter.notifyDataSetChanged()
         deviceList.visibility = View.GONE
         emptyText.visibility = View.VISIBLE
-        emptyText.text = "正在扫描附近全部蓝牙设备…"
-        scanState.text = "扫描中：电脑和开发板会出现在同一个列表"
-        scanState.setTextColor(ContextCompat.getColor(this, R.color.accent))
+        emptyText.text = "正在扫描附近蓝牙设备…"
+        scanState.text = "正在扫描…"
+        scanState.setTextColor(ContextCompat.getColor(this, R.color.glass_accent))
         scanPairButton.isEnabled = false
+        scanPairButton.alpha = 0.7f
         scanPairButton.text = "扫描中…"
         scanning = true
 
@@ -247,6 +260,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         runCatching { bluetoothAdapter()?.cancelDiscovery() }
         boardManager.stopScan()
         scanPairButton.isEnabled = true
+        scanPairButton.alpha = 1f
         scanPairButton.text = "扫描并配对"
         updateDeviceListVisibility()
         updateScanText()
@@ -258,7 +272,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                 addDevice(device, runCatching { device.name }.getOrNull(), 0)
             }
         } catch (_: SecurityException) {
-            // The permission prompt handles missing scan/connect access.
+            // Permission prompt handles missing access.
         }
     }
 
@@ -281,25 +295,21 @@ class LiteConnectionActivity : AppCompatActivity() {
         deviceList.visibility = if (hasDevices) View.VISIBLE else View.GONE
         emptyText.visibility = if (hasDevices) View.GONE else View.VISIBLE
         if (!hasDevices) {
-            emptyText.text = if (scanning) "正在扫描…" else "没有发现设备"
+            emptyText.text = if (scanning) "正在扫描附近蓝牙…" else "没有发现蓝牙设备"
         }
     }
 
     private fun updateScanText() {
         if (!::scanState.isInitialized || scanning) return
-        scanState.text = if (devices.isEmpty()) {
-            "扫描结束：附近没有发现蓝牙设备"
-        } else {
-            "扫描结束：发现 ${devices.size} 个设备，点击设备名称连接"
-        }
-        scanState.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        scanState.text = if (devices.isEmpty()) "未发现设备" else "发现 ${devices.size} 个设备"
+        scanState.setTextColor(ContextCompat.getColor(this, R.color.glass_text_secondary))
     }
 
     private fun connectSelectedDevice(entry: ScanDevice) {
         val name = displayName(entry)
         statusTitle.text = "正在连接 $name"
         statusDetail.text = "MAC：${entry.device.address}"
-        statusDot.setTextColor(ContextCompat.getColor(this, R.color.accent))
+        statusDot.setBackgroundResource(R.drawable.bg_glass_dot_warn)
         if (isBoardDevice(entry.device, entry.name)) {
             val terminal = TerminalRegistry.byId(TerminalRegistry.ESP32_S3)
             TerminalRegistry.select(this, terminal)
@@ -314,8 +324,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         if (type == BluetoothDevice.DEVICE_TYPE_LE) return true
         if (type == BluetoothDevice.DEVICE_TYPE_CLASSIC) return false
         val visible = name?.takeIf { it.isNotBlank() }
-            ?: runCatching { device.name }.getOrNull()
-            .orEmpty()
+            ?: runCatching { device.name }.getOrNull().orEmpty()
         return listOf("ESP32", "Pico", "键盘", "Keyboard")
             .any { visible.contains(it, ignoreCase = true) }
     }
@@ -354,17 +363,11 @@ class LiteConnectionActivity : AppCompatActivity() {
             if (!auto) startUnifiedScan()
             return
         }
-        if (
-            remembered.kind == LiteConnectionMemory.KIND_BOARD &&
-            BoardLink.isConnected()
-        ) {
+        if (remembered.kind == LiteConnectionMemory.KIND_BOARD && BoardLink.isConnected()) {
             refreshUnifiedStatus()
             return
         }
-        if (
-            remembered.kind == LiteConnectionMemory.KIND_COMPUTER &&
-            KeyboardRuntime.snapshot().connected
-        ) {
+        if (remembered.kind == LiteConnectionMemory.KIND_COMPUTER && KeyboardRuntime.snapshot().connected) {
             refreshUnifiedStatus()
             return
         }
@@ -382,9 +385,9 @@ class LiteConnectionActivity : AppCompatActivity() {
             if (!auto) startUnifiedScan()
             return
         }
-        statusTitle.text = "正在主动连接 ${remembered.name.ifBlank { "上次设备" }}"
+        statusTitle.text = "正在连接 ${remembered.name.ifBlank { "上次设备" }}"
         statusDetail.text = "MAC：${remembered.address}"
-        statusDot.setTextColor(ContextCompat.getColor(this, R.color.accent))
+        statusDot.setBackgroundResource(R.drawable.bg_glass_dot_warn)
         if (remembered.kind == LiteConnectionMemory.KIND_BOARD) {
             TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.ESP32_S3))
             BoardLink.get(this).connect(device)
@@ -404,31 +407,37 @@ class LiteConnectionActivity : AppCompatActivity() {
         when {
             computer.connected -> {
                 val address = KeyboardRuntime.lastComputerAddress().orEmpty()
-                statusDot.setTextColor(ContextCompat.getColor(this, R.color.connected))
-                statusTitle.text = "● ${computer.deviceName ?: remembered?.name ?: "电脑"}"
+                statusDot.setBackgroundResource(R.drawable.bg_glass_dot_ok)
+                statusTitle.text = computer.deviceName ?: remembered?.name ?: "已连接电脑"
                 statusDetail.text = buildString {
-                    append("连接成功")
-                    if (address.isNotBlank()) append(" · MAC：$address")
+                    append("已连接 · 直连电脑")
+                    if (address.isNotBlank()) append(" · $address")
                 }
             }
             boardConnected -> {
                 val address = BoardLink.connectedAddress().orEmpty()
-                statusDot.setTextColor(ContextCompat.getColor(this, R.color.connected))
-                statusTitle.text = "● ${BoardLink.connectedName() ?: remembered?.name ?: "开发板"}"
+                statusDot.setBackgroundResource(R.drawable.bg_glass_dot_ok)
+                statusTitle.text = BoardLink.connectedName() ?: remembered?.name ?: "ESP32-S3-Zero"
+                val modeDesc = when {
+                    BoardLink.isClipboardBridgeReady() -> "已连接 · 双向剪贴板就绪"
+                    BoardLink.hasClipboardCharacteristic() && !PcClipboardStore.isReceiveEnabled(this) ->
+                        "已连接 · 仅单向（已关接收开关）"
+                    else -> "已连接 · 单向键盘模式"
+                }
                 statusDetail.text = buildString {
-                    append("连接成功")
-                    if (address.isNotBlank()) append(" · MAC：$address")
+                    append(modeDesc)
+                    if (address.isNotBlank()) append(" · $address")
                 }
             }
             remembered != null -> {
-                statusDot.setTextColor(ContextCompat.getColor(this, R.color.disconnected))
-                statusTitle.text = "上次设备：${remembered.name.ifBlank { "未命名设备" }}"
-                statusDetail.text = "MAC：${remembered.address} · 下次会自动主动连接"
+                statusDot.setBackgroundResource(R.drawable.bg_glass_dot_off)
+                statusTitle.text = remembered.name.ifBlank { "上次设备" }
+                statusDetail.text = "未连接 · MAC ${remembered.address}"
             }
             else -> {
-                statusDot.setTextColor(ContextCompat.getColor(this, R.color.disconnected))
+                statusDot.setBackgroundResource(R.drawable.bg_glass_dot_off)
                 statusTitle.text = "尚未连接设备"
-                statusDetail.text = "首次使用时点击“扫描并配对”"
+                statusDetail.text = "点击“扫描并配对”发现附近开发板"
             }
         }
     }
@@ -471,11 +480,7 @@ class LiteConnectionActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (denied.isNotEmpty()) {
-            ActivityCompat.requestPermissions(
-                this,
-                denied.toTypedArray(),
-                PERMISSION_REQUEST_CODE
-            )
+            ActivityCompat.requestPermissions(this, denied.toTypedArray(), PERMISSION_REQUEST_CODE)
         }
     }
 
@@ -516,11 +521,42 @@ class LiteConnectionActivity : AppCompatActivity() {
                 false
             )
             val entry = getItem(position)
+            val isBoard = isBoardDevice(entry.device, entry.name)
+
             view.findViewById<TextView>(R.id.liteDeviceName).text = displayName(entry)
-            view.findViewById<TextView>(R.id.liteDeviceAddress).text = buildString {
-                append("MAC：${entry.device.address}")
-                if (entry.rssi != 0) append(" · ${entry.rssi} dBm")
+            view.findViewById<TextView>(R.id.liteDeviceMeta).text = entry.device.address
+
+            val iconBg = view.findViewById<View>(R.id.liteDeviceIconBg)
+            val icon = view.findViewById<ImageView>(R.id.liteDeviceIcon)
+            val tag = view.findViewById<TextView>(R.id.liteDeviceTag)
+            if (isBoard) {
+                iconBg.setBackgroundResource(R.drawable.bg_glass_badge_ok)
+                icon.setImageResource(R.drawable.ic_glass_chip)
+                tag.text = "ESP32 终端"
+                tag.setBackgroundResource(R.drawable.bg_glass_badge_ok)
+                tag.setTextColor(ContextCompat.getColor(this@LiteConnectionActivity, R.color.glass_ok))
+            } else {
+                iconBg.setBackgroundResource(R.drawable.bg_glass_badge_blue)
+                icon.setImageResource(R.drawable.ic_glass_computer)
+                tag.text = "直连电脑"
+                tag.setBackgroundResource(R.drawable.bg_glass_badge_blue)
+                tag.setTextColor(ContextCompat.getColor(this@LiteConnectionActivity, R.color.glass_blue))
             }
+
+            val signalIcon = view.findViewById<ImageView>(R.id.liteDeviceSignalIcon)
+            if (entry.rssi == 0) {
+                signalIcon.visibility = View.GONE
+            } else {
+                signalIcon.visibility = View.VISIBLE
+                signalIcon.setImageResource(
+                    when {
+                        entry.rssi >= -65 -> R.drawable.ic_glass_signal_high
+                        entry.rssi >= -80 -> R.drawable.ic_glass_signal_mid
+                        else -> R.drawable.ic_glass_signal_low
+                    }
+                )
+            }
+
             return view
         }
     }
