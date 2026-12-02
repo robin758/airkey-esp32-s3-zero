@@ -23,10 +23,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         lite {
-            initWith debug
+            initWith release
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
             applicationIdSuffix ".lite"
             versionNameSuffix "-lite12-orion"
             signingConfig signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             resValue "bool", "lite_edition", "true"
         }
     }
