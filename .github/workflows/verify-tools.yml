@@ -12,28 +12,15 @@ permissions:
   contents: read
 
 jobs:
-  verify-windows-ps1:
+  verify-windows-bat:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Compile embedded C# 5.0 & test CRC16 in Windows PowerShell 5.1
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          $scriptText = Get-Content -Raw -Encoding UTF8 "tools/windows/carekey_clip_win.ps1"
-          $pattern = '\$csharpSource\s*=\s*@''\r?\n(.*?)\r?\n''@'
-          $match = [regex]::Match($scriptText, $pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-          if (-not $match.Success) {
-            throw "Failed to extract embedded C# block from carekey_clip_win.ps1"
-          }
-          Add-Type -TypeDefinition $match.Groups[1].Value -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
-          $crc = [CareKeyClipboard.NativeHid]::Crc16Ccitt([System.Text.Encoding]::ASCII.GetBytes("123456789"))
-          if ($crc -ne 0x29B1) {
-            throw ("CRC16 mismatch: got 0x{0:X4}, expected 0x29B1" -f $crc)
-          }
-          Write-Host ("[OK] Windows PowerShell 5.1 C# compiled and CRC16(123456789)=0x{0:X4}" -f $crc)
+      - name: Run CareKey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
+        shell: cmd
+        run: tools\windows\CareKey_Clipboard_Win.bat --self-test
 
   verify-macos-and-web:
     runs-on: macos-latest
@@ -41,8 +28,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run macOS IOKit & protocol self-test
-        run: python3 tools/macos/carekey_clip_mac.py --self-test
+      - name: Run CareKey_Clipboard_Mac.command --self-test
+        run: ./tools/macos/CareKey_Clipboard_Mac.command --self-test
 
       - name: Verify WebHID HTML CRC16 implementation
         run: |

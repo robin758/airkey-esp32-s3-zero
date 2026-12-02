@@ -27,9 +27,9 @@
   - `firmware/sdkconfig.bidirectional_hid.defaults`（`CONFIG_TINYUSB_HID_COUNT=2`）；
   - `firmware/main/bridge.c` 实现双接口 TinyUSB 描述符（独立 PID `0x4012`）、64B Raw HID 帧解析（`START/DATA/END/CANCEL/PING` + CRC-16/CCITT-FALSE，上限 32 KB）、PSRAM 缓冲、`clip_tx_task` 按协商 MTU 分片并通过 `0x1237` Indicate (`BLE_HS_EDONE`) / Notify 推送至手机，以及亮白青双闪回传成功灯效；
   - `.github/workflows/build-firmware.yml` 支持双 Profile 矩阵自动构建与 `workflow_dispatch` 单选/双选。
-- [x] **Windows 10/11 与 macOS 零依赖 HID 快捷键脚本 + WebHID 调试页（`tools/`）**：
-  - `tools/windows/`：纯明文 `.bat` + UTF-8 BOM PowerShell 5.1（内联 C# 5.0 调 `SetupAPI`/`hid.dll`/`RegisterHotKey` + 托盘气泡，支持 `Ctrl+Alt+S` 发送剪贴板、`Ctrl+Alt+C` 复制并发送、右键开关自动监听 `Ctrl+C`、单次发送和 `PING` 检测）；
-  - `tools/macos/`：纯系统 `python3` + `ctypes` 直调 `IOKit.framework`（无需第三方库、无需输入监控权限）+ `.command` 入口，支持 `--send` / `--copy-and-send` / `--watch` / `--ping` 及「快捷指令」绑定全局快捷键指南；
+- [x] **Windows 10/11 与 macOS 单文件零依赖 HID 快捷键脚本 + WebHID 调试页（`tools/`）**：
+  - `tools/windows/CareKey_Clipboard_Win.bat`：唯一自包含单文件（纯明文 `.bat` 内嵌 PowerShell 5.1 + C# 5.0 调 `SetupAPI`/`hid.dll`/`RegisterHotKey`），双击静默驻留托盘，仅注册 `Ctrl+Alt+C` 一键复制并发送（无新选中时兜底发已有剪贴板）；
+  - `tools/macos/CareKey_Clipboard_Mac.command`：唯一自包含单文件（内嵌纯系统 `python3` + `ctypes` 调 `IOKit.framework`，无需第三方库与输入监控权限），在自带「快捷指令」里绑定 `Control+Option+C` 即静默复制并发送，Finder 直接双击则打开检测/测试菜单；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
 - [x] **CareKey Lite 双向 Android App（`android/` + 云端打包）**：
   - 迁入 `CareKey Lite` 源码并扩展 `BoardBleManager.kt`（`0x1236` → `0x1237` 级联 CCCD 订阅，连单向固件自动兼容降级，兼容 Android 9–14）；
@@ -61,6 +61,6 @@
    - macOS 切「Unicode 十六进制输入」+ App 选「十六进制」测试中英数混排与急停；
    - Windows 10/11（记事本 / Word / HIS）测试 GBK 模式、`NumLock`/`CapsLock` 自动适配及中文输入法干扰（需要时试 `ascii_alt_in_gbk=true`）。
 3. **双向剪贴板验证（电脑 → 手机）**：
-   - Windows 运行 `tools/windows/check_device.bat` 确认 `PING` 显示双向就绪，再运行 `start_tray_hotkeys.bat` 实测 `Ctrl+Alt+S`、`Ctrl+Alt+C` 与自动监听；
-   - macOS 运行 `tools/macos/check_device.command` 与 `send_clipboard.command` / `watch_clipboard.command` 实测纯 HID 回传（含中文、多行、5 KB 长文、Emoji、前台自动写剪贴板、切后台点通知复制）；
+   - Windows 双击 `tools/windows/CareKey_Clipboard_Win.bat` 启动托盘，右键检测状态后选中文字按 `Ctrl+Alt+C` 实测一键复制并发送到手机；
+   - macOS 双击 `tools/macos/CareKey_Clipboard_Mac.command` 检测设备，或通过「快捷指令」绑定 `Control+Option+C` 实测纯 HID 回传（含中文、多行、5 KB 长文、Emoji、前台自动写剪贴板、切后台点通知复制）；
    - 验证断线/未连手机时错误提示准确、打字与剪贴板回传交替无卡死。

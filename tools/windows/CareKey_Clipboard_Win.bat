@@ -1,35 +1,35 @@
-﻿﻿<#
-.SYNOPSIS
-    CareKey ESP32-S3-Zero 双向剪贴板 Windows 10/11 客户端（纯明文脚本，零外部依赖，仅走 USB Vendor Raw HID）
-.DESCRIPTION
-    - 默认 Tray 模式：托盘驻留，注册全局快捷键：
-        Ctrl + Alt + S : 将当前剪贴板文字发送到手机
-        Ctrl + Alt + C : 模拟 Ctrl+C 复制当前选中文字并发送到手机
-      右键托盘图标可随时开启/关闭「自动监听剪贴板变化」、检测板子连接、手动发送或退出。
-    - Once 模式：单次发送当前剪贴板文本后退出。
-    - Ping 模式：检测 ESP32-S3-Zero Raw HID 与手机 BLE (0x1237) 状态。
-#>
-param(
-    [ValidateSet("Tray", "Once", "Ping")]
-    [string]$Mode = "Tray",
-    [switch]$AutoWatch,
-    [int]$Vid = 0x303A,
-    [int]$Pid = 0x4012
-)
+@echo off
+chcp 65001 >nul
+setlocal
+set "CAREKEY_SELF=%~f0"
+set "CAREKEY_ARG1=%~1"
+if /i "%~1"=="--once" goto :run_fg
+if /i "%~1"=="--ping" goto :run_fg
+if /i "%~1"=="--self-test" goto :run_fg
 
+:: 默认双击静默启动托盘（仅注册 Ctrl+Alt+C 一键复制并发送到手机）
+start "" /b powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
+exit /b 0
+
+:run_fg
+powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
+exit /b %ERRORLEVEL%
+
+###__CAREKEY_PS1_START__###
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-# 检测是否被组策略限制在 ConstrainedLanguage 模式（此模式下无法加载 Win32 P/Invoke）
+$modeArg = $env:CAREKEY_ARG1
+if ([string]::IsNullOrEmpty($modeArg)) { $modeArg = "--tray" }
+
 if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
     Write-Host "[ERROR] 当前 PowerShell 处于 $($ExecutionContext.SessionState.LanguageMode) 受限模式，无法调用系统 hid.dll。" -ForegroundColor Red
-    Write-Host "请改用 tools/web/clipboard-debug.html（Chrome/Edge WebHID）或联系管理员放行本脚本。" -ForegroundColor Yellow
+    Write-Host "请改用 tools/web/clipboard-debug.html（Chrome/Edge WebHID）或联系管理员放行。" -ForegroundColor Yellow
     exit 2
 }
 
 $csharpSource = @'
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
@@ -69,7 +69,6 @@ namespace CareKeyClipboard
         public const byte CMD_START = 0x01;
         public const byte CMD_DATA = 0x02;
         public const byte CMD_END = 0x03;
-        public const byte CMD_CANCEL = 0x04;
         public const byte CMD_PING = 0x10;
 
         public const byte RSP_ACK_OK = 0x00;
@@ -153,7 +152,7 @@ namespace CareKeyClipboard
         private static extern IntPtr SetupDiGetClassDevs(
             ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
 
-        [DllImport("setupapi.dll", SetLastError = true)]
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern bool SetupDiEnumDeviceInterfaces(
             IntPtr deviceInfoSet, IntPtr deviceInfoData, ref Guid interfaceClassGuid,
             uint memberIndex, ref SP_DEVICE_INTERFACE_DATA deviceInterfaceData);
@@ -164,7 +163,7 @@ namespace CareKeyClipboard
             IntPtr deviceInterfaceDetailData, uint deviceInterfaceDetailDataSize,
             out uint requiredSize, IntPtr deviceInfoData);
 
-        [DllImport("setupapi.dll", SetLastError = true)]
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -219,11 +218,10 @@ namespace CareKeyClipboard
             return id;
         }
 
-        private static SafeFileHandle OpenDevice(ushort vid, ushort pid, out int outReportLen, out int inReportLen, out string foundPath)
+        private static SafeFileHandle OpenDevice(ushort vid, ushort pid, out int outReportLen, out int inReportLen)
         {
             outReportLen = 65;
             inReportLen = 65;
-            foundPath = null;
 
             Guid hidGuid;
             HidD_GetHidGuid(out hidGuid);
@@ -290,7 +288,6 @@ namespace CareKeyClipboard
                                     {
                                         outReportLen = caps.OutputReportByteLength;
                                         inReportLen = caps.InputReportByteLength;
-                                        foundPath = path;
                                         matched = true;
                                     }
                                 }
@@ -323,7 +320,7 @@ namespace CareKeyClipboard
         private static bool WriteFrame(SafeFileHandle handle, int outReportLen, byte[] frame64, int timeoutMs)
         {
             byte[] buf = new byte[outReportLen];
-            buf[0] = 0x00; // 无 Report ID 时 Windows HID 固定前导 0x00
+            buf[0] = 0x00;
             Buffer.BlockCopy(frame64, 0, buf, 1, Math.Min(FRAME_SIZE, outReportLen - 1));
 
             using (ManualResetEvent evt = new ManualResetEvent(false))
@@ -405,14 +402,14 @@ namespace CareKeyClipboard
                 case RSP_OK_SENT: return "已发送到手机";
                 case RSP_ERR_NO_PHONE:
                     if (info == "NO_0x1237_SUB" || info == "OLD_APP")
-                        return "手机已连蓝牙，但未安装/启用双向版 CareKey Lite App";
+                        return "手机已连蓝牙，但未安装双向版 CareKey Lite App";
                     return "手机蓝牙未连接 ESP32-S3-Zero";
-                case RSP_ERR_TOO_LARGE: return "剪贴板文本超过 32 KB 上限";
+                case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
                 case RSP_ERR_CRC: return "USB 校验失败（CRC 不匹配），请重试";
                 case RSP_ERR_SEQ: return "USB 分包序号异常，请重试";
-                case RSP_ERR_BUSY: return "上一条剪贴板仍在推送给手机，请稍候";
+                case RSP_ERR_BUSY: return "上一条仍在推送给手机，请稍候";
                 case RSP_ERR_BLE_FAIL: return "蓝牙推送给手机失败（可能中途断开）";
-                default: return string.Format("设备返回错误码 0x{0:X2} ({1})", status, info);
+                default: return string.Format("设备错误 0x{0:X2} ({1})", status, info);
             }
         }
 
@@ -420,8 +417,7 @@ namespace CareKeyClipboard
         {
             Stopwatch sw = Stopwatch.StartNew();
             int outLen, inLen;
-            string path;
-            using (SafeFileHandle handle = OpenDevice(vid, pid, out outLen, out inLen, out path))
+            using (SafeFileHandle handle = OpenDevice(vid, pid, out outLen, out inLen))
             {
                 if (handle == null)
                 {
@@ -429,7 +425,7 @@ namespace CareKeyClipboard
                     {
                         Success = false,
                         ElapsedMs = sw.ElapsedMilliseconds,
-                        Message = string.Format("未检测到双向固件 ESP32-S3-Zero (VID=0x{0:X4}, PID=0x{1:X4}, UsagePage=0xFF00)。请确认已插好板子并刷入 bidirectional_hid 固件。", vid, pid)
+                        Message = string.Format("未检测到双向固件 ESP32-S3-Zero (VID=0x{0:X4}, PID=0x{1:X4})，请确认已插入板子并刷入 bidirectional_hid 固件。", vid, pid)
                     };
                 }
 
@@ -452,7 +448,6 @@ namespace CareKeyClipboard
 
                 byte flags = rsp[3];
                 ushort mtu = (ushort)(rsp[4] | (rsp[5] << 8));
-                string info = ExtractAsciiInfo(rsp);
                 bool bleConn = (flags & 0x01) != 0;
                 bool clipSub = (flags & 0x02) != 0;
                 string summary;
@@ -480,7 +475,7 @@ namespace CareKeyClipboard
             Stopwatch sw = Stopwatch.StartNew();
             if (string.IsNullOrEmpty(text))
             {
-                return new SendResult { Success = false, Message = "剪贴板为空（无文本内容）" };
+                return new SendResult { Success = false, Message = "未检测到可发送的文字（请先选中文字后按 Ctrl+Alt+C）" };
             }
 
             byte[] utf8 = Encoding.UTF8.GetBytes(text);
@@ -496,8 +491,7 @@ namespace CareKeyClipboard
             }
 
             int outLen, inLen;
-            string path;
-            using (SafeFileHandle handle = OpenDevice(vid, pid, out outLen, out inLen, out path))
+            using (SafeFileHandle handle = OpenDevice(vid, pid, out outLen, out inLen))
             {
                 if (handle == null)
                 {
@@ -505,14 +499,13 @@ namespace CareKeyClipboard
                     {
                         Success = false,
                         ElapsedMs = sw.ElapsedMilliseconds,
-                        Message = "未找到 ESP32-S3-Zero 双向 HID 设备（请确认已刷 bidirectional_hid 固件）"
+                        Message = "未找到 ESP32-S3-Zero 双向 HID 设备（请确认已插好板子并刷 bidirectional_hid 固件）"
                     };
                 }
 
                 byte msgId = NextMsgId();
                 ushort crc = Crc16Ccitt(utf8);
 
-                // 1) START
                 byte[] frame = new byte[FRAME_SIZE];
                 frame[0] = MAGIC_REQ;
                 frame[1] = CMD_START;
@@ -543,7 +536,6 @@ namespace CareKeyClipboard
                     };
                 }
 
-                // 2) DATA 分片
                 ushort seq = 0;
                 int offset = 0;
                 while (offset < utf8.Length)
@@ -566,7 +558,6 @@ namespace CareKeyClipboard
                     seq++;
                 }
 
-                // 3) END (携带 CRC16)
                 Array.Clear(frame, 0, FRAME_SIZE);
                 frame[0] = MAGIC_REQ;
                 frame[1] = CMD_END;
@@ -580,7 +571,6 @@ namespace CareKeyClipboard
                     return new SendResult { Success = false, ElapsedMs = sw.ElapsedMilliseconds, Message = "发送 END 帧失败" };
                 }
 
-                // 等待 ESP32 推完 BLE 后的最终回执（长文可能需数秒）
                 byte[] finalRsp = ReadResponse(handle, inLen, 10000, msgId);
                 if (finalRsp == null)
                 {
@@ -608,28 +598,22 @@ namespace CareKeyClipboard
     public sealed class TrayHostForm : Form
     {
         private const int WM_HOTKEY = 0x0312;
-        private const int WM_CLIPBOARDUPDATE = 0x031D;
-
         private const uint MOD_ALT = 0x0001;
         private const uint MOD_CONTROL = 0x0002;
         private const uint MOD_NOREPEAT = 0x4000;
-
-        private const int HOTKEY_SEND_CLIP = 1;
-        private const int HOTKEY_COPY_AND_SEND = 2;
+        private const int HOTKEY_COPY_AND_SEND = 1;
 
         private const byte VK_CONTROL = 0x11;
         private const byte VK_MENU = 0x12;
+        private const byte VK_LMENU = 0xA4;
+        private const byte VK_RMENU = 0xA5;
         private const byte VK_C = 0x43;
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
         private readonly ushort _vid;
         private readonly ushort _pid;
         private readonly NotifyIcon _tray;
-        private readonly ToolStripMenuItem _autoWatchItem;
-        private bool _autoWatch;
         private int _sendingFlag;
-        private string _lastAutoText = "";
-        private DateTime _lastAutoTime = DateTime.MinValue;
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -637,20 +621,19 @@ namespace CareKeyClipboard
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
+        [DllImport("user32.dll")]
+        private static extern uint GetClipboardSequenceNumber();
 
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
-        public TrayHostForm(ushort vid, ushort pid, bool initialAutoWatch)
+        public TrayHostForm(ushort vid, ushort pid)
         {
             _vid = vid;
             _pid = pid;
-            _autoWatch = initialAutoWatch;
 
             this.ShowInTaskbar = false;
             this.WindowState = FormWindowState.Minimized;
@@ -659,16 +642,11 @@ namespace CareKeyClipboard
             this.Opacity = 0;
 
             ContextMenuStrip menu = new ContextMenuStrip();
-            ToolStripMenuItem sendNowItem = new ToolStripMenuItem("立即发送当前剪贴板 (Ctrl+Alt+S)");
-            sendNowItem.Click += delegate { TriggerSendFromClipboard("手动发送"); };
+            ToolStripMenuItem sendNowItem = new ToolStripMenuItem("发送当前剪贴板到手机");
+            sendNowItem.Click += delegate { SendCurrentClipboard("托盘发送"); };
 
             ToolStripMenuItem pingItem = new ToolStripMenuItem("检测 ESP32 与手机状态");
             pingItem.Click += delegate { TriggerPing(); };
-
-            _autoWatchItem = new ToolStripMenuItem("自动监听 Ctrl+C 实时推给手机");
-            _autoWatchItem.CheckOnClick = true;
-            _autoWatchItem.Checked = _autoWatch;
-            _autoWatchItem.CheckedChanged += delegate { ApplyAutoWatch(_autoWatchItem.Checked); };
 
             ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 CareKey 剪贴板助手");
             exitItem.Click += delegate { Close(); };
@@ -676,15 +654,13 @@ namespace CareKeyClipboard
             menu.Items.Add(sendNowItem);
             menu.Items.Add(pingItem);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(_autoWatchItem);
-            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
 
             _tray = new NotifyIcon();
             _tray.Icon = BuildTrayIcon();
-            _tray.Text = "CareKey 剪贴板回传 (Ctrl+Alt+S 发送 / Ctrl+Alt+C 复制并发送)";
+            _tray.Text = "CareKey 剪贴板回传（选中文字按 Ctrl+Alt+C 复制并发送）";
             _tray.ContextMenuStrip = menu;
-            _tray.DoubleClick += delegate { TriggerSendFromClipboard("双击托盘"); };
+            _tray.DoubleClick += delegate { TriggerPing(); };
             _tray.Visible = true;
         }
 
@@ -712,28 +688,16 @@ namespace CareKeyClipboard
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            bool hk1 = RegisterHotKey(this.Handle, HOTKEY_SEND_CLIP, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.S);
-            bool hk2 = RegisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.C);
-
-            if (_autoWatch)
-            {
-                AddClipboardFormatListener(this.Handle);
-            }
-
-            string tip = (hk1 && hk2)
-                ? "快捷键已就绪：Ctrl+Alt+S 发送剪贴板；Ctrl+Alt+C 复制并发送。"
-                : "托盘已启动（部分快捷键可能被其他软件占用，可双击或右键托盘发送）。";
-            ShowBalloon("CareKey 双向剪贴板已运行", tip, ToolTipIcon.Info);
+            bool ok = RegisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.C);
+            string tip = ok
+                ? "选中任意文字后按 Ctrl+Alt+C，自动复制并发送到手机。"
+                : "快捷键 Ctrl+Alt+C 可能被其他软件占用，可右键托盘手动发送。";
+            ShowBalloon("CareKey 剪贴板助手已启动", tip, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            UnregisterHotKey(this.Handle, HOTKEY_SEND_CLIP);
             UnregisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND);
-            if (_autoWatch)
-            {
-                RemoveClipboardFormatListener(this.Handle);
-            }
             _tray.Visible = false;
             _tray.Dispose();
             base.OnFormClosing(e);
@@ -741,54 +705,16 @@ namespace CareKeyClipboard
 
         protected override void WndProc(ref Message m)
         {
-            if (m.Msg == WM_HOTKEY)
+            if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_COPY_AND_SEND)
             {
-                int id = m.WParam.ToInt32();
-                if (id == HOTKEY_SEND_CLIP)
-                {
-                    TriggerSendFromClipboard("Ctrl+Alt+S");
-                }
-                else if (id == HOTKEY_COPY_AND_SEND)
-                {
-                    TriggerCopyAndSend();
-                }
-            }
-            else if (m.Msg == WM_CLIPBOARDUPDATE && _autoWatch)
-            {
-                string txt = ReadClipboardTextSafe();
-                if (!string.IsNullOrEmpty(txt))
-                {
-                    bool duplicate = (txt == _lastAutoText && (DateTime.Now - _lastAutoTime).TotalMilliseconds < 1200);
-                    if (!duplicate)
-                    {
-                        _lastAutoText = txt;
-                        _lastAutoTime = DateTime.Now;
-                        SendTextAsync(txt, "自动同步");
-                    }
-                }
+                TriggerCopyAndSend();
             }
             base.WndProc(ref m);
         }
 
-        private void ApplyAutoWatch(bool enable)
-        {
-            if (_autoWatch == enable) return;
-            _autoWatch = enable;
-            if (enable)
-            {
-                AddClipboardFormatListener(this.Handle);
-                ShowBalloon("已开启自动同步", "之后按 Ctrl+C 复制文字将自动推送到手机。", ToolTipIcon.Info);
-            }
-            else
-            {
-                RemoveClipboardFormatListener(this.Handle);
-                ShowBalloon("已关闭自动同步", "恢复为手动快捷键发送（Ctrl+Alt+S / Ctrl+Alt+C）。", ToolTipIcon.Info);
-            }
-        }
-
         private string ReadClipboardTextSafe()
         {
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < 6; i++)
             {
                 try
                 {
@@ -800,45 +726,13 @@ namespace CareKeyClipboard
                 }
                 catch
                 {
-                    Thread.Sleep(35);
+                    Thread.Sleep(30);
                 }
             }
             return "";
         }
 
         private void TriggerCopyAndSend()
-        {
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                // 先释放 Alt 避免干扰当前窗口的 Ctrl+C
-                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                Thread.Sleep(45);
-                keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-                keybd_event(VK_C, 0, 0, UIntPtr.Zero);
-                Thread.Sleep(25);
-                keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                Thread.Sleep(180);
-
-                this.BeginInvoke(new Action(delegate
-                {
-                    TriggerSendFromClipboard("Ctrl+Alt+C");
-                }));
-            });
-        }
-
-        private void TriggerSendFromClipboard(string source)
-        {
-            string text = ReadClipboardTextSafe();
-            if (string.IsNullOrEmpty(text))
-            {
-                ShowBalloon("剪贴板为空", "未检测到可发送的纯文本内容。", ToolTipIcon.Warning);
-                return;
-            }
-            SendTextAsync(text, source);
-        }
-
-        private void SendTextAsync(string text, string source)
         {
             if (Interlocked.CompareExchange(ref _sendingFlag, 1, 0) != 0)
             {
@@ -850,10 +744,42 @@ namespace CareKeyClipboard
             {
                 try
                 {
+                    // 先等待用户短暂松开 Alt（最多 260ms），并显式抬起 Alt/C 避免干扰 Ctrl+C
+                    int waited = 0;
+                    while (waited < 260 && ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0))
+                    {
+                        Thread.Sleep(20);
+                        waited += 20;
+                    }
+                    keybd_event(VK_LMENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    keybd_event(VK_RMENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    Thread.Sleep(25);
+
+                    uint seqBefore = GetClipboardSequenceNumber();
+                    keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
+                    keybd_event(VK_C, 0, 0, UIntPtr.Zero);
+                    Thread.Sleep(25);
+                    keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+
+                    // 轮询剪贴板序号，一旦复制完成立即读取（最多等 300ms）
+                    int poll = 0;
+                    while (poll < 300 && GetClipboardSequenceNumber() == seqBefore)
+                    {
+                        Thread.Sleep(25);
+                        poll += 25;
+                    }
+                    Thread.Sleep(20);
+
+                    string text = "";
+                    this.Invoke(new Action(delegate { text = ReadClipboardTextSafe(); }));
+
                     SendResult res = NativeHid.SendText(text, _vid, _pid);
                     this.BeginInvoke(new Action(delegate
                     {
-                        string title = res.Success ? ("CareKey 发送成功 (" + source + ")") : "CareKey 发送失败";
+                        string title = res.Success ? "CareKey 已复制到手机" : "CareKey 发送失败";
                         ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
                     }));
                 }
@@ -862,6 +788,32 @@ namespace CareKeyClipboard
                     this.BeginInvoke(new Action(delegate
                     {
                         ShowBalloon("CareKey 异常", ex.Message, ToolTipIcon.Error);
+                    }));
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _sendingFlag, 0);
+                }
+            });
+        }
+
+        private void SendCurrentClipboard(string source)
+        {
+            if (Interlocked.CompareExchange(ref _sendingFlag, 1, 0) != 0)
+            {
+                ShowBalloon("正在发送中", "请等待上一条剪贴板传输完成。", ToolTipIcon.Warning);
+                return;
+            }
+            string text = ReadClipboardTextSafe();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    SendResult res = NativeHid.SendText(text, _vid, _pid);
+                    this.BeginInvoke(new Action(delegate
+                    {
+                        string title = res.Success ? ("CareKey 发送成功 (" + source + ")") : "CareKey 发送失败";
+                        ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
                     }));
                 }
                 finally
@@ -896,8 +848,17 @@ namespace CareKeyClipboard
 
 Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
 
-if ($Mode -eq "Ping") {
-    $res = [CareKeyClipboard.NativeHid]::Ping([uint16]$Vid, [uint16]$Pid)
+if ($modeArg -eq "--self-test") {
+    $crc = [CareKeyClipboard.NativeHid]::Crc16Ccitt([System.Text.Encoding]::ASCII.GetBytes("123456789"))
+    if ($crc -ne 0x29B1) {
+        throw ("CRC16 mismatch: got 0x{0:X4}, expected 0x29B1" -f $crc)
+    }
+    Write-Host ("[SELF-TEST OK] Windows single-file .bat compiled & CRC16(123456789)=0x{0:X4}" -f $crc) -ForegroundColor Green
+    exit 0
+}
+
+if ($modeArg -eq "--ping") {
+    $res = [CareKeyClipboard.NativeHid]::Ping([CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
     if ($res.Success) {
         Write-Host "[OK] $($res.Message)" -ForegroundColor Green
         exit 0
@@ -907,13 +868,13 @@ if ($Mode -eq "Ping") {
     }
 }
 
-if ($Mode -eq "Once") {
+if ($modeArg -eq "--once") {
     Add-Type -AssemblyName System.Windows.Forms
     $text = ""
     if ([System.Windows.Forms.Clipboard]::ContainsText()) {
         $text = [System.Windows.Forms.Clipboard]::GetText()
     }
-    $res = [CareKeyClipboard.NativeHid]::SendText($text, [uint16]$Vid, [uint16]$Pid)
+    $res = [CareKeyClipboard.NativeHid]::SendText($text, [CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
     if ($res.Success) {
         Write-Host "[OK] $($res.Message)" -ForegroundColor Green
         exit 0
@@ -923,17 +884,15 @@ if ($Mode -eq "Once") {
     }
 }
 
-# 默认 Tray 常驻模式（单实例互斥防止重复开多个托盘）
 $createdNew = $false
 $mutex = New-Object System.Threading.Mutex($true, "Local\CareKeyClipboardTrayMutex", [ref]$createdNew)
 if (-not $createdNew) {
-    Write-Host "CareKey 剪贴板托盘助手已在运行中。" -ForegroundColor Yellow
     exit 0
 }
 
 try {
     [System.Windows.Forms.Application]::EnableVisualStyles()
-    $form = New-Object CareKeyClipboard.TrayHostForm([uint16]$Vid, [uint16]$Pid, [bool]$AutoWatch)
+    $form = New-Object CareKeyClipboard.TrayHostForm([CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
     [System.Windows.Forms.Application]::Run($form)
 } finally {
     $mutex.ReleaseMutex()

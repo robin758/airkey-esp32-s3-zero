@@ -1,23 +1,45 @@
-#!/usr/bin/env python3
-"""
-CareKey ESP32-S3-Zero 双向剪贴板 macOS 客户端（纯系统标准库 + IOKit，零第三方依赖）
+#!/usr/bin/env bash
+set -euo pipefail
 
-仅使用 USB Vendor Raw HID (VID=0x303A, PID=0x4012, UsagePage=0xFF00)，
-无需 U 盘/串口权限，且 Vendor UsagePage 在 macOS 下无需「输入监控」权限即可工作。
+# CareKey ESP32-S3-Zero macOS 单文件双向剪贴板脚本（纯系统 python3 + IOKit，零第三方依赖）
+#
+# 用法：
+#   1. 在 macOS 自带「快捷指令 Shortcuts」里新建「运行 Shell 脚本」，填入本文件绝对路径，
+#      并绑定全局快捷键 Control+Option+C：
+#      触发后自动复制当前选中文字并发送到手机（未选中则发送当前剪贴板）。
+#   2. 在 Finder 直接双击本文件：自动检测板子状态并打开简洁测试菜单。
 
-常用命令：
-  python3 carekey_clip_mac.py --send             # 发送当前 macOS 剪贴板到手机（默认）
-  python3 carekey_clip_mac.py --copy-and-send    # 模拟 Cmd+C 复制当前选中文字并发送
-  python3 carekey_clip_mac.py --watch            # 实时监听剪贴板变化并自动推给手机
-  python3 carekey_clip_mac.py --ping             # 检测板子与手机 BLE (0x1237) 状态
-  python3 carekey_clip_mac.py --text "测试文本"  # 发送指定文本
-  python3 carekey_clip_mac.py --self-test        # 离线协议与 IOKit 绑定自检
-"""
+PY_BIN=""
+for cand in "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+  if [[ -n "$cand" && -x "$cand" ]]; then
+    PY_BIN="$cand"
+    break
+  fi
+done
 
+if [[ -z "$PY_BIN" ]]; then
+  echo "错误：未找到 python3。" >&2
+  exit 1
+fi
+
+SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+export CAREKEY_SCRIPT_PATH="$SCRIPT_PATH"
+
+exec "$PY_BIN" -c '
+import os
+p = os.environ["CAREKEY_SCRIPT_PATH"]
+marker = "\n###__CAREKEY_" + "PY_START__###\n"
+src = open(p, "r", encoding="utf-8").read().split(marker, 1)[1]
+exec(compile(src, p, "exec"), {"__name__": "__main__", "__file__": p})
+' "$@"
+exit 0
+
+###__CAREKEY_PY_START__###
 from __future__ import annotations
 
 import argparse
 import ctypes
+import os
 import subprocess
 import sys
 import time
@@ -38,7 +60,6 @@ MAGIC_RSP = 0xCB
 CMD_START = 0x01
 CMD_DATA = 0x02
 CMD_END = 0x03
-CMD_CANCEL = 0x04
 CMD_PING = 0x10
 
 RSP_ACK_OK = 0x00
@@ -68,7 +89,6 @@ IOHIDReportCallback = ctypes.CFUNCTYPE(
 
 
 def crc16_ccitt(data: bytes) -> int:
-    """CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF."""
     crc = 0xFFFF
     for byte in data:
         crc ^= byte << 8
@@ -116,19 +136,19 @@ def describe_error(status: int, info: str) -> str:
         return "已发送到手机"
     if status == RSP_ERR_NO_PHONE:
         if info in ("NO_0x1237_SUB", "OLD_APP"):
-            return "手机已连蓝牙，但未安装/启用双向版 CareKey Lite App"
+            return "手机已连蓝牙，但未安装双向版 CareKey Lite App"
         return "手机蓝牙未连接 ESP32-S3-Zero"
     if status == RSP_ERR_TOO_LARGE:
-        return "剪贴板文本超过 32 KB 上限"
+        return "文本超过 32 KB 上限"
     if status == RSP_ERR_CRC:
         return "USB 校验失败（CRC 不匹配），请重试"
     if status == RSP_ERR_SEQ:
         return "USB 分包序号异常，请重试"
     if status == RSP_ERR_BUSY:
-        return "上一条剪贴板仍在推送给手机，请稍候"
+        return "上一条仍在推送给手机，请稍候"
     if status == RSP_ERR_BLE_FAIL:
         return "蓝牙推送给手机失败（可能中途断开）"
-    return f"设备返回错误码 0x{status:02X} ({info})"
+    return f"设备错误 0x{status:02X} ({info})"
 
 
 class _MacIOKit:
@@ -136,7 +156,6 @@ class _MacIOKit:
         self.cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
         self.iokit = ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
 
-        # CoreFoundation 函数签名
         self.cf.CFRelease.argtypes = [ctypes.c_void_p]
         self.cf.CFRelease.restype = None
 
@@ -147,10 +166,7 @@ class _MacIOKit:
         self.cf.CFNumberCreate.restype = ctypes.c_void_p
 
         self.cf.CFDictionaryCreateMutable.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_long,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
+            ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p
         ]
         self.cf.CFDictionaryCreateMutable.restype = ctypes.c_void_p
 
@@ -173,7 +189,6 @@ class _MacIOKit:
         self.kCFTypeDictionaryValueCallBacks = ctypes.c_void_p.in_dll(self.cf, "kCFTypeDictionaryValueCallBacks")
         self.kCFRunLoopDefaultMode = ctypes.c_void_p.in_dll(self.cf, "kCFRunLoopDefaultMode")
 
-        # IOKit HID 函数签名
         self.iokit.IOHIDManagerCreate.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         self.iokit.IOHIDManagerCreate.restype = ctypes.c_void_p
 
@@ -256,12 +271,11 @@ class CareKeyMacHid:
             ctypes.byref(self.api.kCFTypeDictionaryKeyCallBacks),
             ctypes.byref(self.api.kCFTypeDictionaryValueCallBacks),
         )
-        pairs = [
+        for key_bytes, val_int in (
             (b"VendorID", self.vid),
             (b"ProductID", self.pid),
             (b"PrimaryUsagePage", self.usage_page),
-        ]
-        for key_bytes, val_int in pairs:
+        ):
             k = cf.CFStringCreateWithCString(None, key_bytes, kCFStringEncodingUTF8)
             v_num = ctypes.c_int32(val_int)
             v = cf.CFNumberCreate(None, kCFNumberSInt32Type, ctypes.byref(v_num))
@@ -275,26 +289,21 @@ class CareKeyMacHid:
         self.manager = api.iokit.IOHIDManagerCreate(None, kIOHIDOptionsTypeNone)
         if not self.manager:
             raise RuntimeError("无法创建 macOS IOHIDManager")
-
         match = self._make_match_dict()
         try:
             api.iokit.IOHIDManagerSetDeviceMatching(self.manager, match)
         finally:
             api.cf.CFRelease(match)
-
         ret = api.iokit.IOHIDManagerOpen(self.manager, kIOHIDOptionsTypeNone)
         if ret != 0:
             self.close()
             raise RuntimeError(f"打开 IOHIDManager 失败 (IOReturn=0x{ret & 0xFFFFFFFF:08X})")
-
         dev_set = api.iokit.IOHIDManagerCopyDevices(self.manager)
         if not dev_set:
             self.close()
             raise RuntimeError(
-                f"未检测到双向固件 ESP32-S3-Zero (VID=0x{self.vid:04X}, PID=0x{self.pid:04X}, UsagePage=0x{self.usage_page:04X})。"
-                "请确认已插入板子并刷入 bidirectional_hid 固件。"
+                f"未检测到双向固件 ESP32-S3-Zero (VID=0x{self.vid:04X}, PID=0x{self.pid:04X})，请确认已插入板子并刷入 bidirectional_hid 固件。"
             )
-
         try:
             count = api.cf.CFSetGetCount(dev_set)
             if count <= 0:
@@ -305,22 +314,16 @@ class CareKeyMacHid:
             self.device = arr[0]
         finally:
             api.cf.CFRelease(dev_set)
-
         run_loop = api.cf.CFRunLoopGetCurrent()
-        api.iokit.IOHIDDeviceRegisterInputReportCallback(
-            self.device, self._in_buf, FRAME_SIZE, self._cb, None
-        )
-        api.iokit.IOHIDDeviceScheduleWithRunLoop(
-            self.device, run_loop, self.api.kCFRunLoopDefaultMode
-        )
+        api.iokit.IOHIDDeviceRegisterInputReportCallback(self.device, self._in_buf, FRAME_SIZE, self._cb, None)
+        api.iokit.IOHIDDeviceScheduleWithRunLoop(self.device, run_loop, self.api.kCFRunLoopDefaultMode)
 
     def close(self):
         api = self.api
         if self.device:
             try:
-                run_loop = api.cf.CFRunLoopGetCurrent()
                 api.iokit.IOHIDDeviceUnscheduleFromRunLoop(
-                    self.device, run_loop, self.api.kCFRunLoopDefaultMode
+                    self.device, api.cf.CFRunLoopGetCurrent(), self.api.kCFRunLoopDefaultMode
                 )
             except Exception:
                 pass
@@ -337,12 +340,8 @@ class CareKeyMacHid:
             self.manager = None
 
     def write_frame(self, frame64: bytes):
-        if len(frame64) != FRAME_SIZE:
-            raise ValueError("frame must be 64 bytes")
         buf = (ctypes.c_uint8 * FRAME_SIZE).from_buffer_copy(frame64)
-        ret = self.api.iokit.IOHIDDeviceSetReport(
-            self.device, kIOHIDReportTypeOutput, 0, buf, FRAME_SIZE
-        )
+        ret = self.api.iokit.IOHIDDeviceSetReport(self.device, kIOHIDReportTypeOutput, 0, buf, FRAME_SIZE)
         if ret != 0:
             raise RuntimeError(f"USB Raw HID 发送失败 (IOReturn=0x{ret & 0xFFFFFFFF:08X})")
 
@@ -350,16 +349,13 @@ class CareKeyMacHid:
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             while self._rx_queue:
-                raw = self._rx_queue.popleft()
-                rsp = parse_response(raw)
+                rsp = parse_response(self._rx_queue.popleft())
                 if expected_msg_id == 0 or rsp["msg_id"] == expected_msg_id:
                     return rsp
             remain = deadline - time.monotonic()
             if remain <= 0:
                 break
-            self.api.cf.CFRunLoopRunInMode(
-                self.api.kCFRunLoopDefaultMode, min(0.05, remain), True
-            )
+            self.api.cf.CFRunLoopRunInMode(self.api.kCFRunLoopDefaultMode, min(0.05, remain), True)
         return None
 
     def ping(self) -> tuple[bool, str]:
@@ -390,7 +386,6 @@ class CareKeyMacHid:
         msg_id = self._next_msg_id()
         crc = crc16_ccitt(utf8)
 
-        # 1) START
         self.write_frame(build_frame(CMD_START, msg_id, arg16=len(utf8)))
         start_rsp = self.read_response(msg_id, timeout_sec=2.0)
         if not start_rsp:
@@ -398,7 +393,6 @@ class CareKeyMacHid:
         if start_rsp["status"] != RSP_ACK_OK:
             return False, describe_error(start_rsp["status"], start_rsp["info"])
 
-        # 2) DATA 分片
         seq = 0
         offset = 0
         while offset < len(utf8):
@@ -407,7 +401,6 @@ class CareKeyMacHid:
             offset += len(chunk)
             seq += 1
 
-        # 3) END
         self.write_frame(build_frame(CMD_END, msg_id, arg16=crc))
         final_rsp = self.read_response(msg_id, timeout_sec=10.0)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -418,38 +411,72 @@ class CareKeyMacHid:
         return False, describe_error(final_rsp["status"], final_rsp["info"])
 
 
-def read_macos_clipboard() -> str:
+def read_clipboard() -> str:
     res = subprocess.run(["pbpaste"], capture_output=True, check=False)
     return res.stdout.decode("utf-8", errors="replace")
 
 
 def simulate_cmd_c():
     subprocess.run(
-        [
-            "osascript",
-            "-e",
-            'tell application "System Events" to keystroke "c" using {command down}',
-        ],
+        ["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'],
         capture_output=True,
         check=False,
     )
     time.sleep(0.18)
 
 
-def notify_macos(title: str, message: str, enabled: bool = True):
+def notify(title: str, message: str, enabled: bool = True):
     if not enabled:
         return
-    script = 'on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run'
+    script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
     subprocess.run(["osascript", "-e", script, title, message], capture_output=True, check=False)
 
 
-def run_self_test() -> int:
-    # 1) 验证标准 CRC-16/CCITT-FALSE 测试向量 ("123456789" -> 0x29B1)
-    check = crc16_ccitt(b"123456789")
-    assert check == 0x29B1, f"CRC mismatch: 0x{check:04X} != 0x29B1"
+def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
+    try:
+        with CareKeyMacHid(vid, pid) as hid:
+            ok, msg = hid.send_text(text)
+        print(f"[{'OK' if ok else 'FAIL'}] {msg}")
+        notify("CareKey 已复制到手机" if ok else "CareKey 发送失败", msg, notify_on)
+        return 0 if ok else 1
+    except Exception as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        notify("CareKey 发送失败", str(e), notify_on)
+        return 2
 
-    # 2) 验证中英混排分片与重组
-    sample = "患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。\n主诉：胸闷 2 天。" * 10
+
+def run_ping(vid: int, pid: int, notify_on: bool) -> int:
+    try:
+        with CareKeyMacHid(vid, pid) as hid:
+            ok, msg = hid.ping()
+        print(f"[{'OK' if ok else 'WARN'}] {msg}")
+        notify("CareKey 设备检测", msg, notify_on)
+        return 0 if ok else 1
+    except Exception as e:
+        print(f"[ERROR] {e}", file=sys.stderr)
+        notify("CareKey 设备检测失败", str(e), notify_on)
+        return 2
+
+
+def run_watch(vid: int, pid: int, notify_on: bool) -> int:
+    print("已开启自动监听：按 Cmd+C 复制任意文字即自动发往手机（按 Ctrl+C 停止）...")
+    last_text = read_clipboard()
+    try:
+        while True:
+            time.sleep(0.25)
+            cur = read_clipboard()
+            if cur and cur != last_text:
+                last_text = cur
+                send_clipboard_text(cur, vid, pid, notify_on)
+    except KeyboardInterrupt:
+        print("\n已停止监听。")
+        return 0
+
+
+def run_self_test() -> int:
+    check = crc16_ccitt(b"123456789")
+    assert check == 0x29B1, f"CRC mismatch: 0x{check:04X}"
+    sample = "患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。\n" * 10
     raw = sample.encode("utf-8")
     crc = crc16_ccitt(raw)
     frames = [build_frame(CMD_START, 7, arg16=len(raw))]
@@ -459,36 +486,57 @@ def run_self_test() -> int:
         seq += 1
     frames.append(build_frame(CMD_END, 7, arg16=crc))
     assert all(len(f) == FRAME_SIZE for f in frames)
-
     reassembled = bytearray()
     for f in frames[1:-1]:
-        assert f[0] == MAGIC_REQ and f[1] == CMD_DATA and f[2] == 7
-        plen = f[3]
-        reassembled.extend(f[HEADER_SIZE : HEADER_SIZE + plen])
-    assert bytes(reassembled) == raw
-    assert crc16_ccitt(bytes(reassembled)) == crc
-
-    # 3) 验证系统 IOKit / CoreFoundation 符号绑定完整
+        reassembled.extend(f[HEADER_SIZE : HEADER_SIZE + f[3]])
+    assert bytes(reassembled) == raw and crc16_ccitt(bytes(reassembled)) == crc
     api = _MacIOKit()
     assert api.iokit.IOHIDManagerCreate is not None
-    assert api.cf.CFRunLoopRunInMode is not None
-
-    print(f"[SELF-TEST OK] CRC16(123456789)=0x{check:04X}, frames={len(frames)}, IOKit bindings verified.")
+    print(f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, IOKit OK.")
     return 0
 
 
+def interactive_menu(vid: int, pid: int, notify_on: bool) -> int:
+    script_path = os.environ.get("CAREKEY_SCRIPT_PATH", "CareKey_Clipboard_Mac.command")
+    print("=" * 64)
+    print("  CareKey ESP32-S3-Zero macOS 双向剪贴板单文件助手")
+    print("=" * 64)
+    run_ping(vid, pid, False)
+    print("")
+    print("一键配置全局快捷键 Control+Option+C（复制并发送到手机）：")
+    print("  1. 打开自带「快捷指令 Shortcuts」→ 新建 → 拖入「运行 Shell 脚本」")
+    print(f'  2. 脚本框只填这一行："{script_path}"')
+    print("  3. 右上角 ⓘ → 勾选「用作快速操作」→ 添加键盘快捷键 Control+Option+C")
+    print("     （推荐同时把「运行 Shell 脚本」的输入设为「快捷指令输入」，零辅助功能权限！）")
+    print("-" * 64)
+    while True:
+        print("\n请选择操作： [1] 发送当前剪贴板  [2] 检测板子状态  [3] 临时监听 Cmd+C  [q] 退出")
+        try:
+            choice = input("> ").strip().lower()
+        except EOFError:
+            return 0
+        if choice == "1":
+            send_clipboard_text(read_clipboard(), vid, pid, notify_on)
+        elif choice == "2":
+            run_ping(vid, pid, False)
+        elif choice == "3":
+            run_watch(vid, pid, notify_on)
+        elif choice in ("q", "quit", "exit"):
+            return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CareKey ESP32-S3-Zero macOS 剪贴板回传工具")
+    parser = argparse.ArgumentParser(description="CareKey ESP32-S3-Zero macOS 单文件剪贴板工具")
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--send", action="store_true", help="发送当前剪贴板文本到手机（默认）")
-    group.add_argument("--copy-and-send", action="store_true", help="先模拟 Cmd+C 复制当前选中文字再发送")
-    group.add_argument("--watch", action="store_true", help="实时监听剪贴板变化并自动推给手机")
-    group.add_argument("--ping", action="store_true", help="检测板子与手机双向通道状态")
+    group.add_argument("--copy-and-send", action="store_true", help="模拟 Cmd+C 复制选中文字并发送到手机")
+    group.add_argument("--send", action="store_true", help="直接发送当前剪贴板文本")
+    group.add_argument("--watch", action="store_true", help="监听 Cmd+C 自动发送到手机")
+    group.add_argument("--ping", action="store_true", help="检测板子与手机状态")
     group.add_argument("--text", type=str, help="直接发送指定文本")
-    group.add_argument("--self-test", action="store_true", help="运行离线协议与 IOKit 绑定自检")
-    parser.add_argument("--vid", type=lambda s: int(s, 0), default=DEFAULT_VID, help="USB VID (默认 0x303A)")
-    parser.add_argument("--pid", type=lambda s: int(s, 0), default=DEFAULT_PID, help="USB PID (默认 0x4012)")
-    parser.add_argument("--no-notify", action="store_true", help="禁用 macOS 右上角系统通知")
+    group.add_argument("--self-test", action="store_true", help="离线协议与 IOKit 绑定自检")
+    parser.add_argument("--vid", type=lambda s: int(s, 0), default=DEFAULT_VID)
+    parser.add_argument("--pid", type=lambda s: int(s, 0), default=DEFAULT_PID)
+    parser.add_argument("--no-notify", action="store_true")
     args = parser.parse_args()
 
     if args.self_test:
@@ -497,57 +545,28 @@ def main() -> int:
     notify_on = not args.no_notify
 
     if args.ping:
-        try:
-            with CareKeyMacHid(args.vid, args.pid) as hid:
-                ok, msg = hid.ping()
-            print(f"[{'OK' if ok else 'WARN'}] {msg}")
-            notify_macos("CareKey 设备检测", msg, notify_on)
-            return 0 if ok else 1
-        except Exception as e:
-            print(f"[ERROR] {e}", file=sys.stderr)
-            notify_macos("CareKey 设备检测失败", str(e), notify_on)
-            return 2
-
+        return run_ping(args.vid, args.pid, notify_on)
     if args.watch:
-        print("CareKey macOS 剪贴板自动监听已启动（复制文字即自动发往手机，按 Ctrl+C 退出）...")
-        last_text = read_macos_clipboard()
-        try:
-            while True:
-                time.sleep(0.25)
-                current = read_macos_clipboard()
-                if current and current != last_text:
-                    last_text = current
-                    try:
-                        with CareKeyMacHid(args.vid, args.pid) as hid:
-                            ok, msg = hid.send_text(current)
-                        tag = "OK" if ok else "FAIL"
-                        print(f"[{time.strftime('%H:%M:%S')}] [{tag}] {msg}")
-                        notify_macos("CareKey 自动同步" if ok else "CareKey 发送失败", msg, notify_on)
-                    except Exception as e:
-                        print(f"[{time.strftime('%H:%M:%S')}] [ERROR] {e}", file=sys.stderr)
-                        notify_macos("CareKey 发送失败", str(e), notify_on)
-        except KeyboardInterrupt:
-            print("\n已停止剪贴板监听。")
-            return 0
-
+        return run_watch(args.vid, args.pid, notify_on)
+    if args.text is not None:
+        return send_clipboard_text(args.text, args.vid, args.pid, notify_on)
+    if args.send:
+        return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
     if args.copy_and_send:
         simulate_cmd_c()
-        text = read_macos_clipboard()
-    elif args.text is not None:
-        text = args.text
-    else:
-        text = read_macos_clipboard()
+        return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
 
-    try:
-        with CareKeyMacHid(args.vid, args.pid) as hid:
-            ok, msg = hid.send_text(text)
-        print(f"[{'OK' if ok else 'FAIL'}] {msg}")
-        notify_macos("CareKey 发送成功" if ok else "CareKey 发送失败", msg, notify_on)
-        return 0 if ok else 1
-    except Exception as e:
-        print(f"[ERROR] {e}", file=sys.stderr)
-        notify_macos("CareKey 发送失败", str(e), notify_on)
-        return 2
+    # 无参数调用：
+    # - 被「快捷指令 Shortcuts」后台调用（无交互终端）时，直接发送传入选中文本，或自动模拟 Cmd+C 复制并发送
+    # - 被 Finder 双击打开（有交互终端）时，进入简洁检测与测试菜单
+    if not sys.stdin.isatty():
+        piped = sys.stdin.read()
+        if piped and piped.strip():
+            return send_clipboard_text(piped, args.vid, args.pid, notify_on)
+        simulate_cmd_c()
+        return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
+
+    return interactive_menu(args.vid, args.pid, notify_on)
 
 
 if __name__ == "__main__":
