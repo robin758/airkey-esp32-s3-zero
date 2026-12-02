@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
 > 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`
-> 更新状态：**P0（第 1–2 项）与 P1（第 3–5 项）以及 P2（第 6、8 项）均已在 `firmware/` 与 `scripts/` 中实现**；因本机尚未安装 ESP-IDF 工具链，目前尚未执行 `idf.py build` 编译与真机实测。
+> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）与 P2（第 6–8 项）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译**，且已进一步扩展出可选 `bidirectional_hid` 双向剪贴板回传 Profile（详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）；**尚未在 ESP32-S3-Zero 真机上完成实测**。
 
 ---
 

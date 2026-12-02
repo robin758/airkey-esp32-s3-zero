@@ -1,6 +1,6 @@
 # 开发计划（单向验收 + 双向剪贴板回传扩展）
 
-> 文档状态：**已确认方案，正在并行实施（待云端编译后统一真机联调）**  
+> 文档状态：**阶段 1–3 开发与云端构建已完成，待阶段 0 & 4 真机联调**  
 > 更新日期：2026-12-02  
 > 适用项目：`carekey-esp32-s3-zero`（Waveshare ESP32-S3-Zero）
 
@@ -74,36 +74,33 @@ flowchart LR
 - [ ] 在目标 Windows 电脑上确认 USB 管控范围（验证当前禁用策略是否仅限存储/手机传输，以及是否放行 `Vendor HID`）。
 
 ### 阶段 1：ESP32-S3-Zero 双向固件开发（可选 Profile）
-- [ ] 新增 `firmware/sdkconfig.bidirectional_hid.defaults`（启用 `CONFIG_TINYUSB_HID_COUNT=2`）。
-- [ ] 在 `firmware/main/bridge.c` 中通过编译宏 `ENABLE_BIDIRECTIONAL_HID`（默认 `0`）条件编译：
-  - 注册 USB 接口 1（64B Generic IN/OUT HID）与独立 USB PID；
-  - 实现 USB 帧接收重组、PSRAM 临时缓冲（32 KB 上限）、CRC16 校验与 USB IN 状态回执；
-  - 在 BLE Service `0x1234` 下新增特征值 `0x1237`，实现动态 MTU 分片与节流发送；
-  - 补充 WS2812 回传成功/手机未连接短脉冲灯效提示。
-- [ ] 扩展 `.github/workflows/build-firmware.yml`：新增 `usb_profile` 参数（`keyboard_only` / `bidirectional_hid`，默认 `keyboard_only`），同时支持云端双版本一键编译与 SHA-256 校验。
-- [ ] （可选备选）若目标电脑确需串口方案，后续再按需评估 `bidirectional_cdc` Profile。
+- [x] 新增 `firmware/sdkconfig.bidirectional_hid.defaults`（启用 `CONFIG_TINYUSB_HID_COUNT=2`）。
+- [x] 在 `firmware/main/bridge.c` 中通过编译宏 `ENABLE_BIDIRECTIONAL_HID`（默认 `0`）条件编译：
+  - 注册 USB 接口 1（64B Generic IN/OUT HID）与独立 USB PID（`0x303A:0x4012`）；
+  - 实现 USB 帧接收重组、PSRAM 临时缓冲（32 KB 上限）、CRC-16/CCITT-FALSE 校验与 USB IN 状态回执；
+  - 在 BLE Service `0x1234` 下新增特征值 `0x1237`，实现动态 MTU 分片与 `INDICATE` (`BLE_HS_EDONE`) / `NOTIFY` 发送；
+  - 补充 WS2812 回传成功（亮白青双闪）/ 异常（紫红短闪）灯效提示。
+- [x] 扩展 `.github/workflows/build-firmware.yml`：支持 `keyboard_only` / `bidirectional_hid` / `both` 矩阵云端一键编译与 SHA-256 校验（Run `46807579900` 全绿）。
 
-### 阶段 2：Windows PC 端发送工具（按用户确认选型）
-- [ ] **方案 A（推荐，日常体验最佳）：免安装单文件 Windows 热键托盘工具**
-  - 按 `VID/PID + UsagePage 0xFF00` 自动发现 ESP32-S3，无需选串口号、无需联网；
-  - 支持全局快捷键（默认如 `Ctrl+Alt+S`）一键发送当前 Windows 剪贴板文本；
-  - 可选提供“自动监听剪贴板”开关（默认关闭，防误发密码/隐私内容）；
-  - 系统托盘气泡提示发送成功 / 手机未连接 / 板子未插入；
-  - 通过 GitHub Actions `windows-latest` 自动构建免安装单文件 `.exe` 与校验和。
-- [ ] **方案 B（最轻量验证）：纯前端 WebHID 网页工具（`tools/pc-clipboard-webhid.html`）**
-  - 供 Chrome/Edge 在 `https://`（如 GitHub Pages）或本地 `http://localhost` 打开使用（注：浏览器安全限制 WebHID 不支持 `file://` 直接打开）；
-  - 支持点击连接设备、粘贴框 `Ctrl+V` 即发、一键读取剪贴板发送、状态日志显示，兼作跨平台（Windows/macOS）调试工具。
+### 阶段 2：Windows & macOS 单文件纯 HID 快捷键脚本（已按最终选型落地）
+- [x] **Windows 10/11 唯一单文件**（`tools/windows/CareKey_Clipboard_Win.bat`）：
+  - 纯明文 `.bat` 内嵌 PowerShell 5.1 + C# 5.0 调系统 `SetupAPI`/`hid.dll`/`RegisterHotKey`，零第三方依赖、无需 `.exe`；
+  - 双击静默驻留系统托盘，仅注册高频快捷键 **`Ctrl+Alt+C`**（自动复制选中文字并发送到手机，无新选中时兜底发当前剪贴板）；右键托盘提供手动发送、设备检测与退出；
+  - 已通过 GitHub Actions `windows-latest` 原生 `cmd.exe` + PowerShell 5.1 自检（Run `46810626738`）。
+- [x] **macOS 唯一单文件**（`tools/macos/CareKey_Clipboard_Mac.command`）：
+  - 内嵌纯系统 `python3` + `ctypes` 直调 `IOKit.framework`（零第三方库、Vendor HID 无需输入监控权限）；
+  - 配合系统自带「快捷指令 Shortcuts」绑定 **`Control+Option+C`** 即可静默将选中文字发往手机并弹通知；Finder 直接双击进入检测与测试菜单；
+  - 已通过本机与 GitHub Actions `macos-latest` 自检（Run `46810626738`）。
+- [x] **跨平台 WebHID 调试页**（`tools/web/clipboard-debug.html` + `serve.sh`）：
+  - 供 Chrome/Edge 在 `http://localhost` 或 `https://` 调试 `PING`、粘贴即发与收发日志。
 
-### 阶段 3：Android 手机端接收与写入剪贴板（按用户确认选型）
-- [ ] **方案 A（推荐，双向合一）：扩展 CareKey Lite Android App**
-  - 在 `BoardBleManager.kt` 中支持级联订阅 `0x1236`（原打字状态）与 `0x1237`（PC 剪贴板回传），互不干扰；
-  - 实现 `0x1237` 分片重组与 CRC16 校验；
-  - 收到完整文本后：
-    - App 在前台时自动写入 Android 系统剪贴板（`ClipboardManager.setPrimaryClip`）并弹出提示；
-    - 界面新增「来自电脑」收件卡片与最近历史列表（支持一键再复制、清空、或直接填入输入框编辑）；
-    - App 在后台时发送带「一键复制」动作的系统通知（兼容国产 ROM 后台剪贴板限制）。
-- [ ] **方案 B（临时验证备选）：Web Bluetooth 接收调试页**
-  - 用于不改 APK 时的快速链路验证（注意当前固件为单 BLE 连接，测试时需先断开 CareKey App）。
+### 阶段 3：Android 手机端接收与写入剪贴板（基于 CareKey Lite 扩展并纳入云端构建）
+- [x] 迁入 `CareKey Lite` 源码至 `android/`，并新增 `.github/workflows/build-android.yml` 云端自动编译 `CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`（Run `46808067569` 通过）。
+- [x] 在 `BoardBleManager.kt` 中实现级联订阅 `0x1236` → `0x1237`（优先 Indicate，连单向固件自动兼容降级，适配 Android 9–14）。
+- [x] 新增全局单例 `PcClipboardStore.kt` 与 `InpatientApplication.kt` 前后台感知：
+  - 实现 `0x1237` 分片重组、CRC-16/CCITT-FALSE 校验与最近 20 条持久化历史；
+  - 前台收到自动写入 Android 系统剪贴板（`ClipboardManager.setPrimaryClip`）并刷新主界面「来自电脑剪贴板」卡片（支持复制、填入输入框、历史弹窗）；
+  - 后台收到发送带「一键复制」动作的高优先级通知（点按回前台触发写入，兼容 Android 10+ 与国产 ROM 限制）。
 
 ### 阶段 4：端到端联调、验收与二期键盘优化
 - [ ] **端到端验收清单**：

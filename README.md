@@ -5,24 +5,25 @@
 ## 核心链路
 
 ```text
-Android 手机（Lite 版 / Clinical 临床版）
-    │  BLE GATT（Service 0x1234 / Cmd 0x1235 / Status 0x1236）
-    ▼
+Android 手机（CareKey Lite 双向版 / Clinical 临床版）
+    ▲│  BLE GATT 0x1234（0x1235 写命令 / 0x1236 状态 / 0x1237 双向剪贴板回传）
+    │▼
 Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
-    │  原生 USB HID 键盘（TinyUSB，免驱，支持 GBK / Alt+X / 十进制 / 十六进制）
-    ▼
-简体中文 Windows 内网电脑（HIS 电子病历输入框）
+    ▲│  原生 USB HID（免驱：接口 0 标准键盘 + 可选接口 1 64B Vendor Raw HID）
+    │▼
+Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Control+Option+C 一键回传）
 ```
 
 ## 目录结构
 
 - [docs/STATUS.md](docs/STATUS.md) — **当前项目进度、验证状态与 AI 交接快照**
+- [docs/DEVLOG.md](docs/DEVLOG.md) — **项目开发日志（里程碑演进、架构决策与踩坑复盘）**
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — 需求说明书（业务场景、约束、功能目标与验收标准）
 - [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) — 双向剪贴板回传架构设计与分阶段计划
 - [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) — ESP32-S3-Zero 硬件兼容性与双 App 协议核查报告
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
-- `tools/` — Windows 10/11 零依赖 `.bat` 快捷键脚本、macOS `IOKit` 快捷键脚本与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
+- `tools/` — Windows 唯一单文件 `CareKey_Clipboard_Win.bat`、macOS 唯一单文件 `CareKey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
 - `android/` — 基于 `CareKey Lite` 扩展的双向版 Android 客户端源码（支持 `0x1237` 接收电脑剪贴板、自动写入剪贴板、历史记录与后台通知，向下兼容单向固件）
 - `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC 脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh) 及原版参考脚本
@@ -69,9 +70,8 @@ Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
 
 ## 当前状态
 
-- [x] 完成需求整理与文档落盘
-- [x] 完成双 App（`CareKey Lite` / `CareKey Clinical`）BLE 协议兼容性核查
-- [x] 完成 Waveshare ESP32-S3-Zero 硬件逐项兼容性核查
-- [x] 完成 P0 + P1 固件代码优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 NumLock/CapsLock、`CapsLock` 自动大小写补偿、断线残片自动清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位唯一命名、可选 `ASCII_ALT` 模式）
-- [x] 配置 GitHub Actions 云端自动编译工作流与本地刷机脚本
-- [ ] 待完成 ESP32-S3-Zero 真机烧录与 Windows HIS 实测验收
+- [x] 完成需求整理、硬件兼容性核查、双 App 协议核查与代码审计文档
+- [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
+- [x] 完成双向剪贴板回传全栈开发：`bidirectional_hid` 固件（`0x303A:0x4012` + BLE `0x1237`）、Windows/macOS 唯一单文件零依赖脚本（`Ctrl+Alt+C` / `Control+Option+C` 一键复制并发送）、WebHID 调试页与 CareKey Lite 双向 Android App
+- [x] 完成 GitHub Actions 三条工作流云端构建与自动校验（双 Profile 固件、双向 APK、Win/macOS 脚本自检全绿）
+- [ ] 待完成 ESP32-S3-Zero 真机烧录、单向打字与 Windows/macOS 双向剪贴板端到端实测验收

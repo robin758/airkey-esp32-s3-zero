@@ -1,0 +1,64 @@
+# 项目开发日志（Development Log）
+
+> 项目：`carekey-esp32-s3-zero`（Waveshare ESP32-S3-Zero 蓝牙 ↔ USB HID 键盘 / 双向剪贴板桥接）  
+> 原则：如实记录每次架构决策、实现变更、踩坑复盘与构建验证状态；未执行真机实测的内容绝不标注为已真机通过。
+
+---
+
+## 2026-12-02｜双向剪贴板回传全链路开发、单文件 PC 脚本精简与云端构建全绿
+
+### 1. 双向剪贴板回传全栈实现（Commits `7177aeb`、`c949b95`）
+- **需求与架构定型**（详见 [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)）：
+  - 在严守默认 `keyboard_only` 纯单向安全基线的前提下，新增可选 `bidirectional_hid` Profile（面向个人电脑或经授权的 Windows 10/11、macOS 仅放行 HID 传输的环境）；
+  - `bidirectional_hid` 固件为单向版的超集：刷入这一份即同时支持「手机 → 电脑单向打字」与「电脑 → 手机剪贴板回传」。
+- **ESP32-S3-Zero 固件改造**（`firmware/main/bridge.c`、`firmware/sdkconfig.bidirectional_hid.defaults`、`firmware/main/CMakeLists.txt`）：
+  - 新增 `ENABLE_BIDIRECTIONAL_HID` 编译宏（默认 `0`）与 `CONFIG_TINYUSB_HID_COUNT=2`；
+  - 双向模式使用独立 USB VID/PID `0x303A:0x4012`（避免 Windows 缓存旧单接口描述符），枚举为接口 0 标准 HID 键盘 + 接口 1 `Vendor Raw HID`（64 字节固定双向帧、`UsagePage 0xFF00`、无 Report ID）；
+  - 实现 64 字节二进制协议（`START / DATA / END / CANCEL / PING` + `CRC-16/CCITT-FALSE`，单条上限 32 KB，PSRAM 缓冲），`tud_hid_set_report_cb` 按 `instance` 隔离并同时兼容 Interrupt OUT（`report_type=0`）与 Control `SET_REPORT`（`report_type=OUTPUT`）；
+  - BLE Service `0x1234` 新增特征 `0x1237`（`READ | NOTIFY | INDICATE`），`clip_tx_task` 按 `ble_att_mtu(conn)` 动态分片，优先走 `INDICATE` 等待 `BLE_GAP_EVENT_NOTIFY_TX` 中的 `BLE_HS_EDONE` 确认逐包零丢包，兼容 `NOTIFY` 降级；
+  - 新增 WS2812 回传成功亮白青双闪（500ms）灯效；
+  - `.github/workflows/build-firmware.yml` 升级为双 Profile 矩阵自动构建，产出明确分离的 `keyboard_only` 与 `bidirectional_hid` 合并固件。
+- **CareKey Lite 双向 Android App 迁入与扩展**（`android/` + `.github/workflows/build-android.yml`）：
+  - 基于上游 `carekey-suite-lite/android`（MIT）迁入本仓库（移除旧版内置二进制固件，经扫描确认零敏感信息）；
+  - `BoardBleManager.kt` 实现 `0x1236 → 0x1237` 级联 CCCD 订阅（优先 Indicate，无 `0x1237` 时自动降级兼容单向固件），兼容 Android 9–14（API 28–34）双回调签名；
+  - 新增 `PcClipboardStore.kt` 与 `InpatientApplication.kt` 全局生命周期监听：收件重组与 20 条持久化历史下沉至单例，不随 `Activity.onPause` 丢包；前台自动写入系统剪贴板并刷新卡片，后台弹出带「一键复制」动作的高优先级通知（点按回前台触发剪贴板写入，适配 Android 10+ 后台剪贴板限制）；
+  - `LiteKeyboardActivity` 新增「来自电脑剪贴板」卡片（状态、预览、复制、填入输入框、历史弹窗）并升级版本号至 `v4.0-test30-lite9-bidir`；
+  - 修复 `PcClipboardStore.kt` 一处 Kotlin `when/if` 表达式分支收尾问题（Commit `c949b95`）后，GitHub Actions（JDK 17 + Gradle 8.4）打包成功。
+- **跨平台 WebHID 调试页**：
+  - 新增 `tools/web/clipboard-debug.html` 与本地启动脚本 `tools/web/serve.sh`，供 Chrome/Edge 在 `http://localhost` 调试 `PING` 与收发日志。
+
+### 2. PC 端脚本精简为“每平台唯一单文件” + 单快捷键聚焦（Commit `4483e45`）
+- **体验复盘与简化**：
+  - 结合实际高频习惯（选中文字 → 按 `Ctrl+Alt+C` 一键复制并自动发送到手机），移除冗余快捷键与分散的多入口脚本；
+  - **Windows 10/11**：将原 4 个文件合并为唯一单文件 `tools/windows/CareKey_Clipboard_Win.bat`（UTF-8 无 BOM + CRLF，`.bat` 内嵌 PowerShell 5.1 + C# 5.0 调系统 `SetupAPI`/`hid.dll`/`RegisterHotKey`），双击静默驻留托盘，仅注册 `Ctrl+Alt+C`（自动等待松开 `Alt`、模拟 `Ctrl+C` 并轮询 `GetClipboardSequenceNumber` 极速读取；无新选中时自动兜底发已有剪贴板）；
+  - **macOS**：将原 4 个文件合并为唯一单文件 `tools/macos/CareKey_Clipboard_Mac.command`（内嵌纯系统 `python3` + `ctypes` 调 `IOKit.framework`，零 pip 依赖，Vendor HID 无需输入监控权限）；通过系统自带「快捷指令 Shortcuts」绑定 `Control+Option+C` 即可直接接收选中文本静默发往手机，Finder 双击则打开检测与测试菜单。
+
+### 3. 关键技术踩坑与规避记录
+1. **TinyUSB Interrupt OUT 回调参数**：Interrupt OUT 触发 `tud_hid_set_report_cb` 时传入 `report_type == 0 (HID_REPORT_TYPE_INVALID)` 而非 `HID_REPORT_TYPE_OUTPUT`，因此接口 1 帧解析不能限制 `report_type == OUTPUT`。
+2. **NimBLE Indication 确认状态码**：`BLE_GAP_EVENT_NOTIFY_TX` 对 Indication 发出瞬间先报 `status == 0`，收到对端 ATT Confirmation 才报 `status == BLE_HS_EDONE`，流控信号量仅应在 `status != 0` 时释放并校验 `BLE_HS_EDONE`。
+3. **Windows PowerShell 5.1 内联 C# 兼容性**：系统内置 `Add-Type` 使用 C# 5.0 编译器，所有内联代码须避免 `$"..."`、`?.`、`out var` 等 C# 6+ 语法，并通过 `windows-latest` CI 实测验证。
+4. **单文件自切片分隔符自命中**：`.bat` 与 `.command` 读取自身源码做字符串 `split` 时，分隔符字面量必须拆段拼接（如 `'###__CAREKEY_' + 'PS1_START__###'`），防止切中引导命令自身；同时 macOS 避免用 heredoc 占用 `stdin`，以完整保留交互终端 `isatty()` 与「快捷指令」输入透传。
+
+### 4. 今日云端构建与校验结果（均已拉回 `dist/` 并完成 SHA-256 校验）
+- **Build ESP32-S3-Zero Firmware**（Run `46807579900`）：`keyboard_only`（801 KB）与 `bidirectional_hid`（806 KB）双 Profile 全绿；
+- **Build CareKey Lite Android APK**（Run `46808067569`）：`CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`（12 MB）构建成功；
+- **Verify PC Clipboard Scripts**（Run `46810626738`）：`windows-latest` 原生 `cmd.exe` 执行 `CareKey_Clipboard_Win.bat --self-test`、`macos-latest` 执行 `CareKey_Clipboard_Mac.command --self-test` 及 WebHID CRC16 自检全部通过；
+- **待办**：尚未在 ESP32-S3-Zero 真机、真实 Windows/macOS 与 Android 手机上完成烧录与端到端实机联调。
+
+---
+
+## 2026-12-01｜项目建仓、单向键盘基线审计优化与双系统中文支持
+
+### 1. 基线调研与建仓（Commit `76ac1f6`）
+- 对比上游 `carekey-suite` 分支，确认仅 `lite-input` 分支固件完整实现 GBK 汉字映射与自动 `NumLock`，迁入源码并逐项核查 Waveshare ESP32-S3-Zero（`ESP32-S3FH4R2`，4MB Flash + 2MB Quad PSRAM，USB `GPIO19/20`，UART0 `GPIO43/44`，BOOT `GPIO0`，WS2812 `GPIO21`）硬件与双 App（Lite / Clinical）协议兼容性；
+- 修复 P0 缺陷：
+  1. 修复 `handle_command()` 裁剪行尾空格导致 Lite 逐字发送空格全部丢失；
+  2. 引入 `s_hid_mtx` 与按键超时阈值，根除保活看门狗打断正常 `Alt + 小键盘` 汉字输入的竞态；
+- 完成 P1 增强：彻底化 `BOOT` / `STOP` 急停（清环形缓冲 + 清半截命令行）、拔插重置 `NumLock`、点亮 `GPIO21` WS2812 RGB 状态灯、基于 BLE MAC 后 4 位自动命名、新增 `ASCII_ALT` 可选防输入法干扰指令，并建立 GitHub Actions（`espressif/idf:v5.2.2`）云端自动编译工作流。
+
+### 2. 稳定性加固与 macOS 中文支持（Commits `bde89dc`、`32e9647`、`061b102`）
+- 新增主机 `CapsLock` 状态追踪与英文字母自动 `Shift` 反转补偿；
+- 新增蓝牙断线后读空环形缓冲自动清理未闭合残片；
+- 解耦蓝牙中文广播名与 USB 纯英文描述符（`Generic / USB HID Keyboard`）；
+- 实现 macOS 双系统中文支持：将 App「十六进制」模式（`UMOD:1`）默认映射为 macOS `Option + 主键盘 4 位十六进制`（支持 BMP 与 UTF-16 代理对，无需按 `NumLock`），并在本机 macOS 实测系统自带「Unicode 十六进制输入」`Option+533b` 正常输出汉字「医」；
+- 云端构建通过（Run `46677431366`），输出合并固件并落盘项目交接快照 [STATUS.md](STATUS.md)。

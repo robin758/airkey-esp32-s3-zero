@@ -2,11 +2,12 @@
 
 > 更新日期：2026-12-02  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前基线 Commit：`c949b95`（`main` 分支）  
+> 当前基线 Commit：`4483e45`（`main` 分支）  
+> 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46807579900`（`keyboard_only` 1m50s + `bidirectional_hid` 1m58s）
 > - CareKey Lite 双向 APK（Gradle 8.4 / JDK 17）：Actions Run `46808067569`（1m46s）
-> - PC 端脚本校验（Win PS 5.1 C# 5.0 + macOS IOKit + WebHID）：Actions Run `46807579899`（18s）
+> - PC 端单文件脚本校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46810626738`
 
 ---
 
@@ -43,7 +44,7 @@
 - **已验证（编译与自动化脚本自检）**：
   - GitHub Actions `espressif/idf:v5.2.2` 双 Profile 固件编译通过（Run `46807579900`），本地拉取后 `SHA256SUMS.txt` 全部 `OK`；
   - GitHub Actions `ubuntu-latest` CareKey Lite 双向 APK 编译通过（Run `46808067569`），本地拉取后 `SHA256SUMS.txt` 校验 `OK`；
-  - GitHub Actions `windows-latest`（PowerShell 5.1 内联 C# 5.0 编译 + CRC16）与 `macos-latest`（`carekey_clip_mac.py --self-test` + WebHID HTML CRC16）全部通过（Run `46807579899`）；
+  - GitHub Actions `windows-latest`（原生 `cmd.exe` 运行 `CareKey_Clipboard_Win.bat --self-test`，PowerShell 5.1 内联 C# 5.0 编译 + CRC16）与 `macos-latest`（`CareKey_Clipboard_Mac.command --self-test` + WebHID HTML CRC16）全部通过（Run `46810626738`）；
   - 本机 macOS 手动验证系统自带「Unicode 十六进制输入」`Option + 533b` 输出「医」。
 - **尚未验证（待真机实测）**：
   - **尚未在 ESP32-S3-Zero 真机上烧录 `keyboard_only` 或 `bidirectional_hid` 固件并完成实机联调**；
