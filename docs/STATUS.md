@@ -1,69 +1,66 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-01  
+> 更新日期：2026-12-02  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前基线 Commit：`32e9647`（`main` 分支）  
-> 最近一次成功云端构建：GitHub Actions Run `46677431366`（ESP-IDF `v5.2.2`，耗时 2m7s，零警告零错误）
+> 当前基线 Commit：`c949b95`（`main` 分支）  
+> 最近一次云端构建全绿：
+> - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46807579900`（`keyboard_only` 1m50s + `bidirectional_hid` 1m58s）
+> - CareKey Lite 双向 APK（Gradle 8.4 / JDK 17）：Actions Run `46808067569`（1m46s）
+> - PC 端脚本校验（Win PS 5.1 C# 5.0 + macOS IOKit + WebHID）：Actions Run `46807579899`（18s）
 
 ---
 
-## 1. 目标与边界（后续接手必读）
+## 1. 目标与边界
 
-- **目标**：为 **Waveshare ESP32-S3-Zero**（标准版 `ESP32-S3FH4R2`，4MB Flash + 2MB Quad PSRAM）维护一套**纯单向蓝牙转 USB HID 键盘桥接固件**，将 Android 手机文字（中/英/数/标点/空格/换行混合）稳定录入简体中文 Windows（如医院内网 HIS 电子病历）或 macOS 电脑。
-- **配套手机端**：同一份固件直接兼容上游 `mechanismlab/carekey-suite` 的双版本 Android App（均走 BLE GATT `0x1234 / 0x1235 / 0x1236`，无需改 App 代码）：
-  - **CareKey Lite**（`lite-input` 分支，`com.hidble.carekeyboard.lite`）：轻量纯打字、常用语、四按钮发送控制（逐字 ACK）。
-  - **CareKey Clinical**（`medical-record-app-v4` 分支，`com.hidble.carekeyboard`）：住院患者管理、临床文书、可选大模型。
-- **硬性红线**：
-  1. 公开仓库严禁写入任何个人真实邮箱、本机绝对路径、Token、密码或真实患者信息（本地 git 必须保持 GitHub noreply 邮箱）。
+- **硬件**：**Waveshare ESP32-S3-Zero**（标准版 `ESP32-S3FH4R2`，4MB Flash + 2MB Quad PSRAM）。
+- **双 Profile 隔离架构**：
+  1. **`keyboard_only`（纯单向标准键盘）**：仅枚举 1 个标准 `HID Keyboard Device`，保持原单向安全边界。
+  2. **`bidirectional_hid`（双向剪贴板回传，仅用于个人电脑或经授权环境）**：使用独立 USB VID/PID `0x303A:0x4012`，枚举为 `HID Keyboard (接口 0)` + `Vendor Raw HID 64B (接口 1, UsagePage 0xFF00)`（无 U 盘/MTP/串口），BLE `0x1234` 新增 `0x1237`（优先 Indicate，兼容 Notify），实现「Windows 10/11 & macOS 剪贴板 → ESP32-S3-Zero → Android 手机」回传。
+- **硬性红线**：公开仓库严禁写入个人真实邮箱、本机绝对路径、Token、密码或真实患者信息（本地 git 保持 GitHub noreply 邮箱）。
 
 ---
 
 ## 2. 已完成工作清单
 
-- [x] **上游调研与基线搬迁**：对比 `carekey-suite` 各分支后，确认仅 `lite-input` 分支固件完整实现了 GBK 汉字映射表与自动 `NumLock`（`medical-record-app-v4` 分支自带固件为旧版、缺 GBK），已将 `lite-input` 固件源码完整搬迁到 `firmware/`。
-- [x] **硬件逐项兼容核查**：确认与标准版 ESP32-S3-Zero（4MB Flash DIO + 2MB Quad PSRAM、USB `GPIO19/20`、UART0 `GPIO43/44`、BOOT `GPIO0`、WS2812 `GPIO21`）完全匹配，详见 [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md)。
-- [x] **P0 Bug 修复**（`firmware/main/bridge.c`）：
-  1. 修复 `handle_command()` 裁剪行尾空格导致 `CareKey Lite` 逐字发送空格丢失的 Bug；
-  2. 引入 `s_hid_mtx` 互斥锁与 `s_key_down_since` 超时判断，消除 `usb_keepalive_task` 误杀正在进行的 `Alt + 小键盘` 汉字输入竞态。
-- [x] **P1 功能与稳定性优化**：
-  1. 彻底化急停：物理 `BOOT(GPIO0)` 与手机 `STOP` 均置位 `s_stop_requested`、清空环形缓冲并清零半截命令行 `len = 0`；
-  2. 拔插换电脑自动重置主机 `NumLock` / `CapsLock` 记忆状态；
-  3. **`CapsLock` 自动大小写补偿**：检测到主机大写锁定开启时，输出英文字母自动反转 `Shift`，不篡改电脑大写灯；
-  4. **蓝牙断线残片清理**：断开后读空缓冲自动丢弃末尾未闭合断包残片，且不误中断已完整提交的长文；
-  5. **USB 英文描述符解耦**：蓝牙广播名保持 `ESP32蓝牙键盘终端-XXXX`（默认取芯片 BLE MAC 后 4 位，防多机重名），USB 侧改为纯英文 `Generic / USB HID Keyboard`；
-  6. **点亮 `GPIO21` WS2812 RGB 状态灯**（`espressif/led_strip ~3.0.0`，默认微雪官方 `RGB` 序、低亮度 `18/255`）；
-  7. **Windows + macOS 双系统中文支持**：`GBK (UMOD:2)` 供 Windows HIS 使用；`Hex (UMOD:1)` 默认映射为 macOS `Option + 主键盘 4 位十六进制`（配合 macOS 自带「Unicode 十六进制输入」使用，支持 BMP 与 UTF-16 代理对，且不按 `NumLock`）；
-  8. 预留扩展指令 `ASCII_ALT:0|1`（防中文输入法劫持可见 ASCII）、`MAC_HEX:0|1` 与增强版 `DEBUG` 状态回显。
-- [x] **GitHub Actions 云端自动编译**：`.github/workflows/build-firmware.yml` 使用官方 `espressif/idf:v5.2.2` 镜像，支持 `push` 自动构建与 `workflow_dispatch` 手动选参（`zero_4mb` / `zero_n8r8`、`rgb` / `grb`、`serial_number`、`ascii_alt_in_gbk`、`hex_mode_for_macos`），输出 `0x0` 单文件合并固件与 `SHA256SUMS.txt`。
+- [x] **单向键盘基线（P0 + P1）**：GBK 汉字表 + macOS 十六进制模式、空格修复、HID 互斥锁与超时看门狗、物理 `BOOT` + BLE `STOP` 彻底急停、拔插重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、MAC 后 4 位蓝牙后缀、`GPIO21` WS2812 RGB 状态灯。
+- [x] **ESP32-S3-Zero 双向 HID 固件（`ENABLE_BIDIRECTIONAL_HID=1`）**：
+  - `firmware/sdkconfig.bidirectional_hid.defaults`（`CONFIG_TINYUSB_HID_COUNT=2`）；
+  - `firmware/main/bridge.c` 实现双接口 TinyUSB 描述符（独立 PID `0x4012`）、64B Raw HID 帧解析（`START/DATA/END/CANCEL/PING` + CRC-16/CCITT-FALSE，上限 32 KB）、PSRAM 缓冲、`clip_tx_task` 按协商 MTU 分片并通过 `0x1237` Indicate (`BLE_HS_EDONE`) / Notify 推送至手机，以及亮白青双闪回传成功灯效；
+  - `.github/workflows/build-firmware.yml` 支持双 Profile 矩阵自动构建与 `workflow_dispatch` 单选/双选。
+- [x] **Windows 10/11 与 macOS 零依赖 HID 快捷键脚本 + WebHID 调试页（`tools/`）**：
+  - `tools/windows/`：纯明文 `.bat` + UTF-8 BOM PowerShell 5.1（内联 C# 5.0 调 `SetupAPI`/`hid.dll`/`RegisterHotKey` + 托盘气泡，支持 `Ctrl+Alt+S` 发送剪贴板、`Ctrl+Alt+C` 复制并发送、右键开关自动监听 `Ctrl+C`、单次发送和 `PING` 检测）；
+  - `tools/macos/`：纯系统 `python3` + `ctypes` 直调 `IOKit.framework`（无需第三方库、无需输入监控权限）+ `.command` 入口，支持 `--send` / `--copy-and-send` / `--watch` / `--ping` 及「快捷指令」绑定全局快捷键指南；
+  - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
+- [x] **CareKey Lite 双向 Android App（`android/` + 云端打包）**：
+  - 迁入 `CareKey Lite` 源码并扩展 `BoardBleManager.kt`（`0x1236` → `0x1237` 级联 CCCD 订阅，连单向固件自动兼容降级，兼容 Android 9–14）；
+  - 新增全局单例 `PcClipboardStore.kt`（CRC-16 重组、最近 20 条持久化历史、前台自动写入系统剪贴板、后台发带「一键复制」动作的高优先级通知）；
+  - `LiteKeyboardActivity` 新增「来自电脑剪贴板」卡片（状态、预览、复制、填入输入框、历史弹窗）并由 `.github/workflows/build-android.yml` 云端自动打出 APK。
 
 ---
 
 ## 3. 当前验证状态（严禁虚报）
 
-- **已验证**：
-  - GitHub Actions `espressif/idf:v5.2.2` 云端编译通过（Run `46677431366`），生成 `ESP32-S3-Zero-zero_4mb-bridge-merged.bin`（783 KB，4MB DIO 80MHz，`chip_id=9`，App 分区剩余 ~52%），SHA-256 校验全部 `OK`；
-  - 本机 macOS 上已手动验证启用系统自带「Unicode 十六进制输入」后，`Option + 533b` 可正常输出汉字「医」。
-- **尚未验证**：
-  - **尚未在 ESP32-S3-Zero 真机上完成固件烧录与联调测试**；
-  - 尚未在目标 Windows（尤其是 Win10/Win11 及医院 HIS 文本框）实机验证 GBK、十进制、Alt+X 模式及 `ASCII_ALT` 表现。
+- **已验证（编译与自动化脚本自检）**：
+  - GitHub Actions `espressif/idf:v5.2.2` 双 Profile 固件编译通过（Run `46807579900`），本地拉取后 `SHA256SUMS.txt` 全部 `OK`；
+  - GitHub Actions `ubuntu-latest` CareKey Lite 双向 APK 编译通过（Run `46808067569`），本地拉取后 `SHA256SUMS.txt` 校验 `OK`；
+  - GitHub Actions `windows-latest`（PowerShell 5.1 内联 C# 5.0 编译 + CRC16）与 `macos-latest`（`carekey_clip_mac.py --self-test` + WebHID HTML CRC16）全部通过（Run `46807579899`）；
+  - 本机 macOS 手动验证系统自带「Unicode 十六进制输入」`Option + 533b` 输出「医」。
+- **尚未验证（待真机实测）**：
+  - **尚未在 ESP32-S3-Zero 真机上烧录 `keyboard_only` 或 `bidirectional_hid` 固件并完成实机联调**；
+  - 尚未在真实 Windows 10/11、macOS 与 Android 手机之间完成端到端双向剪贴板传输及 Windows HIS 文本框实测。
 
 ---
 
-## 4. 下一步明确待办（供下一任 AI / 开发者直接按序推进）
+## 4. 下一步真机联调验收清单
 
-### 第一阶段：真机首刷与基础验收（拿到 ESP32-S3-Zero 后立即执行）
-1. **烧录固件**：按住 `BOOT` → 点按 `RESET` → 松开 `BOOT` 进入下载模式，用 Chrome 打开 `https://espressif.github.io/esptool-js/`（地址 `0x0`）或 `./scripts/flash_zero.sh` 刷入最新合并包 `ESP32-S3-Zero-zero_4mb-bridge-merged.bin`。
-2. **灯色核验**：观察 `GPIO21` 灯色（待连蓝牙=琥珀黄慢闪、BLE 已连=蓝青常亮、打字=绿灯快闪、急停=红灯快闪）。若红绿反色，在 GitHub Actions 选 `rgb_order = grb` 重编即可。
-3. **macOS 双系统验证**：切到 `U+ Unicode 十六进制输入`，手机 App 选「十六进制」，验证中英数 + 空格 + 换行输出与急停。
-4. **Windows / HIS 核心验证**：
-   - 在目标简体中文 Windows（分别测记事本、Word、浏览器及 HIS 文本框）测试 **`GBK` 模式**输入 `患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。`；
-   - 验证主机 `NumLock` 关着时能否自动开启、主机 `CapsLock` 开着时 `mmHg`/`SpO2` 大小写是否准确；
-   - 验证在**中文拼音输入法开启状态**下，`BP`/`mmHg` 是否被输入法截胡；若被截胡，在 GitHub Actions 勾选 `ascii_alt_in_gbk=true` 重编实测；
-   - 核对 Windows「十进制模式（`UMOD:0`）」在 Word / Win11 新版记事本中的表现（当前 `bridge.c` 发带前导 `0` 的 `Alt+021307`，如实测 RichEdit 需要不带前导 `0` 的 `Alt+21307`，可针对性调整）。
-
-### 第二阶段：真机跑稳后的可选体验增强（按需挑选）
-- [ ] **夜间护眼自动息灯**：空闲 1–2 分钟后自动调暗/熄灭 RGB 灯，打字或事件触发即亮；
-- [ ] **物理 `BOOT` 键空闲双击**：正在打字时短按仍 0 延迟急停；空闲双击切换 `ASCII_ALT` 模式（彩灯闪色反馈）；
-- [ ] **偏好设置 NVS 断电记忆**：断电保存 `ASCII_ALT` / 默认模式与速度；
-- [ ] **BLE 配对绑定（防同事误连/蹭连）**：需真机实测双 App 配对弹窗与重连稳定性，并配套长按 `BOOT` 3 秒清绑定；
-- [ ] **单文件 Web Bluetooth 备用发送/调试页**：方便临时用 iPhone / 浏览器应急发字或发 `DEBUG` 查板子内部状态。
+1. **刷机与装 App**：
+   - 将 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（或先测 `keyboard_only`）通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子；
+   - 在 Android 手机安装 `CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`，连接板子后确认顶部显示 `双向剪贴板就绪`。
+2. **单向打字验证（手机 → 电脑）**：
+   - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）；
+   - macOS 切「Unicode 十六进制输入」+ App 选「十六进制」测试中英数混排与急停；
+   - Windows 10/11（记事本 / Word / HIS）测试 GBK 模式、`NumLock`/`CapsLock` 自动适配及中文输入法干扰（需要时试 `ascii_alt_in_gbk=true`）。
+3. **双向剪贴板验证（电脑 → 手机）**：
+   - Windows 运行 `tools/windows/check_device.bat` 确认 `PING` 显示双向就绪，再运行 `start_tray_hotkeys.bat` 实测 `Ctrl+Alt+S`、`Ctrl+Alt+C` 与自动监听；
+   - macOS 运行 `tools/macos/check_device.command` 与 `send_clipboard.command` / `watch_clipboard.command` 实测纯 HID 回传（含中文、多行、5 KB 长文、Emoji、前台自动写剪贴板、切后台点通知复制）；
+   - 验证断线/未连手机时错误提示准确、打字与剪贴板回传交替无卡死。
