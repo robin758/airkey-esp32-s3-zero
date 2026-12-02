@@ -15,7 +15,9 @@ class InpatientApplication : Application() {
 
         fun applySavedTheme(mode: Int) {
             val nightMode = when (mode) {
-                PcClipboardStore.THEME_DARK -> AppCompatDelegate.MODE_NIGHT_YES
+                PcClipboardStore.THEME_DARK,
+                PcClipboardStore.THEME_DUSK,
+                PcClipboardStore.THEME_OLED -> AppCompatDelegate.MODE_NIGHT_YES
                 PcClipboardStore.THEME_SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 else -> AppCompatDelegate.MODE_NIGHT_NO
             }

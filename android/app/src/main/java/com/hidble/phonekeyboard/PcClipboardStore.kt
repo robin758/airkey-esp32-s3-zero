@@ -44,13 +44,20 @@ object PcClipboardStore {
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
-    private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色(晨雾白), 1=深色(曜石青), 2=跟随系统
+    private const val KEY_MAC_HEX_ENABLED = "mac_hex_mode_enabled"
+    private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
+    private const val KEY_PALETTE_ID = "lite_palette_id"
+    private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
 
     const val THEME_LIGHT = 0
     const val THEME_DARK = 1
     const val THEME_SYSTEM = 2
+    const val THEME_DUSK = 3
+    const val THEME_OLED = 4
+
+    const val DEFAULT_PALETTE_ID = "ocean"
 
     private const val PKT_START: Int = 0xC1
     private const val PKT_DATA: Int = 0xC2
@@ -139,6 +146,21 @@ object PcClipboardStore {
             .edit()
             .putBoolean(KEY_ASCII_ALT_ENABLED, enabled)
             .apply()
+        notifyListeners()
+    }
+
+    fun isMacHexEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MAC_HEX_ENABLED, true)
+
+    fun setMacHexEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MAC_HEX_ENABLED, enabled)
+            .apply()
+        notifyListeners()
     }
 
     fun getThemeMode(context: Context): Int =
@@ -150,8 +172,39 @@ object PcClipboardStore {
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_THEME_MODE, mode.coerceIn(THEME_LIGHT, THEME_SYSTEM))
+            .putInt(KEY_THEME_MODE, mode.coerceIn(THEME_LIGHT, THEME_OLED))
             .apply()
+        notifyListeners()
+    }
+
+    fun getPaletteId(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PALETTE_ID, DEFAULT_PALETTE_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_PALETTE_ID
+
+    fun setPaletteId(context: Context, paletteId: String) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PALETTE_ID, paletteId)
+            .apply()
+        notifyListeners()
+    }
+
+    fun isDynamicColorEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DYNAMIC_COLOR, false)
+
+    fun setDynamicColorEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DYNAMIC_COLOR, enabled)
+            .apply()
+        notifyListeners()
     }
 
     fun deleteItem(context: Context, id: Long) {

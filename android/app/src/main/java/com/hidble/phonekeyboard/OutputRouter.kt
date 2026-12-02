@@ -96,6 +96,7 @@ object OutputRouter {
         BoardLink.setSpeed(prefs.getInt(KEY_SPEED_LEVEL, 5))
         BoardLink.setUnicodeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
         BoardLink.setAsciiAltInGbk(PcClipboardStore.isAsciiAltEnabled(context))
+        BoardLink.setMacHexMode(PcClipboardStore.isMacHexEnabled(context))
     }
 
     private suspend fun reconnectBoardAndWait(

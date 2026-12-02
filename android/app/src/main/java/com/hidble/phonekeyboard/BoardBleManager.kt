@@ -19,7 +19,19 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
+
+data class BoardLinkSnapshot(
+    val connected: Boolean = false,
+    val address: String? = null,
+    val deviceName: String? = null,
+    val usbMounted: Boolean? = null,
+    val hasClipboardChar: Boolean = false,
+    val clipboardSubscribed: Boolean = false
+)
 
 /**
  * 外接键盘板（ESP32-S3）BLE 客户端。
@@ -77,12 +89,26 @@ class BoardBleManager(private val context: Context) {
     private var writing = false
     private val writeQueue = ArrayDeque<ByteArray>()
 
+    private val _state = MutableStateFlow(BoardLinkSnapshot())
+    val state: StateFlow<BoardLinkSnapshot> = _state.asStateFlow()
+
     var onConnectionStateChanged: ((Boolean) -> Unit)? = null
     var onScanStateChanged: ((Boolean) -> Unit)? = null
     var onDeviceFound: ((BluetoothDevice, Int, String?) -> Unit)? = null
     var onDataReceived: ((String) -> Unit)? = null
     var onClipboardPacketReceived: ((ByteArray) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
+
+    private fun publishState() {
+        _state.value = BoardLinkSnapshot(
+            connected = ready,
+            address = connectedAddress,
+            deviceName = connectedDeviceName,
+            usbMounted = if (ready) usbMounted else null,
+            hasClipboardChar = ready && clipboardCharacteristic != null,
+            clipboardSubscribed = ready && clipboardSubscribed
+        )
+    }
 
     private val connectionTimeout = Runnable {
         if (!ready && gatt != null) {
@@ -184,6 +210,7 @@ class BoardBleManager(private val context: Context) {
         cmdCharacteristic = null
         notifyCharacteristic = null
         clipboardCharacteristic = null
+        publishState()
     }
 
     fun isConnected(): Boolean = ready
@@ -226,6 +253,7 @@ class BoardBleManager(private val context: Context) {
             if (!ok) {
                 pendingSubscribeStep = SUB_STEP_NONE
                 clipboardSubscribed = false
+                publishState()
                 handler.post { onConnectionStateChanged?.invoke(true) }
             }
             return ok
@@ -258,6 +286,8 @@ class BoardBleManager(private val context: Context) {
             onError?.invoke("外接键盘板未连接")
             return false
         }
+        pendingCommandAck?.cancel(CancellationException("Board output stopped"))
+        pendingCommandAck = null
         writeQueue.clear()
         val payload = "\nSTOP\n".toByteArray(Charsets.UTF_8)
         val chunkSize = (mtu - 3).coerceIn(20, 244)
@@ -307,6 +337,7 @@ class BoardBleManager(private val context: Context) {
             .edit()
             .putString("board_address", connectedAddress)
             .apply()
+        publishState()
         handler.post { onConnectionStateChanged?.invoke(true) }
     }
 
@@ -335,6 +366,7 @@ class BoardBleManager(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "close failed GATT", e)
         }
+        publishState()
         handler.post {
             onError?.invoke(message)
             onConnectionStateChanged?.invoke(false)
@@ -362,6 +394,7 @@ class BoardBleManager(private val context: Context) {
         connectedDeviceName = null
         pendingCommandAck?.cancel(CancellationException("Board connection closed"))
         pendingCommandAck = null
+        publishState()
     }
 
     /**
@@ -428,6 +461,7 @@ class BoardBleManager(private val context: Context) {
     fun setSpeed(level: Int) = sendCommand("SPEED:$level")
     fun setUnicodeMode(mode: Int) = sendCommand("UMOD:$mode")
     fun setAsciiAltInGbk(enabled: Boolean) = sendCommand("ASCII_ALT:${if (enabled) 1 else 0}")
+    fun setMacHexMode(enabled: Boolean) = sendCommand("MAC_HEX:${if (enabled) 1 else 0}")
     fun sendKey(key: String) = sendCommand("KEY:$key")
     fun sendMod(combo: String) = sendCommand("MOD:$combo")
 
@@ -506,6 +540,7 @@ class BoardBleManager(private val context: Context) {
                 notifyCharacteristic = null
                 clipboardCharacteristic = null
                 callbackGatt.close()
+                publishState()
                 handler.post {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         onError?.invoke("BLE 已断开，状态码 $status")
@@ -567,12 +602,14 @@ class BoardBleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (gatt !== this@BoardBleManager.gatt) return
             handleCharacteristicChanged(characteristic.uuid, value)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
+            if (gatt !== this@BoardBleManager.gatt) return
             @Suppress("DEPRECATION")
             val raw = characteristic.value ?: return
             handleCharacteristicChanged(characteristic.uuid, raw)
@@ -611,12 +648,14 @@ class BoardBleManager(private val context: Context) {
                     pendingSubscribeStep = SUB_STEP_NONE
                     clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
                     Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
+                    publishState()
                     handler.post { onConnectionStateChanged?.invoke(true) }
                 }
                 SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
                     pendingSubscribeStep = SUB_STEP_NONE
                     clipboardSubscribed = false
                     Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
+                    publishState()
                     handler.post { onConnectionStateChanged?.invoke(true) }
                 }
                 else -> {
@@ -637,19 +676,27 @@ class BoardBleManager(private val context: Context) {
                 when {
                     data.startsWith("STATUS:USB=1") -> {
                         usbMounted = true
+                        publishState()
                         handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("STATUS:USB=0") -> {
                         usbMounted = false
+                        publishState()
                         handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("DBG:") -> {
                         if (data.contains("mount=1")) usbMounted = true
                         else if (data.contains("mount=0")) usbMounted = false
+                        publishState()
                     }
                 }
                 handler.post { onDataReceived?.invoke(data) }
-                if (!data.startsWith("STATUS")) {
+                if (data == "OK:STOPPED") {
+                    synchronized(this@BoardBleManager) {
+                        pendingCommandAck?.cancel(CancellationException("Board output stopped"))
+                        pendingCommandAck = null
+                    }
+                } else if (!data.startsWith("STATUS")) {
                     synchronized(this@BoardBleManager) {
                         pendingCommandAck?.also { ack ->
                             pendingCommandAck = null
@@ -729,6 +776,8 @@ object BoardLink {
         }
     }
 
+    fun stateFlow(context: Context): StateFlow<BoardLinkSnapshot> = get(context).state
+
     fun isConnected(): Boolean = manager?.isConnected() == true
     fun isClipboardBridgeReady(): Boolean = manager?.isClipboardBridgeReady() == true
     fun hasClipboardCharacteristic(): Boolean = manager?.hasClipboardCharacteristic() == true
@@ -786,6 +835,7 @@ object BoardLink {
     fun setSpeed(level: Int) { manager?.takeIf { it.isConnected() }?.setSpeed(level) }
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }
     fun setAsciiAltInGbk(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setAsciiAltInGbk(enabled) }
+    fun setMacHexMode(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setMacHexMode(enabled) }
     fun sendKey(key: String) { manager?.takeIf { it.isConnected() }?.sendKey(key) }
     fun sendMod(combo: String) { manager?.takeIf { it.isConnected() }?.sendMod(combo) }
 }

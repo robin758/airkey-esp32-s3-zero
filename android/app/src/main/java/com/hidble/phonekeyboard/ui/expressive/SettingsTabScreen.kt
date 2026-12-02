@@ -1,0 +1,541 @@
+package com.hidble.phonekeyboard.ui.expressive
+
+import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentPasteGo
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LaptopMac
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SyncAlt
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.BoardLinkSnapshot
+import com.hidble.phonekeyboard.KeyboardSnapshot
+import com.hidble.phonekeyboard.PcClipboardStore
+import com.hidble.phonekeyboard.TypingEngine
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SettingsTabScreen(
+    boardState: BoardLinkSnapshot,
+    phoneHidState: KeyboardSnapshot,
+    unicodeMode: Int,
+    speedLevel: Int,
+    asciiAltEnabled: Boolean,
+    macHexEnabled: Boolean,
+    receiveEnabled: Boolean,
+    autoCopyEnabled: Boolean,
+    themeMode: Int,
+    paletteId: String,
+    dynamicColor: Boolean,
+    bottomPadding: PaddingValues,
+    onOpenConnection: () -> Unit,
+    onRunDiagnostics: () -> Unit,
+    onSelectUnicodeMode: (Int) -> Unit,
+    onChangeSpeed: (Int) -> Unit,
+    onToggleAsciiAlt: (Boolean) -> Unit,
+    onToggleMacHex: (Boolean) -> Unit,
+    onToggleReceive: (Boolean) -> Unit,
+    onToggleAutoCopy: (Boolean) -> Unit,
+    onOpenOfflineScriptDeploy: () -> Unit,
+    onSelectThemeMode: (Int) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onSelectPalette: (String) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 14.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // 顶部大标题
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "设置",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = cs.onSurface
+                )
+                Text(
+                    text = "CareKey Lite · ESP32-S3-Zero 双向键鼠桥接",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = cs.primaryContainer
+            ) {
+                Text(
+                    text = "v3.0",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = cs.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        // 分组 1：连接与硬件
+        OrionSection(title = "连接与硬件") {
+            val connDesc = when {
+                boardState.connected -> {
+                    val usb = when (boardState.usbMounted) {
+                        true -> "USB 已连电脑"
+                        false -> "USB 未插电脑"
+                        null -> "USB 状态未知"
+                    }
+                    "${shortenBoardLabel(boardState.deviceName)} · $usb · ${if (boardState.clipboardSubscribed) "双向就绪" else "单向模式"}"
+                }
+                phoneHidState.connected -> "直连电脑：${phoneHidState.deviceName ?: "已连接"}"
+                else -> "当前未连接设备，点击扫描或一键重连"
+            }
+            OrionRow(
+                title = "蓝牙设备与双链路",
+                subtitle = connDesc,
+                icon = Icons.Rounded.Bluetooth,
+                iconAccent = ExpressiveAccents.Ocean,
+                iconShape = MaterialShapes.Cookie9Sided.toShape(),
+                onClick = onOpenConnection
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            OrionRow(
+                title = "硬件状态诊断 (DEBUG)",
+                subtitle = "查询固件 USB 挂载、NumLock/CapsLock、模式与序列号",
+                icon = Icons.Rounded.BugReport,
+                iconAccent = ExpressiveAccents.Orange,
+                iconShape = MaterialShapes.SoftBurst.toShape(),
+                onClick = onRunDiagnostics
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        // 分组 2：输入与打字
+        OrionSection(title = "输入与打字") {
+            // 2×2 中文输入模式选择卡
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(cs.surfaceContainerLow)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrionTonalIcon(
+                        icon = Icons.Rounded.Translate,
+                        accent = ExpressiveAccents.Indigo,
+                        shape = MaterialShapes.Cookie6Sided.toShape(),
+                        size = 38.dp,
+                        iconSize = 19.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("中文输入模式", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text(
+                            "固件自动 NVS 断电记忆，支持 Win / Mac 随时切换",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OrionSelectableCard(
+                        selected = unicodeMode == TypingEngine.MODE_GBK,
+                        title = "Windows GBK",
+                        subtitle = "医院 HIS 首选",
+                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OrionSelectableCard(
+                        selected = unicodeMode == TypingEngine.MODE_HEX,
+                        title = if (macHexEnabled) "macOS 十六进制" else "Win 十六进制",
+                        subtitle = if (macHexEnabled) "Option+4位HEX" else "Alt+小键盘+",
+                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_HEX) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OrionSelectableCard(
+                        selected = unicodeMode == TypingEngine.MODE_ALTX,
+                        title = "Alt + X",
+                        subtitle = "Word / 记事本",
+                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_ALTX) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OrionSelectableCard(
+                        selected = unicodeMode == TypingEngine.MODE_DECIMAL,
+                        title = "Unicode 十进制",
+                        subtitle = "RichEdit 备用",
+                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_DECIMAL) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 打字速度滑杆
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(cs.surfaceContainerLow)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrionTonalIcon(
+                        icon = Icons.Rounded.Speed,
+                        accent = ExpressiveAccents.Teal,
+                        shape = MaterialShapes.Sunny.toShape(),
+                        size = 38.dp,
+                        iconSize = 19.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text(
+                            "离线释放脚本推荐 7–8 档，医院旧电脑推荐 5 档",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    Surface(shape = CircleShape, color = cs.primaryContainer) {
+                        Text(
+                            text = formatSpeedBadge(speedLevel),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Slider(
+                    value = speedLevel.toFloat(),
+                    onValueChange = { raw ->
+                        val next = raw.roundToInt().coerceIn(1, 10)
+                        if (next != speedLevel) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onChangeSpeed(next)
+                        }
+                    },
+                    valueRange = 1f..10f,
+                    steps = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            OrionToggleRow(
+                title = "防中文输入法截胡 (ASCII_ALT)",
+                subtitle = "GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
+                checked = asciiAltEnabled,
+                onCheckedChange = onToggleAsciiAlt,
+                icon = Icons.Rounded.Shield,
+                iconAccent = ExpressiveAccents.Green,
+                iconShape = MaterialShapes.Gem.toShape()
+            )
+
+            OrionToggleRow(
+                title = "十六进制适配 macOS (MAC_HEX)",
+                subtitle = "开启后「十六进制」走 Mac Option+4位HEX；关闭则走 Win 注册表模式",
+                checked = macHexEnabled,
+                onCheckedChange = onToggleMacHex,
+                icon = Icons.Rounded.LaptopMac,
+                iconAccent = ExpressiveAccents.Sky,
+                iconShape = MaterialShapes.Pill.toShape()
+            )
+        }
+
+        // 分组 3：双向剪贴板与离线工具
+        OrionSection(title = "双向剪贴板与离线工具") {
+            OrionToggleRow(
+                title = "接收电脑剪贴板 (BLE 0x1237)",
+                subtitle = "实时同步订阅/退订板子回传通道，关闭即纯单向键盘模式",
+                checked = receiveEnabled,
+                onCheckedChange = onToggleReceive,
+                icon = Icons.Rounded.SyncAlt,
+                iconAccent = ExpressiveAccents.Teal,
+                iconShape = MaterialShapes.Clover4Leaf.toShape()
+            )
+
+            OrionToggleRow(
+                title = "前台自动写入手机剪贴板",
+                subtitle = "关闭后仅存至收件箱，不覆盖手机当前剪贴板",
+                checked = autoCopyEnabled,
+                onCheckedChange = onToggleAutoCopy,
+                enabled = receiveEnabled,
+                icon = Icons.Rounded.ContentPasteGo,
+                iconAccent = ExpressiveAccents.Purple,
+                iconShape = MaterialShapes.Flower.toShape()
+            )
+
+            OrionRow(
+                title = "离线部署电脑脚本",
+                subtitle = "无网/无 U 盘时，用键盘把内置纯 ASCII 自校验脚本一键打入 Win / Mac",
+                icon = Icons.Rounded.Terminal,
+                iconAccent = ExpressiveAccents.Pink,
+                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                onClick = onOpenOfflineScriptDeploy
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        // 分组 4：外观与调色板（Orion 招牌多主题 + 多调色板）
+        OrionSection(title = "外观与调色板") {
+            // 5 档明暗模式分段胶囊
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(cs.surfaceContainerLow)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OrionTonalIcon(
+                        icon = Icons.Rounded.DarkMode,
+                        accent = ExpressiveAccents.Indigo,
+                        shape = MaterialShapes.Cookie6Sided.toShape(),
+                        size = 38.dp,
+                        iconSize = 19.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("界面明暗", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+                        Text("支持浅色、暮灰柔暗（Dusk）、深色与纯黑 OLED", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    }
+                }
+                val modes = listOf(
+                    PcClipboardStore.THEME_LIGHT to "浅色",
+                    PcClipboardStore.THEME_DUSK to "暮灰",
+                    PcClipboardStore.THEME_DARK to "深色",
+                    PcClipboardStore.THEME_OLED to "纯黑",
+                    PcClipboardStore.THEME_SYSTEM to "自动"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    modes.forEach { (mode, label) ->
+                        val active = themeMode == mode
+                        val bg by animateColorAsState(
+                            if (active) cs.primaryContainer else Color.Transparent,
+                            label = "theme_tab_$mode"
+                        )
+                        val fg by animateColorAsState(
+                            if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            label = "theme_fg_$mode"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectThemeMode(mode)
+                                }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = fg
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                OrionToggleRow(
+                    title = "Material You 壁纸动态取色",
+                    subtitle = "开启后跟随手机系统壁纸自动生成配色，关闭可使用下方精选色板",
+                    checked = dynamicColor,
+                    onCheckedChange = onToggleDynamicColor,
+                    icon = Icons.Rounded.Palette,
+                    iconAccent = ExpressiveAccents.Ocean,
+                    iconShape = MaterialShapes.Flower.toShape()
+                )
+            }
+
+            // 精选调色板预览球（默认 Ocean 海洋青）
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(cs.surfaceContainerLow)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        "精选调色板（点击将自动切回手动色板）"
+                    } else {
+                        "精选调色板"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ExpressivePalettes.all.forEach { pal ->
+                        val selected = !dynamicColor && paletteId == pal.id
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectPalette(pal.id)
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(MaterialShapes.Cookie6Sided.toShape())
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(pal.previewSeed, pal.previewAccent)
+                                        )
+                                    )
+                                    .then(
+                                        if (selected) {
+                                            Modifier.border(
+                                                width = 2.5.dp,
+                                                color = cs.onSurface,
+                                                shape = MaterialShapes.Cookie6Sided.toShape()
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "已选",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                text = pal.name,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                ),
+                                color = if (selected) cs.primary else cs.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fun formatSpeedBadge(level: Int): String = when {
+    level <= 3 -> "${level}档 · 稳妥"
+    level <= 7 -> "${level}档 · 推荐"
+    level == 8 -> "${level}档 · 稳定上限"
+    else -> "${level}档 · 极速"
+}
