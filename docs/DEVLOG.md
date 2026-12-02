@@ -115,6 +115,20 @@
 - **云端构建与校验（全绿并已拉回 `dist/`，待真机实测）**：
   - `Build CareKey Lite Android APK`（Run `46851165537`，3m29s，一次通过）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite13-orion.apk`（**5.4 MB**，零联网/零存储权限），本地 `SHA256SUMS.txt` 校验 `OK` 且内置 Win/Mac 离线脚本完整；核心固件代码本次未做任何改动。
 
+### 10. 顶部双段链路状态、设置页断行修复、内存环形运行日志与极简沉浸式输入（Commit `328664b`）
+- **顶部双链路状态药丸升级（布局 A）**：
+  - 重构 `DualLinkStatusPill` 为单行双层双段药丸，无论是否连接均始终明确展示左侧 `手机↔硬件`（蓝牙状态）与右侧 `硬件↔电脑`（USB 状态：待连硬件 / USB 未插 / USB 已连 / USB 双向），手机直连电脑时切换为 `手机↔电脑` / `硬件桥接`；统一复用于临床分块首页与极简模式首页。
+- **修复设置页文字截断**：
+  - 移除 `OrionRow` 副标题 `maxLines = 2` 硬截断限制，确保所有设置项说明在常规与系统大字号下完整自然换行。
+- **设置页新增「运行日志（本次连接）」**：
+  - 升级 `LogStore.kt` 为线程安全纯内存环形缓冲区（上限 **300 条**，超限淘汰最旧记录，绝不落盘卡顿），按「下一次发起新连接时自动清空上一轮」策略管理，保证断线/握手失败后仍可完整回看与导出；
+  - 在 `BoardBleManager.kt`、`PcClipboardStore.kt`、`LiteConnectionActivity.kt`、`LiteKeyboardActivity.kt` 关键节点埋入脱敏诊断事件（BLE 连接/GATT 错误码/MTU/0x1236&0x1237 订阅、`STATUS:USB` 拔插、发字拦截、ACK 超时、剪贴板 CRC-16 校验），**绝不记录任何患者病历或剪贴板正文**；
+  - 新增 `RuntimeLogScreen.kt`：支持按「全部 / 错误警告 / 手机↔硬件 / 硬件↔电脑」筛选、最新日志置顶、一键复制与 SAF 零权限导出 `.txt`（自动附带 App 版本、机型/系统版本与当前双链路状态诊断头）。
+- **极简模式新增「放大」沉浸式输入**：
+  - 极简输入框头部增加「放大」按钮，抽出 `ImmersiveTextEditorCore` 统一驱动临床分块放大编辑与 `MinimalImmersiveEditorScreen`，同步保留粘贴（轻点/长按直发）、5 枚微键、常用语、波浪进度条与直发电脑体验。
+- **云端构建与校验（全绿并已拉回 `dist/`）**：
+  - `Build CareKey Lite Android APK`（Run `46856372610`，2m50s，一次通过）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite14-orion.apk`（**5.4 MB**，零联网/零存储权限），本地 `SHA256SUMS.txt` 校验 `OK`；核心固件源码未改动。
+
 ---
 
 ## 2026-12-01｜项目建仓、单向键盘基线审计优化与双系统中文支持

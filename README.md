@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite13-orion.apk`（约 5.4 MB，零联网/零存储权限，Orion 风格 Material 3 Expressive UI，支持临床自由分块录入、患者归档复盘与 Obsidian `.md` 导出、设置页极简模式开关、双链路状态指示与 USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite14-orion.apk`（约 5.4 MB，零联网/零存储权限，Orion 风格 Material 3 Expressive UI，支持顶部双段链路状态、300 条环形运行日志复制/导出、临床自由分块与 Obsidian `.md` 导出、极简模式持久化开关与沉浸放大输入、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
