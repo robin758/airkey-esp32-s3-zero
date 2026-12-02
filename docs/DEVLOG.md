@@ -45,6 +45,17 @@
 - **Verify PC Clipboard Scripts**（Run `46810626738`）：`windows-latest` 原生 `cmd.exe` 执行 `CareKey_Clipboard_Win.bat --self-test`、`macos-latest` 执行 `CareKey_Clipboard_Mac.command --self-test` 及 WebHID CRC16 自检全部通过；
 - **待办**：尚未在 ESP32-S3-Zero 真机、真实 Windows/macOS 与 Android 手机上完成烧录与端到端实机联调。
 
+### 5. CareKey Lite 2.0 液态磨玻璃 UI 全面重构与 BLE `0x1237` 动态开关（Commit `328c092`）
+- **视觉升级（Morning Mist Liquid Glass 晨雾白液态磨玻璃 + Obsidian Night 曜石青深色双主题）**：
+  - 新增 `AmbientGlassBackgroundView.kt`：绘制柔和多色弥散光晕底幕（浅色：晨雾底 + 薄荷青/晴空蓝/淡紫光斑；深色：深炭蓝 + 深海青/靛蓝光斑），Android 12+ 自动叠加硬件加速 `RenderEffect.createBlurEffect(90f)`；
+  - 全面采用半透明斜向渐变磨玻璃卡片 + 1.25dp 亮白折射高光边 + 冷调柔影 + 13 枚统一线性矢量图标，替代原有扁平深色堆砌表单与原生 `Spinner`/Unicode 字符；
+  - 重构主界面为顶部 56dp 双药丸胶囊（连接状态 + 模式/速度设置）+ 大面积沉浸式输入卡片（内联横向常用语胶囊条）+ 动态变形发送控制条（待机单主按钮 / 发送中平滑切为实时进度条+暂停+红色急停）+ 底部悬浮双 Tab 液态玻璃导航胶囊（「输入」/「收件箱」）；
+  - 重构底部设置抽屉（`BottomSheetDialog`，Android 12+ 启用窗口级 `FLAG_BLUR_BEHIND` 实时高斯虚化背景），收纳 2×2 中文模式芯片组、打字速度滑杆、外观主题三段切换（默认晨雾白浅色）；
+  - 重构设备连接页（`LiteConnectionActivity`），升级为圆角磨玻璃卡片列表，支持按 RSSI 渲染 3 档信号强度格数图标与 `ESP32 终端` / `直连电脑` 类型徽章。
+- **BLE `0x1237` 运行时动态订阅/退订开关**：
+  - `BoardBleManager.setClipboardReceiveEnabled()` 支持不断连蓝牙即时向 `0x1237` CCCD 写入 `DISABLE_NOTIFICATION_VALUE` 或 `ENABLE_INDICATION_VALUE`，开关关闭后 ESP32 立即感知并向 PC 回报未订阅状态；同步新增「前台自动写入手机剪贴板」独立开关。
+- **云端构建**：GitHub Actions Run `46813763204` 一次编译通过（1m41s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`（待真机安装实测）。
+
 ---
 
 ## 2026-12-01｜项目建仓、单向键盘基线审计优化与双系统中文支持

@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-02  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前基线 Commit：`4483e45`（`main` 分支）  
+> 当前基线 Commit：`328c092`（`main` 分支）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46807579900`（`keyboard_only` 1m50s + `bidirectional_hid` 1m58s）
-> - CareKey Lite 双向 APK（Gradle 8.4 / JDK 17）：Actions Run `46808067569`（1m46s）
+> - CareKey Lite 2.0 液态磨玻璃 APK（Gradle 8.4 / JDK 17）：Actions Run `46813763204`（1m41s）
 > - PC 端单文件脚本校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46810626738`
 
 ---
@@ -32,10 +32,10 @@
   - `tools/windows/CareKey_Clipboard_Win.bat`：唯一自包含单文件（纯明文 `.bat` 内嵌 PowerShell 5.1 + C# 5.0 调 `SetupAPI`/`hid.dll`/`RegisterHotKey`），双击静默驻留托盘，仅注册 `Ctrl+Alt+C` 一键复制并发送（无新选中时兜底发已有剪贴板）；
   - `tools/macos/CareKey_Clipboard_Mac.command`：唯一自包含单文件（内嵌纯系统 `python3` + `ctypes` 调 `IOKit.framework`，无需第三方库与输入监控权限），在自带「快捷指令」里绑定 `Control+Option+C` 即静默复制并发送，Finder 直接双击则打开检测/测试菜单；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
-- [x] **CareKey Lite 双向 Android App（`android/` + 云端打包）**：
-  - 迁入 `CareKey Lite` 源码并扩展 `BoardBleManager.kt`（`0x1236` → `0x1237` 级联 CCCD 订阅，连单向固件自动兼容降级，兼容 Android 9–14）；
-  - 新增全局单例 `PcClipboardStore.kt`（CRC-16 重组、最近 20 条持久化历史、前台自动写入系统剪贴板、后台发带「一键复制」动作的高优先级通知）；
-  - `LiteKeyboardActivity` 新增「来自电脑剪贴板」卡片（状态、预览、复制、填入输入框、历史弹窗）并由 `.github/workflows/build-android.yml` 云端自动打出 APK。
+- [x] **CareKey Lite 2.0 液态磨玻璃 Android App（`android/` + 云端打包）**：
+  - 全面重构为 **Morning Mist Liquid Glass（晨雾白液态磨玻璃，支持深色/跟随系统一键切换）**，含弥散光晕底幕（Android 12+ `RenderEffect` 模糊）、毛玻璃底部设置抽屉、动态变形进度/急停控制条、内联常用语胶囊条、独立剪贴板收件箱与卡片式信号格数连接页；
+  - `BoardBleManager.kt` 实现 `0x1236` → `0x1237` 级联 CCCD 订阅与**运行时动态取消/恢复 `0x1237` 订阅开关**（连单向固件自动兼容降级，兼容 Android 9–14）；
+  - `PcClipboardStore.kt` 实现 CRC-16 重组、最近 20 条持久化历史、独立「自动写入手机剪贴板」开关与后台通知「一键复制」，由 `.github/workflows/build-android.yml` 云端自动打出 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`。
 
 ---
 
