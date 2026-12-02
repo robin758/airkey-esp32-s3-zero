@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SelectAll
@@ -118,6 +119,7 @@ fun KeyboardTabScreen(
     bottomPadding: PaddingValues,
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
+    onOpenFullscreenEditor: () -> Unit,
     onPasteTap: () -> Unit,
     onPasteLongPress: () -> Unit,
     onClearInput: () -> Unit,
@@ -137,7 +139,7 @@ fun KeyboardTabScreen(
     val haptic = LocalHapticFeedback.current
     val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
 
-    val (bleLabel, bleDotColor, usbLabel, usbDotColor) = resolveDualLinkDisplay(
+    val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
         phoneHidState = phoneHidState,
         remembered = remembered,
@@ -166,17 +168,14 @@ fun KeyboardTabScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 顶部双药丸栏：左侧双链路状态（BLE + USB），右侧速切模式/速度胶囊
+        // 1. 顶部双药丸栏：左侧双段双链路（手机↔硬件 ｜ 硬件↔电脑），右侧速切模式/速度胶囊
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DualLinkStatusPill(
-                bleLabel = bleLabel,
-                bleDotColor = bleDotColor,
-                usbLabel = usbLabel,
-                usbDotColor = usbDotColor,
+                display = dualLink,
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenConnection()
@@ -188,12 +187,12 @@ fun KeyboardTabScreen(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onOpenQuickModeSheet()
                 },
-                shape = CircleShape,
+                shape = RoundedCornerShape(22.dp),
                 color = cs.primaryContainer,
-                modifier = Modifier.heightIn(min = 42.dp)
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
@@ -249,6 +248,32 @@ fun KeyboardTabScreen(
                         )
                     }
                     Spacer(Modifier.weight(1f))
+                    // 放大沉浸输入按钮
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cs.primaryContainer)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenFullscreenEditor()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInFull,
+                            contentDescription = "沉浸放大输入",
+                            tint = cs.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "放大",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.onPrimaryContainer
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                     // 一键粘贴胶囊（单击粘贴，长按粘贴并立即发送）
                     Row(
                         modifier = Modifier
@@ -745,69 +770,6 @@ private fun LatestClipboardMiniCard(
             }
         }
     }
-}
-
-private data class QuadLink(
-    val bleLabel: String,
-    val bleDot: Color,
-    val usbLabel: String?,
-    val usbDot: Color?
-)
-
-private fun resolveDualLinkDisplay(
-    boardState: BoardLinkSnapshot,
-    phoneHidState: KeyboardSnapshot,
-    remembered: LiteConnectionMemory.Device?,
-    silentReconnecting: Boolean,
-    cs: androidx.compose.material3.ColorScheme
-): QuadLink = when {
-    boardState.connected -> {
-        val name = shortenBoardLabel(boardState.deviceName)
-        when (boardState.usbMounted) {
-            true -> QuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = if (boardState.clipboardSubscribed) "USB·双向" else "USB·单向",
-                usbDot = ExpressiveAccents.Safe
-            )
-            false -> QuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = "未插电脑",
-                usbDot = ExpressiveAccents.Caution
-            )
-            null -> QuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = if (boardState.clipboardSubscribed) "双向" else "单向",
-                usbDot = if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.onSurfaceVariant
-            )
-        }
-    }
-    phoneHidState.connected -> QuadLink(
-        bleLabel = "${phoneHidState.deviceName ?: "电脑"} · 直连",
-        bleDot = ExpressiveAccents.Safe,
-        usbLabel = null,
-        usbDot = null
-    )
-    silentReconnecting -> QuadLink(
-        bleLabel = "自动重连 ${shortenBoardLabel(remembered?.name)}…",
-        bleDot = ExpressiveAccents.Caution,
-        usbLabel = null,
-        usbDot = null
-    )
-    remembered != null -> QuadLink(
-        bleLabel = "点击重连 ${shortenBoardLabel(remembered.name)}",
-        bleDot = cs.outline,
-        usbLabel = null,
-        usbDot = null
-    )
-    else -> QuadLink(
-        bleLabel = "未连接设备 · 点击配对",
-        bleDot = cs.outline,
-        usbLabel = null,
-        usbDot = null
-    )
 }
 
 fun shortenBoardLabel(raw: String?): String {

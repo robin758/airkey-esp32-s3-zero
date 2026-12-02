@@ -290,6 +290,7 @@ object PcClipboardStore {
                     if (totalLen <= 0 || totalLen > MAX_CLIP_BYTES || totalChunks <= 0) {
                         lastAssemblerError = "收到非法剪贴板头 (len=$totalLen, chunks=$totalChunks)"
                         Log.w(TAG, lastAssemblerError!!)
+                        LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                         resetAssemblerLocked()
                         return
                     }
@@ -326,6 +327,7 @@ object PcClipboardStore {
                         if (fullBytes.size != expectedTotalLen || actualCrc != expectedCrc16) {
                             lastAssemblerError = "剪贴板校验失败 (len=${fullBytes.size}/$expectedTotalLen, crc=0x${actualCrc.toString(16)}/0x${expectedCrc16.toString(16)})"
                             Log.e(TAG, lastAssemblerError!!)
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                             resetAssemblerLocked()
                         } else {
                             val decoded = String(fullBytes, Charsets.UTF_8)
@@ -345,6 +347,11 @@ object PcClipboardStore {
                             resetAssemblerLocked()
                             completedItem = item
                             Log.i(TAG, "Clipboard RX complete: ${decoded.length} chars (${fullBytes.size} bytes)")
+                            LogStore.append(
+                                LogChannel.BOARD_PC,
+                                LogLevel.OK,
+                                "收到电脑剪贴板：${decoded.length} 字 (${fullBytes.size}B，CRC-16 校验通过)"
+                            )
                         }
                     }
                     Unit

@@ -18,6 +18,7 @@ import android.util.Log
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -169,6 +170,12 @@ class BoardBleManager(private val context: Context) {
         ready = false
         mtu = 20
         pendingAddress = device.address
+        val displayLabel = try {
+            device.name?.takeIf { it.isNotBlank() }
+        } catch (_: SecurityException) {
+            null
+        } ?: device.address
+        LogStore.startNewSession("连接开发板 $displayLabel (${device.address})")
         try {
             gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             if (gatt == null) {
@@ -180,6 +187,7 @@ class BoardBleManager(private val context: Context) {
             Log.d(TAG, "Connecting to ${device.address}")
         } catch (e: SecurityException) {
             pendingAddress = null
+            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "蓝牙权限被拒绝：${e.message}")
             onError?.invoke("蓝牙权限被拒绝: ${e.message}")
         } catch (e: Exception) {
             failConnection("发起连接失败: ${e.message}")
@@ -187,6 +195,7 @@ class BoardBleManager(private val context: Context) {
     }
 
     fun disconnect() {
+        val hadActive = ready || pendingAddress != null || gatt != null
         handler.removeCallbacks(connectionTimeout)
         writeQueue.clear()
         writing = false
@@ -211,6 +220,9 @@ class BoardBleManager(private val context: Context) {
         notifyCharacteristic = null
         clipboardCharacteristic = null
         publishState()
+        if (hadActive) {
+            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "已主动断开与开发板的蓝牙连接")
+        }
     }
 
     fun isConnected(): Boolean = ready
@@ -298,6 +310,7 @@ class BoardBleManager(private val context: Context) {
             offset = end
         }
         writeNext(characteristic)
+        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "已向开发板下发急停指令 (STOP)")
         return true
     }
 
@@ -338,10 +351,16 @@ class BoardBleManager(private val context: Context) {
             .putString("board_address", connectedAddress)
             .apply()
         publishState()
+        LogStore.append(
+            LogChannel.PHONE_BOARD,
+            LogLevel.OK,
+            "蓝牙链路就绪：$connectedDeviceName (MTU=$mtu，0x1237=${if (clipboardSubscribed) "双向已订阅" else "单向/未订阅"})"
+        )
         handler.post { onConnectionStateChanged?.invoke(true) }
     }
 
     private fun failConnection(message: String) {
+        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "连接失败：$message")
         handler.removeCallbacks(connectionTimeout)
         ready = false
         clipboardSubscribed = false
@@ -438,6 +457,9 @@ class BoardBleManager(private val context: Context) {
         return try {
             sendAction()
             withTimeout(timeoutMs) { ack.await() }
+        } catch (e: TimeoutCancellationException) {
+            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "等待开发板指令响应超时 (${timeoutMs}ms)")
+            throw e
         } finally {
             synchronized(this) {
                 if (pendingCommandAck === ack) pendingCommandAck = null
@@ -495,6 +517,7 @@ class BoardBleManager(private val context: Context) {
 
         override fun onScanFailed(errorCode: Int) {
             scanning = false
+            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 扫描失败 (errorCode=$errorCode)")
             handler.post {
                 onScanStateChanged?.invoke(false)
                 onError?.invoke("扫描失败，错误码: $errorCode")
@@ -520,6 +543,7 @@ class BoardBleManager(private val context: Context) {
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "Connected, requesting MTU")
+                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，请求协商 MTU=247")
                 if (!callbackGatt.requestMtu(247)) callbackGatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.removeCallbacks(connectionTimeout)
@@ -541,6 +565,11 @@ class BoardBleManager(private val context: Context) {
                 clipboardCharacteristic = null
                 callbackGatt.close()
                 publishState()
+                if (status == BluetoothGatt.GATT_SUCCESS) {
+                    LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "BLE 连接已断开 (status=0)")
+                } else {
+                    LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 异常断开 (GATT status=$status)")
+                }
                 handler.post {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
                         onError?.invoke("BLE 已断开，状态码 $status")
@@ -552,6 +581,11 @@ class BoardBleManager(private val context: Context) {
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
             this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 20
+            LogStore.append(
+                LogChannel.PHONE_BOARD,
+                if (status == BluetoothGatt.GATT_SUCCESS) LogLevel.INFO else LogLevel.WARN,
+                "MTU 协商结果：mtu=${this@BoardBleManager.mtu} (status=$status)，开始发现 GATT 服务"
+            )
             gatt.discoverServices()
         }
 
@@ -571,6 +605,11 @@ class BoardBleManager(private val context: Context) {
             clipboardCharacteristic = service.getCharacteristic(CLIPBOARD_CHAR_UUID)
             clipboardSubscribed = false
             pendingSubscribeStep = SUB_STEP_NONE
+            LogStore.append(
+                LogChannel.PHONE_BOARD,
+                LogLevel.INFO,
+                "发现桥接服务 0x1234（0x1237=${if (clipboardCharacteristic != null) "存在·双向固件" else "无·纯单向固件"}）"
+            )
 
             if (cmdCharacteristic == null) {
                 failConnection("未找到 ESP32-S3 写入特征 1235")
@@ -618,7 +657,10 @@ class BoardBleManager(private val context: Context) {
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
             writing = false
-            if (status != BluetoothGatt.GATT_SUCCESS) handler.post { onError?.invoke("特征值写入失败: $status") }
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 失败 (GATT status=$status)")
+                handler.post { onError?.invoke("特征值写入失败: $status") }
+            }
             writeNextIfReady()
         }
 
@@ -628,6 +670,7 @@ class BoardBleManager(private val context: Context) {
                 SUB_STEP_STATUS -> {
                     pendingSubscribeStep = SUB_STEP_NONE
                     if (status == BluetoothGatt.GATT_SUCCESS) {
+                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1236 状态回报通道订阅成功")
                         subscribeClipboardIfPresent(gatt)
                     } else {
                         failConnection("启用板子状态通知失败: $status")
@@ -638,9 +681,11 @@ class BoardBleManager(private val context: Context) {
                     if (status == BluetoothGatt.GATT_SUCCESS) {
                         clipboardSubscribed = true
                         Log.i(TAG, "Subscribed bidirectional clipboard char 0x1237")
+                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1237 双向剪贴板通道订阅成功")
                     } else {
                         clipboardSubscribed = false
                         Log.w(TAG, "Failed to subscribe clipboard char 0x1237 (status=$status), continuing in 1-way keyboard mode")
+                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "0x1237 订阅失败 (status=$status)，降级为单向键盘模式")
                     }
                     markReady(gatt)
                 }
@@ -648,6 +693,11 @@ class BoardBleManager(private val context: Context) {
                     pendingSubscribeStep = SUB_STEP_NONE
                     clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
                     Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
+                    LogStore.append(
+                        LogChannel.PHONE_BOARD,
+                        if (clipboardSubscribed) LogLevel.OK else LogLevel.ERROR,
+                        "动态开启 0x1237 订阅：${if (clipboardSubscribed) "成功" else "失败 (status=$status)"}"
+                    )
                     publishState()
                     handler.post { onConnectionStateChanged?.invoke(true) }
                 }
@@ -655,6 +705,7 @@ class BoardBleManager(private val context: Context) {
                     pendingSubscribeStep = SUB_STEP_NONE
                     clipboardSubscribed = false
                     Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
+                    LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "动态退订 0x1237（已切为纯单向，status=$status）")
                     publishState()
                     handler.post { onConnectionStateChanged?.invoke(true) }
                 }
@@ -675,19 +726,35 @@ class BoardBleManager(private val context: Context) {
             if (data.isNotEmpty()) {
                 when {
                     data.startsWith("STATUS:USB=1") -> {
+                        val changed = usbMounted != true
                         usbMounted = true
                         publishState()
+                        if (changed) {
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
+                        }
                         handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("STATUS:USB=0") -> {
+                        val changed = usbMounted != false
                         usbMounted = false
                         publishState()
+                        if (changed) {
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
+                        }
                         handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("DBG:") -> {
                         if (data.contains("mount=1")) usbMounted = true
                         else if (data.contains("mount=0")) usbMounted = false
                         publishState()
+                        LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
+                    }
+                    data == "OK:STOPPED" -> {
+                        LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件确认已急停并释放全部按键 (OK:STOPPED)")
+                    }
+                    data.startsWith("ERR") -> {
+                        val ch = if (data.contains("HID")) LogChannel.BOARD_PC else LogChannel.PHONE_BOARD
+                        LogStore.append(ch, LogLevel.ERROR, "固件返回错误：$data")
                     }
                 }
                 handler.post { onDataReceived?.invoke(data) }

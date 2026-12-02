@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
@@ -79,10 +80,13 @@ fun SettingsTabScreen(
     themeMode: Int,
     paletteId: String,
     dynamicColor: Boolean,
+    logCount: Int,
+    logErrorCount: Int,
     bottomPadding: PaddingValues,
     onToggleMinimalMode: (Boolean) -> Unit,
     onOpenConnection: () -> Unit,
     onRunDiagnostics: () -> Unit,
+    onOpenRuntimeLog: () -> Unit,
     onSelectUnicodeMode: (Int) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAsciiAlt: (Boolean) -> Unit,
@@ -135,7 +139,7 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.1",
+                    text = "v3.2",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -147,7 +151,7 @@ fun SettingsTabScreen(
         OrionSection(title = "工作模式") {
             OrionToggleRow(
                 title = "极简模式（单框快速输入）",
-                subtitle = "开启后隐藏「患者」与分块界面，仅保留单输入框、收件箱与设置；下次打开自动记住",
+                subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置；下次打开自动记住",
                 checked = minimalMode,
                 onCheckedChange = onToggleMinimalMode,
                 icon = Icons.Rounded.Bolt,
@@ -193,6 +197,37 @@ fun SettingsTabScreen(
                 iconShape = MaterialShapes.SoftBurst.toShape(),
                 onClick = onRunDiagnostics
             ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            val logSub = when {
+                logErrorCount > 0 -> "本次已记录 $logCount 条（含 $logErrorCount 条错误），点击复制或导出排查"
+                logCount > 0 -> "本次已记录 $logCount 条（上限 300 条），可复制或导出 .txt 分析"
+                else -> "记录手机↔硬件与硬件↔电脑连接及错误，下次新连接自动清空"
+            }
+            OrionRow(
+                title = "运行日志（本次连接）",
+                subtitle = logSub,
+                icon = Icons.Rounded.Article,
+                iconAccent = if (logErrorCount > 0) ExpressiveAccents.Danger else ExpressiveAccents.Indigo,
+                iconShape = MaterialShapes.Pill.toShape(),
+                onClick = onOpenRuntimeLog
+            ) {
+                if (logErrorCount > 0) {
+                    Surface(shape = CircleShape, color = cs.errorContainer) {
+                        Text(
+                            text = "${logErrorCount}错",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,

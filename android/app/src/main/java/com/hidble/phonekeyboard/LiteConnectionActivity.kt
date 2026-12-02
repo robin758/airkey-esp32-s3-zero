@@ -384,6 +384,7 @@ class LiteConnectionActivity : AppCompatActivity() {
             return
         }
         KeyboardRuntime.enable()
+        LogStore.startNewSession("直连电脑蓝牙 HID：$name (${device.address})")
         handler.postDelayed({
             KeyboardRuntime.connectComputer(device)
             LiteConnectionMemory.save(this, LiteConnectionMemory.KIND_COMPUTER, device.address, name)

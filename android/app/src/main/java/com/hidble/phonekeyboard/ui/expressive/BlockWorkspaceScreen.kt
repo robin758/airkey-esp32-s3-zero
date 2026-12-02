@@ -126,7 +126,7 @@ fun BlockWorkspaceScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
-    val (bleLabel, bleDotColor, usbLabel, usbDotColor) = resolveBlockDualLink(
+    val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
         phoneHidState = phoneHidState,
         remembered = remembered,
@@ -153,18 +153,15 @@ fun BlockWorkspaceScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. 顶部双药丸栏：左双链路状态，右模式/速率速切
+        // 1. 顶部双药丸栏：左双段双链路（手机↔硬件 ｜ 硬件↔电脑），右模式/速率速切
         item(key = "top_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DualLinkStatusPill(
-                    bleLabel = bleLabel,
-                    bleDotColor = bleDotColor,
-                    usbLabel = usbLabel,
-                    usbDotColor = usbDotColor,
+                    display = dualLink,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenConnection()
@@ -176,12 +173,12 @@ fun BlockWorkspaceScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onOpenQuickModeSheet()
                     },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(22.dp),
                     color = cs.primaryContainer,
-                    modifier = Modifier.heightIn(min = 42.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -849,47 +846,4 @@ private fun BlockWorkspaceClipMiniCard(
             }
         }
     }
-}
-
-private data class BlockQuadLink(
-    val bleLabel: String,
-    val bleDot: Color,
-    val usbLabel: String?,
-    val usbDot: Color?
-)
-
-private fun resolveBlockDualLink(
-    boardState: BoardLinkSnapshot,
-    phoneHidState: KeyboardSnapshot,
-    remembered: LiteConnectionMemory.Device?,
-    silentReconnecting: Boolean,
-    cs: androidx.compose.material3.ColorScheme
-): BlockQuadLink = when {
-    boardState.connected -> {
-        val name = shortenBoardLabel(boardState.deviceName)
-        when (boardState.usbMounted) {
-            true -> BlockQuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = if (boardState.clipboardSubscribed) "USB·双向" else "USB·单向",
-                usbDot = ExpressiveAccents.Safe
-            )
-            false -> BlockQuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = "未插电脑",
-                usbDot = ExpressiveAccents.Caution
-            )
-            null -> BlockQuadLink(
-                bleLabel = name,
-                bleDot = ExpressiveAccents.Safe,
-                usbLabel = if (boardState.clipboardSubscribed) "双向" else "单向",
-                usbDot = if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.onSurfaceVariant
-            )
-        }
-    }
-    phoneHidState.connected -> BlockQuadLink("${phoneHidState.deviceName ?: "电脑"} · 直连", ExpressiveAccents.Safe, null, null)
-    silentReconnecting -> BlockQuadLink("自动重连 ${shortenBoardLabel(remembered?.name)}…", ExpressiveAccents.Caution, null, null)
-    remembered != null -> BlockQuadLink("点击重连 ${shortenBoardLabel(remembered.name)}", cs.outline, null, null)
-    else -> BlockQuadLink("未连接设备 · 点击配对", cs.outline, null, null)
 }

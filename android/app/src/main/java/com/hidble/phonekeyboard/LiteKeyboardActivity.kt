@@ -53,6 +53,7 @@ import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
 import com.hidble.phonekeyboard.ui.expressive.InboxTabScreen
 import com.hidble.phonekeyboard.ui.expressive.KeyboardTabScreen
 import com.hidble.phonekeyboard.ui.expressive.LiteTabs
+import com.hidble.phonekeyboard.ui.expressive.MinimalImmersiveEditorScreen
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptDeploySheet
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
 import com.hidble.phonekeyboard.ui.expressive.OrionFloatingPillDock
@@ -63,6 +64,7 @@ import com.hidble.phonekeyboard.ui.expressive.PatientsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.PhraseEditorSheet
 import com.hidble.phonekeyboard.ui.expressive.QuickModeSpeedSheet
 import com.hidble.phonekeyboard.ui.expressive.QuickPatientSwitcherSheet
+import com.hidble.phonekeyboard.ui.expressive.RuntimeLogScreen
 import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
 import com.hidble.phonekeyboard.ui.expressive.StatusTone
@@ -126,6 +128,26 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
+    // Android SAF 零权限运行日志 (.txt) 导出器
+    private var pendingExportLog: String? = null
+    private val exportLogLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val txt = pendingExportLog
+        pendingExportLog = null
+        if (uri == null || txt == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(txt.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("无法打开目标文件写入流")
+        }.onSuccess {
+            Toast.makeText(this, "已导出运行诊断日志 (.txt)", Toast.LENGTH_LONG).show()
+        }.onFailure { err ->
+            Toast.makeText(this, "日志导出失败：${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // 响应式 UI 状态
     private var selectedTab by mutableIntStateOf(LiteTabs.INPUT)
     private var minimalMode by mutableStateOf(false)
@@ -151,9 +173,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var outputProgress by mutableStateOf(OutputProgressState())
     private var customStatusBanner by mutableStateOf<StatusBannerState?>(null)
 
-    // 全屏二级界面状态（患者临床复盘 & 信息块放大编辑）
+    // 全屏二级界面状态（患者临床复盘、信息块放大编辑、极简沉浸输入、运行日志）
     private var reviewingPatientId by mutableStateOf<String?>(null)
     private var expandedBlockTarget by mutableStateOf<Pair<String, String>?>(null)
+    private var showMinimalFullscreenEditor by mutableStateOf(false)
+    private var showRuntimeLogScreen by mutableStateOf(false)
 
     // 弹窗 / 底部抽屉状态
     private var showQuickModeSheet by mutableStateOf(false)
@@ -233,6 +257,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         setContent {
             val boardState by BoardLink.stateFlow(this@LiteKeyboardActivity).collectAsState()
             val patientState by PatientNotesStore.state.collectAsState()
+            val runtimeLogs by LogStore.entries.collectAsState()
             val activePatient = patientState.activePatient ?: PatientNotesStore.activePatient(this@LiteKeyboardActivity)
             val imeVisible = WindowInsets.isImeVisible
 
@@ -248,7 +273,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 val b = p?.blocks?.firstOrNull { it.id == bid }
                 if (p != null && b != null) p to b else null
             }
-            val hasFullscreenOverlay = reviewingPatient != null || expandedPair != null
+            val hasFullscreenOverlay = reviewingPatient != null ||
+                expandedPair != null ||
+                showMinimalFullscreenEditor ||
+                showRuntimeLogScreen
 
             CareKeyExpressiveTheme(
                 themeMode = themeMode,
@@ -293,6 +321,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
                                         },
                                         onOpenQuickModeSheet = { showQuickModeSheet = true },
+                                        onOpenFullscreenEditor = { showMinimalFullscreenEditor = true },
                                         onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
                                         onPasteLongPress = { pasteFromSystemClipboard(autoSend = true) },
                                         onClearInput = { clearInput() },
@@ -425,12 +454,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     themeMode = themeMode,
                                     paletteId = paletteId,
                                     dynamicColor = dynamicColor,
+                                    logCount = runtimeLogs.size,
+                                    logErrorCount = runtimeLogs.count { it.level == LogLevel.ERROR },
                                     bottomPadding = dockBottomPadding,
                                     onToggleMinimalMode = { applyMinimalMode(it) },
                                     onOpenConnection = {
                                         startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
                                     },
                                     onRunDiagnostics = { runBoardDiagnostics() },
+                                    onOpenRuntimeLog = { showRuntimeLogScreen = true },
                                     onSelectUnicodeMode = { applyUnicodeMode(it) },
                                     onChangeSpeed = { applySpeed(it) },
                                     onToggleAsciiAlt = { applyAsciiAlt(it) },
@@ -535,6 +567,54 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onTogglePause = { togglePauseOutput() },
                                 onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
                                 onClose = { expandedBlockTarget = null }
+                            )
+                        }
+
+                        // 第四层：极简模式全屏沉浸输入界面
+                        if (showMinimalFullscreenEditor) {
+                            MinimalImmersiveEditorScreen(
+                                textValue = textValue,
+                                onTextChange = { textValue = it },
+                                unicodeMode = unicodeMode,
+                                macHexEnabled = macHexEnabled,
+                                phrases = phrases,
+                                outputProgress = outputProgress,
+                                onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
+                                onCopyText = { txt -> copyPlainText(txt, "输入内容") },
+                                onSendText = { txt ->
+                                    startOutputWithText(txt, taskTitle = "正在输入到电脑")
+                                },
+                                onSendQuickKey = { key, label -> sendQuickControlKey(key, label) },
+                                onSendQuickMod = { combo, label -> sendQuickModCombo(combo, label) },
+                                onLongPressPhrase = { idx -> phraseEditorIndex = idx },
+                                onAddPhrase = { phraseEditorIndex = -1 },
+                                onTogglePause = { togglePauseOutput() },
+                                onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
+                                onClose = { showMinimalFullscreenEditor = false }
+                            )
+                        }
+
+                        // 第五层：运行诊断日志全屏页
+                        if (showRuntimeLogScreen) {
+                            RuntimeLogScreen(
+                                entries = runtimeLogs,
+                                onCopyLog = {
+                                    val report = buildRuntimeLogReport(boardState)
+                                    PcClipboardStore.copyToSystemClipboard(this@LiteKeyboardActivity, report)
+                                    Toast.makeText(
+                                        this@LiteKeyboardActivity,
+                                        "已复制运行诊断日志（${runtimeLogs.size} 条）",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onExportLog = {
+                                    launchExportRuntimeLog(buildRuntimeLogReport(boardState))
+                                },
+                                onClearLog = {
+                                    LogStore.clear()
+                                    Toast.makeText(this@LiteKeyboardActivity, "已清空运行日志", Toast.LENGTH_SHORT).show()
+                                },
+                                onBack = { showRuntimeLogScreen = false }
                             )
                         }
                     }
@@ -909,6 +989,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
             if (selectedTab == LiteTabs.PATIENTS) {
                 selectedTab = LiteTabs.INPUT
             }
+        } else {
+            showMinimalFullscreenEditor = false
         }
         Toast.makeText(
             this,
@@ -1005,6 +1087,46 @@ class LiteKeyboardActivity : AppCompatActivity() {
             pendingExportMarkdown = null
             Toast.makeText(this, "无法调起系统文件选择器：${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun launchExportRuntimeLog(reportText: String) {
+        pendingExportLog = reportText
+        try {
+            exportLogLauncher.launch(LogStore.suggestedLogFileName())
+        } catch (e: Exception) {
+            pendingExportLog = null
+            Toast.makeText(this, "无法调起系统文件选择器：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun buildRuntimeLogReport(board: BoardLinkSnapshot): String {
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
+        }.getOrDefault("unknown")
+        val bleSummary = when {
+            board.connected -> "已连接 (${board.deviceName ?: "ESP32"} / ${board.address ?: "-"})"
+            phoneHidState.connected -> "手机直连电脑 (${phoneHidState.deviceName ?: "-"})"
+            else -> "未连接"
+        }
+        val usbSummary = when (board.usbMounted) {
+            true -> if (board.clipboardSubscribed) "已挂载电脑 (双向 0x1237 已订阅)" else "已挂载电脑 (单向)"
+            false -> "未挂载电脑 (仅供电或未插稳)"
+            null -> "未知 / 待连接"
+        }
+        val modeName = when (unicodeMode) {
+            TypingEngine.MODE_GBK -> "GBK"
+            TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六进制" else "Win十六进制"
+            TypingEngine.MODE_ALTX -> "Alt+X"
+            else -> "Unicode十进制"
+        }
+        val headers = listOf(
+            "应用版本" to versionName,
+            "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
+            "手机↔硬件" to bleSummary,
+            "硬件↔电脑" to usbSummary,
+            "输入参数" to "$modeName · ${speedLevel}档 · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
+        )
+        return LogStore.formatForExport(headers)
     }
 
     private fun pasteClipboardIntoBlock(patientId: String, block: PatientBlock) {
@@ -1110,6 +1232,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun checkBoardUsbReadyForTyping(terminal: TerminalDefinition = OutputRouter.selected(this)): Boolean {
         if (terminal.isBoard && BoardLink.isConnected() && BoardLink.isBoardUsbMounted() == false) {
             val msg = "开发板 USB 尚未连接电脑，请检查数据线后再发送"
+            LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "发送已前置拦截：$msg")
             customStatusBanner = StatusBannerState(msg, StatusTone.WARN)
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             return false
@@ -1269,7 +1392,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val lines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
         expandedBlockTarget = null
         reviewingPatientId = null
+        showMinimalFullscreenEditor = false
         switchToTab(LiteTabs.INPUT)
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            LogLevel.INFO,
+            "开始离线部署脚本：${option.targetFileName}（共 ${lines.size} 行，速度 ${speedLevel} 档）"
+        )
 
         val generation = ++outputGeneration
         val control = TextOutputControl()
@@ -1378,6 +1507,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
         activeOutputIsBoard = terminal.isBoard
         val targetDevice = connectedDeviceName() ?: terminal.displayName
         val total = text.codePointCount(0, text.length)
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            LogLevel.INFO,
+            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档，通道=${if (terminal.isBoard) "ESP32" else "直连HID"}）"
+        )
         outputProgress = OutputProgressState(
             active = true,
             paused = false,
@@ -1472,6 +1606,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
         outputControl = null
         sendJob = null
         outputProgress = OutputProgressState()
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            if (success) LogLevel.OK else LogLevel.ERROR,
+            "输出结束：$message"
+        )
         customStatusBanner = StatusBannerState(
             message = message,
             tone = if (success) StatusTone.SUCCESS else StatusTone.DANGER

@@ -86,6 +86,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.hidble.phonekeyboard.BoardLinkSnapshot
+import com.hidble.phonekeyboard.KeyboardSnapshot
+import com.hidble.phonekeyboard.LiteConnectionMemory
 import androidx.core.graphics.ColorUtils
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -336,7 +340,7 @@ fun OrionRow(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.45f),
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             if (!subtitle.isNullOrBlank()) {
@@ -344,8 +348,6 @@ fun OrionRow(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (enabled) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.45f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
@@ -619,66 +621,174 @@ fun OrionEmptyState(
     }
 }
 
-/** 顶部双链路状态药丸：手机↔ESP32 蓝牙状态 + ESP32↔电脑 USB 挂载状态 */
+/** 顶部双链路展示模型：始终明确区分「手机↔硬件」与「硬件↔电脑」两段状态 */
+data class DualLinkDisplay(
+    val leftTitle: String,
+    val leftStatus: String,
+    val leftDotColor: Color,
+    val leftTextColor: Color,
+    val rightTitle: String,
+    val rightStatus: String,
+    val rightDotColor: Color,
+    val rightTextColor: Color
+)
+
+fun resolveDualLinkDisplay(
+    boardState: BoardLinkSnapshot,
+    phoneHidState: KeyboardSnapshot,
+    remembered: LiteConnectionMemory.Device?,
+    silentReconnecting: Boolean,
+    cs: androidx.compose.material3.ColorScheme
+): DualLinkDisplay = when {
+    boardState.connected -> {
+        val (rightStatus, rightDot, rightText) = when (boardState.usbMounted) {
+            true -> Triple(
+                if (boardState.clipboardSubscribed) "USB 双向" else "USB 已连",
+                ExpressiveAccents.Safe,
+                ExpressiveAccents.Safe
+            )
+            false -> Triple(
+                "USB 未插",
+                ExpressiveAccents.Caution,
+                ExpressiveAccents.Caution
+            )
+            null -> Triple(
+                if (boardState.clipboardSubscribed) "双向就绪" else "状态未知",
+                if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.outline,
+                if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.onSurfaceVariant
+            )
+        }
+        DualLinkDisplay(
+            leftTitle = "手机↔硬件",
+            leftStatus = "蓝牙已连",
+            leftDotColor = ExpressiveAccents.Safe,
+            leftTextColor = ExpressiveAccents.Safe,
+            rightTitle = "硬件↔电脑",
+            rightStatus = rightStatus,
+            rightDotColor = rightDot,
+            rightTextColor = rightText
+        )
+    }
+    phoneHidState.connected -> DualLinkDisplay(
+        leftTitle = "手机↔电脑",
+        leftStatus = "直连已连",
+        leftDotColor = ExpressiveAccents.Safe,
+        leftTextColor = ExpressiveAccents.Safe,
+        rightTitle = "硬件桥接",
+        rightStatus = "未使用",
+        rightDotColor = cs.outline,
+        rightTextColor = cs.onSurfaceVariant
+    )
+    silentReconnecting -> DualLinkDisplay(
+        leftTitle = "手机↔硬件",
+        leftStatus = "重连中…",
+        leftDotColor = ExpressiveAccents.Caution,
+        leftTextColor = ExpressiveAccents.Caution,
+        rightTitle = "硬件↔电脑",
+        rightStatus = "待连硬件",
+        rightDotColor = cs.outline,
+        rightTextColor = cs.onSurfaceVariant
+    )
+    else -> DualLinkDisplay(
+        leftTitle = "手机↔硬件",
+        leftStatus = if (remembered != null) "未连·点重连" else "未连接",
+        leftDotColor = cs.outline,
+        leftTextColor = cs.onSurface,
+        rightTitle = "硬件↔电脑",
+        rightStatus = "待连硬件",
+        rightDotColor = cs.outline,
+        rightTextColor = cs.onSurfaceVariant
+    )
+}
+
+/** 顶部双链路状态药丸（布局 A）：单行双层双段，左格手机↔硬件，右格硬件↔电脑 */
 @Composable
 fun DualLinkStatusPill(
-    bleLabel: String,
-    bleDotColor: Color,
-    usbLabel: String?,
-    usbDotColor: Color?,
+    display: DualLinkDisplay,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 42.dp),
-        shape = CircleShape,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerHigh,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            LinkSegmentColumn(
+                title = display.leftTitle,
+                status = display.leftStatus,
+                dotColor = display.leftDotColor,
+                textColor = display.leftTextColor,
+                modifier = Modifier.weight(1f)
+            )
             Box(
                 Modifier
-                    .size(9.dp)
+                    .padding(horizontal = 8.dp)
+                    .width(1.dp)
+                    .height(24.dp)
+                    .background(cs.outlineVariant.copy(alpha = 0.65f))
+            )
+            LinkSegmentColumn(
+                title = display.rightTitle,
+                status = display.rightStatus,
+                dotColor = display.rightDotColor,
+                textColor = display.rightTextColor,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LinkSegmentColumn(
+    title: String,
+    status: String,
+    dotColor: Color,
+    textColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp
+            ),
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(7.dp)
                     .clip(CircleShape)
-                    .background(bleDotColor)
+                    .background(dotColor)
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
-                text = bleLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = cs.onSurface,
+                text = status,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = textColor,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                overflow = TextOverflow.Ellipsis
             )
-            if (!usbLabel.isNullOrBlank() && usbDotColor != null) {
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(14.dp)
-                        .background(cs.outlineVariant)
-                )
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(usbDotColor)
-                )
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = usbLabel,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = usbDotColor,
-                    maxLines = 1
-                )
-            }
         }
     }
 }

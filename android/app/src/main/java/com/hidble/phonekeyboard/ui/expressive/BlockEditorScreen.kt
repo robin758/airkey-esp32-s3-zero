@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -67,10 +66,9 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.TypingEngine
 
 /**
- * 信息块专属「放大沉浸编辑界面」。
+ * 临床信息块专属「放大沉浸编辑界面」。
  * 吃满屏幕与软键盘上方空间，内置块标题修改、一键粘贴（轻点/长按直发）、5 枚微键、常用语与单块发送。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun ExpandedBlockEditorScreen(
     patientName: String,
@@ -92,12 +90,6 @@ fun ExpandedBlockEditorScreen(
     onEmergencyStop: () -> Unit,
     onClose: () -> Unit
 ) {
-    BackHandler { onClose() }
-
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
-
     var tfv by remember(block.id) {
         mutableStateOf(TextFieldValue(text = block.content, selection = TextRange(block.content.length)))
     }
@@ -107,22 +99,124 @@ fun ExpandedBlockEditorScreen(
         }
     }
 
-    fun updateField(next: TextFieldValue) {
-        tfv = next
-        onUpdateContent(next.text)
-    }
+    ImmersiveTextEditorCore(
+        title = block.title,
+        subtitlePrefix = patientName,
+        placeholder = "正在放大录入「${block.title}」…\n支持系统语音听写、粘贴与常用语一键插入，内容自动本地离线保存。",
+        sendButtonLabel = "发送「${block.title}」到电脑",
+        textValue = tfv,
+        onTextValueChange = { next ->
+            tfv = next
+            onUpdateContent(next.text)
+        },
+        unicodeMode = unicodeMode,
+        macHexEnabled = macHexEnabled,
+        phrases = phrases,
+        outputProgress = outputProgress,
+        onRenameTitle = onRenameTitle,
+        onReadClipboard = onReadClipboard,
+        onCopyText = onCopyBlock,
+        onSendText = onSendThisBlock,
+        onSendQuickKey = onSendQuickKey,
+        onSendQuickMod = onSendQuickMod,
+        onLongPressPhrase = onLongPressPhrase,
+        onAddPhrase = onAddPhrase,
+        onTogglePause = onTogglePause,
+        onEmergencyStop = onEmergencyStop,
+        onClose = onClose
+    )
+}
+
+/**
+ * 极简模式专属「沉浸放大输入界面」。
+ * 直接同步单框 TextFieldValue，满屏录入长病历/语音听写，可一键直发电脑或返回极简主界面。
+ */
+@Composable
+fun MinimalImmersiveEditorScreen(
+    textValue: TextFieldValue,
+    onTextChange: (TextFieldValue) -> Unit,
+    unicodeMode: Int,
+    macHexEnabled: Boolean,
+    phrases: List<String>,
+    outputProgress: OutputProgressState,
+    onReadClipboard: () -> String,
+    onCopyText: (String) -> Unit,
+    onSendText: (String) -> Unit,
+    onSendQuickKey: (String, String) -> Unit,
+    onSendQuickMod: (String, String) -> Unit,
+    onLongPressPhrase: (Int) -> Unit,
+    onAddPhrase: () -> Unit,
+    onTogglePause: () -> Unit,
+    onEmergencyStop: () -> Unit,
+    onClose: () -> Unit
+) {
+    ImmersiveTextEditorCore(
+        title = "沉浸输入",
+        subtitlePrefix = "极简模式",
+        placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n提示：长按上方「粘贴」可直接粘贴并发送。",
+        sendButtonLabel = "发送到电脑",
+        textValue = textValue,
+        onTextValueChange = onTextChange,
+        unicodeMode = unicodeMode,
+        macHexEnabled = macHexEnabled,
+        phrases = phrases,
+        outputProgress = outputProgress,
+        onRenameTitle = null,
+        onReadClipboard = onReadClipboard,
+        onCopyText = onCopyText,
+        onSendText = onSendText,
+        onSendQuickKey = onSendQuickKey,
+        onSendQuickMod = onSendQuickMod,
+        onLongPressPhrase = onLongPressPhrase,
+        onAddPhrase = onAddPhrase,
+        onTogglePause = onTogglePause,
+        onEmergencyStop = onEmergencyStop,
+        onClose = onClose
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun ImmersiveTextEditorCore(
+    title: String,
+    subtitlePrefix: String,
+    placeholder: String,
+    sendButtonLabel: String,
+    textValue: TextFieldValue,
+    onTextValueChange: (TextFieldValue) -> Unit,
+    unicodeMode: Int,
+    macHexEnabled: Boolean,
+    phrases: List<String>,
+    outputProgress: OutputProgressState,
+    onRenameTitle: (() -> Unit)?,
+    onReadClipboard: () -> String,
+    onCopyText: (String) -> Unit,
+    onSendText: (String) -> Unit,
+    onSendQuickKey: (String, String) -> Unit,
+    onSendQuickMod: (String, String) -> Unit,
+    onLongPressPhrase: (Int) -> Unit,
+    onAddPhrase: () -> Unit,
+    onTogglePause: () -> Unit,
+    onEmergencyStop: () -> Unit,
+    onClose: () -> Unit
+) {
+    BackHandler { onClose() }
+
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
 
     fun insertAtCursor(snippet: String) {
-        val src = tfv.text
-        val start = tfv.selection.start.coerceIn(0, src.length)
-        val end = tfv.selection.end.coerceIn(0, src.length)
+        val src = textValue.text
+        val start = textValue.selection.start.coerceIn(0, src.length)
+        val end = textValue.selection.end.coerceIn(0, src.length)
         val from = minOf(start, end)
         val to = maxOf(start, end)
         val prefix = if (from > 0 && src[from - 1] != ' ' && src[from - 1] != '\n') " " else ""
         val suffix = if (to < src.length && src[to] != ' ' && src[to] != '\n') " " else ""
         val merged = src.substring(0, from) + prefix + snippet + suffix + src.substring(to)
         val cursor = from + prefix.length + snippet.length
-        updateField(TextFieldValue(text = merged, selection = TextRange(cursor)))
+        onTextValueChange(TextFieldValue(text = merged, selection = TextRange(cursor)))
     }
 
     Surface(
@@ -138,7 +232,7 @@ fun ExpandedBlockEditorScreen(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 1. 顶部栏：返回 + 块标题（点按可改名）+ 患者名/字数 + 完成
+            // 1. 顶部栏：返回 + 标题（块模式下点按可改名）+ 字数 + 完成
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -157,28 +251,30 @@ fun ExpandedBlockEditorScreen(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable { onRenameTitle() }
+                        .then(if (onRenameTitle != null) Modifier.clickable { onRenameTitle() } else Modifier)
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = block.title,
+                            text = title,
                             style = MaterialTheme.typography.titleLarge,
                             color = cs.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(Modifier.width(5.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "修改块标题",
-                            tint = cs.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
+                        if (onRenameTitle != null) {
+                            Spacer(Modifier.width(5.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "修改标题",
+                                tint = cs.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                     Text(
-                        text = "$patientName · ${tfv.text.length} 字",
+                        text = "$subtitlePrefix · ${textValue.text.length} 字",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant
                     )
@@ -222,8 +318,8 @@ fun ExpandedBlockEditorScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 val clip = onReadClipboard()
                                 if (clip.isNotBlank()) {
-                                    updateField(TextFieldValue(clip, TextRange(clip.length)))
-                                    onSendThisBlock(clip)
+                                    onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+                                    onSendText(clip)
                                 }
                             }
                         )
@@ -235,14 +331,14 @@ fun ExpandedBlockEditorScreen(
                     Text("粘贴（长按直发）", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
                 }
 
-                if (tfv.text.isNotBlank()) {
+                if (textValue.text.isNotBlank()) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cs.surfaceContainerHigh)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCopyBlock(tfv.text)
+                                onCopyText(textValue.text)
                             }
                             .padding(horizontal = 11.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -255,7 +351,7 @@ fun ExpandedBlockEditorScreen(
 
                 Spacer(Modifier.weight(1f))
 
-                if (tfv.text.isNotEmpty() && !outputProgress.active) {
+                if (textValue.text.isNotEmpty() && !outputProgress.active) {
                     Box(
                         modifier = Modifier
                             .size(32.dp)
@@ -263,16 +359,16 @@ fun ExpandedBlockEditorScreen(
                             .background(cs.surfaceContainerHigh)
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                updateField(TextFieldValue(""))
+                                onTextValueChange(TextFieldValue(""))
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "清空本块", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Clear, contentDescription = "清空", tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            // 3. 大屏沉浸输入区（吃满剩余全部高度！）
+            // 3. 大屏沉浸输入区（吃满剩余全部高度）
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -286,16 +382,16 @@ fun ExpandedBlockEditorScreen(
                         .fillMaxSize()
                         .padding(16.dp)
                 ) {
-                    if (tfv.text.isEmpty()) {
+                    if (textValue.text.isEmpty()) {
                         Text(
-                            text = "正在放大录入「${block.title}」…\n支持系统语音听写、粘贴与常用语一键插入，内容自动本地离线保存。",
+                            text = placeholder,
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.55f)
                         )
                     }
                     BasicTextField(
-                        value = tfv,
-                        onValueChange = { updateField(it) },
+                        value = textValue,
+                        onValueChange = onTextValueChange,
                         enabled = !outputProgress.active,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                         cursorBrush = SolidColor(cs.primary),
@@ -380,7 +476,7 @@ fun ExpandedBlockEditorScreen(
                 }
             }
 
-            // 6. 底部发送此块按钮（发送中切为波浪进度条 + 暂停/急停）
+            // 6. 底部发送按钮（发送中切为波浪进度条 + 暂停/急停）
             if (outputProgress.active) {
                 ActiveSendingProgressCard(
                     outputProgress = outputProgress,
@@ -389,10 +485,10 @@ fun ExpandedBlockEditorScreen(
                 )
             } else {
                 OrionActionButton(
-                    text = "发送「${block.title}」到电脑",
+                    text = sendButtonLabel,
                     icon = Icons.AutoMirrored.Rounded.Send,
-                    enabled = tfv.text.isNotBlank(),
-                    onClick = { onSendThisBlock(tfv.text) },
+                    enabled = textValue.text.isNotBlank(),
+                    onClick = { onSendText(textValue.text) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
