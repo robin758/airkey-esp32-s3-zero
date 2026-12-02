@@ -1,0 +1,364 @@
+package com.hidble.phonekeyboard
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+
+data class ReceivedClipboardItem(
+    val id: Long,
+    val text: String,
+    val timestampMs: Long,
+    val byteCount: Int
+)
+
+/**
+ * 全局「电脑 -> 手机」剪贴板接收与状态中心。
+ *
+ * 与 Activity 生命周期解耦，避免切后台或切换页面时漏收 BLE 0x1237 分片：
+ *  - App 在前台：自动写入系统剪贴板 + Toast 提示 + 实时刷新界面卡片
+ *  - App 在后台：发送带「一键复制」动作的系统通知（点按回前台自动写入系统剪贴板）
+ */
+object PcClipboardStore {
+
+    private const val TAG = "PcClipboardStore"
+    private const val PREFS_NAME = "hidble_prefs"
+    private const val KEY_HISTORY = "pc_clipboard_history"
+    private const val MAX_HISTORY = 20
+    private const val MAX_CLIP_BYTES = 32 * 1024
+
+    private const val PKT_START: Int = 0xC1
+    private const val PKT_DATA: Int = 0xC2
+
+    const val NOTIFICATION_CHANNEL_ID = "carekey_pc_clipboard"
+    private const val NOTIFICATION_ID = 4201
+    const val EXTRA_COPY_CLIPBOARD_TEXT = "extra_copy_clipboard_text"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val lock = Any()
+
+    private var initialized = false
+    private val history = ArrayList<ReceivedClipboardItem>()
+
+    // 当前正在重组的 BLE 0x1237 消息状态
+    private var activeMsgId: Int = -1
+    private var expectedTotalLen: Int = 0
+    private var expectedCrc16: Int = 0
+    private var expectedTotalChunks: Int = 0
+    private var receivedChunks: Array<ByteArray?>? = null
+    private var receivedChunkCount: Int = 0
+    private var lastAssemblerError: String? = null
+
+    fun initialize(context: Context) {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            if (initialized) return
+            initialized = true
+            loadHistoryLocked(appContext)
+        }
+        ensureNotificationChannel(appContext)
+    }
+
+    fun addListener(listener: () -> Unit) {
+        listeners.addIfAbsent(listener)
+    }
+
+    fun removeListener(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    fun latest(): ReceivedClipboardItem? = synchronized(lock) { history.firstOrNull() }
+
+    fun allItems(): List<ReceivedClipboardItem> = synchronized(lock) { history.toList() }
+
+    fun lastError(): String? = synchronized(lock) { lastAssemblerError }
+
+    fun deleteItem(context: Context, id: Long) {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            history.removeAll { it.id == id }
+            saveHistoryLocked(appContext)
+        }
+        notifyListeners()
+    }
+
+    fun clearHistory(context: Context) {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            history.clear()
+            saveHistoryLocked(appContext)
+        }
+        notifyListeners()
+    }
+
+    fun resetAssembler() {
+        synchronized(lock) {
+            activeMsgId = -1
+            expectedTotalLen = 0
+            expectedCrc16 = 0
+            expectedTotalChunks = 0
+            receivedChunks = null
+            receivedChunkCount = 0
+        }
+    }
+
+    /** CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF)，与固件/Windows/macOS/WebHID 严格一致 */
+    fun crc16Ccitt(data: ByteArray): Int {
+        var crc = 0xFFFF
+        for (b in data) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            for (bit in 0 until 8) {
+                crc = if ((crc and 0x8000) != 0) {
+                    ((crc shl 1) xor 0x1021) and 0xFFFF
+                } else {
+                    (crc shl 1) and 0xFFFF
+                }
+            }
+        }
+        return crc
+    }
+
+    fun onBlePacket(context: Context, packet: ByteArray) {
+        if (packet.isEmpty()) return
+        val appContext = context.applicationContext
+        initialize(appContext)
+
+        val pktType = packet[0].toInt() and 0xFF
+        var completedItem: ReceivedClipboardItem? = null
+
+        synchronized(lock) {
+            when (pktType) {
+                PKT_START -> {
+                    if (packet.size < 10) {
+                        Log.w(TAG, "Ignoring short START packet len=${packet.size}")
+                        return
+                    }
+                    val msgId = packet[1].toInt() and 0xFF
+                    val totalLen = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
+                    val crc16 = (packet[4].toInt() and 0xFF) or ((packet[5].toInt() and 0xFF) shl 8)
+                    val totalChunks = (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
+                    if (totalLen <= 0 || totalLen > MAX_CLIP_BYTES || totalChunks <= 0) {
+                        lastAssemblerError = "收到非法剪贴板头 (len=$totalLen, chunks=$totalChunks)"
+                        Log.w(TAG, lastAssemblerError!!)
+                        resetAssemblerLocked()
+                        return
+                    }
+                    activeMsgId = msgId
+                    expectedTotalLen = totalLen
+                    expectedCrc16 = crc16
+                    expectedTotalChunks = totalChunks
+                    receivedChunks = arrayOfNulls(totalChunks)
+                    receivedChunkCount = 0
+                    lastAssemblerError = null
+                    Log.d(TAG, "Clipboard RX start: msg=$msgId len=$totalLen chunks=$totalChunks crc=0x${crc16.toString(16)}")
+                }
+
+                PKT_DATA -> {
+                    if (packet.size < 4) return
+                    val msgId = packet[1].toInt() and 0xFF
+                    val seq = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
+                    val chunks = receivedChunks
+                    if (chunks == null || msgId != activeMsgId || seq !in 0 until expectedTotalChunks) {
+                        Log.w(TAG, "Ignoring unexpected DATA packet msg=$msgId seq=$seq active=$activeMsgId")
+                        return
+                    }
+                    if (chunks[seq] == null) {
+                        chunks[seq] = packet.copyOfRange(4, packet.size)
+                        receivedChunkCount++
+                    }
+                    if (receivedChunkCount == expectedTotalChunks) {
+                        val out = ByteArrayOutputStream(expectedTotalLen)
+                        for (part in chunks) {
+                            if (part != null) out.write(part)
+                        }
+                        val fullBytes = out.toByteArray()
+                        val actualCrc = crc16Ccitt(fullBytes)
+                        if (fullBytes.size != expectedTotalLen || actualCrc != expectedCrc16) {
+                            lastAssemblerError = "剪贴板校验失败 (len=${fullBytes.size}/$expectedTotalLen, crc=0x${actualCrc.toString(16)}/0x${expectedCrc16.toString(16)})"
+                            Log.e(TAG, lastAssemblerError!!)
+                            resetAssemblerLocked()
+                        } else {
+                            val decoded = String(fullBytes, Charsets.UTF_8)
+                            val now = System.currentTimeMillis()
+                            val item = ReceivedClipboardItem(
+                                id = now,
+                                text = decoded,
+                                timestampMs = now,
+                                byteCount = fullBytes.size
+                            )
+                            history.add(0, item)
+                            while (history.size > MAX_HISTORY) {
+                                history.removeAt(history.lastIndex)
+                            }
+                            saveHistoryLocked(appContext)
+                            lastAssemblerError = null
+                            resetAssemblerLocked()
+                            completedItem = item
+                            Log.i(TAG, "Clipboard RX complete: ${decoded.length} chars (${fullBytes.size} bytes)")
+                        }
+                    }
+                }
+            }
+        }
+
+        val item = completedItem ?: return
+        notifyListeners()
+
+        mainHandler.post {
+            if (InpatientApplication.isAppInForeground()) {
+                val copied = copyToSystemClipboard(appContext, item.text)
+                val toastText = if (copied) {
+                    "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
+                } else {
+                    "已收到电脑剪贴板（${item.text.length} 字），请点击卡片复制"
+                }
+                Toast.makeText(appContext, toastText, Toast.LENGTH_SHORT).show()
+            } else {
+                showBackgroundNotification(appContext, item)
+            }
+        }
+    }
+
+    fun copyToSystemClipboard(context: Context, text: String): Boolean {
+        return try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+            cm.setPrimaryClip(ClipData.newPlainText("CareKey PC Clipboard", text))
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to write system clipboard", e)
+            false
+        }
+    }
+
+    private fun showBackgroundNotification(context: Context, item: ReceivedClipboardItem) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            Log.w(TAG, "POST_NOTIFICATIONS permission not granted; item saved to history only")
+            return
+        }
+
+        ensureNotificationChannel(context)
+
+        val copyIntent = Intent(context, LiteKeyboardActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_COPY_CLIPBOARD_TEXT, item.text)
+        }
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingIntent = PendingIntent.getActivity(context, NOTIFICATION_ID, copyIntent, pendingFlags)
+
+        val singleLinePreview = item.text.replace('\n', ' ').trim()
+        val preview = if (singleLinePreview.length > 90) {
+            singleLinePreview.substring(0, 90) + "…"
+        } else {
+            singleLinePreview
+        }
+
+        val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
+            .setContentText(preview)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .addAction(0, "一键复制", pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Unable to show clipboard notification", e)
+        }
+    }
+
+    private fun ensureNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (manager.getNotificationChannel(NOTIFICATION_CHANNEL_ID) != null) return
+        val channel = NotificationChannel(
+            NOTIFICATION_CHANNEL_ID,
+            "电脑剪贴板回传",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "当电脑通过 ESP32-S3-Zero 发送剪贴板文本且 App 在后台时弹出通知"
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun resetAssemblerLocked() {
+        activeMsgId = -1
+        expectedTotalLen = 0
+        expectedCrc16 = 0
+        expectedTotalChunks = 0
+        receivedChunks = null
+        receivedChunkCount = 0
+    }
+
+    private fun loadHistoryLocked(context: Context) {
+        history.clear()
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_HISTORY, "[]") ?: "[]"
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val text = obj.optString("text", "")
+                if (text.isEmpty()) continue
+                history.add(
+                    ReceivedClipboardItem(
+                        id = obj.optLong("id", i.toLong()),
+                        text = text,
+                        timestampMs = obj.optLong("ts", 0L),
+                        byteCount = obj.optInt("bytes", text.toByteArray(Charsets.UTF_8).size)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun saveHistoryLocked(context: Context) {
+        val arr = JSONArray()
+        history.take(MAX_HISTORY).forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("text", item.text)
+                    put("ts", item.timestampMs)
+                    put("bytes", item.byteCount)
+                }
+            )
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_HISTORY, arr.toString())
+            .apply()
+    }
+
+    private fun notifyListeners() {
+        mainHandler.post {
+            listeners.forEach { listener ->
+                runCatching { listener() }
+            }
+        }
+    }
+}

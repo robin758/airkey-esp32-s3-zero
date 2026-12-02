@@ -18,18 +18,28 @@ Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
 
 - [docs/STATUS.md](docs/STATUS.md) — **当前项目进度、验证状态与 AI 交接快照**
 - [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) — 需求说明书（业务场景、约束、功能目标与验收标准）
+- [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) — 双向剪贴板回传架构设计与分阶段计划
 - [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) — ESP32-S3-Zero 硬件兼容性与双 App 协议核查报告
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
-- `firmware/` — 基于 `carekey-suite-lite` 优化后的 ESP32-S3-Zero 专属 ESP-IDF 固件源码（已修复 P0 缺陷并新增 GPIO21 RGB 状态灯）
-- `.github/workflows/build-firmware.yml` — GitHub Actions 云端自动编译工作流（无需本地安装 ESP-IDF，支持手动切换板型/灯色/编号/防输入法参数）
+- `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
+- `tools/` — Windows 10/11 零依赖 `.bat` 快捷键脚本、macOS `IOKit` 快捷键脚本与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
+- `android/` — 基于 `CareKey Lite` 扩展的双向版 Android 客户端源码（支持 `0x1237` 接收电脑剪贴板、自动写入剪贴板、历史记录与后台通知，向下兼容单向固件）
+- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC 脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh) 及原版参考脚本
 
-## 云端编译与烧录（无需本地装 ESP-IDF）
+## 双固件 Profile 说明
 
-1. 在 GitHub 仓库的 **Actions → Build ESP32-S3-Zero Firmware** 中下载最新构建产物（`ESP32-S3-Zero-zero_4mb-bridge-merged.bin`），或点击 **Run workflow** 按需自选配置重新编译。
+- **`keyboard_only`（纯单向标准键盘）**：仅枚举 1 个标准 `HID Keyboard Device`，保持原单向安全边界。
+- **`bidirectional_hid`（双向剪贴板扩展，用于个人电脑或经授权环境）**：使用独立 USB PID（`0x303A:0x4012`），枚举为 `HID Keyboard (接口 0)` + `Vendor Raw HID 64B (接口 1, UsagePage 0xFF00)`，无 U 盘/MTP/串口，并在 BLE `0x1234` 下新增 `0x1237` 特征值，实现「Windows/macOS 剪贴板 → ESP32-S3-Zero → Android 手机」双向回传（单条上限 32 KB，CRC-16/CCITT-FALSE 校验）。
+
+## 云端编译与烧录（无需本地装 ESP-IDF / Android SDK）
+
+1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
+   - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`（同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
-   - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择 `ESP32-S3-Zero-zero_4mb-bridge-merged.bin` 点击 Program。
+   - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
    - **命令行刷机**：安装轻量工具 `pip3 install esptool` 后执行 `./scripts/flash_zero.sh <merged.bin路径>`。
 
 ## Windows / macOS 双系统中文输入说明
@@ -44,7 +54,8 @@ Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
 | 状态 | 灯光表现 |
 | :--- | :--- |
 | 急停触发（1.2 秒） | 红灯快闪 |
-| HID 发送超时 / 异常 | 紫红闪烁 |
+| HID 发送超时 / 异常 / 回传失败 | 紫红闪烁 |
+| 电脑剪贴板回传成功（0.5 秒） | 亮白青双闪 |
 | 正在输出文字 | 绿灯快闪 |
 | 手机 BLE 已连接就绪 | 蓝青灯常亮 |
 | USB 已挂载，等待手机连接 | 琥珀黄慢闪 |

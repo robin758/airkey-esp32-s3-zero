@@ -8,6 +8,15 @@ on:
       - '.github/workflows/build-firmware.yml'
   workflow_dispatch:
     inputs:
+      usb_profile:
+        description: 'USB Profile (keyboard_only = pure 1-way keyboard, bidirectional_hid = keyboard + 64B Raw HID, both = build both)'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - keyboard_only
+          - bidirectional_hid
       board:
         description: 'Hardware variant (zero_4mb = standard 4MB/2MB, zero_n8r8 = 8MB/8MB)'
         required: true
@@ -44,8 +53,31 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      profiles: ${{ steps.set_matrix.outputs.profiles }}
+    steps:
+      - name: Select USB profiles to build
+        id: set_matrix
+        shell: bash
+        run: |
+          REQ="${{ inputs.usb_profile || 'both' }}"
+          if [[ "$REQ" == "keyboard_only" ]]; then
+            echo 'profiles=["keyboard_only"]' >> "$GITHUB_OUTPUT"
+          elif [[ "$REQ" == "bidirectional_hid" ]]; then
+            echo 'profiles=["bidirectional_hid"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'profiles=["keyboard_only","bidirectional_hid"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: ${{ fromJson(needs.prepare.outputs.profiles) }}
     container:
       image: espressif/idf:v5.2.2
     env:
@@ -60,6 +92,7 @@ jobs:
         id: opts
         shell: bash
         run: |
+          PROFILE="${{ matrix.profile }}"
           BOARD="${{ inputs.board || 'zero_4mb' }}"
           RGB_ORDER="${{ inputs.rgb_order || 'rgb' }}"
           SERIAL_NUMBER="${{ inputs.serial_number || 'AUTO' }}"
@@ -92,6 +125,21 @@ jobs:
             FLASH_SIZE="4MB"
           fi
 
+          if [[ "$PROFILE" == "bidirectional_hid" ]]; then
+            DEFAULTS="$DEFAULTS;$GITHUB_WORKSPACE/firmware/sdkconfig.bidirectional_hid.defaults"
+            BIDIR_HID=1
+            USB_PRODUCT="CareKey Dual HID"
+            USB_VID_PID="0x303A:0x4012 (Keyboard + 64B Raw HID)"
+          else
+            BIDIR_HID=0
+            USB_PRODUCT="USB HID Keyboard"
+            USB_VID_PID="Default TinyUSB (Pure 1-Way Keyboard)"
+          fi
+
+          echo "profile=$PROFILE" >> "$GITHUB_OUTPUT"
+          echo "bidir_hid=$BIDIR_HID" >> "$GITHUB_OUTPUT"
+          echo "usb_product=$USB_PRODUCT" >> "$GITHUB_OUTPUT"
+          echo "usb_vid_pid=$USB_VID_PID" >> "$GITHUB_OUTPUT"
           echo "board=$BOARD" >> "$GITHUB_OUTPUT"
           echo "rgb_order=$RGB_ORDER" >> "$GITHUB_OUTPUT"
           echo "rgb_order_rgb=$RGB_ORDER_RGB" >> "$GITHUB_OUTPUT"
@@ -107,23 +155,24 @@ jobs:
           set -euo pipefail
           source /opt/esp/idf/export.sh
 
-          BUILD_DIR="$GITHUB_WORKSPACE/build"
-          DIST_DIR="$GITHUB_WORKSPACE/dist"
+          BUILD_DIR="$GITHUB_WORKSPACE/build/${{ steps.opts.outputs.profile }}"
+          DIST_DIR="$GITHUB_WORKSPACE/dist/${{ steps.opts.outputs.profile }}"
           mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
           idf.py -C "$GITHUB_WORKSPACE/firmware" -B "$BUILD_DIR" \
             "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
             "-DSDKCONFIG_DEFAULTS=${{ steps.opts.outputs.defaults }}" \
             "-DBRIDGE_DEVICE_NAME=ESP32蓝牙键盘终端" \
-            "-DBRIDGE_USB_PRODUCT_NAME=USB HID Keyboard" \
+            "-DBRIDGE_USB_PRODUCT_NAME=${{ steps.opts.outputs.usb_product }}" \
             "-DBRIDGE_USB_MANUFACTURER=Generic" \
             "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \
             "-DRGB_LED_COLOR_ORDER_RGB=${{ steps.opts.outputs.rgb_order_rgb }}" \
             "-DDEFAULT_ASCII_ALT_IN_GBK=${{ steps.opts.outputs.ascii_alt }}" \
             "-DDEFAULT_HEX_MODE_FOR_MACOS=${{ steps.opts.outputs.hex_macos }}" \
+            "-DENABLE_BIDIRECTIONAL_HID=${{ steps.opts.outputs.bidir_hid }}" \
             build
 
-          MERGED_NAME="ESP32-S3-Zero-${{ steps.opts.outputs.board }}-bridge-merged.bin"
+          MERGED_NAME="ESP32-S3-Zero-${{ steps.opts.outputs.board }}-${{ steps.opts.outputs.profile }}-merged.bin"
           (
             cd "$BUILD_DIR"
             python -m esptool --chip esp32s3 merge_bin \
@@ -145,10 +194,11 @@ jobs:
           MERGED_SIZE=$(stat -c%s "$DIST_DIR/$MERGED_NAME")
           MERGED_SHA=$(awk -v f="$MERGED_NAME" '$2==f {print $1}' "$DIST_DIR/SHA256SUMS.txt")
           {
-            echo "## ESP32-S3-Zero Firmware Build Summary"
+            echo "## ESP32-S3-Zero Firmware Build Summary (${{ steps.opts.outputs.profile }})"
             echo ""
             echo "| Option | Value |"
             echo "| :--- | :--- |"
+            echo "| USB Profile | \`${{ steps.opts.outputs.profile }}\` (${{ steps.opts.outputs.usb_vid_pid }}) |"
             echo "| Board | \`${{ steps.opts.outputs.board }}\` (${{ steps.opts.outputs.flash_size }} Flash, DIO 80MHz) |"
             echo "| RGB LED Order | \`${{ steps.opts.outputs.rgb_order }}\` (GPIO21) |"
             echo "| Serial Suffix | \`${{ steps.opts.outputs.serial_number }}\` |"
@@ -162,6 +212,6 @@ jobs:
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
         with:
-          name: esp32-s3-zero-${{ steps.opts.outputs.board }}-firmware
-          path: dist/
+          name: esp32-s3-zero-${{ steps.opts.outputs.board }}-${{ steps.opts.outputs.profile }}-firmware
+          path: dist/${{ steps.opts.outputs.profile }}/
           retention-days: 30

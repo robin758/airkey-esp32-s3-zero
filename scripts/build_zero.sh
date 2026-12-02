@@ -4,7 +4,8 @@ set -euo pipefail
 # macOS / Linux 构建脚本：为 Waveshare ESP32-S3-Zero 编译并合并单文件固件
 # 用法示例：
 #   ./scripts/build_zero.sh
-#   ./scripts/build_zero.sh --serial 0001 --rgb-order grb --n8r8
+#   ./scripts/build_zero.sh --bidirectional
+#   ./scripts/build_zero.sh --serial 0001 --rgb-order grb --n8r8 --bidirectional
 #   IDF_PATH=~/esp/esp-idf ./scripts/build_zero.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -17,12 +18,14 @@ SERIAL_NUMBER="AUTO"
 DEVICE_NAME="ESP32蓝牙键盘终端"
 RGB_ORDER_RGB=1
 ASCII_ALT=0
+HEX_MACOS=1
 USE_N8R8=0
+BIDIR_HID=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --serial)       SERIAL_NUMBER="$2"; shift 2 ;;
-    --name)         DEVICE_NAME="$2"; shift 2 ;;
+    --serial)          SERIAL_NUMBER="$2"; shift 2 ;;
+    --name)            DEVICE_NAME="$2"; shift 2 ;;
     --rgb-order)
       if [[ "$2" == "grb" || "$2" == "GRB" ]]; then
         RGB_ORDER_RGB=0
@@ -31,10 +34,12 @@ while [[ $# -gt 0 ]]; do
       fi
       shift 2
       ;;
-    --ascii-alt)    ASCII_ALT=1; shift ;;
-    --n8r8)         USE_N8R8=1; shift ;;
+    --ascii-alt)       ASCII_ALT=1; shift ;;
+    --no-macos-hex)    HEX_MACOS=0; shift ;;
+    --n8r8)            USE_N8R8=1; shift ;;
+    --bidirectional)   BIDIR_HID=1; shift ;;
     -h|--help)
-      echo "用法: $0 [--serial AUTO|0001] [--name 蓝牙名] [--rgb-order rgb|grb] [--ascii-alt] [--n8r8]"
+      echo "用法: $0 [--serial AUTO|0001] [--name 蓝牙名] [--rgb-order rgb|grb] [--ascii-alt] [--no-macos-hex] [--n8r8] [--bidirectional]"
       exit 0
       ;;
     *)
@@ -61,30 +66,41 @@ fi
 DEFAULTS="$FIRMWARE_DIR/sdkconfig.defaults"
 BIN_SUFFIX="4mb"
 if [[ "$USE_N8R8" -eq 1 ]]; then
-  DEFAULTS="$FIRMWARE_DIR/sdkconfig.defaults;$FIRMWARE_DIR/sdkconfig.zero_n8r8.defaults"
+  DEFAULTS="$DEFAULTS;$FIRMWARE_DIR/sdkconfig.zero_n8r8.defaults"
   BIN_SUFFIX="n8r8"
 fi
 
-mkdir -p "$BUILD_DIR" "$OUT_DIR"
+PROFILE_NAME="keyboard_only"
+USB_PRODUCT="USB HID Keyboard"
+if [[ "$BIDIR_HID" -eq 1 ]]; then
+  DEFAULTS="$DEFAULTS;$FIRMWARE_DIR/sdkconfig.bidirectional_hid.defaults"
+  PROFILE_NAME="bidirectional_hid"
+  USB_PRODUCT="CareKey Dual HID"
+fi
 
-echo "==> 开始编译 ESP32-S3-Zero 固件 (serial=$SERIAL_NUMBER, rgb_order=$RGB_ORDER_RGB, ascii_alt=$ASCII_ALT, board=$BIN_SUFFIX)"
-idf.py -C "$FIRMWARE_DIR" -B "$BUILD_DIR" \
-  "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
+BUILD_PROFILE_DIR="$BUILD_DIR/$PROFILE_NAME"
+mkdir -p "$BUILD_PROFILE_DIR" "$OUT_DIR"
+
+echo "==> 开始编译 ESP32-S3-Zero 固件 (profile=$PROFILE_NAME, serial=$SERIAL_NUMBER, rgb_order=$RGB_ORDER_RGB, ascii_alt=$ASCII_ALT, board=$BIN_SUFFIX)"
+idf.py -C "$FIRMWARE_DIR" -B "$BUILD_PROFILE_DIR" \
+  "-DSDKCONFIG=$BUILD_PROFILE_DIR/sdkconfig" \
   "-DSDKCONFIG_DEFAULTS=$DEFAULTS" \
   "-DBRIDGE_DEVICE_NAME=$DEVICE_NAME" \
-  "-DBRIDGE_USB_PRODUCT_NAME=USB HID Keyboard" \
+  "-DBRIDGE_USB_PRODUCT_NAME=$USB_PRODUCT" \
   "-DBRIDGE_USB_MANUFACTURER=Generic" \
   "-DBRIDGE_SERIAL_NUMBER=$SERIAL_NUMBER" \
   "-DRGB_LED_COLOR_ORDER_RGB=$RGB_ORDER_RGB" \
   "-DDEFAULT_ASCII_ALT_IN_GBK=$ASCII_ALT" \
+  "-DDEFAULT_HEX_MODE_FOR_MACOS=$HEX_MACOS" \
+  "-DENABLE_BIDIRECTIONAL_HID=$BIDIR_HID" \
   build
 
-OUT_BIN="$OUT_DIR/ESP32-S3-Zero-${BIN_SUFFIX}-bridge-merged.bin"
+OUT_BIN="$OUT_DIR/ESP32-S3-Zero-${BIN_SUFFIX}-${PROFILE_NAME}-merged.bin"
 echo "==> 合并完整烧录镜像到 $OUT_BIN"
 (
-  cd "$BUILD_DIR"
+  cd "$BUILD_PROFILE_DIR"
   esptool.py --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
 )
 
-shasum -a 256 "$OUT_BIN" | tee "$OUT_DIR/SHA256SUMS.txt"
+shasum -a 256 "$OUT_BIN" | tee "$OUT_DIR/SHA256SUMS-${PROFILE_NAME}.txt"
 echo "==> 构建完成：$OUT_BIN"

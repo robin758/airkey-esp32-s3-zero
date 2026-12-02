@@ -14,8 +14,7 @@
   - **CareKey Lite**（`lite-input` 分支，`com.hidble.carekeyboard.lite`）：轻量纯打字、常用语、四按钮发送控制（逐字 ACK）。
   - **CareKey Clinical**（`medical-record-app-v4` 分支，`com.hidble.carekeyboard`）：住院患者管理、临床文书、可选大模型。
 - **硬性红线**：
-  1. **只做纯单向标准 USB HID 键盘输入**，绝不实现反向读取/导出受控内网电脑剪贴板或文件的通道；
-  2. 公开仓库严禁写入任何个人真实邮箱、本机绝对路径、Token、密码或真实患者信息（本地 git 必须保持 GitHub noreply 邮箱）。
+  1. 公开仓库严禁写入任何个人真实邮箱、本机绝对路径、Token、密码或真实患者信息（本地 git 必须保持 GitHub noreply 邮箱）。
 
 ---
 

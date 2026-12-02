@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CareKey ESP32-S3-Zero WebHID 双向剪贴板调试台</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #171a20;
+      --stroke: #2a2f3a;
+      --text: #e8eaf0;
+      --muted: #8b93a3;
+      --teal: #35d7c4;
+      --blue: #4fc3f7;
+      --warn: #ffb86b;
+      --danger: #ff7c86;
+      --ok: #66bb6a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .sub { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: 1px solid var(--stroke);
+      background: #232833;
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.primary {
+      background: var(--blue);
+      color: #0a0e14;
+      border-color: var(--blue);
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: #1d232d;
+      border: 1px solid var(--stroke);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    textarea {
+      width: 100%;
+      min-height: 150px;
+      margin-top: 10px;
+      background: #12151b;
+      color: var(--text);
+      border: 1px solid var(--stroke);
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 14px;
+      resize: vertical;
+      font-family: inherit;
+    }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .warn-box {
+      background: #3a291b;
+      border: 1px solid #6b4928;
+      color: var(--warn);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    pre {
+      background: #0c0e12;
+      border: 1px solid var(--stroke);
+      border-radius: 8px;
+      padding: 10px 12px;
+      max-height: 220px;
+      overflow: auto;
+      font-size: 12px;
+      margin: 10px 0 0;
+      color: #b7c2d6;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>CareKey ESP32-S3-Zero WebHID 双向调试台</h1>
+    <div class="sub">跨平台（Windows / macOS）通过浏览器原生 WebHID 向 ESP32-S3-Zero Vendor Raw HID (0x303A:0x4012, UsagePage 0xFF00) 发送剪贴板文本</div>
+
+    <div id="envWarn" class="warn-box"></div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <button id="btnConnect" class="primary">连接 ESP32 Raw HID</button>
+          <button id="btnPing" disabled>PING 探测手机状态</button>
+          <button id="btnDisconnect" disabled>断开</button>
+        </div>
+        <span class="badge"><span id="statusDot" class="dot"></span><span id="statusText">未连接</span></span>
+      </div>
+      <div id="deviceMeta" class="hint">请先刷入 <code>bidirectional_hid</code> 固件并插好 USB-C，再点击「连接 ESP32 Raw HID」。</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <strong>待发往手机的文本（支持 Ctrl/Cmd+Enter 快捷发送，上限 32 KB）</strong>
+        <label style="font-size: 13px; color: var(--muted); cursor: pointer;">
+          <input type="checkbox" id="chkAutoSendPaste" /> 在输入框内粘贴时自动发送
+        </label>
+      </div>
+      <textarea id="txtInput" placeholder="在此输入或粘贴文字，然后点击发送或按 Ctrl/Cmd + Enter..."></textarea>
+      <div class="row" style="margin-top: 10px;">
+        <button id="btnSendText" class="primary" disabled>发送文本框内容到手机</button>
+        <button id="btnSendClip" disabled>直接读取系统剪贴板并发送</button>
+        <button id="btnSample">填入病历测试文本</button>
+        <button id="btnClear">清空</button>
+      </div>
+      <div id="byteCounter" class="hint">0 字 · 0 / 32768 字节</div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <strong>通信日志</strong>
+        <button id="btnClearLog" style="padding: 4px 10px; font-size: 12px;">清空日志</button>
+      </div>
+      <pre id="logBox"></pre>
+    </div>
+  </div>
+
+  <script>
+    const VID = 0x303A;
+    const PID = 0x4012;
+    const USAGE_PAGE = 0xFF00;
+    const FRAME_SIZE = 64;
+    const HEADER_SIZE = 6;
+    const PAYLOAD_MAX = 58;
+    const MAX_BYTES = 32768;
+
+    const MAGIC_REQ = 0xCA;
+    const MAGIC_RSP = 0xCB;
+    const CMD_START = 0x01;
+    const CMD_DATA = 0x02;
+    const CMD_END = 0x03;
+    const CMD_PING = 0x10;
+
+    const RSP_ACK_OK = 0x00;
+    const RSP_OK_SENT = 0x01;
+    const RSP_ERR_NO_PHONE = 0x02;
+    const RSP_ERR_TOO_LARGE = 0x03;
+    const RSP_ERR_CRC = 0x04;
+    const RSP_ERR_SEQ = 0x05;
+    const RSP_ERR_BUSY = 0x06;
+    const RSP_ERR_BLE_FAIL = 0x07;
+
+    let device = null;
+    let msgSeq = 0;
+    let pendingWaiter = null;
+
+    const $ = (id) => document.getElementById(id);
+    const logBox = $("logBox");
+    const txtInput = $("txtInput");
+
+    function log(msg) {
+      const ts = new Date().toTimeString().slice(0, 8);
+      logBox.textContent += `[${ts}] ${msg}\n`;
+      logBox.scrollTop = logBox.scrollHeight;
+    }
+
+    function setStatus(kind, text) {
+      $("statusDot").className = "dot" + (kind ? " " + kind : "");
+      $("statusText").textContent = text;
+    }
+
+    function nextMsgId() {
+      msgSeq = (msgSeq + 1) & 0xff;
+      if (msgSeq === 0) msgSeq = 1;
+      return msgSeq;
+    }
+
+    function crc16Ccitt(bytes) {
+      let crc = 0xffff;
+      for (let i = 0; i < bytes.length; i++) {
+        crc ^= bytes[i] << 8;
+        for (let b = 0; b < 8; b++) {
+          crc = (crc & 0x8000) ? (((crc << 1) ^ 0x1021) & 0xffff) : ((crc << 1) & 0xffff);
+        }
+      }
+      return crc;
+    }
+
+    function buildFrame(cmd, msgId, arg16 = 0, payload = null) {
+      const f = new Uint8Array(FRAME_SIZE);
+      f[0] = MAGIC_REQ;
+      f[1] = cmd;
+      f[2] = msgId;
+      f[3] = payload ? payload.length : 0;
+      f[4] = arg16 & 0xff;
+      f[5] = (arg16 >> 8) & 0xff;
+      if (payload && payload.length > 0) f.set(payload, HEADER_SIZE);
+      return f;
+    }
+
+    function parseRsp(bytes) {
+      if (bytes.length < FRAME_SIZE || bytes[0] !== MAGIC_RSP) return null;
+      let end = 6;
+      while (end < FRAME_SIZE && bytes[end] !== 0) end++;
+      const info = new TextDecoder("ascii").decode(bytes.subarray(6, end));
+      return {
+        status: bytes[1],
+        msgId: bytes[2],
+        flags: bytes[3],
+        detail: bytes[4] | (bytes[5] << 8),
+        info,
+      };
+    }
+
+    function describeErr(rsp) {
+      switch (rsp.status) {
+        case RSP_ERR_NO_PHONE:
+          return (rsp.info === "NO_0x1237_SUB" || rsp.info === "OLD_APP")
+            ? "手机已连蓝牙，但未订阅 0x1237（请安装双向版 CareKey Lite）"
+            : "手机蓝牙未连接 ESP32-S3-Zero";
+        case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
+        case RSP_ERR_CRC: return "USB CRC16 校验失败";
+        case RSP_ERR_SEQ: return "USB 分包序号异常";
+        case RSP_ERR_BUSY: return "上一条剪贴板仍在推送中";
+        case RSP_ERR_BLE_FAIL: return "蓝牙推送给手机失败";
+        default: return `设备错误 0x${rsp.status.toString(16).toUpperCase()} (${rsp.info})`;
+      }
+    }
+
+    function waitResponse(expectedMsgId, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingWaiter = null;
+          reject(new Error("等待设备回执超时"));
+        }, timeoutMs);
+        pendingWaiter = {
+          expectedMsgId,
+          resolve: (rsp) => { clearTimeout(timer); pendingWaiter = null; resolve(rsp); },
+        };
+      });
+    }
+
+    function onInputReport(event) {
+      const bytes = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
+      const rsp = parseRsp(bytes);
+      if (!rsp) return;
+      if (pendingWaiter && (pendingWaiter.expectedMsgId === 0 || rsp.msgId === pendingWaiter.expectedMsgId)) {
+        pendingWaiter.resolve(rsp);
+      } else {
+        log(`收到异步回执: status=0x${rsp.status.toString(16)} msg=${rsp.msgId} info=${rsp.info}`);
+      }
+    }
+
+    function updateButtons() {
+      const connected = Boolean(device && device.opened);
+      $("btnPing").disabled = !connected;
+      $("btnDisconnect").disabled = !connected;
+      $("btnSendText").disabled = !connected;
+      $("btnSendClip").disabled = !connected;
+    }
+
+    function updateCounter() {
+      const txt = txtInput.value;
+      const bytes = new TextEncoder().encode(txt).length;
+      $("byteCounter").textContent = `${txt.length} 字 · ${bytes} / ${MAX_BYTES} 字节`;
+      $("byteCounter").style.color = bytes > MAX_BYTES ? "var(--danger)" : "var(--muted)";
+    }
+
+    async function doConnect() {
+      try {
+        const list = await navigator.hid.requestDevice({
+          filters: [{ vendorId: VID, productId: PID, usagePage: USAGE_PAGE }],
+        });
+        if (!list.length) return;
+        if (device && device.opened) await doDisconnect();
+        device = list[0];
+        await device.open();
+        device.addEventListener("inputreport", onInputReport);
+        setStatus("ok", "USB 已连接");
+        $("deviceMeta").textContent = `已连接：${device.productName || "CareKey Dual HID"} (VID=0x${device.vendorId.toString(16)}, PID=0x${device.productId.toString(16)})`;
+        log(`已打开 WebHID 设备: ${device.productName}`);
+        updateButtons();
+        await doPing();
+      } catch (err) {
+        log(`连接失败: ${err.message}`);
+      }
+    }
+
+    async function doDisconnect() {
+      if (!device) return;
+      try {
+        device.removeEventListener("inputreport", onInputReport);
+        if (device.opened) await device.close();
+      } catch (_) {}
+      device = null;
+      setStatus("", "未连接");
+      updateButtons();
+      log("已断开 WebHID 设备");
+    }
+
+    async function doPing() {
+      if (!device || !device.opened) return;
+      try {
+        const msgId = nextMsgId();
+        const waiter = waitResponse(msgId, 2000);
+        await device.sendReport(0, buildFrame(CMD_PING, msgId));
+        const rsp = await waiter;
+        const ble = Boolean(rsp.flags & 0x01);
+        const sub = Boolean(rsp.flags & 0x02);
+        if (ble && sub) {
+          setStatus("ok", `双向就绪 (MTU=${rsp.detail})`);
+          log(`PING OK: 手机 BLE 已连且已订阅 0x1237, MTU=${rsp.detail}`);
+        } else if (ble) {
+          setStatus("warn", "手机未订阅 0x1237");
+          log(`PING WARN: 手机已连 BLE，但未订阅 0x1237 (${rsp.info})，请安装双向版 CareKey Lite`);
+        } else {
+          setStatus("warn", "USB 正常 / 手机未连");
+          log("PING WARN: USB 正常，但手机 BLE 尚未连接");
+        }
+      } catch (err) {
+        setStatus("warn", "PING 失败");
+        log(`PING 错误: ${err.message}`);
+      }
+    }
+
+    async function sendText(text) {
+      if (!device || !device.opened) { log("请先连接设备"); return; }
+      if (!text) { log("发送取消：文本为空"); return; }
+      const utf8 = new TextEncoder().encode(text);
+      if (utf8.length > MAX_BYTES) { log(`发送失败：${utf8.length} 字节超过 32 KB 上限`); return; }
+
+      const t0 = performance.now();
+      const msgId = nextMsgId();
+      const crc = crc16Ccitt(utf8);
+      try {
+        const startWait = waitResponse(msgId, 2000);
+        await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+        const startRsp = await startWait;
+        if (startRsp.status !== RSP_ACK_OK) {
+          log(`START 被拒: ${describeErr(startRsp)}`);
+          return;
+        }
+
+        let seq = 0;
+        for (let off = 0; off < utf8.length; off += PAYLOAD_MAX) {
+          const chunk = utf8.subarray(off, Math.min(off + PAYLOAD_MAX, utf8.length));
+          await device.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
+          seq++;
+        }
+
+        const endWait = waitResponse(msgId, 10000);
+        await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
+        const finalRsp = await endWait;
+        const ms = Math.round(performance.now() - t0);
+        if (finalRsp.status === RSP_OK_SENT) {
+          log(`发送成功: ${text.length} 字 (${utf8.length} B, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
+        } else {
+          log(`发送失败: ${describeErr(finalRsp)}`);
+        }
+      } catch (err) {
+        log(`发送异常: ${err.message}`);
+      }
+    }
+
+    if (!("hid" in navigator)) {
+      const box = $("envWarn");
+      box.style.display = "block";
+      box.textContent = "当前浏览器不支持 WebHID，或你正在用 file:// 打开本页。请使用 Chrome/Edge 并通过 http://localhost 或 https:// 打开（可运行 tools/web/serve.sh）。";
+      $("btnConnect").disabled = true;
+    }
+
+    navigator.hid?.addEventListener("disconnect", (e) => {
+      if (device && e.device === device) {
+        device = null;
+        setStatus("", "USB 已拔出");
+        updateButtons();
+        log("检测到 USB 设备拔出");
+      }
+    });
+
+    $("btnConnect").onclick = doConnect;
+    $("btnDisconnect").onclick = doDisconnect;
+    $("btnPing").onclick = doPing;
+    $("btnSendText").onclick = () => sendText(txtInput.value);
+    $("btnSendClip").onclick = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        txtInput.value = text;
+        updateCounter();
+        await sendText(text);
+      } catch (err) {
+        log(`读取系统剪贴板失败（请允许剪贴板权限或手动粘贴到框内）: ${err.message}`);
+      }
+    };
+    $("btnSample").onclick = () => {
+      txtInput.value = "患者男，62岁，BP 120/80 mmHg，SpO2 98%，T 37.5℃。\n现病史：反复胸闷气促 2 天，无放射痛。";
+      updateCounter();
+    };
+    $("btnClear").onclick = () => { txtInput.value = ""; updateCounter(); };
+    $("btnClearLog").onclick = () => { logBox.textContent = ""; };
+    txtInput.addEventListener("input", updateCounter);
+    txtInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        sendText(txtInput.value);
+      }
+    });
+    txtInput.addEventListener("paste", () => {
+      if ($("chkAutoSendPaste").checked) {
+        setTimeout(() => sendText(txtInput.value), 30);
+      }
+    });
+
+    // 自检 CRC16 测试向量
+    const vec = crc16Ccitt(new TextEncoder().encode("123456789"));
+    log(`WebHID 调试台就绪（协议 CRC16 自检 = 0x${vec.toString(16).toUpperCase()}）`);
+    updateCounter();
+  </script>
+</body>
+</html>

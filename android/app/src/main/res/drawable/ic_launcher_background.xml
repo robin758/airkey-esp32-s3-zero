@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+    <!-- 医键住院管理自适应图标背景：深青色医疗质感 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="135"
+        android:startColor="#113D36"
+        android:centerColor="#0B2F2A"
+        android:endColor="#071E1A"
+        android:type="linear" />
+</shape>

@@ -32,6 +32,7 @@
 #include "driver/gpio.h"
 
 #include "host/ble_hs.h"
+#include "host/ble_att.h"
 #include "host/ble_uuid.h"
 #include "host/ble_hs_mbuf.h"
 #include "host/ble_gatt.h"
@@ -86,6 +87,15 @@ static const char *TAG = "CAREKEY_ZERO";
 #ifndef DEFAULT_HEX_MODE_FOR_MACOS
 #define DEFAULT_HEX_MODE_FOR_MACOS 1
 #endif
+#ifndef ENABLE_BIDIRECTIONAL_HID
+#define ENABLE_BIDIRECTIONAL_HID 0
+#endif
+#ifndef BRIDGE_USB_VID
+#define BRIDGE_USB_VID 0x303A
+#endif
+#ifndef BRIDGE_USB_PID
+#define BRIDGE_USB_PID 0x4012
+#endif
 
 static char s_serial_str[32];
 static char s_device_name[64];
@@ -115,6 +125,37 @@ static void init_device_name(void)
 #define DATA_SVC_UUID      0x1234
 #define DATA_CMD_UUID      0x1235
 #define DATA_STATUS_UUID   0x1236
+#if ENABLE_BIDIRECTIONAL_HID
+#define DATA_CLIP_UUID     0x1237
+
+/* ---------- 双向剪贴板回传协议（PC -> Vendor Raw HID -> BLE 0x1237 -> Android） ---------- */
+#define CLIP_MAX_BYTES         (32u * 1024u)
+#define CLIP_USB_FRAME_SIZE    64u
+#define CLIP_USB_HEADER_SIZE   6u
+#define CLIP_USB_PAYLOAD_MAX   58u
+#define CLIP_RX_TIMEOUT_MS     5000u
+
+#define CLIP_USB_MAGIC_REQ     0xCAu
+#define CLIP_USB_MAGIC_RSP     0xCBu
+
+#define CLIP_USB_CMD_START     0x01u
+#define CLIP_USB_CMD_DATA      0x02u
+#define CLIP_USB_CMD_END       0x03u
+#define CLIP_USB_CMD_CANCEL    0x04u
+#define CLIP_USB_CMD_PING      0x10u
+
+#define CLIP_RSP_ACK_OK        0x00u
+#define CLIP_RSP_OK_SENT       0x01u
+#define CLIP_RSP_ERR_NO_PHONE  0x02u
+#define CLIP_RSP_ERR_TOO_LARGE 0x03u
+#define CLIP_RSP_ERR_CRC       0x04u
+#define CLIP_RSP_ERR_SEQ       0x05u
+#define CLIP_RSP_ERR_BUSY      0x06u
+#define CLIP_RSP_ERR_BLE_FAIL  0x07u
+
+#define CLIP_BLE_TYPE_START    0xC1u
+#define CLIP_BLE_TYPE_DATA     0xC2u
+#endif
 
 /* ---------- 缓冲 ---------- */
 #define RX_BUF_PSRAM_SIZE  (512 * 1024)   /* 2MB Quad PSRAM 中划出 512KB 环形缓冲 */
@@ -163,6 +204,11 @@ typedef enum {
 } unicode_mode_t;
 
 static uint16_t s_status_val_handle = 0;
+#if ENABLE_BIDIRECTIONAL_HID
+static uint16_t s_clip_val_handle = 0;
+static volatile bool s_clip_notify_en = false;
+static volatile bool s_clip_indicate_en = false;
+#endif
 static volatile uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
 static struct ble_gap_event_listener s_gap_listener;
 
@@ -202,6 +248,10 @@ static volatile bool s_stop_led_active = false;
 static volatile TickType_t s_stop_led_until = 0;
 static volatile bool s_err_led_active = false;
 static volatile TickType_t s_err_led_until = 0;
+#if ENABLE_BIDIRECTIONAL_HID
+static volatile bool s_clip_led_active = false;
+static volatile TickType_t s_clip_led_until = 0;
+#endif
 
 static inline bool tick_before(TickType_t now, TickType_t deadline)
 {
@@ -225,6 +275,14 @@ static void mark_err_led(uint32_t duration_ms)
     s_err_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
     s_err_led_active = true;
 }
+
+#if ENABLE_BIDIRECTIONAL_HID
+static void mark_clip_led(uint32_t duration_ms)
+{
+    s_clip_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+    s_clip_led_active = true;
+}
+#endif
 
 /* ---------- PSRAM 环形缓冲（单生产者 BLE 回调 / 单消费者任务） ---------- */
 static uint8_t *s_rb = NULL;
@@ -531,6 +589,19 @@ static void led_status_task(void *arg)
                 }
             }
             if (!s_stop_led_active && !s_err_led_active) {
+#if ENABLE_BIDIRECTIONAL_HID
+                bool clip_flash = false;
+                if (s_clip_led_active) {
+                    if (tick_before(now, s_clip_led_until)) {
+                        /* 剪贴板回传成功：亮白青双闪 */
+                        clip_flash = true;
+                        if ((phase & 1u) == 0) { r = hi; g = hi; b = hi; }
+                    } else {
+                        s_clip_led_active = false;
+                    }
+                }
+                if (!clip_flash) {
+#endif
                 bool typing_now = s_typing_active;
                 if (s_typing_led_active) {
                     if (tick_before(now, s_typing_led_until)) {
@@ -554,6 +625,9 @@ static void led_status_task(void *arg)
                     /* 仅供电未挂载 USB：暗红慢闪 */
                     if ((phase % 12u) < 3u) r = mid;
                 }
+#if ENABLE_BIDIRECTIONAL_HID
+                }
+#endif
             }
 
             if (r != last_r || g != last_g || b != last_b) {
@@ -1066,14 +1140,25 @@ static void handle_command(char *line)
         s_hex_mode_for_macos = (enabled == 1);
         notify_status("OK");
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[160];
+        char dbuf[192];
+#if ENABLE_BIDIRECTIONAL_HID
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d bidir=1 csub=%d/%d sn=%s",
+                 (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
+                 (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
+                 (int)s_num_lock_known, (int)s_num_lock_on,
+                 (int)s_caps_lock_known, (int)s_caps_lock_on,
+                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos,
+                 (int)s_clip_notify_en, (int)s_clip_indicate_en, s_serial_str);
+#else
+        snprintf(dbuf, sizeof(dbuf),
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d bidir=0 sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
                  (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, s_serial_str);
+#endif
         notify_status(dbuf);
     } else if (!strcasecmp(cmd, "STOP")) {
         trigger_emergency_stop("STOP command");
@@ -1182,6 +1267,423 @@ static int gatt_status_access(uint16_t conn_handle, uint16_t attr_handle,
     return BLE_ATT_ERR_UNLIKELY;
 }
 
+#if ENABLE_BIDIRECTIONAL_HID
+/* ---------- 双向剪贴板回传：PC (Vendor Raw HID 64B) -> BLE (0x1237) -> Android ---------- */
+typedef enum {
+    CLIP_STATE_IDLE = 0,
+    CLIP_STATE_RECEIVING = 1,
+    CLIP_STATE_SENDING_BLE = 2,
+} clip_state_t;
+
+static uint8_t *s_clip_buf = NULL;
+static SemaphoreHandle_t s_clip_mtx = NULL;
+static SemaphoreHandle_t s_raw_hid_mtx = NULL;
+static SemaphoreHandle_t s_clip_tx_sem = NULL;
+static SemaphoreHandle_t s_ind_sem = NULL;
+static volatile int s_ind_status = 0;
+
+static clip_state_t s_clip_state = CLIP_STATE_IDLE;
+static uint8_t s_clip_msg_id = 0;
+static uint16_t s_clip_total_len = 0;
+static uint16_t s_clip_received_len = 0;
+static uint16_t s_clip_expected_seq = 0;
+static uint16_t s_clip_expected_crc = 0;
+static TickType_t s_clip_last_rx_tick = 0;
+
+static bool s_deferred_rsp_pending = false;
+static uint8_t s_deferred_rsp[CLIP_USB_FRAME_SIZE];
+
+/* CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, refin=false, refout=false, xorout=0x0000 */
+static uint16_t crc16_ccitt(const uint8_t *data, size_t len)
+{
+    uint16_t crc = 0xFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (int b = 0; b < 8; b++) {
+            if (crc & 0x8000u) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021u);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
+static uint8_t clip_status_flags(void)
+{
+    uint8_t flags = 0;
+    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) flags |= 0x01u;
+    if (s_clip_notify_en || s_clip_indicate_en)   flags |= 0x02u;
+    if (s_typing_active)                          flags |= 0x04u;
+    return flags;
+}
+
+static bool clip_usb_send_raw(const uint8_t rsp[CLIP_USB_FRAME_SIZE], uint32_t wait_ms)
+{
+    if (!s_raw_hid_mtx) return false;
+    uint32_t waited = 0;
+    while (1) {
+        xSemaphoreTake(s_raw_hid_mtx, portMAX_DELAY);
+        if (tud_mounted() && tud_hid_n_ready(1)) {
+            bool ok = tud_hid_n_report(1, 0, rsp, CLIP_USB_FRAME_SIZE);
+            xSemaphoreGive(s_raw_hid_mtx);
+            return ok;
+        }
+        xSemaphoreGive(s_raw_hid_mtx);
+        if (waited >= wait_ms) break;
+        vTaskDelay(pdMS_TO_TICKS(5));
+        waited += 5;
+    }
+    return false;
+}
+
+static void clip_usb_send_rsp(uint8_t status, uint8_t msg_id, uint16_t detail,
+                              const char *text, uint32_t wait_ms)
+{
+    uint8_t rsp[CLIP_USB_FRAME_SIZE];
+    memset(rsp, 0, sizeof(rsp));
+    rsp[0] = CLIP_USB_MAGIC_RSP;
+    rsp[1] = status;
+    rsp[2] = msg_id;
+    rsp[3] = clip_status_flags();
+    rsp[4] = (uint8_t)(detail & 0xFFu);
+    rsp[5] = (uint8_t)((detail >> 8) & 0xFFu);
+    if (text && text[0]) {
+        strncpy((char *)&rsp[6], text, CLIP_USB_FRAME_SIZE - 7u);
+        rsp[CLIP_USB_FRAME_SIZE - 1u] = '\0';
+    }
+
+    if (clip_usb_send_raw(rsp, wait_ms)) {
+        return;
+    }
+
+    /* 若在 TinyUSB 回调上下文里 IN 端点恰好忙，交由 clip_tx_task 异步补发，绝不阻塞 USB 回调 */
+    if (wait_ms == 0 && s_raw_hid_mtx) {
+        xSemaphoreTake(s_raw_hid_mtx, portMAX_DELAY);
+        memcpy(s_deferred_rsp, rsp, sizeof(s_deferred_rsp));
+        s_deferred_rsp_pending = true;
+        xSemaphoreGive(s_raw_hid_mtx);
+        if (s_clip_tx_sem) {
+            xSemaphoreGive(s_clip_tx_sem);
+        }
+    }
+}
+
+static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
+{
+    if (!raw || !s_clip_buf || !s_clip_mtx) return;
+    /* 兼容某些主机在无 Report ID 报告前附带 1 字节 0x00 前缀 */
+    if (len == (CLIP_USB_FRAME_SIZE + 1u) && raw[0] == 0x00u) {
+        raw++;
+        len = CLIP_USB_FRAME_SIZE;
+    }
+    if (len < CLIP_USB_HEADER_SIZE || raw[0] != CLIP_USB_MAGIC_REQ) {
+        return;
+    }
+
+    uint8_t cmd = raw[1];
+    uint8_t msg_id = raw[2];
+    uint8_t plen = raw[3];
+    uint16_t arg16 = (uint16_t)raw[4] | ((uint16_t)raw[5] << 8);
+
+    if (cmd == CLIP_USB_CMD_PING) {
+        uint16_t conn = s_conn_handle;
+        uint16_t mtu = (conn != BLE_HS_CONN_HANDLE_NONE) ? ble_att_mtu(conn) : 0u;
+        const char *info = "NO_PHONE";
+        if (conn != BLE_HS_CONN_HANDLE_NONE) {
+            info = (s_clip_notify_en || s_clip_indicate_en) ? "READY" : "OLD_APP";
+        }
+        clip_usb_send_rsp(CLIP_RSP_ACK_OK, msg_id, mtu, info, 0);
+        return;
+    }
+
+    if (cmd == CLIP_USB_CMD_CANCEL) {
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        if (s_clip_state == CLIP_STATE_RECEIVING) {
+            s_clip_state = CLIP_STATE_IDLE;
+            s_clip_received_len = 0;
+        }
+        xSemaphoreGive(s_clip_mtx);
+        clip_usb_send_rsp(CLIP_RSP_ACK_OK, msg_id, 0, "CANCELLED", 0);
+        return;
+    }
+
+    if (cmd == CLIP_USB_CMD_START) {
+        bool phone_ready = (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) &&
+                           (s_clip_notify_en || s_clip_indicate_en);
+        if (!phone_ready) {
+            mark_err_led(500);
+            const char *reason = (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) ? "NO_BLE" : "NO_0x1237_SUB";
+            clip_usb_send_rsp(CLIP_RSP_ERR_NO_PHONE, msg_id, 0, reason, 0);
+            return;
+        }
+        if (arg16 == 0 || arg16 > CLIP_MAX_BYTES) {
+            clip_usb_send_rsp(CLIP_RSP_ERR_TOO_LARGE, msg_id, CLIP_MAX_BYTES, "TOO_LARGE", 0);
+            return;
+        }
+
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        TickType_t now = xTaskGetTickCount();
+        if (s_clip_state == CLIP_STATE_SENDING_BLE) {
+            xSemaphoreGive(s_clip_mtx);
+            clip_usb_send_rsp(CLIP_RSP_ERR_BUSY, msg_id, 0, "BLE_BUSY", 0);
+            return;
+        }
+        if (s_clip_state == CLIP_STATE_RECEIVING &&
+            (now - s_clip_last_rx_tick) < pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
+            /* 允许 PC 发起新的 START 覆写未完成接收，避免 PC 重试被自己阻塞 */
+            ESP_LOGW(TAG, "Clipboard RX restarted by new START (old msg=%u -> new msg=%u)",
+                     (unsigned)s_clip_msg_id, (unsigned)msg_id);
+        }
+        s_clip_state = CLIP_STATE_RECEIVING;
+        s_clip_msg_id = msg_id;
+        s_clip_total_len = arg16;
+        s_clip_received_len = 0;
+        s_clip_expected_seq = 0;
+        s_clip_expected_crc = 0;
+        s_clip_last_rx_tick = now;
+        xSemaphoreGive(s_clip_mtx);
+
+        clip_usb_send_rsp(CLIP_RSP_ACK_OK, msg_id, arg16, "START_OK", 0);
+        return;
+    }
+
+    if (cmd == CLIP_USB_CMD_DATA) {
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        if (s_clip_state != CLIP_STATE_RECEIVING || msg_id != s_clip_msg_id) {
+            xSemaphoreGive(s_clip_mtx);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, 0, "BAD_STATE", 0);
+            return;
+        }
+        if (arg16 != s_clip_expected_seq || plen > CLIP_USB_PAYLOAD_MAX ||
+            (size_t)(CLIP_USB_HEADER_SIZE + plen) > len ||
+            (uint32_t)s_clip_received_len + plen > s_clip_total_len) {
+            s_clip_state = CLIP_STATE_IDLE;
+            xSemaphoreGive(s_clip_mtx);
+            mark_err_led(500);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, arg16, "BAD_SEQ", 0);
+            return;
+        }
+        if (plen > 0) {
+            memcpy(s_clip_buf + s_clip_received_len, raw + CLIP_USB_HEADER_SIZE, plen);
+            s_clip_received_len = (uint16_t)(s_clip_received_len + plen);
+        }
+        s_clip_expected_seq++;
+        s_clip_last_rx_tick = xTaskGetTickCount();
+        xSemaphoreGive(s_clip_mtx);
+        return;
+    }
+
+    if (cmd == CLIP_USB_CMD_END) {
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        if (s_clip_state != CLIP_STATE_RECEIVING || msg_id != s_clip_msg_id) {
+            xSemaphoreGive(s_clip_mtx);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, 0, "BAD_END_STATE", 0);
+            return;
+        }
+        if (s_clip_received_len != s_clip_total_len) {
+            uint16_t got = s_clip_received_len;
+            s_clip_state = CLIP_STATE_IDLE;
+            xSemaphoreGive(s_clip_mtx);
+            mark_err_led(600);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, got, "LEN_MISMATCH", 0);
+            return;
+        }
+        uint16_t calc_crc = crc16_ccitt(s_clip_buf, s_clip_total_len);
+        if (calc_crc != arg16) {
+            s_clip_state = CLIP_STATE_IDLE;
+            xSemaphoreGive(s_clip_mtx);
+            mark_err_led(600);
+            ESP_LOGW(TAG, "Clipboard CRC mismatch: calc=0x%04X expected=0x%04X",
+                     (unsigned)calc_crc, (unsigned)arg16);
+            clip_usb_send_rsp(CLIP_RSP_ERR_CRC, msg_id, calc_crc, "CRC_FAIL", 0);
+            return;
+        }
+        s_clip_expected_crc = calc_crc;
+        s_clip_state = CLIP_STATE_SENDING_BLE;
+        xSemaphoreGive(s_clip_mtx);
+
+        if (s_clip_tx_sem) {
+            xSemaphoreGive(s_clip_tx_sem);
+        }
+        return;
+    }
+}
+
+static bool clip_ble_send_packet(uint16_t conn, const uint8_t *pkt, size_t len)
+{
+    if (conn == BLE_HS_CONN_HANDLE_NONE || s_clip_val_handle == 0 || !pkt || len == 0) {
+        return false;
+    }
+
+    if (s_clip_indicate_en) {
+        for (int attempt = 0; attempt < 4; attempt++) {
+            if (s_conn_handle != conn || !s_clip_indicate_en) return false;
+            if (s_ind_sem) xSemaphoreTake(s_ind_sem, 0);
+            s_ind_status = -1;
+
+            struct os_mbuf *om = ble_hs_mbuf_from_flat(pkt, len);
+            if (!om) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            int rc = ble_gatts_indicate_custom(conn, s_clip_val_handle, om);
+            if (rc == 0) {
+                if (s_ind_sem && xSemaphoreTake(s_ind_sem, pdMS_TO_TICKS(3000)) == pdTRUE) {
+                    return (s_ind_status == BLE_HS_EDONE);
+                }
+                ESP_LOGW(TAG, "BLE indication confirm timeout");
+                return false;
+            }
+            if (rc == BLE_HS_ENOMEM || rc == BLE_HS_EBUSY) {
+                vTaskDelay(pdMS_TO_TICKS(25));
+                continue;
+            }
+            ESP_LOGW(TAG, "ble_gatts_indicate_custom failed rc=%d", rc);
+            return false;
+        }
+        return false;
+    }
+
+    if (s_clip_notify_en) {
+        for (int attempt = 0; attempt < 6; attempt++) {
+            if (s_conn_handle != conn || !s_clip_notify_en) return false;
+            struct os_mbuf *om = ble_hs_mbuf_from_flat(pkt, len);
+            if (!om) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            int rc = ble_gatts_notify_custom(conn, s_clip_val_handle, om);
+            if (rc == 0) {
+                vTaskDelay(pdMS_TO_TICKS(15));
+                return true;
+            }
+            if (rc == BLE_HS_ENOMEM || rc == BLE_HS_EBUSY) {
+                vTaskDelay(pdMS_TO_TICKS(25));
+                continue;
+            }
+            ESP_LOGW(TAG, "ble_gatts_notify_custom failed rc=%d", rc);
+            return false;
+        }
+        return false;
+    }
+
+    return false;
+}
+
+static void clip_tx_task(void *arg)
+{
+    static uint8_t pkt[256];
+
+    while (1) {
+        xSemaphoreTake(s_clip_tx_sem, pdMS_TO_TICKS(100));
+
+        /* 先补发回调阶段可能延迟的 USB 回执 */
+        if (s_raw_hid_mtx) {
+            uint8_t rsp_copy[CLIP_USB_FRAME_SIZE];
+            bool has_deferred = false;
+            xSemaphoreTake(s_raw_hid_mtx, portMAX_DELAY);
+            if (s_deferred_rsp_pending) {
+                memcpy(rsp_copy, s_deferred_rsp, sizeof(rsp_copy));
+                s_deferred_rsp_pending = false;
+                has_deferred = true;
+            }
+            xSemaphoreGive(s_raw_hid_mtx);
+            if (has_deferred) {
+                clip_usb_send_raw(rsp_copy, 300);
+            }
+        }
+
+        if (!s_clip_mtx) continue;
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        bool ready_to_send = (s_clip_state == CLIP_STATE_SENDING_BLE);
+        uint8_t msg_id = s_clip_msg_id;
+        uint16_t total_len = s_clip_total_len;
+        uint16_t crc = s_clip_expected_crc;
+        xSemaphoreGive(s_clip_mtx);
+
+        if (!ready_to_send) continue;
+
+        uint16_t conn = s_conn_handle;
+        if (conn == BLE_HS_CONN_HANDLE_NONE || (!s_clip_indicate_en && !s_clip_notify_en)) {
+            mark_err_led(600);
+            clip_usb_send_rsp(CLIP_RSP_ERR_NO_PHONE, msg_id, 0, "NO_PHONE", 500);
+            xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+            s_clip_state = CLIP_STATE_IDLE;
+            xSemaphoreGive(s_clip_mtx);
+            continue;
+        }
+
+        uint16_t mtu = ble_att_mtu(conn);
+        if (mtu < 23u) mtu = 23u;
+        size_t max_payload = (size_t)(mtu - 3u - 4u);
+        if (max_payload < 16u) max_payload = 16u;
+        if (max_payload > 240u) max_payload = 240u;
+        uint16_t total_chunks = (uint16_t)((total_len + max_payload - 1u) / max_payload);
+
+        ESP_LOGI(TAG, "Clipboard -> BLE: msg=%u len=%u crc=0x%04X mtu=%u chunks=%u mode=%s",
+                 (unsigned)msg_id, (unsigned)total_len, (unsigned)crc, (unsigned)mtu,
+                 (unsigned)total_chunks, s_clip_indicate_en ? "IND" : "NTF");
+
+        /* 1) 首包 START (10 bytes) */
+        pkt[0] = CLIP_BLE_TYPE_START;
+        pkt[1] = msg_id;
+        pkt[2] = (uint8_t)(total_len & 0xFFu);
+        pkt[3] = (uint8_t)((total_len >> 8) & 0xFFu);
+        pkt[4] = (uint8_t)(crc & 0xFFu);
+        pkt[5] = (uint8_t)((crc >> 8) & 0xFFu);
+        pkt[6] = (uint8_t)(total_chunks & 0xFFu);
+        pkt[7] = (uint8_t)((total_chunks >> 8) & 0xFFu);
+        pkt[8] = 0u;
+        pkt[9] = 0u;
+
+        bool ok = clip_ble_send_packet(conn, pkt, 10u);
+        uint16_t sent = 0;
+
+        /* 2) 数据分片 DATA (4 + N bytes) */
+        for (uint16_t seq = 0; ok && seq < total_chunks; seq++) {
+            size_t chunk_len = total_len - sent;
+            if (chunk_len > max_payload) chunk_len = max_payload;
+            pkt[0] = CLIP_BLE_TYPE_DATA;
+            pkt[1] = msg_id;
+            pkt[2] = (uint8_t)(seq & 0xFFu);
+            pkt[3] = (uint8_t)((seq >> 8) & 0xFFu);
+            memcpy(&pkt[4], s_clip_buf + sent, chunk_len);
+            ok = clip_ble_send_packet(conn, pkt, 4u + chunk_len);
+            if (ok) {
+                sent = (uint16_t)(sent + chunk_len);
+            }
+        }
+
+        if (ok) {
+            mark_clip_led(500);
+            clip_usb_send_rsp(CLIP_RSP_OK_SENT, msg_id, total_len, "OK", 1000);
+            ESP_LOGI(TAG, "Clipboard -> BLE complete (%u bytes)", (unsigned)total_len);
+        } else {
+            mark_err_led(800);
+            clip_usb_send_rsp(CLIP_RSP_ERR_BLE_FAIL, msg_id, sent, "BLE_TX_FAIL", 1000);
+            ESP_LOGW(TAG, "Clipboard -> BLE failed at %u/%u bytes", (unsigned)sent, (unsigned)total_len);
+        }
+
+        xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+        s_clip_state = CLIP_STATE_IDLE;
+        xSemaphoreGive(s_clip_mtx);
+    }
+}
+
+static int gatt_clip_access(uint16_t conn_handle, uint16_t attr_handle,
+                            struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    static const char ready[] = "CLIP:READY";
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        int rc = os_mbuf_append(ctxt->om, ready, sizeof(ready) - 1);
+        return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    return BLE_ATT_ERR_UNLIKELY;
+}
+#endif /* ENABLE_BIDIRECTIONAL_HID */
+
 static const struct ble_gatt_svc_def s_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -1198,6 +1700,14 @@ static const struct ble_gatt_svc_def s_svcs[] = {
                 .val_handle = &s_status_val_handle,
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
             },
+#if ENABLE_BIDIRECTIONAL_HID
+            {
+                .uuid = BLE_UUID16_DECLARE(DATA_CLIP_UUID),
+                .access_cb = gatt_clip_access,
+                .val_handle = &s_clip_val_handle,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_INDICATE,
+            },
+#endif
             { 0 }
         },
     },
@@ -1220,6 +1730,12 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->disconnect.conn.conn_handle == s_conn_handle) {
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         }
+#if ENABLE_BIDIRECTIONAL_HID
+        s_clip_notify_en = false;
+        s_clip_indicate_en = false;
+        s_ind_status = BLE_HS_ENOTCONN;
+        if (s_ind_sem) xSemaphoreGive(s_ind_sem);
+#endif
         s_ble_disconnected = true;
         ESP_LOGI(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         start_advertising();
@@ -1230,7 +1746,26 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             notify_status("STATUS:READY");
             ESP_LOGI(TAG, "phone subscribed status char, handle=%d", s_conn_handle);
         }
+#if ENABLE_BIDIRECTIONAL_HID
+        else if (event->subscribe.attr_handle == s_clip_val_handle) {
+            s_conn_handle = event->subscribe.conn_handle;
+            s_clip_notify_en = (event->subscribe.cur_notify != 0);
+            s_clip_indicate_en = (event->subscribe.cur_indicate != 0);
+            ESP_LOGI(TAG, "phone clipboard sub: notify=%d indicate=%d handle=%d",
+                     (int)s_clip_notify_en, (int)s_clip_indicate_en, s_conn_handle);
+        }
+#endif
         break;
+#if ENABLE_BIDIRECTIONAL_HID
+    case BLE_GAP_EVENT_NOTIFY_TX:
+        if (event->notify_tx.indication &&
+            event->notify_tx.attr_handle == s_clip_val_handle &&
+            event->notify_tx.status != 0) {
+            s_ind_status = event->notify_tx.status;
+            if (s_ind_sem) xSemaphoreGive(s_ind_sem);
+        }
+        break;
+#endif
     default:
         break;
     }
@@ -1238,11 +1773,51 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 }
 
 /* ================= USB HID（TinyUSB）================= */
-#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN)
-
 static const uint8_t hid_report_descriptor[] = {
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(1))
 };
+
+#if ENABLE_BIDIRECTIONAL_HID
+static const uint8_t raw_hid_report_descriptor[] = {
+    TUD_HID_REPORT_DESC_GENERIC_INOUT(CLIP_USB_FRAME_SIZE)
+};
+
+/* 双向复合模式使用独立 USB PID，避免 Windows 缓存旧单接口描述符导致无法识别接口 1 */
+static const tusb_desc_device_t s_bidir_device_descriptor = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0200,
+    .bDeviceClass = 0x00,
+    .bDeviceSubClass = 0x00,
+    .bDeviceProtocol = 0x00,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = BRIDGE_USB_VID,
+    .idProduct = BRIDGE_USB_PID,
+    .bcdDevice = 0x0100,
+    .iManufacturer = 0x01,
+    .iProduct = 0x02,
+    .iSerialNumber = 0x03,
+    .bNumConfigurations = 0x01,
+};
+
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN)
+
+static const char *hid_string_descriptor[6] = {
+    (char[]){0x09, 0x04},              /* 语言：en-US */
+    BRIDGE_USB_MANUFACTURER,           /* 厂商（规整英文） */
+    s_usb_product_name,                /* 产品名（规整英文） */
+    s_serial_str,                      /* 唯一序列号（默认取 BLE MAC 后 4 位） */
+    "HID Keyboard",                    /* 接口 0：标准 HID 键盘 */
+    "CareKey Raw HID",                 /* 接口 1：Vendor Raw HID 剪贴板回传 */
+};
+
+static const uint8_t hid_configuration_descriptor[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_HID_DESCRIPTOR(0, 4, HID_ITF_PROTOCOL_NONE, sizeof(hid_report_descriptor), 0x81, 16, 10),
+    TUD_HID_INOUT_DESCRIPTOR(1, 5, HID_ITF_PROTOCOL_NONE, sizeof(raw_hid_report_descriptor), 0x02, 0x82, CLIP_USB_FRAME_SIZE, 1),
+};
+#else
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN)
 
 static const char *hid_string_descriptor[5] = {
     (char[]){0x09, 0x04},              /* 语言：en-US */
@@ -1256,14 +1831,41 @@ static const uint8_t hid_configuration_descriptor[] = {
     TUD_CONFIG_DESCRIPTOR(1, 1, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(0, 4, false, sizeof(hid_report_descriptor), 0x81, 16, 10),
 };
+#endif
 
-uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) { return hid_report_descriptor; }
+uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
+{
+#if ENABLE_BIDIRECTIONAL_HID
+    if (instance == 1) {
+        return raw_hid_report_descriptor;
+    }
+#endif
+    return hid_report_descriptor;
+}
+
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type,
-                               uint8_t *buffer, uint16_t reqlen) { return 0; }
+                               uint8_t *buffer, uint16_t reqlen)
+{
+    (void)instance;
+    (void)report_id;
+    (void)report_type;
+    (void)buffer;
+    (void)reqlen;
+    return 0;
+}
+
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type,
                            uint8_t const *buffer, uint16_t bufsize)
 {
-    if (report_type == HID_REPORT_TYPE_OUTPUT && buffer && bufsize > 0) {
+    (void)report_id;
+#if ENABLE_BIDIRECTIONAL_HID
+    if (instance == 1) {
+        /* Interrupt OUT 端点回调传入 report_type=0 (INVALID)，Control SET_REPORT 传入 OUTPUT */
+        clip_handle_usb_frame(buffer, bufsize);
+        return;
+    }
+#endif
+    if (instance == 0 && report_type == HID_REPORT_TYPE_OUTPUT && buffer && bufsize > 0) {
         s_num_lock_on = (buffer[0] & 0x01u) != 0;
         s_num_lock_known = true;
         s_caps_lock_on = (buffer[0] & 0x02u) != 0;
@@ -1276,14 +1878,23 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
 static void usb_hid_init(void)
 {
     const tinyusb_config_t tusb_cfg = {
+#if ENABLE_BIDIRECTIONAL_HID
+        .device_descriptor = &s_bidir_device_descriptor,
+#else
         .device_descriptor = NULL,
+#endif
         .string_descriptor = hid_string_descriptor,
         .string_descriptor_count = sizeof(hid_string_descriptor) / sizeof(hid_string_descriptor[0]),
         .external_phy = false,
         .configuration_descriptor = hid_configuration_descriptor,
     };
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
+#if ENABLE_BIDIRECTIONAL_HID
+    ESP_LOGI(TAG, "USB HID Dual installed (VID=0x%04X PID=0x%04X usb=%s ble=%s)",
+             (unsigned)BRIDGE_USB_VID, (unsigned)BRIDGE_USB_PID, s_usb_product_name, s_device_name);
+#else
     ESP_LOGI(TAG, "USB HID keyboard installed (usb=%s, ble=%s)", s_usb_product_name, s_device_name);
+#endif
 }
 
 /* ================= BLE（NimBLE 数据通道）================= */
@@ -1360,11 +1971,26 @@ void app_main(void)
     s_hid_mtx = xSemaphoreCreateMutex();
     if (!s_hid_mtx) { ESP_LOGE(TAG, "no mem for HID mutex"); return; }
 
+#if ENABLE_BIDIRECTIONAL_HID
+    s_clip_buf = (uint8_t *)heap_caps_malloc(CLIP_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_clip_buf) {
+        s_clip_buf = (uint8_t *)malloc(CLIP_MAX_BYTES);
+    }
+    s_clip_mtx = xSemaphoreCreateMutex();
+    s_raw_hid_mtx = xSemaphoreCreateMutex();
+    s_clip_tx_sem = xSemaphoreCreateBinary();
+    s_ind_sem = xSemaphoreCreateBinary();
+    if (!s_clip_buf || !s_clip_mtx || !s_raw_hid_mtx || !s_clip_tx_sem || !s_ind_sem) {
+        ESP_LOGE(TAG, "no mem for bidirectional clipboard resources");
+        return;
+    }
+#endif
+
 #if RGB_LED_ENABLE
     rgb_led_init();
 #endif
 
-    /* 1) USB HID 键盘：输出到电脑 */
+    /* 1) USB HID 键盘（可选双接口 Vendor Raw HID） */
     usb_hid_init();
 
     /* 2) PSRAM 大缓冲 */
@@ -1393,16 +2019,24 @@ void app_main(void)
     ble_hs_cfg.reset_cb = on_reset;
     nimble_port_freertos_init(host_task);
 
-    /* 4) 命令解析 + 急停 + 保活 + 状态灯任务 */
+    /* 4) 命令解析 + 急停 + 保活 + 双向回传 + 状态灯任务 */
     xTaskCreate(data_task, "data_task", 4096, NULL, 5, NULL);
     xTaskCreate(safety_task, "safety_task", 3072, NULL, 6, NULL);
     xTaskCreate(usb_keepalive_task, "usb_keepalive", 3072, NULL, 4, NULL);
+#if ENABLE_BIDIRECTIONAL_HID
+    xTaskCreate(clip_tx_task, "clip_tx", 4096, NULL, 5, NULL);
+#endif
 #if RGB_LED_ENABLE
     if (s_led_strip) {
         xTaskCreate(led_status_task, "led_status", 3072, NULL, 3, NULL);
     }
 #endif
 
+#if ENABLE_BIDIRECTIONAL_HID
+    ESP_LOGI(TAG, "BRIDGE READY (BIDIR): %s | USB Keyboard+RawHID(0x%04X:0x%04X) + BLE(0x1234..0x1237) | buf=%u KB",
+             s_device_name, (unsigned)BRIDGE_USB_VID, (unsigned)BRIDGE_USB_PID, (unsigned)(s_rb_cap / 1024));
+#else
     ESP_LOGI(TAG, "BRIDGE READY: %s | USB HID out + BLE(0x1234/0x1235/0x1236) | buf=%u KB",
              s_device_name, (unsigned)(s_rb_cap / 1024));
+#endif
 }
