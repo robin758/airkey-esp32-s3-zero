@@ -43,6 +43,7 @@ object PcClipboardStore {
     private const val KEY_HISTORY = "pc_clipboard_history"
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
+    private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色(晨雾白), 1=深色(曜石青), 2=跟随系统
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
@@ -125,6 +126,19 @@ object PcClipboardStore {
             .putBoolean(KEY_AUTO_COPY_ENABLED, enabled)
             .apply()
         notifyListeners()
+    }
+
+    fun isAsciiAltEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ASCII_ALT_ENABLED, false)
+
+    fun setAsciiAltEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ASCII_ALT_ENABLED, enabled)
+            .apply()
     }
 
     fun getThemeMode(context: Context): Int =

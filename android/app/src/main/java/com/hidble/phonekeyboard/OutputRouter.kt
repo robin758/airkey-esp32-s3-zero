@@ -95,6 +95,7 @@ object OutputRouter {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         BoardLink.setSpeed(prefs.getInt(KEY_SPEED_LEVEL, 5))
         BoardLink.setUnicodeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
+        BoardLink.setAsciiAltInGbk(PcClipboardStore.isAsciiAltEnabled(context))
     }
 
     private suspend fun reconnectBoardAndWait(

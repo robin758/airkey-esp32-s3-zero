@@ -47,6 +47,7 @@
 #include "host/ble_hs_adv.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "gbk_table.h"
 
@@ -61,6 +62,9 @@
 #endif
 #ifndef RGB_LED_BRIGHTNESS
 #define RGB_LED_BRIGHTNESS 18u
+#endif
+#ifndef LED_IDLE_OFF_MS
+#define LED_IDLE_OFF_MS 120000u   /* 空闲 2 分钟自动息灯（夜间护眼），有事件即亮 */
 #endif
 
 #if RGB_LED_ENABLE
@@ -248,6 +252,7 @@ static volatile bool s_stop_led_active = false;
 static volatile TickType_t s_stop_led_until = 0;
 static volatile bool s_err_led_active = false;
 static volatile TickType_t s_err_led_until = 0;
+static volatile TickType_t s_last_activity_tick = 0;
 #if ENABLE_BIDIRECTIONAL_HID
 static volatile bool s_clip_led_active = false;
 static volatile TickType_t s_clip_led_until = 0;
@@ -258,31 +263,85 @@ static inline bool tick_before(TickType_t now, TickType_t deadline)
     return (int32_t)(now - deadline) < 0;
 }
 
+static void mark_activity(void)
+{
+    s_last_activity_tick = xTaskGetTickCount();
+}
+
 static void mark_typing_led(uint32_t duration_ms)
 {
-    s_typing_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+    TickType_t now = xTaskGetTickCount();
+    s_last_activity_tick = now;
+    s_typing_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_typing_led_active = true;
 }
 
 static void mark_stop_led(uint32_t duration_ms)
 {
-    s_stop_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+    TickType_t now = xTaskGetTickCount();
+    s_last_activity_tick = now;
+    s_stop_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_stop_led_active = true;
 }
 
 static void mark_err_led(uint32_t duration_ms)
 {
-    s_err_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+    TickType_t now = xTaskGetTickCount();
+    s_last_activity_tick = now;
+    s_err_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_err_led_active = true;
 }
 
 #if ENABLE_BIDIRECTIONAL_HID
 static void mark_clip_led(uint32_t duration_ms)
 {
-    s_clip_led_until = xTaskGetTickCount() + pdMS_TO_TICKS(duration_ms);
+    TickType_t now = xTaskGetTickCount();
+    s_last_activity_tick = now;
+    s_clip_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_clip_led_active = true;
 }
 #endif
+
+/* ---------- NVS 断电记忆（仅在值变化时写入，保护 Flash 寿命） ---------- */
+static void nvs_load_prefs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("carekey", NVS_READONLY, &h) != ESP_OK) {
+        return;
+    }
+    uint8_t v = 0;
+    if (nvs_get_u8(h, "umod", &v) == ESP_OK && v <= 3u) {
+        s_unicode_mode = v;
+    }
+    if (nvs_get_u8(h, "speed", &v) == ESP_OK && v >= 1u && v <= 10u) {
+        s_speed = v;
+        s_scale = s_speed_scales[v - 1u];
+    }
+    if (nvs_get_u8(h, "aalt", &v) == ESP_OK && v <= 1u) {
+        s_ascii_alt_in_gbk = (v == 1u);
+    }
+    if (nvs_get_u8(h, "mhex", &v) == ESP_OK && v <= 1u) {
+        s_hex_mode_for_macos = (v == 1u);
+    }
+    nvs_close(h);
+    ESP_LOGI(TAG, "NVS prefs loaded: umod=%u speed=%u aalt=%d mhex=%d",
+             (unsigned)s_unicode_mode, (unsigned)s_speed,
+             (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos);
+}
+
+static void nvs_save_prefs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("carekey", NVS_READWRITE, &h) != ESP_OK) {
+        return;
+    }
+    nvs_set_u8(h, "umod", s_unicode_mode);
+    nvs_set_u8(h, "speed", s_speed);
+    nvs_set_u8(h, "aalt", s_ascii_alt_in_gbk ? 1u : 0u);
+    nvs_set_u8(h, "mhex", s_hex_mode_for_macos ? 1u : 0u);
+    nvs_commit(h);
+    nvs_close(h);
+}
 
 /* ---------- PSRAM 环形缓冲（单生产者 BLE 回调 / 单消费者任务） ---------- */
 static uint8_t *s_rb = NULL;
@@ -339,6 +398,11 @@ static void notify_status(const char *msg)
     if (rc != 0) {
         ESP_LOGD(TAG, "notify failed rc=%d", rc);
     }
+}
+
+static void notify_usb_state(void)
+{
+    notify_status(tud_mounted() ? "STATUS:USB=1" : "STATUS:USB=0");
 }
 
 /* ---------- HID 发送与防卡键保护 ---------- */
@@ -478,6 +542,7 @@ static void usb_keepalive_task(void *arg)
         bool now_mounted = tud_mounted();
         if (prev_mounted != now_mounted) {
             ESP_LOGI(TAG, "USB mount state changed: %d -> %d", (int)prev_mounted, (int)now_mounted);
+            mark_activity();
             s_num_lock_known = false;
             s_num_lock_fallback_on = false;
             s_caps_lock_known = false;
@@ -490,6 +555,7 @@ static void usb_keepalive_task(void *arg)
             }
             prev_mounted = now_mounted;
             last_keepalive = xTaskGetTickCount();
+            notify_usb_state();
         }
 
         if (now_mounted && s_hid_mtx) {
@@ -614,6 +680,10 @@ static void led_status_task(void *arg)
                 if (typing_now) {
                     /* 正在输出文字：绿灯快闪 */
                     if ((phase & 1u) == 0) g = hi;
+                } else if (LED_IDLE_OFF_MS > 0u &&
+                           (now - s_last_activity_tick) >= pdMS_TO_TICKS(LED_IDLE_OFF_MS)) {
+                    /* 夜间护眼：连续空闲超过 2 分钟自动熄灭 RGB 灯，任何事件触发立即亮起 */
+                    r = 0; g = 0; b = 0;
                 } else if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
                     /* BLE 已连接就绪：蓝青灯常亮 */
                     g = mid / 2u;
@@ -1118,26 +1188,40 @@ static void handle_command(char *line)
         trim_trailing_spaces(arg);
         int mode = atoi(arg);
         if (mode < 0 || mode > 3) { notify_status("ERR:INVALID_MODE"); return; }
-        s_unicode_mode = (uint8_t)mode;
+        if (s_unicode_mode != (uint8_t)mode) {
+            s_unicode_mode = (uint8_t)mode;
+            nvs_save_prefs();
+        }
         notify_status("OK");
     } else if (!strcasecmp(cmd, "SPEED")) {
         trim_trailing_spaces(arg);
         int level = atoi(arg);
         if (level < 1 || level > 10) { notify_status("ERR:INVALID_SPEED"); return; }
-        s_speed = (uint8_t)level;
-        s_scale = s_speed_scales[level - 1];
+        if (s_speed != (uint8_t)level) {
+            s_speed = (uint8_t)level;
+            s_scale = s_speed_scales[level - 1];
+            nvs_save_prefs();
+        }
         notify_status("OK");
     } else if (!strcasecmp(cmd, "ASCII_ALT")) {
         trim_trailing_spaces(arg);
         int enabled = atoi(arg);
         if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
-        s_ascii_alt_in_gbk = (enabled == 1);
+        bool next_val = (enabled == 1);
+        if (s_ascii_alt_in_gbk != next_val) {
+            s_ascii_alt_in_gbk = next_val;
+            nvs_save_prefs();
+        }
         notify_status("OK");
     } else if (!strcasecmp(cmd, "MAC_HEX")) {
         trim_trailing_spaces(arg);
         int enabled = atoi(arg);
         if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
-        s_hex_mode_for_macos = (enabled == 1);
+        bool next_val = (enabled == 1);
+        if (s_hex_mode_for_macos != next_val) {
+            s_hex_mode_for_macos = next_val;
+            nvs_save_prefs();
+        }
         notify_status("OK");
     } else if (!strcasecmp(cmd, "DEBUG")) {
         char dbuf[192];
@@ -1247,6 +1331,7 @@ static int gatt_cmd_access(uint16_t conn_handle, uint16_t attr_handle,
     int rc = ble_hs_mbuf_to_flat(ctxt->om, tmp, to_copy, &copied);
     if (rc != 0) return BLE_ATT_ERR_UNLIKELY;
     s_conn_handle = conn_handle;
+    mark_activity();
     if (contains_stop_command(tmp, copied)) {
         trigger_emergency_stop("BLE STOP");
         return 0;
@@ -1381,6 +1466,7 @@ static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
     if (len < CLIP_USB_HEADER_SIZE || raw[0] != CLIP_USB_MAGIC_REQ) {
         return;
     }
+    mark_activity();
 
     uint8_t cmd = raw[1];
     uint8_t msg_id = raw[2];
@@ -1719,6 +1805,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
         ESP_LOGI(TAG, "BLE connect status=%d handle=%d", event->connect.status, event->connect.conn_handle);
+        mark_activity();
         if (event->connect.status == 0) {
             s_conn_handle = event->connect.conn_handle;
             s_ble_disconnected = false;
@@ -1737,13 +1824,16 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (s_ind_sem) xSemaphoreGive(s_ind_sem);
 #endif
         s_ble_disconnected = true;
+        mark_activity();
         ESP_LOGI(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         start_advertising();
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
+        mark_activity();
         if (event->subscribe.attr_handle == s_status_val_handle && event->subscribe.cur_notify) {
             s_conn_handle = event->subscribe.conn_handle;
             notify_status("STATUS:READY");
+            notify_usb_state();
             ESP_LOGI(TAG, "phone subscribed status char, handle=%d", s_conn_handle);
         }
 #if ENABLE_BIDIRECTIONAL_HID
@@ -1967,6 +2057,8 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    nvs_load_prefs();
+    mark_activity();
 
     s_hid_mtx = xSemaphoreCreateMutex();
     if (!s_hid_mtx) { ESP_LOGE(TAG, "no mem for HID mutex"); return; }

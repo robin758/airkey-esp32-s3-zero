@@ -67,6 +67,7 @@ class BoardBleManager(private val context: Context) {
     private var scanning = false
     private var ready = false
     private var clipboardSubscribed = false
+    private var usbMounted: Boolean? = null
     private var pendingSubscribeStep = SUB_STEP_NONE
     private var connectedAddress: String? = null
     private var connectedDeviceName: String? = null
@@ -165,6 +166,7 @@ class BoardBleManager(private val context: Context) {
         writing = false
         ready = false
         clipboardSubscribed = false
+        usbMounted = null
         pendingSubscribeStep = SUB_STEP_NONE
         PcClipboardStore.resetAssembler()
         pendingAddress = null
@@ -187,6 +189,7 @@ class BoardBleManager(private val context: Context) {
     fun isConnected(): Boolean = ready
     fun isClipboardBridgeReady(): Boolean = ready && clipboardSubscribed
     fun hasClipboardCharacteristic(): Boolean = ready && clipboardCharacteristic != null
+    fun isUsbMounted(): Boolean? = if (ready) usbMounted else null
     fun currentAddress(): String? = connectedAddress
     fun currentDeviceName(): String? = connectedDeviceName
 
@@ -311,6 +314,7 @@ class BoardBleManager(private val context: Context) {
         handler.removeCallbacks(connectionTimeout)
         ready = false
         clipboardSubscribed = false
+        usbMounted = null
         pendingSubscribeStep = SUB_STEP_NONE
         PcClipboardStore.resetAssembler()
         connectedAddress = null
@@ -351,6 +355,7 @@ class BoardBleManager(private val context: Context) {
         clipboardCharacteristic = null
         ready = false
         clipboardSubscribed = false
+        usbMounted = null
         pendingSubscribeStep = SUB_STEP_NONE
         PcClipboardStore.resetAssembler()
         connectedAddress = null
@@ -422,7 +427,9 @@ class BoardBleManager(private val context: Context) {
 
     fun setSpeed(level: Int) = sendCommand("SPEED:$level")
     fun setUnicodeMode(mode: Int) = sendCommand("UMOD:$mode")
+    fun setAsciiAltInGbk(enabled: Boolean) = sendCommand("ASCII_ALT:${if (enabled) 1 else 0}")
     fun sendKey(key: String) = sendCommand("KEY:$key")
+    fun sendMod(combo: String) = sendCommand("MOD:$combo")
 
     /** 手机系统蓝牙里已配对的“外接键盘板”设备（扫不到广播时的兜底：直接连） */
     fun bondedBoardDevices(): List<BluetoothDevice> {
@@ -484,6 +491,7 @@ class BoardBleManager(private val context: Context) {
                 handler.removeCallbacks(connectionTimeout)
                 ready = false
                 clipboardSubscribed = false
+                usbMounted = null
                 pendingSubscribeStep = SUB_STEP_NONE
                 PcClipboardStore.resetAssembler()
                 connectedAddress = null
@@ -626,6 +634,20 @@ class BoardBleManager(private val context: Context) {
         if (uuid == NOTIFY_CHAR_UUID) {
             val data = raw.toString(Charsets.UTF_8)
             if (data.isNotEmpty()) {
+                when {
+                    data.startsWith("STATUS:USB=1") -> {
+                        usbMounted = true
+                        handler.post { onConnectionStateChanged?.invoke(true) }
+                    }
+                    data.startsWith("STATUS:USB=0") -> {
+                        usbMounted = false
+                        handler.post { onConnectionStateChanged?.invoke(true) }
+                    }
+                    data.startsWith("DBG:") -> {
+                        if (data.contains("mount=1")) usbMounted = true
+                        else if (data.contains("mount=0")) usbMounted = false
+                    }
+                }
                 handler.post { onDataReceived?.invoke(data) }
                 if (!data.startsWith("STATUS")) {
                     synchronized(this@BoardBleManager) {
@@ -710,6 +732,7 @@ object BoardLink {
     fun isConnected(): Boolean = manager?.isConnected() == true
     fun isClipboardBridgeReady(): Boolean = manager?.isClipboardBridgeReady() == true
     fun hasClipboardCharacteristic(): Boolean = manager?.hasClipboardCharacteristic() == true
+    fun isBoardUsbMounted(): Boolean? = manager?.isUsbMounted()
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =
         manager?.setClipboardReceiveEnabled(enabled) == true
     fun connectedAddress(): String? = manager?.currentAddress()
@@ -762,4 +785,7 @@ object BoardLink {
     fun stopOutput(): Boolean = manager?.stopOutput() == true
     fun setSpeed(level: Int) { manager?.takeIf { it.isConnected() }?.setSpeed(level) }
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }
+    fun setAsciiAltInGbk(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setAsciiAltInGbk(enabled) }
+    fun sendKey(key: String) { manager?.takeIf { it.isConnected() }?.sendKey(key) }
+    fun sendMod(combo: String) { manager?.takeIf { it.isConnected() }?.sendMod(combo) }
 }

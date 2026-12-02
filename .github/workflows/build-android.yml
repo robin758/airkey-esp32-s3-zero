@@ -30,6 +30,9 @@ jobs:
         with:
           gradle-version: '8.4'
 
+      - name: Sync offline PC bootstrap scripts into Android assets
+        run: python3 scripts/gen_android_bootstrap_assets.py
+
       - name: Assemble CareKey Lite Bidirectional APK
         working-directory: android
         run: gradle assembleLite --no-daemon --stacktrace
@@ -47,7 +50,7 @@ jobs:
             exit 1
           fi
 
-          APK_NAME="CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk"
+          APK_NAME="CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk"
           cp "$APK_SRC" "$OUT_DIR/$APK_NAME"
 
           (

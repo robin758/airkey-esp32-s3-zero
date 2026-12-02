@@ -24,7 +24,7 @@ android {
         lite {
             initWith debug
             applicationIdSuffix ".lite"
-            versionNameSuffix "-lite10-glass"
+            versionNameSuffix "-lite11-glass"
             signingConfig signingConfigs.debug
             resValue "bool", "lite_edition", "true"
         }

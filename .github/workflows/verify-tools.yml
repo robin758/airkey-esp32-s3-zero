@@ -5,6 +5,8 @@ on:
     branches: [ main ]
     paths:
       - 'tools/**'
+      - 'scripts/gen_android_bootstrap_assets.py'
+      - 'android/app/src/main/assets/pc_scripts/**'
       - '.github/workflows/verify-tools.yml'
   workflow_dispatch:
 
@@ -22,6 +24,15 @@ jobs:
         shell: cmd
         run: tools\windows\CareKey_Clipboard_Win.bat --self-test
 
+      - name: Verify Windows offline bootstrap script extracts exact byte-for-byte copy
+        shell: cmd
+        run: |
+          mkdir "%TEMP%\ck_test"
+          copy android\app\src\main\assets\pc_scripts\Deploy_CareKey_Win.bat "%TEMP%\ck_test\Deploy_CareKey_Win.bat"
+          call "%TEMP%\ck_test\Deploy_CareKey_Win.bat" --extract-only
+          fc /b "%TEMP%\ck_test\CareKey_Clipboard_Win.bat" tools\windows\CareKey_Clipboard_Win.bat >nul
+          echo [OK] Offline Windows bootstrap verified byte-for-byte!
+
   verify-macos-and-web:
     runs-on: macos-latest
     steps:
@@ -30,6 +41,15 @@ jobs:
 
       - name: Run CareKey_Clipboard_Mac.command --self-test
         run: ./tools/macos/CareKey_Clipboard_Mac.command --self-test
+
+      - name: Verify macOS offline bootstrap script extracts exact byte-for-byte copy
+        run: |
+          TMPD="$(mktemp -d)"
+          cp android/app/src/main/assets/pc_scripts/Deploy_CareKey_Mac.command "$TMPD/Deploy_CareKey_Mac.command"
+          chmod +x "$TMPD/Deploy_CareKey_Mac.command"
+          "$TMPD/Deploy_CareKey_Mac.command" --extract-only
+          cmp -s "$TMPD/CareKey_Clipboard_Mac.command" tools/macos/CareKey_Clipboard_Mac.command
+          echo "[OK] Offline macOS bootstrap verified byte-for-byte!"
 
       - name: Verify WebHID HTML CRC16 implementation
         run: |

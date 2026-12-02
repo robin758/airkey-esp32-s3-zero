@@ -1,6 +1,8 @@
 package com.hidble.phonekeyboard
 
 import android.Manifest
+import android.bluetooth.BluetoothManager
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -31,6 +33,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.text.SimpleDateFormat
@@ -45,6 +48,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
         private const val KEY_UNICODE_MODE = "unicode_mode"
         private const val KEY_PHRASES = "phrases"
         private const val PERMISSION_REQUEST_CODE = 3101
+
+        private const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Win.bat"
+        private const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Mac.command"
     }
 
     private lateinit var prefs: android.content.SharedPreferences
@@ -57,15 +63,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private lateinit var navInboxLabel: TextView
     private lateinit var navInboxDot: View
 
-    // 顶部状态药丸
+    // 顶部双链路状态药丸（手机↔板子 + 板子↔电脑）
     private lateinit var statusPill: View
-    private lateinit var connectionDotView: View
-    private lateinit var terminalPillText: TextView
+    private lateinit var bleDotView: View
+    private lateinit var blePillText: TextView
+    private lateinit var linkDivider: View
+    private lateinit var usbDotView: View
+    private lateinit var usbPillText: TextView
     private lateinit var settingsPill: View
     private lateinit var modeBadgeText: TextView
 
-    // 输入工作区与动态发送控制
+    // 输入工作区、快捷编辑键与动态发送控制
     private lateinit var charCountText: TextView
+    private lateinit var pasteButton: TextView
     private lateinit var textInput: EditText
     private lateinit var phraseChipsContainer: LinearLayout
     private lateinit var idleActionRow: View
@@ -99,12 +109,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var currentTab = 0 // 0 = 输入工作台, 1 = 收件箱
     private var lastSeenClipId: Long = 0L
 
+    private var silentReconnectAttempted = false
+    private var silentReconnecting = false
+    private var silentReconnectJob: Job? = null
+
     private var outputControl: TextOutputControl? = null
     private var sendJob: Job? = null
     private var outputGeneration = 0
     private var outputPaused = false
     private var activeOutputIsBoard = false
     private var activeDeviceLabel = ""
+    private var activeTaskTitle = "正在输入到电脑"
+    private var activeUnitLabel = "字"
     private var sentCharacters = 0
     private var totalCharacters = 0
 
@@ -149,7 +165,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
         KeyboardRuntime.addStateListener(phoneStateListener)
         PcClipboardStore.addListener(pcClipboardListener)
         BoardLink.get(this).apply {
-            onConnectionStateChanged = { runOnUiThread { refreshTerminalStatus() } }
+            onConnectionStateChanged = { connected ->
+                runOnUiThread {
+                    if (connected) {
+                        silentReconnecting = false
+                        OutputRouter.applySettingsToBoard(this@LiteKeyboardActivity)
+                    }
+                    refreshTerminalStatus()
+                }
+            }
             onDataReceived = { data ->
                 if (data.startsWith("ERR")) {
                     runOnUiThread {
@@ -166,14 +190,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
             }
             onError = { message ->
                 runOnUiThread {
-                    sendState.text = "连接提示：$message"
-                    sendState.setTextColor(ContextCompat.getColor(this@LiteKeyboardActivity, R.color.glass_danger))
+                    if (!silentReconnecting) {
+                        sendState.text = "连接提示：$message"
+                        sendState.setTextColor(ContextCompat.getColor(this@LiteKeyboardActivity, R.color.glass_danger))
+                    }
                 }
             }
         }
         OutputRouter.applySettingsToBoard(this)
         refreshTerminalStatus()
         refreshPcClipboardViews()
+        maybeSilentReconnectBoard()
     }
 
     override fun onPause() {
@@ -188,6 +215,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        silentReconnectJob?.cancel()
         if (outputControl != null) {
             outputGeneration++
             outputControl?.cancel()
@@ -208,12 +236,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
         navInboxDot = findViewById(R.id.liteNavInboxDot)
 
         statusPill = findViewById(R.id.liteStatusPill)
-        connectionDotView = findViewById(R.id.liteConnectionDotView)
-        terminalPillText = findViewById(R.id.liteTerminalPillText)
+        bleDotView = findViewById(R.id.liteBleDotView)
+        blePillText = findViewById(R.id.liteBlePillText)
+        linkDivider = findViewById(R.id.liteLinkDivider)
+        usbDotView = findViewById(R.id.liteUsbDotView)
+        usbPillText = findViewById(R.id.liteUsbPillText)
         settingsPill = findViewById(R.id.liteSettingsPill)
         modeBadgeText = findViewById(R.id.liteModeBadgeText)
 
         charCountText = findViewById(R.id.liteCharCountText)
+        pasteButton = findViewById(R.id.litePasteButton)
         textInput = findViewById(R.id.liteTextInput)
         phraseChipsContainer = findViewById(R.id.litePhraseChipsContainer)
         idleActionRow = findViewById(R.id.liteIdleActionRow)
@@ -280,6 +312,41 @@ class LiteKeyboardActivity : AppCompatActivity() {
             }
         })
 
+        // 一键粘贴（单击填入，长按粘贴并立即发送）
+        pasteButton.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            pasteFromSystemClipboard(autoSend = false)
+        }
+        pasteButton.setOnLongClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            pasteFromSystemClipboard(autoSend = true)
+            true
+        }
+
+        // 轻量常用编辑键（自动区分 Windows Ctrl / Mac Cmd）
+        findViewById<View>(R.id.liteKeyEnter).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            sendQuickControlKey("ENTER", "回车")
+        }
+        findViewById<View>(R.id.liteKeyBackspace).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            sendQuickControlKey("BACKSPACE", "退格")
+        }
+        findViewById<View>(R.id.liteKeyTab).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            sendQuickControlKey("TAB", "Tab")
+        }
+        findViewById<View>(R.id.liteKeyUndo).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val isMac = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK) == TypingEngine.MODE_HEX
+            sendQuickModCombo(if (isMac) "GUI+z" else "CTRL+z", if (isMac) "⌘Z 撤销" else "Ctrl+Z 撤销")
+        }
+        findViewById<View>(R.id.liteKeySelectAll).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val isMac = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK) == TypingEngine.MODE_HEX
+            sendQuickModCombo(if (isMac) "GUI+a" else "CTRL+a", if (isMac) "⌘A 全选" else "Ctrl+A 全选")
+        }
+
         sendPrimaryButton.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             handleSendButton()
@@ -308,6 +375,92 @@ class LiteKeyboardActivity : AppCompatActivity() {
         navInboxTab.setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             switchTab(1)
+        }
+    }
+
+    private fun pasteFromSystemClipboard(autoSend: Boolean) {
+        if (outputControl != null) {
+            Toast.makeText(this, "正在发送中，请先停止", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        if (text.isBlank()) {
+            Toast.makeText(this, "手机剪贴板为空", Toast.LENGTH_SHORT).show()
+            return
+        }
+        textInput.setText(text)
+        textInput.setSelection(text.length)
+        textInput.requestFocus()
+        if (autoSend) {
+            Toast.makeText(this, "已粘贴 ${text.length} 字，开始发送", Toast.LENGTH_SHORT).show()
+            startOutputFromBeginning()
+        } else {
+            Toast.makeText(this, "已粘贴 ${text.length} 字（长按“粘贴”可直接发送）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sendQuickControlKey(keyName: String, label: String) {
+        if (outputControl != null) {
+            Toast.makeText(this, "正在长文输入中，请先暂停或停止", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (BoardLink.isConnected()) {
+            BoardLink.sendKey(keyName)
+            sendState.text = "已发送按键：$label"
+            sendState.setTextColor(ContextCompat.getColor(this, R.color.glass_accent))
+        } else {
+            Toast.makeText(this, "请先连接 ESP32-S3-Zero 开发板", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sendQuickModCombo(combo: String, label: String) {
+        if (outputControl != null) {
+            Toast.makeText(this, "正在长文输入中，请先暂停或停止", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (BoardLink.isConnected()) {
+            BoardLink.sendMod(combo)
+            sendState.text = "已发送快捷键：$label"
+            sendState.setTextColor(ContextCompat.getColor(this, R.color.glass_accent))
+        } else {
+            Toast.makeText(this, "请先连接 ESP32-S3-Zero 开发板", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun maybeSilentReconnectBoard() {
+        if (silentReconnectAttempted || silentReconnecting) return
+        if (BoardLink.isConnected() || KeyboardRuntime.snapshot().connected) return
+        val remembered = LiteConnectionMemory.load(this)
+        if (remembered == null || remembered.kind != LiteConnectionMemory.KIND_BOARD) return
+        if (!hasBluetoothConnectPermission()) return
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        if (adapter == null || !adapter.isEnabled) return
+
+        silentReconnectAttempted = true
+        silentReconnecting = true
+        refreshTerminalStatus()
+
+        silentReconnectJob?.cancel()
+        silentReconnectJob = lifecycleScope.launch {
+            delay(250)
+            val ok = BoardLink.reconnectAndWait(this@LiteKeyboardActivity, timeoutMs = 4500)
+            silentReconnecting = false
+            if (ok) {
+                OutputRouter.applySettingsToBoard(this@LiteKeyboardActivity)
+            }
+            refreshTerminalStatus()
+        }
+    }
+
+    private fun hasBluetoothConnectPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH) ==
+                PackageManager.PERMISSION_GRANTED
         }
     }
 
@@ -392,7 +545,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val view = layoutInflater.inflate(R.layout.dialog_lite_settings_sheet, null)
         dialog.setContentView(view)
 
-        // Android 12+ 启用窗口级真实高斯背景模糊，低版本自然平滑半透明退化
         dialog.window?.let { win ->
             win.setDimAmount(0.22f)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -457,13 +609,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        // 3) 双向剪贴板接收总开关（实时同步取消/恢复 BLE 0x1237 订阅）
+        // 3) 双向剪贴板接收总开关 + 自动复制开关 + 防输入法截胡 ASCII_ALT 开关
         val bidirSwitch = view.findViewById<MaterialSwitch>(R.id.sheetBidirSwitch)
         val autoCopySwitch = view.findViewById<MaterialSwitch>(R.id.sheetAutoCopySwitch)
+        val asciiAltSwitch = view.findViewById<MaterialSwitch>(R.id.sheetAsciiAltSwitch)
 
         bidirSwitch.isChecked = PcClipboardStore.isReceiveEnabled(this)
         autoCopySwitch.isChecked = PcClipboardStore.isAutoCopyEnabled(this)
         autoCopySwitch.isEnabled = bidirSwitch.isChecked
+        asciiAltSwitch.isChecked = PcClipboardStore.isAsciiAltEnabled(this)
 
         bidirSwitch.setOnCheckedChangeListener { _, isChecked ->
             PcClipboardStore.setReceiveEnabled(this, isChecked)
@@ -492,7 +646,29 @@ class LiteKeyboardActivity : AppCompatActivity() {
             refreshPcClipboardViews()
         }
 
-        // 4) 外观主题三段切换（晨雾白 / 曜石黑 / 跟随系统）
+        asciiAltSwitch.setOnCheckedChangeListener { _, isChecked ->
+            PcClipboardStore.setAsciiAltEnabled(this, isChecked)
+            BoardLink.setAsciiAltInGbk(isChecked)
+            Toast.makeText(
+                this,
+                if (isChecked) "已开启 GBK 防输入法截胡 (ASCII_ALT=1)" else "已关闭防输入法截胡 (ASCII_ALT=0)",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        // 4) 工具按钮：板子硬件诊断 & 离线释放 PC 脚本
+        view.findViewById<View>(R.id.sheetDiagnoseBtn).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            dialog.dismiss()
+            runBoardDiagnostics()
+        }
+        view.findViewById<View>(R.id.sheetDeployScriptBtn).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            dialog.dismiss()
+            showOfflineScriptDeployDialog()
+        }
+
+        // 5) 外观主题三段切换（晨雾白 / 曜石黑 / 跟随系统）
         val themeTabs = listOf(
             view.findViewById<TextView>(R.id.sheetThemeLight) to PcClipboardStore.THEME_LIGHT,
             view.findViewById<TextView>(R.id.sheetThemeDark) to PcClipboardStore.THEME_DARK,
@@ -531,6 +707,217 @@ class LiteKeyboardActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    // ==================== 板子硬件诊断（DEBUG） ====================
+
+    private fun runBoardDiagnostics() {
+        if (!BoardLink.isConnected()) {
+            Toast.makeText(this, "请先连接 ESP32-S3-Zero 开发板", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (outputControl != null) {
+            Toast.makeText(this, "正在发送中，请等待完成或先停止", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "正在查询开发板内部状态…", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            try {
+                val raw = BoardLink.sendCommandAwait("DEBUG")
+                refreshTerminalStatus()
+                val report = formatDebugReport(raw)
+                AlertDialog.Builder(this@LiteKeyboardActivity)
+                    .setTitle("ESP32-S3-Zero 硬件诊断")
+                    .setMessage(report)
+                    .setPositiveButton("复制报告") { _, _ ->
+                        PcClipboardStore.copyToSystemClipboard(this@LiteKeyboardActivity, "$report\n\nRAW: $raw")
+                        Toast.makeText(this@LiteKeyboardActivity, "已复制诊断报告", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("关闭", null)
+                    .show()
+            } catch (e: Exception) {
+                Toast.makeText(this@LiteKeyboardActivity, "诊断查询失败：${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun formatDebugReport(raw: String): String {
+        val body = raw.removePrefix("DBG:").trim()
+        val kv = linkedMapOf<String, String>()
+        body.split(' ').forEach { token ->
+            val eq = token.indexOf('=')
+            if (eq > 0) kv[token.substring(0, eq)] = token.substring(eq + 1)
+        }
+        if (kv.isEmpty()) return "原始响应：$raw"
+
+        val umodText = when (kv["umod"]) {
+            "0" -> "十进制 (0)"
+            "1" -> "十六进制 / Mac (1)"
+            "2" -> "GBK (2)"
+            "3" -> "Alt+X (3)"
+            else -> kv["umod"] ?: "-"
+        }
+        return buildString {
+            appendLine("• 蓝牙链路（手机↔板子）：已连接")
+            appendLine("• USB 挂载（板子↔电脑）：${if (kv["mount"] == "1") "已挂载到电脑" else "未挂载（仅供电或未识别）"}")
+            appendLine("• USB 休眠状态：${if (kv["susp"] == "1") "已挂起（发字会自动唤醒）" else "活跃正常"}")
+            appendLine("• USB HID 就绪：${if (kv["hidrdy"] == "1") "就绪" else "忙碌/未就绪"}")
+            appendLine("• 主机 NumLock：${kv["nl"] ?: "-"}（已知/开启）")
+            appendLine("• 主机 CapsLock：${kv["cl"] ?: "-"}（已知/开启）")
+            appendLine("• 中文模式 / 速度：$umodText · ${kv["spd"] ?: "-"} 档")
+            appendLine("• 防输入法截胡 (ASCII_ALT)：${if (kv["aalt"] == "1") "开启" else "关闭"}")
+            appendLine("• Mac 十六进制映射：${if (kv["mhex"] == "1") "开启" else "关闭"}")
+            appendLine("• 双向固件 Profile：${if (kv["bidir"] == "1") "已启用 (0x303A:0x4012)" else "纯单向键盘"}")
+            kv["csub"]?.let { appendLine("• 剪贴板 0x1237 订阅：$it（Notify/Indicate）") }
+            kv["sn"]?.let { append("• 设备序号：$it") }
+        }
+    }
+
+    // ==================== 离线电脑通过键盘释放 PC 脚本 ====================
+
+    private fun showOfflineScriptDeployDialog() {
+        val options = arrayOf(
+            "Windows 10/11 离线引导脚本（约 12.7 KB 纯 ASCII）",
+            "macOS 离线引导脚本（约 9.9 KB 纯 ASCII）"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("离线释放 PC 剪贴板脚本")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    confirmOfflineScriptDeploy(
+                        assetPath = ASSET_WIN_BOOTSTRAP,
+                        targetFileName = "Deploy_CareKey_Win.bat",
+                        platformGuide = "1. 将 Windows 电脑切换为【英文输入法】；\n" +
+                            "2. 在桌面新建文本文档并打开，把鼠标光标点进空白编辑区；\n" +
+                            "3. 点下方「3秒后开始输出」，等全部打完后保存并把 .txt 改名为 Deploy_CareKey_Win.bat；\n" +
+                            "4. 双击它，会自动校验防丢字并还原出 CareKey_Clipboard_Win.bat 立刻启动！"
+                    )
+                } else {
+                    confirmOfflineScriptDeploy(
+                        assetPath = ASSET_MAC_BOOTSTRAP,
+                        targetFileName = "Deploy_CareKey_Mac.command",
+                        platformGuide = "1. 将 Mac 切换为【英文输入法】；\n" +
+                            "2. 打开「文本编辑」按 Shift+Cmd+T 切为纯文本（或在终端执行 cat > ~/Desktop/Deploy_CareKey_Mac.command）；\n" +
+                            "3. 点下方「3秒后开始输出」，打完保存（终端按 Ctrl+D）后执行 chmod +x 并双击；\n" +
+                            "4. 会自动校验防丢字并还原出 CareKey_Clipboard_Mac.command 立刻启动！"
+                    )
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirmOfflineScriptDeploy(
+        assetPath: String,
+        targetFileName: String,
+        platformGuide: String
+    ) {
+        val scriptText = runCatching {
+            assets.open(assetPath).bufferedReader(Charsets.US_ASCII).use { it.readText() }
+        }.getOrNull()
+        if (scriptText.isNullOrBlank()) {
+            Toast.makeText(this, "未找到内置脚本资源：$assetPath", Toast.LENGTH_LONG).show()
+            return
+        }
+        val lines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
+        val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+        val speedHint = if (speed < 7) "\n\n提示：当前打字速度为 $speed 档，释放 10KB 脚本建议在设置调到 7–8 档会更快。" else ""
+
+        AlertDialog.Builder(this)
+            .setTitle("准备释放：$targetFileName")
+            .setMessage(
+                "内置纯 ASCII 自校验脚本（${lines.size} 行，${scriptText.length} 字符，自带 SHA-256 防丢字校验）。\n\n" +
+                    platformGuide + speedHint
+            )
+            .setPositiveButton("3秒后开始输出") { _, _ ->
+                startOfflineScriptDeployment(lines, targetFileName)
+            }
+            .setNeutralButton("复制源码") { _, _ ->
+                PcClipboardStore.copyToSystemClipboard(this, scriptText)
+                Toast.makeText(this, "已复制脚本源码到手机剪贴板", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun startOfflineScriptDeployment(lines: List<String>, targetFileName: String) {
+        if (outputControl != null) {
+            Toast.makeText(this, "当前已有输出任务正在进行，请先停止", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!BoardLink.isConnected()) {
+            Toast.makeText(this, "请先连接 ESP32-S3-Zero 开发板", Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this, LiteConnectionActivity::class.java))
+            return
+        }
+        switchTab(0)
+
+        val generation = ++outputGeneration
+        val control = TextOutputControl()
+        outputControl = control
+        outputPaused = false
+        activeOutputIsBoard = true
+        activeDeviceLabel = BoardLink.connectedName() ?: "ESP32-S3-Zero"
+        activeTaskTitle = "释放 $targetFileName"
+        activeUnitLabel = "行"
+        sentCharacters = 0
+        totalCharacters = lines.size
+
+        control.onProgress = { sent, total ->
+            runOnUiThread {
+                if (generation == outputGeneration && outputControl === control) {
+                    sentCharacters = sent
+                    totalCharacters = total
+                    if (!outputPaused) updateRunningState()
+                }
+            }
+        }
+        refreshOutputControls()
+
+        sendJob = lifecycleScope.launch {
+            try {
+                for (sec in 3 downTo 1) {
+                    control.checkpoint()
+                    if (control.cancelled) throw CancellationException("Output stopped")
+                    runOnUiThread {
+                        sendingProgressLabel.text = "请把鼠标光标点进电脑记事本… ${sec}s"
+                        sendingPercentText.text = "准备中"
+                        sendingProgressBar.progress = 0
+                    }
+                    delay(1000)
+                }
+
+                val board = BoardLink.get(this@LiteKeyboardActivity)
+                if (!board.isConnected()) error("开发板连接已断开")
+                val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+                val spdResp = board.sendCommandAwait("SPEED:$speed")
+                if (spdResp.startsWith("ERR")) error(spdResp)
+                val modeResp = board.sendCommandAwait(
+                    "UMOD:${prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)}"
+                )
+                if (modeResp.startsWith("ERR")) error(modeResp)
+
+                for ((index, line) in lines.withIndex()) {
+                    control.checkpoint()
+                    if (control.cancelled) throw CancellationException("Output stopped")
+                    if (line.isNotEmpty()) {
+                        // 整行发送纯 ASCII，显著减少 BLE RTT 往返耗时（每行 <= 76~500 字节，远小于固件 1200B 行缓冲）
+                        val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
+                        if (resp.startsWith("ERR")) error(resp)
+                    }
+                    val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
+                    if (enterResp.startsWith("ERR")) error(enterResp)
+                    control.onProgress?.invoke(index + 1, lines.size)
+                }
+                finishOutput(generation, true, "脚本释放完成！请保存为 $targetFileName 并双击运行")
+            } catch (error: CancellationException) {
+                if (generation == outputGeneration && !control.cancelled) {
+                    finishOutput(generation, false, "脚本释放已中断")
+                }
+            } catch (error: Exception) {
+                finishOutput(generation, false, error.message ?: "脚本释放失败")
+            }
+        }
+    }
+
     private fun formatSpeedLabel(level: Int): String = when {
         level <= 3 -> "$level 档 · 稳妥"
         level <= 7 -> "$level 档 · 推荐"
@@ -564,7 +951,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         modeBadgeText.text = "$modeShort · ${speed}档"
     }
 
-    // ==================== 发送与急停控制 ====================
+    // ==================== 普通文本发送与急停控制 ====================
 
     private fun handleSendButton() {
         val control = outputControl
@@ -598,6 +985,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         outputPaused = false
         activeOutputIsBoard = terminal.isBoard
         activeDeviceLabel = connectedDeviceName() ?: terminal.displayName
+        activeTaskTitle = "正在输入到电脑"
+        activeUnitLabel = "字"
         sentCharacters = 0
         totalCharacters = text.codePointCount(0, text.length)
         control.onProgress = { sent, total ->
@@ -647,6 +1036,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
             "UMOD:${prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)}"
         )
         if (modeResponse.startsWith("ERR")) error(modeResponse)
+        val aalt = if (PcClipboardStore.isAsciiAltEnabled(this)) 1 else 0
+        board.sendCommandAwait("ASCII_ALT:$aalt")
+
         val codePoints = text.codePoints().toArray()
         for ((index, codePoint) in codePoints.withIndex()) {
             control.checkpoint()
@@ -663,7 +1055,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         if (outputPaused) return
         control.paused = true
         outputPaused = true
-        sendingProgressLabel.text = "已暂停 · $sentCharacters / $totalCharacters 字"
+        sendingProgressLabel.text = "已暂停 · $sentCharacters / $totalCharacters $activeUnitLabel"
         pauseToggleText.text = "继续"
         sendState.text = "已暂停输出，可点击继续或急停"
         sendState.setTextColor(ContextCompat.getColor(this, R.color.glass_warn))
@@ -706,7 +1098,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         sendJob = null
         outputPaused = false
         sendState.text = if (success) {
-            "发送完成：${sentCharacters.coerceAtLeast(totalCharacters)} / $totalCharacters 字"
+            if (activeUnitLabel == "行") message
+            else "发送完成：${sentCharacters.coerceAtLeast(totalCharacters)} / $totalCharacters 字"
         } else {
             message
         }
@@ -718,7 +1111,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     private fun updateRunningState() {
         val pct = if (totalCharacters > 0) (sentCharacters * 100) / totalCharacters else 0
-        sendingProgressLabel.text = "正在输入到电脑 · $sentCharacters / $totalCharacters 字"
+        sendingProgressLabel.text = "$activeTaskTitle · $sentCharacters / $totalCharacters $activeUnitLabel"
         sendingPercentText.text = "$pct%"
         sendingProgressBar.progress = pct
         sendState.text = "目标设备：$activeDeviceLabel"
@@ -733,14 +1126,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
         pauseToggleText.text = if (outputPaused) "继续" else "暂停"
     }
 
-    // ==================== 状态刷新与剪贴板视图 ====================
+    // ==================== 双链路状态与剪贴板视图 ====================
 
     private fun refreshTerminalStatus() {
-        if (!::terminalPillText.isInitialized) return
+        if (!::blePillText.isInitialized) return
         val remembered = LiteConnectionMemory.load(this)
         val computerConnected = KeyboardRuntime.snapshot().connected
         val boardConnected = BoardLink.isConnected()
         val bidirReady = BoardLink.isClipboardBridgeReady()
+        val usbMounted = BoardLink.isBoardUsbMounted()
         val receiveEnabled = PcClipboardStore.isReceiveEnabled(this)
 
         if (boardConnected) {
@@ -749,49 +1143,90 @@ class LiteKeyboardActivity : AppCompatActivity() {
             TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.PHONE_HID))
         }
 
-        val shortBoardName = shortenBoardName(BoardLink.connectedName())
         when {
-            boardConnected && bidirReady -> {
-                connectionDotView.setBackgroundResource(R.drawable.bg_glass_dot_ok)
-                terminalPillText.text = "$shortBoardName · 双向"
-            }
             boardConnected -> {
-                connectionDotView.setBackgroundResource(
-                    if (BoardLink.hasClipboardCharacteristic() && !receiveEnabled) {
-                        R.drawable.bg_glass_dot_warn
-                    } else {
-                        R.drawable.bg_glass_dot_ok
+                bleDotView.setBackgroundResource(R.drawable.bg_glass_dot_ok)
+                blePillText.text = shortenBoardName(BoardLink.connectedName())
+                linkDivider.visibility = View.VISIBLE
+                usbDotView.visibility = View.VISIBLE
+                usbPillText.visibility = View.VISIBLE
+
+                when (usbMounted) {
+                    true -> {
+                        usbDotView.setBackgroundResource(R.drawable.bg_glass_dot_ok)
+                        usbPillText.text = if (bidirReady) "USB·双向" else "USB·单向"
+                        usbPillText.setTextColor(ContextCompat.getColor(this, R.color.glass_ok))
                     }
-                )
-                terminalPillText.text = "$shortBoardName · 仅单向"
+                    false -> {
+                        usbDotView.setBackgroundResource(R.drawable.bg_glass_dot_warn)
+                        usbPillText.text = "未插电脑"
+                        usbPillText.setTextColor(ContextCompat.getColor(this, R.color.glass_warn))
+                    }
+                    null -> {
+                        usbDotView.setBackgroundResource(
+                            if (bidirReady) R.drawable.bg_glass_dot_ok else R.drawable.bg_glass_dot_off
+                        )
+                        usbPillText.text = if (bidirReady) "双向" else "单向"
+                        usbPillText.setTextColor(ContextCompat.getColor(this, R.color.glass_text_secondary))
+                    }
+                }
             }
             computerConnected -> {
-                connectionDotView.setBackgroundResource(R.drawable.bg_glass_dot_ok)
-                terminalPillText.text = "${KeyboardRuntime.snapshot().deviceName ?: "已连电脑"} · 直连"
+                bleDotView.setBackgroundResource(R.drawable.bg_glass_dot_ok)
+                blePillText.text = "${KeyboardRuntime.snapshot().deviceName ?: "已连电脑"} · 直连"
+                linkDivider.visibility = View.GONE
+                usbDotView.visibility = View.GONE
+                usbPillText.visibility = View.GONE
+            }
+            silentReconnecting -> {
+                bleDotView.setBackgroundResource(R.drawable.bg_glass_dot_warn)
+                blePillText.text = "静默重连 ${shortenBoardName(remembered?.name)}…"
+                linkDivider.visibility = View.GONE
+                usbDotView.visibility = View.GONE
+                usbPillText.visibility = View.GONE
             }
             remembered != null -> {
-                connectionDotView.setBackgroundResource(R.drawable.bg_glass_dot_off)
-                terminalPillText.text = "点击重连 ${shortenBoardName(remembered.name)}"
+                bleDotView.setBackgroundResource(R.drawable.bg_glass_dot_off)
+                blePillText.text = "点击重连 ${shortenBoardName(remembered.name)}"
+                linkDivider.visibility = View.GONE
+                usbDotView.visibility = View.GONE
+                usbPillText.visibility = View.GONE
             }
             else -> {
-                connectionDotView.setBackgroundResource(R.drawable.bg_glass_dot_off)
-                terminalPillText.text = "未连接设备 · 点击配对"
+                bleDotView.setBackgroundResource(R.drawable.bg_glass_dot_off)
+                blePillText.text = "未连接设备 · 点击配对"
+                linkDivider.visibility = View.GONE
+                usbDotView.visibility = View.GONE
+                usbPillText.visibility = View.GONE
             }
         }
 
         if (outputControl == null) {
             sendState.text = when {
-                boardConnected && bidirReady -> "已就绪 · 支持蓝牙打字与电脑剪贴板双向回传"
+                boardConnected && usbMounted == false ->
+                    "手机已连开发板，但开发板 USB 尚未连接到电脑"
+                boardConnected && bidirReady ->
+                    "双链路正常（手机↔板子↔电脑）· 双向剪贴板就绪"
                 boardConnected && BoardLink.hasClipboardCharacteristic() && !receiveEnabled ->
-                    "已就绪（仅单向）· 双向剪贴板已在设置中关闭"
-                boardConnected -> "已就绪 · 当前开发板为单向键盘固件"
-                computerConnected -> "已直连电脑蓝牙，可以发送文字"
-                else -> "点击左上角药丸扫描并连接 ESP32-S3-Zero"
+                    "双链路正常（仅单向）· 双向接收已在设置中关闭"
+                boardConnected ->
+                    "已连接开发板 · 可发送文字至电脑"
+                computerConnected ->
+                    "已直连电脑蓝牙，可以发送文字"
+                silentReconnecting ->
+                    "正在自动重连上次记住的 ESP32-S3-Zero…"
+                else ->
+                    "点击左上角药丸扫描并连接 ESP32-S3-Zero"
             }
             sendState.setTextColor(
                 ContextCompat.getColor(
                     this,
-                    if (boardConnected || computerConnected) R.color.glass_text_secondary else R.color.glass_text_hint
+                    when {
+                        boardConnected && usbMounted == false -> R.color.glass_warn
+                        boardConnected || computerConnected -> R.color.glass_text_secondary
+                        silentReconnecting -> R.color.glass_accent
+                        else -> R.color.glass_text_hint
+                    }
                 )
             )
         }
@@ -799,7 +1234,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun shortenBoardName(raw: String?): String {
-        if (raw.isNullOrBlank()) return "ESP32-Zero"
+        if (raw.isNullOrBlank()) return "ESP32"
         val dash = raw.lastIndexOf('-')
         if (raw.contains("ESP32", ignoreCase = true) && dash in 1 until raw.length - 1) {
             return "ESP32-${raw.substring(dash + 1)}"
@@ -816,7 +1251,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val latest = PcClipboardStore.latest()
         val items = PcClipboardStore.allItems()
 
-        // 更新首页紧凑卡片徽章
         when {
             bidirReady -> {
                 pcClipBadge.text = if (autoCopy) "已自动复制" else "双向就绪"
@@ -864,7 +1298,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         pcClipFillBtn.isEnabled = hasLatest
         pcClipFillBtn.alpha = if (hasLatest) 1f else 0.45f
 
-        // 更新底部收件箱角标
         if (currentTab == 0 && latest != null && latest.id > lastSeenClipId) {
             navInboxDot.visibility = View.VISIBLE
         } else if (currentTab == 1) {
@@ -872,7 +1305,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
             if (latest != null) lastSeenClipId = latest.id
         }
 
-        // 更新收件箱横幅与列表
         inboxBanner.text = when {
             bidirReady -> "双向通道已就绪 · 电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）复制即发"
             !receiveEnabled -> "已关闭双向接收（BLE 0x1237 已退订）· 点右上角「开关」可随时重新开启"

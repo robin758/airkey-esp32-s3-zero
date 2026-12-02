@@ -418,14 +418,21 @@ class LiteConnectionActivity : AppCompatActivity() {
                 val address = BoardLink.connectedAddress().orEmpty()
                 statusDot.setBackgroundResource(R.drawable.bg_glass_dot_ok)
                 statusTitle.text = BoardLink.connectedName() ?: remembered?.name ?: "ESP32-S3-Zero"
+                val usbDesc = when (BoardLink.isBoardUsbMounted()) {
+                    true -> "USB已连电脑"
+                    false -> "USB未插电脑"
+                    null -> ""
+                }
                 val modeDesc = when {
-                    BoardLink.isClipboardBridgeReady() -> "已连接 · 双向剪贴板就绪"
+                    BoardLink.isClipboardBridgeReady() -> "双向剪贴板就绪"
                     BoardLink.hasClipboardCharacteristic() && !PcClipboardStore.isReceiveEnabled(this) ->
-                        "已连接 · 仅单向（已关接收开关）"
-                    else -> "已连接 · 单向键盘模式"
+                        "仅单向（已关接收开关）"
+                    else -> "单向键盘模式"
                 }
                 statusDetail.text = buildString {
-                    append(modeDesc)
+                    append("蓝牙已连")
+                    if (usbDesc.isNotEmpty()) append(" · $usbDesc")
+                    append(" · $modeDesc")
                     if (address.isNotBlank()) append(" · $address")
                 }
             }
