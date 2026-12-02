@@ -100,6 +100,21 @@
   - `Build CareKey Lite Android APK`（Run `46843185339`，2m33s）：APK 进一步瘦身至 **5.2 MB**，本地 SHA-256 校验 `OK` 且内置 Win/Mac 离线脚本齐全；
   - `Build ESP32-S3-Zero Firmware`（Run `46843185304`）：双 Profile 固件构建同步全绿（待真机烧录实测）。
 
+### 9. 临床自由分块工作台、患者归档复盘与 Obsidian `.md` 导出、极简模式开关、USB 未挂载发字拦截及方案 A 自适应图标（Commit `8133b0e`）
+- **方案 A 全新 Orion 海洋青自适应图标**：
+  - 按 Orion 几何秩序重构 Android Adaptive Icon（`ic_launcher_background.xml` 海洋青渐变 `#00D2B4 → #0077C2 → #0049E6`、`ic_launcher_foreground.xml` 居中 0.76 缩放纯白三元几何键帽、`ic_launcher_monochrome.xml` Android 13+ Material You 单色图层与 `ic_notif_carekey.xml` 24dp 纯白通知小图标），并清理过时 PNG mipmap 与旧图标资源。
+- **固件状态闭环加固（USB 未插电脑发字前置拦截）**：
+  - `LiteKeyboardActivity` 在文本发送、快捷微键及离线脚本释放前统一校验 `BoardLink.isBoardUsbMounted() == false`，当蓝牙已连板子但 USB 未挂载电脑时立刻友好拦截并弹出提示，避免干等 15 秒触发固件 `ERR:HID_NOT_READY`。
+- **临床自由分块录入 + 放大沉浸编辑器 + 患者归档与 Obsidian `.md` 导出**：
+  - 新增纯离线原子 JSON 存储 `PatientNotesStore.kt`（本机私有目录 `carekey_patients_v1.json`，零联网/零存储权限）：每位患者自由增删改信息块（新建患者默认仅含 1 个空白块「随记」，不强加固定模板；添加块时提供常见临床标签参考也可任意命名）；
+  - 新增 `BlockWorkspaceScreen.kt` 与 `BlockEditorScreen.kt`：支持顶部快速切换患者、单块放大全屏沉浸录入（含粘贴轻点/长按直发、5 枚自适应微键、常用语与单块发送）、上下调整块顺序、单块直接发送至电脑（适配 HIS 分框字段），以及「发送全部信息块到电脑（自动带 `【块标题】` 分段）」；
+  - 收件箱「填入」智能联动：分块模式下点击「存为新块」会自动为当前患者新建带时间戳的信息块（如 `来自电脑 14:25`）；极简模式下直接填入单输入框；
+  - 新增底部第 2 Tab「患者」（`PatientsTabScreen.kt`）：支持按患者名/备注/块标题/内容搜索、查看每名患者所有分块摘要与字数、进入全屏临床复盘视图，并通过 Android SAF（`ActivityResultContracts.CreateDocument("text/markdown")`）零权限导出单个或全部患者为 **Obsidian 兼容 `.md` 文件**（含 YAML Frontmatter、H1/H2 结构与 `#CareKey` 标签）。
+- **极简模式持久开关**：
+  - 设置页顶部新增「工作模式 → 极简模式（单框快速输入）」开关（持久化至 `PcClipboardStore`，下次启动自动记住状态）；开启后隐藏「患者」Tab 与分块界面，自动切回 3 Tab（输入 / 收件箱 / 设置）极速单框工作流；关闭即无缝恢复 4 Tab（输入 / 患者 / 收件箱 / 设置）且原有患者数据完整保留。
+- **云端构建与校验（全绿并已拉回 `dist/`，待真机实测）**：
+  - `Build CareKey Lite Android APK`（Run `46851165537`，3m29s，一次通过）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite13-orion.apk`（**5.4 MB**，零联网/零存储权限），本地 `SHA256SUMS.txt` 校验 `OK` 且内置 Win/Mac 离线脚本完整；核心固件代码本次未做任何改动。
+
 ---
 
 ## 2026-12-01｜项目建仓、单向键盘基线审计优化与双系统中文支持
