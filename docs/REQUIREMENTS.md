@@ -29,10 +29,11 @@
    - 支持速度档位调节（1–10 档），在防丢字与录入效率之间平衡；
    - 支持手机端发送暂停、继续、急停（`STOP`）以及板载物理 `BOOT` 键紧急停止并立即松开所有按键，防止卡键或误打到错误窗口；
    - 保持 USB HID 防休眠保活，避免长时间待机后 Windows 挂起 USB 键盘导致首段文字丢失。
-5. **硬件适配与易用性（后续优化目标）**：
-   - 充分利用 ESP32-S3-Zero 板载 `GPIO21` WS2812 RGB 状态灯，直观展示供电、USB 挂载、BLE 连接、打字中与急停状态；
-   - 支持自定义蓝牙设备名/序号（方便多台设备区分防误连）与按需调整 USB 描述符；
-   - 提供 macOS 本地可用的编译与一键烧录脚本。
+5. **硬件适配、双系统与双向剪贴板回传（经授权/个人电脑）**：
+   - 充分利用 ESP32-S3-Zero 板载 `GPIO21` WS2812 RGB 状态灯，直观展示供电、USB 挂载、BLE 连接、打字中、回传成功与急停状态；
+   - 支持基于芯片 BLE MAC 后 4 位自动生成唯一蓝牙名称、以及 Windows GBK + macOS Unicode 十六进制双系统中文输入；
+   - 通过双 Profile 隔离构建：默认 `keyboard_only` 保持纯单接口键盘；`bidirectional_hid` 扩展第 2 个标准 `Vendor Raw HID` 接口（无 U 盘/串口）与 BLE `0x1237`，配合 Windows/macOS 单文件零依赖快捷键脚本（`Ctrl+Alt+C` / `Control+Option+C`）将电脑文字回传至手机剪贴板，并在手机端支持随时一键开启/退订 `0x1237` 通道；
+   - 提供 GitHub Actions 云端自动编译固件与 Android APK 的工程化工作流。
 
 ## 4. 合规与安全边界
 
@@ -45,4 +46,5 @@
 - [ ] 分别用 `CareKey Lite`（`v4.0-test30-lite8`）和 `CareKey Clinical`（`4.0-test35`）连接同一块 ESP32-S3-Zero，均能正常扫描、连接、切换模式、调速、输出与急停；
 - [ ] 在 Windows `NumLock` 关闭状态下发起中文 GBK 输出，固件可自动打开 `NumLock` 并正确上屏；
 - [ ] 在中文输入法开启状态下，验证中英混排（如 `BP 120/80 mmHg，SpO2 98%`）的输入表现；
-- [ ] 长文输出中途触发手机“停止”或按下板载 `BOOT` 键，1 秒内停止输出且无 `Alt/Shift` 卡键残留。
+- [ ] 长文输出中途触发手机“停止”或按下板载 `BOOT` 键，1 秒内停止输出且无 `Alt/Shift` 卡键残留；
+- [ ] 在 Windows 10/11（`CareKey_Clipboard_Win.bat`）与 macOS（`CareKey_Clipboard_Mac.command`）上选中中英数混排及长文本按 `Ctrl+Alt+C` / `Control+Option+C`，经 `bidirectional_hid` 固件零乱码回传至 CareKey Lite 2.0 手机端，并验证关闭设置中的 `0x1237` 开关后电脑端能实时收到未开启提示。

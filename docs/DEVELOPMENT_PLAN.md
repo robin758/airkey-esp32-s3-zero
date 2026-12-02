@@ -94,13 +94,17 @@ flowchart LR
 - [x] **跨平台 WebHID 调试页**（`tools/web/clipboard-debug.html` + `serve.sh`）：
   - 供 Chrome/Edge 在 `http://localhost` 或 `https://` 调试 `PING`、粘贴即发与收发日志。
 
-### 阶段 3：Android 手机端接收与写入剪贴板（基于 CareKey Lite 扩展并纳入云端构建）
-- [x] 迁入 `CareKey Lite` 源码至 `android/`，并新增 `.github/workflows/build-android.yml` 云端自动编译 `CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`（Run `46808067569` 通过）。
-- [x] 在 `BoardBleManager.kt` 中实现级联订阅 `0x1236` → `0x1237`（优先 Indicate，连单向固件自动兼容降级，适配 Android 9–14）。
+### 阶段 3：Android 手机端接收、写入剪贴板与 2.0 液态磨玻璃 UI 重构
+- [x] 迁入 `CareKey Lite` 源码至 `android/`，并新增 `.github/workflows/build-android.yml` 云端自动编译 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`（Run `46813763204` 通过）。
+- [x] 在 `BoardBleManager.kt` 中实现级联订阅 `0x1236` → `0x1237`（优先 Indicate，连单向固件自动兼容降级，适配 Android 9–14），并支持**运行时动态订阅/退订 BLE `0x1237`**（关开关即写 `DISABLE_NOTIFICATION_VALUE`，不断连蓝牙且电脑端即时感知）。
 - [x] 新增全局单例 `PcClipboardStore.kt` 与 `InpatientApplication.kt` 前后台感知：
   - 实现 `0x1237` 分片重组、CRC-16/CCITT-FALSE 校验与最近 20 条持久化历史；
-  - 前台收到自动写入 Android 系统剪贴板（`ClipboardManager.setPrimaryClip`）并刷新主界面「来自电脑剪贴板」卡片（支持复制、填入输入框、历史弹窗）；
-  - 后台收到发送带「一键复制」动作的高优先级通知（点按回前台触发写入，兼容 Android 10+ 与国产 ROM 限制）。
+  - 前台按独立开关自动写入 Android 系统剪贴板，后台发送带「一键复制」动作的高优先级通知（兼容 Android 10+ 限制）。
+- [x] **CareKey Lite 2.0 液态磨玻璃 UI 全面重构**（Commit `328c092`）：
+  - 默认 **Morning Mist Liquid Glass（晨雾白液态磨玻璃）** + 支持一键切换「曜石黑 / 跟随系统」，含 `AmbientGlassBackgroundView` 多色弥散光晕底幕（Android 12+ `RenderEffect` 硬件加速模糊）、半透明折射描边卡片与 13 枚统一线性矢量图标；
+  - 顶部 56dp 双悬浮药丸 + 大面积输入卡（内联横向常用语胶囊条）+ 发送中动态变形进度/急停条 + 底部悬浮双 Tab 液态玻璃导航胶囊（「输入」/「收件箱」）；
+  - 底部毛玻璃设置抽屉（Android 12+ `FLAG_BLUR_BEHIND` 实时高斯虚化），整合 2×2 模式芯片组、速度滑杆、BLE `0x1237` 开关、自动写入剪贴板开关与主题切换；
+  - 重构设备连接页为圆角磨玻璃卡片列表，支持 3 档 RSSI 信号格数与 `ESP32 终端` / `直连电脑` 类型徽章。
 
 ### 阶段 4：端到端联调、验收与二期键盘优化
 - [ ] **端到端验收清单**：
@@ -137,8 +141,8 @@ flowchart LR
    - `bidirectional_hid`（显式开关构建）：独立 USB VID/PID `0x303A:0x4012`（`HID Keyboard 接口 0` + `Vendor Raw HID 64B 接口 1, UsagePage 0xFF00, 无 Report ID`），单条剪贴板上限 `32 KB`，校验采用 `CRC-16/CCITT-FALSE`（多项式 `0x1021`，初值 `0xFFFF`）；
    - BLE Service `0x1234` 新增 `0x1237`（`READ | NOTIFY | INDICATE`，Android 端优先订阅 `INDICATE` 逐包确认零丢包，兼容 `NOTIFY`）。
 3. **Android 端选型与行为**：
-   - 基于 CareKey Lite 源码扩展，迁入本仓库 `android/` 目录，通过 GitHub Actions 云端打包 APK；
-   - 向下兼容单向固件（无 `0x1237` 时自动跳过订阅）；
-   - 前台时自动写入 Android 系统剪贴板并更新收件卡片/历史；切到后台时发送带「一键复制」动作的系统通知（点击回前台完成写入，适配 Android 10+ 后台剪贴板限制）。
+   - 基于 CareKey Lite 源码扩展并重构为 **2.0 液态磨玻璃 UI**（默认晨雾白浅色，支持曜石黑/跟随系统），迁入本仓库 `android/` 目录，通过 GitHub Actions 云端打包 APK；
+   - 向下兼容单向固件（无 `0x1237` 时自动跳过订阅），并在底部毛玻璃设置抽屉内提供实时同步取消/恢复 BLE `0x1237` 订阅的总开关与独立的自动写剪贴板开关；
+   - 前台按开关自动写入 Android 系统剪贴板并同步更新主界面预览与独立收件箱；切到后台时发送带「一键复制」动作的系统通知（点击回前台完成写入，适配 Android 10+ 后台剪贴板限制）。
 4. **推进节奏**：
    - 并行完成固件 `bidirectional_hid`、Windows `.bat` / macOS 脚本、WebHID 调试页与 CareKey Lite 双向 Android App，通过 GitHub Actions 完成云端编译验收，随后统一真机联调。

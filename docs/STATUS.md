@@ -55,8 +55,8 @@
 ## 4. 下一步真机联调验收清单
 
 1. **刷机与装 App**：
-   - 将 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（或先测 `keyboard_only`）通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子；
-   - 在 Android 手机安装 `CareKey-Lite-Bidirectional-v4.0-test30-lite9.apk`，连接板子后确认顶部显示 `双向剪贴板就绪`。
+   - 将 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（单份固件即完整包含单向打字 + 双向剪贴板）通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子；
+   - 在 Android 手机安装 `CareKey-Lite-Bidirectional-v4.0-test30-lite10-glass.apk`，检查晨雾白磨玻璃与曜石黑深色渲染效果，连接板子后确认顶部药丸显示 `ESP32-XXXX · 双向`，并实测设置抽屉中关闭/开启 `0x1237` 开关是否实时同步给电脑端。
 2. **单向打字验证（手机 → 电脑）**：
    - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）；
    - macOS 切「Unicode 十六进制输入」+ App 选「十六进制」测试中英数混排与急停；
