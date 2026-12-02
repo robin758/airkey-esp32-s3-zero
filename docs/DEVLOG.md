@@ -88,7 +88,17 @@
 - **构建踩坑与性能优化**：
   - 首次云端构建中 Kotlin 编译 0 报错一次通过，但 `mergeExtDexLite` 触发 Gradle 默认 512MB 堆 OOM；通过配置 `org.gradle.jvmargs=-Xmx4g` 解决（Commit `66d898f`）；
   - 随后将 `lite` 切换为 `debuggable false` + 安全 R8 裁剪（`minifyEnabled true`、`shrinkResources true`、完整保留 `com.hidble.phonekeyboard.**` 并沿用 debug 签名可无痛覆盖安装，Commit `0cf8f11`），解锁 Compose 正式级流畅动效的同时将 APK 从 67 MB 压降至 **5.7 MB**；
-  - **云端构建**：GitHub Actions Run `46840559885` 全绿（3m21s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`（5.7 MB，本地 SHA-256 校验 `OK` 且内置 Win/Mac 纯 ASCII 离线脚本验证齐全，待真机实测）。
+  - **云端构建**：GitHub Actions Run `46840559885` 全绿（3m21s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`（5.7 MB）。
+
+### 8. 全仓无关文件大扫除与零联网权限精简（Commit `a5eed1b`）
+- **清理无关代码与遗留资源（共移除 113 个文件 / 15,864 行）**：
+  - 删除上游遗留的 19 个临床住院病历与大模型 LLM Kotlin 类及 `medical-record-workspace.html`，仅保留 14 个核心蓝牙/键盘/剪贴板业务类 + 7 个 `ui/expressive/` Compose 页面；
+  - 删除已被 Compose 100% 替代的 `AmbientGlassBackgroundView.kt`、全部 23 个旧 XML 布局、废弃 drawable 与旧版色表，并移除 `viewBinding`、`constraintlayout`、`recyclerview` 依赖；
+  - 删除非目标板卡遗留文件 `scripts/build_supermini_firmware.ps1`、`firmware/sdkconfig.yds3.defaults`、旧版 `android/gradle/wrapper` 与本机残留测试包；
+  - 从 `AndroidManifest.xml` 中移除 `INTERNET`（联网权限）、`FOREGROUND_SERVICE_DATA_SYNC` 与 `LlmRunService`，使 CareKey Lite 成为真正的**零联网权限纯离线蓝牙工具**。
+- **最新云端复验全绿**：
+  - `Build CareKey Lite Android APK`（Run `46843185339`，2m33s）：APK 进一步瘦身至 **5.2 MB**，本地 SHA-256 校验 `OK` 且内置 Win/Mac 离线脚本齐全；
+  - `Build ESP32-S3-Zero Firmware`（Run `46843185304`）：双 Profile 固件构建同步全绿（待真机烧录实测）。
 
 ---
 
