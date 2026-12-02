@@ -388,6 +388,7 @@ fun DebugDiagnosticsSheet(
 @Composable
 fun ClipboardDetailSheet(
     item: ReceivedClipboardItem,
+    fillLabel: String = "填入输入",
     onCopy: () -> Unit,
     onFill: () -> Unit,
     onDelete: () -> Unit,
@@ -450,7 +451,7 @@ fun ClipboardDetailSheet(
                         modifier = Modifier.weight(1f)
                     )
                     OrionActionButton(
-                        text = "填入输入",
+                        text = fillLabel,
                         icon = Icons.Rounded.EditNote,
                         tonal = true,
                         onClick = onFill,

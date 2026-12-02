@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPasteGo
@@ -68,6 +69,7 @@ import kotlin.math.roundToInt
 fun SettingsTabScreen(
     boardState: BoardLinkSnapshot,
     phoneHidState: KeyboardSnapshot,
+    minimalMode: Boolean,
     unicodeMode: Int,
     speedLevel: Int,
     asciiAltEnabled: Boolean,
@@ -78,6 +80,7 @@ fun SettingsTabScreen(
     paletteId: String,
     dynamicColor: Boolean,
     bottomPadding: PaddingValues,
+    onToggleMinimalMode: (Boolean) -> Unit,
     onOpenConnection: () -> Unit,
     onRunDiagnostics: () -> Unit,
     onSelectUnicodeMode: (Int) -> Unit,
@@ -132,12 +135,25 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.0",
+                    text = "v3.1",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
+        }
+
+        // 分组 0：工作模式（临床分块 vs 极简快速输入，自动持久化记忆）
+        OrionSection(title = "工作模式") {
+            OrionToggleRow(
+                title = "极简模式（单框快速输入）",
+                subtitle = "开启后隐藏「患者」与分块界面，仅保留单输入框、收件箱与设置；下次打开自动记住",
+                checked = minimalMode,
+                onCheckedChange = onToggleMinimalMode,
+                icon = Icons.Rounded.Bolt,
+                iconAccent = ExpressiveAccents.Ocean,
+                iconShape = MaterialShapes.SoftBurst.toShape()
+            )
         }
 
         // 分组 1：连接与硬件

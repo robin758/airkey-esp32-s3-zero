@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 24dp 通知栏纯白小图标（与方案 A 桌面图标同源） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,18 H42 A10,10 0 0,1 52,28 V46 A10,10 0 0,1 42,56 H24 A10,10 0 0,1 14,46 V28 A10,10 0 0,1 24,18 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M75,18 A19,19 0 1,0 75,56 A19,19 0 1,0 75,18 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,66 H80 A14,14 0 0,1 94,80 A14,14 0 0,1 80,94 H28 A14,14 0 0,1 14,80 A14,14 0 0,1 28,66 Z" />
+</vector>

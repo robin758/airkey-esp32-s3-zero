@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Settings
@@ -682,30 +683,49 @@ fun DualLinkStatusPill(
     }
 }
 
-/** Orion 底部悬浮三 Tab 药丸导航栏（输入 / 收件箱 / 设置） */
+object LiteTabs {
+    const val INPUT = 0
+    const val PATIENTS = 1
+    const val INBOX = 2
+    const val SETTINGS = 3
+}
+
+/** Orion 底部悬浮药丸导航栏（自动适配 4 Tab 临床分块模式 / 3 Tab 极简模式） */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrionFloatingPillDock(
     selectedTab: Int,
+    minimalMode: Boolean,
     hasUnreadInbox: Boolean,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
-    val items = remember {
-        listOf(
-            Triple(0, "输入", Icons.Rounded.Keyboard),
-            Triple(1, "收件箱", Icons.Rounded.Inbox),
-            Triple(2, "设置", Icons.Rounded.Settings)
-        )
+    val items = remember(minimalMode) {
+        if (minimalMode) {
+            listOf(
+                Triple(LiteTabs.INPUT, "输入", Icons.Rounded.Keyboard),
+                Triple(LiteTabs.INBOX, "收件箱", Icons.Rounded.Inbox),
+                Triple(LiteTabs.SETTINGS, "设置", Icons.Rounded.Settings)
+            )
+        } else {
+            listOf(
+                Triple(LiteTabs.INPUT, "输入", Icons.Rounded.Keyboard),
+                Triple(LiteTabs.PATIENTS, "患者", Icons.Rounded.FolderShared),
+                Triple(LiteTabs.INBOX, "收件箱", Icons.Rounded.Inbox),
+                Triple(LiteTabs.SETTINGS, "设置", Icons.Rounded.Settings)
+            )
+        }
     }
+
+    val compact = !minimalMode
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 12.dp else 22.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -721,8 +741,8 @@ fun OrionFloatingPillDock(
             border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEach { (idx, label, icon) ->
@@ -748,8 +768,13 @@ fun OrionFloatingPillDock(
                                 }
                             }
                             .padding(
-                                horizontal = if (selected) 20.dp else 16.dp,
-                                vertical = 11.dp
+                                horizontal = when {
+                                    compact && selected -> 14.dp
+                                    compact -> 11.dp
+                                    selected -> 20.dp
+                                    else -> 16.dp
+                                },
+                                vertical = 10.dp
                             ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -759,9 +784,9 @@ fun OrionFloatingPillDock(
                                 imageVector = icon,
                                 contentDescription = label,
                                 tint = contentColor,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(if (compact) 18.dp else 20.dp)
                             )
-                            if (idx == 1 && hasUnreadInbox && !selected) {
+                            if (idx == LiteTabs.INBOX && hasUnreadInbox && !selected) {
                                 Box(
                                     Modifier
                                         .align(Alignment.TopEnd)
@@ -772,10 +797,10 @@ fun OrionFloatingPillDock(
                                 )
                             }
                         }
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
                         Text(
                             text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
+                            style = (if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge).copy(
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                             ),
                             color = contentColor,

@@ -29,7 +29,7 @@ class HidKeyboardService : Service() {
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("CareKey Lite · 蓝牙输出运行中")
             .setContentText("蓝牙键盘连接保持中，可随时向电脑输入文字")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_carekey)
             .setOngoing(true)
             .build()
         startForeground(NOTIF_ID, notification)

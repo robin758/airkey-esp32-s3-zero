@@ -1,31 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 医键住院管理：医疗十字 + 键盘缩略图 -->
+<!-- CareKey Lite 方案 A：三元几何键帽（方键 + 无线信号圆 + 空格药丸），严格居中于 Adaptive Icon 66dp 安全区 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <!-- 医疗十字外轮廓 -->
-    <path
-        android:fillColor="#D9FFF6"
-        android:pathData="M47,16 L61,16 C64.3,16 67,18.7 67,22 L67,31 L79,31 C82.3,31 85,33.7 85,37 L85,49 C85,52.3 82.3,55 79,55 L67,55 L67,64 C67,67.3 64.3,70 61,70 L47,70 C43.7,70 41,67.3 41,64 L41,55 L29,55 C25.7,55 23,52.3 23,49 L23,37 C23,33.7 25.7,31 29,31 L41,31 L41,22 C41,18.7 43.7,16 47,16 Z" />
-
-    <!-- 十字内部青色高光 -->
-    <path
-        android:fillColor="#43CDB5"
-        android:pathData="M49.5,20 L58.5,20 C60.4,20 62,21.6 62,23.5 L62,35 L76.5,35 C78.4,35 80,36.6 80,38.5 L80,47.5 C80,49.4 78.4,51 76.5,51 L62,51 L62,63.5 C62,65.4 60.4,67 58.5,67 L49.5,67 C47.6,67 46,65.4 46,63.5 L46,51 L31.5,51 C29.6,51 28,49.4 28,47.5 L28,38.5 C28,36.6 29.6,35 31.5,35 L46,35 L46,23.5 C46,21.6 47.6,20 49.5,20 Z" />
-
-    <!-- 键盘底板 -->
-    <path
-        android:fillColor="#F7FBFA"
-        android:pathData="M30,72 L78,72 C81.3,72 84,74.7 84,78 L84,82 C84,85.3 81.3,88 78,88 L30,88 C26.7,88 24,85.3 24,82 L24,78 C24,74.7 26.7,72 30,72 Z" />
-
-    <!-- 键盘按键 -->
-    <path android:fillColor="#165B4F" android:pathData="M31,76 L38,76 L38,79 L31,79 Z" />
-    <path android:fillColor="#165B4F" android:pathData="M41,76 L48,76 L48,79 L41,79 Z" />
-    <path android:fillColor="#165B4F" android:pathData="M51,76 L58,76 L58,79 L51,79 Z" />
-    <path android:fillColor="#165B4F" android:pathData="M61,76 L68,76 L68,79 L61,79 Z" />
-    <path android:fillColor="#165B4F" android:pathData="M71,76 L78,76 L78,79 L71,79 Z" />
-    <path android:fillColor="#2D907D" android:pathData="M34,82 L74,82 L74,85 L34,85 Z" />
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+        <!-- 左上：圆润方键帽 (26,28.5 -> 51,53.5, rx=7.5) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M33.5,28.5 H43.5 A7.5,7.5 0 0,1 51,36 V46 A7.5,7.5 0 0,1 43.5,53.5 H33.5 A7.5,7.5 0 0,1 26,46 V36 A7.5,7.5 0 0,1 33.5,28.5 Z" />
+        <!-- 右上：无线信号圆 (cx=69.5, cy=41, r=12.5) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M69.5,28.5 A12.5,12.5 0 1,0 69.5,53.5 A12.5,12.5 0 1,0 69.5,28.5 Z" />
+        <!-- 下方：宽空格键药丸 (26,60.5 -> 82,80.5, rx=10) -->
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M36,60.5 H72 A10,10 0 0,1 82,70.5 A10,10 0 0,1 72,80.5 H36 A10,10 0 0,1 26,70.5 A10,10 0 0,1 36,60.5 Z" />
+    </group>
 </vector>

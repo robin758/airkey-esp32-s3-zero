@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -40,19 +41,28 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.hidble.phonekeyboard.ui.expressive.BlockTitleSheet
+import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
 import com.hidble.phonekeyboard.ui.expressive.CareKeyExpressiveTheme
 import com.hidble.phonekeyboard.ui.expressive.ClearInboxConfirmDialog
 import com.hidble.phonekeyboard.ui.expressive.ClipboardDetailSheet
+import com.hidble.phonekeyboard.ui.expressive.ConfirmDangerDialog
 import com.hidble.phonekeyboard.ui.expressive.DebugDiagnosticsSheet
 import com.hidble.phonekeyboard.ui.expressive.DebugReportState
+import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
 import com.hidble.phonekeyboard.ui.expressive.InboxTabScreen
 import com.hidble.phonekeyboard.ui.expressive.KeyboardTabScreen
+import com.hidble.phonekeyboard.ui.expressive.LiteTabs
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptDeploySheet
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
 import com.hidble.phonekeyboard.ui.expressive.OrionFloatingPillDock
 import com.hidble.phonekeyboard.ui.expressive.OutputProgressState
+import com.hidble.phonekeyboard.ui.expressive.PatientMetaSheet
+import com.hidble.phonekeyboard.ui.expressive.PatientReviewScreen
+import com.hidble.phonekeyboard.ui.expressive.PatientsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.PhraseEditorSheet
 import com.hidble.phonekeyboard.ui.expressive.QuickModeSpeedSheet
+import com.hidble.phonekeyboard.ui.expressive.QuickPatientSwitcherSheet
 import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
 import com.hidble.phonekeyboard.ui.expressive.StatusTone
@@ -61,6 +71,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class LiteKeyboardActivity : AppCompatActivity() {
 
@@ -75,10 +88,47 @@ class LiteKeyboardActivity : AppCompatActivity() {
         private const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Mac.command"
     }
 
+    private sealed class BlockTitleMode {
+        data class Add(val patientId: String) : BlockTitleMode()
+        data class Rename(val patientId: String, val blockId: String, val currentTitle: String) : BlockTitleMode()
+    }
+
+    private sealed class PatientMetaMode {
+        data class Create(val switchToInputAfter: Boolean) : PatientMetaMode()
+        data class Edit(val patient: PatientRecord) : PatientMetaMode()
+    }
+
+    private sealed class DangerAction {
+        data class DeleteBlock(val patientId: String, val block: PatientBlock) : DangerAction()
+        data class DeletePatient(val patient: PatientRecord) : DangerAction()
+        data object ClearAllPatients : DangerAction()
+    }
+
     private lateinit var prefs: android.content.SharedPreferences
 
+    // Android SAF 零权限 Markdown (.md) 导出器（可直接存入本地 Obsidian 仓库目录）
+    private var pendingExportMarkdown: String? = null
+    private val exportMarkdownLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri ->
+        val md = pendingExportMarkdown
+        pendingExportMarkdown = null
+        if (uri == null || md == null) return@registerForActivityResult
+        runCatching {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(md.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("无法打开目标文件写入流")
+        }.onSuccess {
+            Toast.makeText(this, "已导出 .md 文件，可直接导入 Obsidian", Toast.LENGTH_LONG).show()
+        }.onFailure { err ->
+            Toast.makeText(this, "导出失败：${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // 响应式 UI 状态
-    private var selectedTab by mutableIntStateOf(0) // 0=输入, 1=收件箱, 2=设置
+    private var selectedTab by mutableIntStateOf(LiteTabs.INPUT)
+    private var minimalMode by mutableStateOf(false)
     private var textValue by mutableStateOf(TextFieldValue(""))
     private var phrases by mutableStateOf<List<String>>(emptyList())
     private var unicodeMode by mutableIntStateOf(TypingEngine.MODE_GBK)
@@ -101,6 +151,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var outputProgress by mutableStateOf(OutputProgressState())
     private var customStatusBanner by mutableStateOf<StatusBannerState?>(null)
 
+    // 全屏二级界面状态（患者临床复盘 & 信息块放大编辑）
+    private var reviewingPatientId by mutableStateOf<String?>(null)
+    private var expandedBlockTarget by mutableStateOf<Pair<String, String>?>(null)
+
     // 弹窗 / 底部抽屉状态
     private var showQuickModeSheet by mutableStateOf(false)
     private var showOfflineDeploySheet by mutableStateOf(false)
@@ -108,6 +162,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var inspectingClipItem by mutableStateOf<ReceivedClipboardItem?>(null)
     private var showClearInboxConfirm by mutableStateOf(false)
     private var phraseEditorIndex by mutableStateOf<Int?>(null) // null=关闭, -1=新增, >=0=编辑
+    private var showPatientSwitcher by mutableStateOf(false)
+    private var blockTitleSheetMode by mutableStateOf<BlockTitleMode?>(null)
+    private var patientMetaSheetMode by mutableStateOf<PatientMetaMode?>(null)
+    private var pendingDangerAction by mutableStateOf<DangerAction?>(null)
 
     // 运行期任务与会话
     private var silentReconnectAttempted = false
@@ -164,6 +222,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         KeyboardRuntime.initialize(this)
         PcClipboardStore.initialize(this)
+        PatientNotesStore.initialize(this)
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         loadInitialPreferences()
@@ -173,11 +232,23 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
         setContent {
             val boardState by BoardLink.stateFlow(this@LiteKeyboardActivity).collectAsState()
+            val patientState by PatientNotesStore.state.collectAsState()
+            val activePatient = patientState.activePatient ?: PatientNotesStore.activePatient(this@LiteKeyboardActivity)
             val imeVisible = WindowInsets.isImeVisible
 
             val latestClip = clipboardItems.firstOrNull()
-            val hasUnreadInbox = selectedTab != 1 && latestClip != null && latestClip.id > lastSeenClipId
+            val hasUnreadInbox = selectedTab != LiteTabs.INBOX && latestClip != null && latestClip.id > lastSeenClipId
             val banner = customStatusBanner ?: computeDefaultBanner(boardState)
+
+            val reviewingPatient = reviewingPatientId?.let { pid ->
+                patientState.patients.firstOrNull { it.id == pid }
+            }
+            val expandedPair = expandedBlockTarget?.let { (pid, bid) ->
+                val p = patientState.patients.firstOrNull { it.id == pid }
+                val b = p?.blocks?.firstOrNull { it.id == bid }
+                if (p != null && b != null) p to b else null
+            }
+            val hasFullscreenOverlay = reviewingPatient != null || expandedPair != null
 
             CareKeyExpressiveTheme(
                 themeMode = themeMode,
@@ -191,75 +262,160 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     Box(Modifier.fillMaxSize()) {
                         val dockBottomPadding = PaddingValues(bottom = if (imeVisible) 12.dp else 92.dp)
 
+                        // 第一层：主 Tab 内容
                         AnimatedContent(
                             targetState = selectedTab,
                             transitionSpec = { fadeIn() togetherWith fadeOut() },
                             label = "main_tab_content"
                         ) { tab ->
                             when (tab) {
-                                0 -> KeyboardTabScreen(
-                                    textValue = textValue,
-                                    onTextChange = { textValue = it },
-                                    boardState = boardState,
-                                    phoneHidState = phoneHidState,
-                                    remembered = rememberedDevice,
-                                    silentReconnecting = silentReconnecting,
-                                    receiveEnabled = receiveEnabled,
-                                    autoCopyEnabled = autoCopyEnabled,
-                                    unicodeMode = unicodeMode,
-                                    speedLevel = speedLevel,
-                                    macHexEnabled = macHexEnabled,
-                                    phrases = phrases,
-                                    outputProgress = outputProgress,
-                                    statusBanner = banner,
-                                    latestClip = latestClip,
-                                    totalClipCount = clipboardItems.size,
-                                    clipError = clipboardLastError,
+                                LiteTabs.INPUT -> if (minimalMode) {
+                                    KeyboardTabScreen(
+                                        textValue = textValue,
+                                        onTextChange = { textValue = it },
+                                        boardState = boardState,
+                                        phoneHidState = phoneHidState,
+                                        remembered = rememberedDevice,
+                                        silentReconnecting = silentReconnecting,
+                                        receiveEnabled = receiveEnabled,
+                                        autoCopyEnabled = autoCopyEnabled,
+                                        unicodeMode = unicodeMode,
+                                        speedLevel = speedLevel,
+                                        macHexEnabled = macHexEnabled,
+                                        phrases = phrases,
+                                        outputProgress = outputProgress,
+                                        statusBanner = banner,
+                                        latestClip = latestClip,
+                                        totalClipCount = clipboardItems.size,
+                                        clipError = clipboardLastError,
+                                        bottomPadding = dockBottomPadding,
+                                        onOpenConnection = {
+                                            startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
+                                        },
+                                        onOpenQuickModeSheet = { showQuickModeSheet = true },
+                                        onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
+                                        onPasteLongPress = { pasteFromSystemClipboard(autoSend = true) },
+                                        onClearInput = { clearInput() },
+                                        onSendQuickKey = { key, label -> sendQuickControlKey(key, label) },
+                                        onSendQuickMod = { combo, label -> sendQuickModCombo(combo, label) },
+                                        onInsertPhrase = { insertPhraseAtCursor(it) },
+                                        onLongPressPhrase = { idx -> phraseEditorIndex = idx },
+                                        onAddPhrase = { phraseEditorIndex = -1 },
+                                        onSendPrimary = { startOutputFromBeginning() },
+                                        onTogglePause = { togglePauseOutput() },
+                                        onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
+                                        onOpenInbox = { switchToTab(LiteTabs.INBOX) },
+                                        onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
+                                        onFillLatestClip = { latestClip?.let { fillTextToInput(it.text) } }
+                                    )
+                                } else {
+                                    BlockWorkspaceScreen(
+                                        patient = activePatient,
+                                        patientCount = patientState.patients.size,
+                                        boardState = boardState,
+                                        phoneHidState = phoneHidState,
+                                        remembered = rememberedDevice,
+                                        silentReconnecting = silentReconnecting,
+                                        receiveEnabled = receiveEnabled,
+                                        autoCopyEnabled = autoCopyEnabled,
+                                        unicodeMode = unicodeMode,
+                                        speedLevel = speedLevel,
+                                        macHexEnabled = macHexEnabled,
+                                        outputProgress = outputProgress,
+                                        statusBanner = banner,
+                                        latestClip = latestClip,
+                                        totalClipCount = clipboardItems.size,
+                                        clipError = clipboardLastError,
+                                        bottomPadding = dockBottomPadding,
+                                        onOpenConnection = {
+                                            startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
+                                        },
+                                        onOpenQuickModeSheet = { showQuickModeSheet = true },
+                                        onOpenPatientSwitcher = { showPatientSwitcher = true },
+                                        onOpenAddBlock = { blockTitleSheetMode = BlockTitleMode.Add(activePatient.id) },
+                                        onExpandBlock = { block -> expandedBlockTarget = activePatient.id to block.id },
+                                        onRenameBlock = { block ->
+                                            blockTitleSheetMode = BlockTitleMode.Rename(
+                                                patientId = activePatient.id,
+                                                blockId = block.id,
+                                                currentTitle = block.title
+                                            )
+                                        },
+                                        onPasteToBlock = { block -> pasteClipboardIntoBlock(activePatient.id, block) },
+                                        onSendSingleBlock = { block -> sendBlockToPc(block) },
+                                        onMoveBlock = { block, delta ->
+                                            PatientNotesStore.moveBlock(this@LiteKeyboardActivity, activePatient.id, block.id, delta)
+                                        },
+                                        onDeleteBlock = { block -> requestDeleteBlock(activePatient.id, block) },
+                                        onSendAllBlocks = { sendAllBlocksOfPatient(activePatient) },
+                                        onTogglePause = { togglePauseOutput() },
+                                        onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
+                                        onOpenInbox = { switchToTab(LiteTabs.INBOX) },
+                                        onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
+                                        onImportLatestClipAsBlock = {
+                                            latestClip?.let { importClipboardTextAsNewBlock(it.text) }
+                                        }
+                                    )
+                                }
+
+                                LiteTabs.PATIENTS -> PatientsTabScreen(
+                                    patients = patientState.patients,
+                                    activePatientId = activePatient.id,
                                     bottomPadding = dockBottomPadding,
-                                    onOpenConnection = {
-                                        startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
+                                    onCreatePatient = {
+                                        patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
                                     },
-                                    onOpenQuickModeSheet = { showQuickModeSheet = true },
-                                    onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
-                                    onPasteLongPress = { pasteFromSystemClipboard(autoSend = true) },
-                                    onClearInput = { clearInput() },
-                                    onSendQuickKey = { key, label -> sendQuickControlKey(key, label) },
-                                    onSendQuickMod = { combo, label -> sendQuickModCombo(combo, label) },
-                                    onInsertPhrase = { insertPhraseAtCursor(it) },
-                                    onLongPressPhrase = { idx -> phraseEditorIndex = idx },
-                                    onAddPhrase = { phraseEditorIndex = -1 },
-                                    onSendPrimary = { startOutputFromBeginning() },
-                                    onTogglePause = { togglePauseOutput() },
-                                    onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
-                                    onOpenInbox = { switchToTab(1) },
-                                    onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
-                                    onFillLatestClip = { latestClip?.let { fillTextToInput(it.text) } }
+                                    onSelectAndOpenWorkspace = { patient ->
+                                        PatientNotesStore.selectPatient(this@LiteKeyboardActivity, patient.id)
+                                        switchToTab(LiteTabs.INPUT)
+                                    },
+                                    onReviewPatient = { patient -> reviewingPatientId = patient.id },
+                                    onExportSingleMarkdown = { patient ->
+                                        launchExportMarkdown(
+                                            fileName = PatientNotesStore.suggestedMarkdownFileName(patient),
+                                            markdownContent = PatientNotesStore.exportPatientToMarkdown(patient)
+                                        )
+                                    },
+                                    onExportAllMarkdown = {
+                                        launchExportMarkdown(
+                                            fileName = PatientNotesStore.suggestedMarkdownFileName(null),
+                                            markdownContent = PatientNotesStore.exportAllPatientsToMarkdown(patientState.patients)
+                                        )
+                                    },
+                                    onEditPatientMeta = { patient ->
+                                        patientMetaSheetMode = PatientMetaMode.Edit(patient)
+                                    },
+                                    onDeletePatient = { patient ->
+                                        pendingDangerAction = DangerAction.DeletePatient(patient)
+                                    },
+                                    onClearAllPatients = {
+                                        pendingDangerAction = DangerAction.ClearAllPatients
+                                    }
                                 )
 
-                                1 -> InboxTabScreen(
+                                LiteTabs.INBOX -> InboxTabScreen(
                                     boardState = boardState,
+                                    minimalMode = minimalMode,
                                     receiveEnabled = receiveEnabled,
                                     autoCopyEnabled = autoCopyEnabled,
                                     items = clipboardItems,
                                     lastError = clipboardLastError,
                                     bottomPadding = dockBottomPadding,
                                     onCopyItem = { copyItemToClipboard(it) },
-                                    onFillItem = {
-                                        fillTextToInput(it.text)
-                                        switchToTab(0)
-                                    },
+                                    onFillItem = { handleInboxFillAction(it) },
                                     onDeleteItem = {
                                         PcClipboardStore.deleteItem(this@LiteKeyboardActivity, it.id)
                                         Toast.makeText(this@LiteKeyboardActivity, "已删除记录", Toast.LENGTH_SHORT).show()
                                     },
                                     onInspectItem = { inspectingClipItem = it },
                                     onClearAll = { showClearInboxConfirm = true },
-                                    onOpenSettings = { switchToTab(2) }
+                                    onOpenSettings = { switchToTab(LiteTabs.SETTINGS) }
                                 )
 
                                 else -> SettingsTabScreen(
                                     boardState = boardState,
                                     phoneHidState = phoneHidState,
+                                    minimalMode = minimalMode,
                                     unicodeMode = unicodeMode,
                                     speedLevel = speedLevel,
                                     asciiAltEnabled = asciiAltEnabled,
@@ -270,6 +426,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     paletteId = paletteId,
                                     dynamicColor = dynamicColor,
                                     bottomPadding = dockBottomPadding,
+                                    onToggleMinimalMode = { applyMinimalMode(it) },
                                     onOpenConnection = {
                                         startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
                                     },
@@ -288,22 +445,102 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             }
                         }
 
-                        // Orion 悬浮药丸三 Tab 导航栏（输入法弹起时平滑隐藏，不遮挡编辑区）
+                        // Orion 悬浮药丸导航栏（输入法弹起或进入全屏编辑/复盘时隐藏）
                         AnimatedVisibility(
-                            visible = !imeVisible,
+                            visible = !imeVisible && !hasFullscreenOverlay,
                             enter = slideInVertically { it } + fadeIn(),
                             exit = slideOutVertically { it } + fadeOut(),
                             modifier = Modifier.align(Alignment.BottomCenter)
                         ) {
                             OrionFloatingPillDock(
                                 selectedTab = selectedTab,
+                                minimalMode = minimalMode,
                                 hasUnreadInbox = hasUnreadInbox,
                                 onSelectTab = { switchToTab(it) }
                             )
                         }
+
+                        // 第二层：患者全屏临床复盘界面
+                        if (reviewingPatient != null) {
+                            PatientReviewScreen(
+                                patient = reviewingPatient,
+                                outputProgress = outputProgress,
+                                onBack = { reviewingPatientId = null },
+                                onEditMeta = { patientMetaSheetMode = PatientMetaMode.Edit(reviewingPatient) },
+                                onOpenInWorkspace = {
+                                    PatientNotesStore.selectPatient(this@LiteKeyboardActivity, reviewingPatient.id)
+                                    reviewingPatientId = null
+                                    switchToTab(LiteTabs.INPUT)
+                                },
+                                onExportMarkdown = {
+                                    launchExportMarkdown(
+                                        fileName = PatientNotesStore.suggestedMarkdownFileName(reviewingPatient),
+                                        markdownContent = PatientNotesStore.exportPatientToMarkdown(reviewingPatient)
+                                    )
+                                },
+                                onCopyMarkdown = {
+                                    val md = PatientNotesStore.exportPatientToMarkdown(reviewingPatient)
+                                    PcClipboardStore.copyToSystemClipboard(this@LiteKeyboardActivity, md)
+                                    Toast.makeText(
+                                        this@LiteKeyboardActivity,
+                                        "已复制 Obsidian Markdown（${md.length} 字）",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                onExpandBlock = { block ->
+                                    expandedBlockTarget = reviewingPatient.id to block.id
+                                },
+                                onCopyBlock = { block -> copyPlainText(block.content, block.title) },
+                                onSendBlock = { block -> sendBlockToPc(block) },
+                                onSendAllBlocks = { sendAllBlocksOfPatient(reviewingPatient) },
+                                onTogglePause = { togglePauseOutput() },
+                                onEmergencyStop = { stopOutput("已急停，所有按键已松开") }
+                            )
+                        }
+
+                        // 第三层：信息块全屏放大沉浸编辑界面（可从首页或复盘页直接拉起）
+                        if (expandedPair != null) {
+                            val (expPatient, expBlock) = expandedPair
+                            ExpandedBlockEditorScreen(
+                                patientName = expPatient.name,
+                                block = expBlock,
+                                unicodeMode = unicodeMode,
+                                macHexEnabled = macHexEnabled,
+                                phrases = phrases,
+                                outputProgress = outputProgress,
+                                onUpdateContent = { nextText ->
+                                    PatientNotesStore.updateBlock(
+                                        context = this@LiteKeyboardActivity,
+                                        patientId = expPatient.id,
+                                        blockId = expBlock.id,
+                                        content = nextText
+                                    )
+                                },
+                                onRenameTitle = {
+                                    blockTitleSheetMode = BlockTitleMode.Rename(
+                                        patientId = expPatient.id,
+                                        blockId = expBlock.id,
+                                        currentTitle = expBlock.title
+                                    )
+                                },
+                                onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
+                                onCopyBlock = { txt -> copyPlainText(txt, expBlock.title) },
+                                onSendThisBlock = { txt ->
+                                    startOutputWithText(txt, taskTitle = "发送「${expBlock.title}」")
+                                },
+                                onSendQuickKey = { key, label -> sendQuickControlKey(key, label) },
+                                onSendQuickMod = { combo, label -> sendQuickModCombo(combo, label) },
+                                onLongPressPhrase = { idx -> phraseEditorIndex = idx },
+                                onAddPhrase = { phraseEditorIndex = -1 },
+                                onTogglePause = { togglePauseOutput() },
+                                onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
+                                onClose = { expandedBlockTarget = null }
+                            )
+                        }
                     }
 
-                    // 各类 Orion 底部抽屉与确认对话框
+                    // ==================== 各类 Orion 底部抽屉与确认对话框 ====================
+
                     if (showQuickModeSheet) {
                         QuickModeSpeedSheet(
                             unicodeMode = unicodeMode,
@@ -348,14 +585,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     inspectingClipItem?.let { item ->
                         ClipboardDetailSheet(
                             item = item,
+                            fillLabel = if (minimalMode) "填入输入" else "存为新块",
                             onCopy = {
                                 copyItemToClipboard(item)
                                 inspectingClipItem = null
                             },
                             onFill = {
-                                fillTextToInput(item.text)
                                 inspectingClipItem = null
-                                switchToTab(0)
+                                handleInboxFillAction(item)
                             },
                             onDelete = {
                                 PcClipboardStore.deleteItem(this@LiteKeyboardActivity, item.id)
@@ -388,6 +625,129 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             } else null,
                             onDismiss = { phraseEditorIndex = null }
                         )
+                    }
+
+                    if (showPatientSwitcher) {
+                        QuickPatientSwitcherSheet(
+                            patients = patientState.patients,
+                            activePatientId = activePatient.id,
+                            onSelect = { chosen ->
+                                PatientNotesStore.selectPatient(this@LiteKeyboardActivity, chosen.id)
+                                showPatientSwitcher = false
+                            },
+                            onCreateNew = {
+                                showPatientSwitcher = false
+                                patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
+                            },
+                            onDismiss = { showPatientSwitcher = false }
+                        )
+                    }
+
+                    blockTitleSheetMode?.let { mode ->
+                        BlockTitleSheet(
+                            isRename = mode is BlockTitleMode.Rename,
+                            initialTitle = (mode as? BlockTitleMode.Rename)?.currentTitle.orEmpty(),
+                            onConfirm = { newTitle ->
+                                when (mode) {
+                                    is BlockTitleMode.Add -> {
+                                        val created = PatientNotesStore.addBlock(
+                                            context = this@LiteKeyboardActivity,
+                                            patientId = mode.patientId,
+                                            title = newTitle
+                                        )
+                                        blockTitleSheetMode = null
+                                        expandedBlockTarget = mode.patientId to created.id
+                                    }
+                                    is BlockTitleMode.Rename -> {
+                                        PatientNotesStore.updateBlock(
+                                            context = this@LiteKeyboardActivity,
+                                            patientId = mode.patientId,
+                                            blockId = mode.blockId,
+                                            title = newTitle
+                                        )
+                                        blockTitleSheetMode = null
+                                        Toast.makeText(this@LiteKeyboardActivity, "块标题已修改", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onDismiss = { blockTitleSheetMode = null }
+                        )
+                    }
+
+                    patientMetaSheetMode?.let { mode ->
+                        PatientMetaSheet(
+                            editingPatient = (mode as? PatientMetaMode.Edit)?.patient,
+                            onConfirm = { name, note ->
+                                when (mode) {
+                                    is PatientMetaMode.Create -> {
+                                        val created = PatientNotesStore.createPatient(this@LiteKeyboardActivity, name, note)
+                                        patientMetaSheetMode = null
+                                        Toast.makeText(this@LiteKeyboardActivity, "已新建「${created.name}」", Toast.LENGTH_SHORT).show()
+                                        if (mode.switchToInputAfter) {
+                                            switchToTab(LiteTabs.INPUT)
+                                        }
+                                    }
+                                    is PatientMetaMode.Edit -> {
+                                        PatientNotesStore.updatePatientMeta(
+                                            this@LiteKeyboardActivity,
+                                            mode.patient.id,
+                                            name,
+                                            note
+                                        )
+                                        patientMetaSheetMode = null
+                                        Toast.makeText(this@LiteKeyboardActivity, "患者信息已更新", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            onDismiss = { patientMetaSheetMode = null }
+                        )
+                    }
+
+                    pendingDangerAction?.let { action ->
+                        when (action) {
+                            is DangerAction.DeleteBlock -> ConfirmDangerDialog(
+                                title = "删除信息块「${action.block.title}」",
+                                message = "该块包含 ${action.block.content.length} 字，删除后不可恢复，确定删除？",
+                                confirmLabel = "删除",
+                                onConfirm = {
+                                    PatientNotesStore.deleteBlock(this@LiteKeyboardActivity, action.patientId, action.block.id)
+                                    if (expandedBlockTarget == (action.patientId to action.block.id)) {
+                                        expandedBlockTarget = null
+                                    }
+                                    pendingDangerAction = null
+                                    Toast.makeText(this@LiteKeyboardActivity, "已删除信息块", Toast.LENGTH_SHORT).show()
+                                },
+                                onDismiss = { pendingDangerAction = null }
+                            )
+
+                            is DangerAction.DeletePatient -> ConfirmDangerDialog(
+                                title = "删除患者「${action.patient.name}」",
+                                message = "将连同其下全部 ${action.patient.blocks.size} 个信息块（共 ${action.patient.totalChars} 字）永久删除，确定继续？",
+                                confirmLabel = "删除患者",
+                                onConfirm = {
+                                    PatientNotesStore.deletePatient(this@LiteKeyboardActivity, action.patient.id)
+                                    if (reviewingPatientId == action.patient.id) reviewingPatientId = null
+                                    if (expandedBlockTarget?.first == action.patient.id) expandedBlockTarget = null
+                                    pendingDangerAction = null
+                                    Toast.makeText(this@LiteKeyboardActivity, "已删除患者记录", Toast.LENGTH_SHORT).show()
+                                },
+                                onDismiss = { pendingDangerAction = null }
+                            )
+
+                            DangerAction.ClearAllPatients -> ConfirmDangerDialog(
+                                title = "清空全部患者档案",
+                                message = "确定清空本机全部患者与分块资料并重置为默认「患者 A」？建议先点击导出 .md 备份。",
+                                confirmLabel = "清空全部",
+                                onConfirm = {
+                                    PatientNotesStore.clearAllPatients(this@LiteKeyboardActivity)
+                                    reviewingPatientId = null
+                                    expandedBlockTarget = null
+                                    pendingDangerAction = null
+                                    Toast.makeText(this@LiteKeyboardActivity, "已清空全部患者档案", Toast.LENGTH_SHORT).show()
+                                },
+                                onDismiss = { pendingDangerAction = null }
+                            )
+                        }
                     }
 
                     if (showClearInboxConfirm) {
@@ -439,10 +799,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
         board.onDataReceived = { data ->
             if (data.startsWith("ERR")) {
                 runOnUiThread {
-                    val msg = if (data.contains("UNI_MODE_NOT_READY")) {
-                        "当前开发板固件不支持此中文模式，请更新固件"
-                    } else {
-                        "开发板返回错误：$data"
+                    val msg = when {
+                        data.contains("UNI_MODE_NOT_READY") ->
+                            "当前开发板固件不支持此中文模式，请更新固件"
+                        data.contains("HID_NOT_READY") ->
+                            "开发板 USB 尚未就绪或未连接电脑，请检查数据线"
+                        else ->
+                            "开发板返回错误：$data"
                     }
                     customStatusBanner = StatusBannerState(msg, StatusTone.DANGER)
                     Toast.makeText(this@LiteKeyboardActivity, msg, Toast.LENGTH_LONG).show()
@@ -485,7 +848,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     private fun switchToTab(tab: Int) {
         selectedTab = tab
-        if (tab == 1) {
+        if (tab == LiteTabs.INBOX) {
             lastSeenClipId = clipboardItems.firstOrNull()?.id ?: lastSeenClipId
         }
     }
@@ -500,6 +863,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun syncStoreState() {
+        minimalMode = PcClipboardStore.isMinimalModeEnabled(this)
         receiveEnabled = PcClipboardStore.isReceiveEnabled(this)
         autoCopyEnabled = PcClipboardStore.isAutoCopyEnabled(this)
         asciiAltEnabled = PcClipboardStore.isAsciiAltEnabled(this)
@@ -509,7 +873,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
         clipboardItems = PcClipboardStore.allItems()
         clipboardLastError = PcClipboardStore.lastError()
-        if (selectedTab == 1) {
+        if (minimalMode && selectedTab == LiteTabs.PATIENTS) {
+            selectedTab = LiteTabs.INPUT
+        }
+        if (selectedTab == LiteTabs.INBOX) {
             lastSeenClipId = clipboardItems.firstOrNull()?.id ?: lastSeenClipId
         }
     }
@@ -531,7 +898,25 @@ class LiteKeyboardActivity : AppCompatActivity() {
             StatusBannerState("点击左上角状态药丸扫描并连接 ESP32-S3-Zero", StatusTone.NORMAL)
     }
 
-    // ==================== 偏好设置同步 ====================
+    // ==================== 偏好设置与工作模式同步 ====================
+
+    private fun applyMinimalMode(enabled: Boolean) {
+        minimalMode = enabled
+        PcClipboardStore.setMinimalModeEnabled(this, enabled)
+        if (enabled) {
+            expandedBlockTarget = null
+            reviewingPatientId = null
+            if (selectedTab == LiteTabs.PATIENTS) {
+                selectedTab = LiteTabs.INPUT
+            }
+        }
+        Toast.makeText(
+            this,
+            if (enabled) "已开启极简模式（单框快速输入，下次打开自动记住）"
+            else "已切回临床分块模式（含患者档案与 .md 导出）",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     private fun applyUnicodeMode(mode: Int) {
         unicodeMode = mode
@@ -610,20 +995,109 @@ class LiteKeyboardActivity : AppCompatActivity() {
         PcClipboardStore.setPaletteId(this, id)
     }
 
+    // ==================== 患者分块动作 & Markdown 导出 ====================
+
+    private fun launchExportMarkdown(fileName: String, markdownContent: String) {
+        pendingExportMarkdown = markdownContent
+        try {
+            exportMarkdownLauncher.launch(fileName)
+        } catch (e: Exception) {
+            pendingExportMarkdown = null
+            Toast.makeText(this, "无法调起系统文件选择器：${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun pasteClipboardIntoBlock(patientId: String, block: PatientBlock) {
+        val clip = readSystemClipboardText(toastIfEmpty = true)
+        if (clip.isBlank()) return
+        val merged = if (block.content.isBlank()) clip else "${block.content.trimEnd()}\n$clip"
+        PatientNotesStore.updateBlock(this, patientId, block.id, content = merged)
+        Toast.makeText(
+            this,
+            if (block.content.isBlank()) "已粘贴 ${clip.length} 字到「${block.title}」"
+            else "已追加粘贴 ${clip.length} 字到「${block.title}」",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun requestDeleteBlock(patientId: String, block: PatientBlock) {
+        if (block.content.isBlank()) {
+            PatientNotesStore.deleteBlock(this, patientId, block.id)
+            if (expandedBlockTarget == (patientId to block.id)) expandedBlockTarget = null
+            Toast.makeText(this, "已删除空白块「${block.title}」", Toast.LENGTH_SHORT).show()
+        } else {
+            pendingDangerAction = DangerAction.DeleteBlock(patientId, block)
+        }
+    }
+
+    private fun sendBlockToPc(block: PatientBlock) {
+        if (block.content.isBlank()) {
+            Toast.makeText(this, "「${block.title}」内容为空", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startOutputWithText(block.content, taskTitle = "发送「${block.title}」")
+    }
+
+    private fun sendAllBlocksOfPatient(patient: PatientRecord) {
+        val combined = PatientNotesStore.formatPatientForTyping(patient)
+        if (combined.isBlank()) {
+            Toast.makeText(this, "当前患者还没有可发送的文字内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startOutputWithText(combined, taskTitle = "发送「${patient.name}」全部块")
+    }
+
+    private fun importClipboardTextAsNewBlock(text: String) {
+        if (text.isBlank()) return
+        val patient = PatientNotesStore.activePatient(this)
+        val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+        val title = "来自电脑 $timeLabel"
+        PatientNotesStore.addBlock(this, patient.id, title, text)
+        Toast.makeText(this, "已为「${patient.name}」新建块「$title」（${text.length} 字）", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun handleInboxFillAction(item: ReceivedClipboardItem) {
+        if (minimalMode) {
+            fillTextToInput(item.text)
+            switchToTab(LiteTabs.INPUT)
+        } else {
+            importClipboardTextAsNewBlock(item.text)
+            switchToTab(LiteTabs.INPUT)
+        }
+    }
+
+    private fun copyPlainText(text: String, label: String) {
+        if (text.isBlank()) {
+            Toast.makeText(this, "「$label」暂无文字可复制", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val ok = PcClipboardStore.copyToSystemClipboard(this, text)
+        Toast.makeText(
+            this,
+            if (ok) "已复制「$label」（${text.length} 字）" else "写入剪贴板失败",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     // ==================== 快捷粘贴 / 编辑微键 / 常用语 ====================
+
+    private fun readSystemClipboardText(toastIfEmpty: Boolean): String {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = cm?.primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        if (text.isBlank() && toastIfEmpty) {
+            Toast.makeText(this, "手机剪贴板为空", Toast.LENGTH_SHORT).show()
+        }
+        return text
+    }
 
     private fun pasteFromSystemClipboard(autoSend: Boolean) {
         if (outputControl != null) {
             Toast.makeText(this, "正在发送中，请先停止", Toast.LENGTH_SHORT).show()
             return
         }
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clip = cm?.primaryClip
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-        if (text.isBlank()) {
-            Toast.makeText(this, "手机剪贴板为空", Toast.LENGTH_SHORT).show()
-            return
-        }
+        val text = readSystemClipboardText(toastIfEmpty = true)
+        if (text.isBlank()) return
         textValue = TextFieldValue(text = text, selection = TextRange(text.length))
         if (autoSend) {
             Toast.makeText(this, "已粘贴 ${text.length} 字，开始发送", Toast.LENGTH_SHORT).show()
@@ -633,12 +1107,23 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
+    private fun checkBoardUsbReadyForTyping(terminal: TerminalDefinition = OutputRouter.selected(this)): Boolean {
+        if (terminal.isBoard && BoardLink.isConnected() && BoardLink.isBoardUsbMounted() == false) {
+            val msg = "开发板 USB 尚未连接电脑，请检查数据线后再发送"
+            customStatusBanner = StatusBannerState(msg, StatusTone.WARN)
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            return false
+        }
+        return true
+    }
+
     private fun sendQuickControlKey(keyName: String, label: String) {
         if (outputControl != null) {
             Toast.makeText(this, "正在长文输入中，请先暂停或急停", Toast.LENGTH_SHORT).show()
             return
         }
         if (BoardLink.isConnected()) {
+            if (!checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3))) return
             BoardLink.sendKey(keyName)
             customStatusBanner = StatusBannerState("已发送按键：$label", StatusTone.ACCENT)
         } else {
@@ -652,6 +1137,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             return
         }
         if (BoardLink.isConnected()) {
+            if (!checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3))) return
             BoardLink.sendMod(combo)
             customStatusBanner = StatusBannerState("已发送快捷键：$label", StatusTone.ACCENT)
         } else {
@@ -774,13 +1260,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
             startActivity(Intent(this, LiteConnectionActivity::class.java))
             return
         }
+        if (!checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3))) return
         val scriptText = readAssetAscii(option.assetPath)
         if (scriptText.isNullOrBlank()) {
             Toast.makeText(this, "未找到内置脚本资源：${option.assetPath}", Toast.LENGTH_LONG).show()
             return
         }
         val lines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
-        switchToTab(0)
+        expandedBlockTarget = null
+        reviewingPatientId = null
+        switchToTab(LiteTabs.INPUT)
 
         val generation = ++outputGeneration
         val control = TextOutputControl()
@@ -858,10 +1347,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
         assets.open(assetPath).bufferedReader(Charsets.US_ASCII).use { it.readText() }
     }.getOrNull()
 
-    // ==================== 普通文本发送与暂停/急停 ====================
+    // ==================== 普通文本 / 分块文本发送与暂停/急停 ====================
 
     private fun startOutputFromBeginning() {
-        val text = textValue.text.replace("\r\n", "\n").replace('\r', '\n')
+        startOutputWithText(textValue.text, taskTitle = "正在输入到电脑")
+    }
+
+    private fun startOutputWithText(rawText: String, taskTitle: String = "正在输入到电脑") {
+        if (outputControl != null) {
+            Toast.makeText(this, "当前已有输出任务在进行，请先暂停或急停", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
         if (text.isBlank()) {
             Toast.makeText(this, "请先输入要发送的文字", Toast.LENGTH_SHORT).show()
             return
@@ -873,6 +1370,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             startActivity(Intent(this, LiteConnectionActivity::class.java))
             return
         }
+        if (!checkBoardUsbReadyForTyping(terminal)) return
 
         val generation = ++outputGeneration
         val control = TextOutputControl()
@@ -886,7 +1384,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             countdownSec = 0,
             sent = 0,
             total = total,
-            taskTitle = "正在输入到电脑",
+            taskTitle = taskTitle,
             unitLabel = "字",
             deviceLabel = targetDevice
         )

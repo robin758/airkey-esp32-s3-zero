@@ -48,6 +48,7 @@ object PcClipboardStore {
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
+    private const val KEY_MINIMAL_MODE = "lite_minimal_mode"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
 
@@ -203,6 +204,20 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_DYNAMIC_COLOR, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    fun isMinimalModeEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_MINIMAL_MODE, false)
+
+    fun setMinimalModeEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_MINIMAL_MODE, enabled)
             .apply()
         notifyListeners()
     }
@@ -400,7 +415,7 @@ object PcClipboardStore {
         }
 
         val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_edit)
+            .setSmallIcon(R.drawable.ic_notif_carekey)
             .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
             .setContentText(preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))

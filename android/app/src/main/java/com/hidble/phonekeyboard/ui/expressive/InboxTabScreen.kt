@@ -57,6 +57,7 @@ import java.util.Locale
 @Composable
 fun InboxTabScreen(
     boardState: BoardLinkSnapshot,
+    minimalMode: Boolean,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
     items: List<ReceivedClipboardItem>,
@@ -271,7 +272,7 @@ fun InboxTabScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             OrionActionButton(
-                                text = "填入输入",
+                                text = if (minimalMode) "填入输入" else "存为新块",
                                 icon = Icons.Rounded.EditNote,
                                 tonal = true,
                                 onClick = { onFillItem(latest) },
@@ -331,7 +332,7 @@ fun InboxTabScreen(
                                 Spacer(Modifier.weight(1f))
                                 CompactPillAction("复制", Icons.Rounded.ContentCopy) { onCopyItem(item) }
                                 Spacer(Modifier.width(6.dp))
-                                CompactPillAction("填入", Icons.Rounded.EditNote) { onFillItem(item) }
+                                CompactPillAction(if (minimalMode) "填入" else "存新块", Icons.Rounded.EditNote) { onFillItem(item) }
                                 Spacer(Modifier.width(4.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,

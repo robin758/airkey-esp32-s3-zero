@@ -30,6 +30,7 @@ class InpatientApplication : Application() {
         applySavedTheme(PcClipboardStore.getThemeMode(this))
         KeyboardRuntime.initialize(this)
         PcClipboardStore.initialize(this)
+        PatientNotesStore.initialize(this)
 
         // 全局挂载 BLE 0x1237 剪贴板回传接收，不随 Activity.onPause 解绑
         BoardLink.get(this).onClipboardPacketReceived = { packet ->
