@@ -24,7 +24,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
 - `tools/` — Windows 唯一单文件 `CareKey_Clipboard_Win.bat`、macOS 唯一单文件 `CareKey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 `CareKey Lite` 重构的 2.0 液态磨玻璃双向 Android 客户端源码（支持双链路 BLE+USB 状态指示、静默自动重连、`0x1237` 动态开关、一键粘贴与快捷编辑微键、`ASCII_ALT` / `DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）重构的三 Tab 双向 Android 客户端源码（默认海洋青浅色 + 5 档明暗/6 套调色板/Material You，支持双链路 BLE+USB 状态指示、静默自动重连、`0x1237` 动态开关、一键粘贴与快捷微键、波浪进度条、`ASCII_ALT`/`MAC_HEX`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
 - `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC/离线引导脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 及原版参考脚本
 
@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`（晨雾白液态磨玻璃 2.0 UI，支持双链路状态指示、BLE `0x1237` 动态开关与离线电脑脚本部署，同时兼容单向与双向固件）。
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`（约 5.7 MB，Orion 风格 Material 3 Expressive 三 Tab UI，默认海洋青浅色，支持双链路状态指示、BLE `0x1237` 动态开关与离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。

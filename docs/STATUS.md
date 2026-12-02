@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-02  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前基线 Commit：`54312f5`（`main` 分支）  
+> 当前基线 Commit：`0cf8f11`（`main` 分支）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46816407567`（`keyboard_only` 1m48s + `bidirectional_hid` 2m02s）
-> - CareKey Lite 2.0 液态磨玻璃 APK（Gradle 8.4 / JDK 17）：Actions Run `46816407599`（1m39s）
+> - CareKey Lite 3.0 Orion Expressive APK（Gradle 8.13 / JDK 17 / Compose M3E + R8）：Actions Run `46840559885`（3m21s，5.7 MB）
 > - PC 单文件脚本 & 离线引导脚本还原校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46816407515`
 
 ---
@@ -33,12 +33,13 @@
   - `tools/macos/CareKey_Clipboard_Mac.command`：唯一自包含单文件（内嵌纯系统 `python3` + `ctypes` 调 `IOKit.framework`，无需第三方库与输入监控权限），在自带「快捷指令」里绑定 `Control+Option+C` 即静默复制并发送，Finder 直接双击则打开检测/测试菜单；
   - `scripts/gen_android_bootstrap_assets.py`：自动将两份 PC 脚本压缩封装为 100% 纯 ASCII 且带 SHA-256 校验的离线引导脚本打入 APK（`Deploy_CareKey_Win.bat` / `Deploy_CareKey_Mac.command`），供无网/无 U 盘电脑通过 ESP32 键盘直接键入保存、改后缀双击即可原地还原运行；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
-- [x] **CareKey Lite 2.0 液态磨玻璃 Android App（`android/` + 云端打包）**：
-  - 全面重构为 **Morning Mist Liquid Glass（晨雾白液态磨玻璃，支持深色/跟随系统一键切换）**，含弥散光晕底幕（Android 12+ `RenderEffect` 模糊）、毛玻璃底部设置抽屉、动态变形进度/急停控制条、内联常用语胶囊条、独立剪贴板收件箱与卡片式信号格数连接页；
-  - 新增冷启动静默自动重连 + 顶部「手机↔ESP32 蓝牙」与「ESP32↔电脑 USB」双链路实时状态指示；
-  - 新增一键粘贴（轻点粘贴 / 长按直接粘贴并发送）、5 枚高频编辑微键（`回车`/`退格`/`Tab`/`撤销`/`全选`，自动适配 Windows `Ctrl` 与 macOS `Cmd`）、设置抽屉 `ASCII_ALT` 防输入法干扰开关、硬件 `DEBUG` 实时参数诊断弹窗，以及 3 秒倒计时按行批量键入的「离线部署电脑脚本」功能；
-  - `BoardBleManager.kt` 实现 `0x1236` → `0x1237` 级联 CCCD 订阅与**运行时动态取消/恢复 `0x1237` 订阅开关**（连单向固件自动兼容降级，兼容 Android 9–14）；
-  - `PcClipboardStore.kt` 实现 CRC-16 重组、最近 20 条持久化历史、独立「自动写入手机剪贴板」开关与后台通知「一键复制」，由 `.github/workflows/build-android.yml` 云端自动打出 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`。
+- [x] **CareKey Lite 3.0 Orion 风格 Material 3 Expressive Android App（`android/` + 云端打包）**：
+  - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`）重构为 **三 Tab 悬浮药丸架构（输入 / 收件箱 / 设置）**，首屏默认 **Ocean 海洋青（浅色）**，内置 5 档明暗（浅色/暮灰 Dusk/深色/纯黑 OLED/自动）、6 套精选调色板与 Android 12+ Material You 壁纸动态取色；
+  - 全面采用 Orion 标志性 28dp/4dp 分段分组卡片、彩色粉彩有机曲奇图标底托（`MaterialShapes`）、90° 弹簧形变连接状态 Hero（`OrionMorphHero`）、按压形变主按钮与发送中 M3E 波浪进度条（`LinearWavyProgressIndicator`）；
+  - 集成冷启动静默自动重连 + 顶部「手机↔ESP32 蓝牙」与「ESP32↔电脑 USB」双链路实时状态指示（`BoardLinkSnapshot` StateFlow 驱动）；
+  - 集成一键粘贴（轻点粘贴 / 长按直接粘贴并发送）、5 枚高频编辑微键（`回车`/`退格`/`Tab`/`撤销`/`全选`，自动适配 Win `Ctrl` 与 Mac `Cmd`）、独立设置页中的 `ASCII_ALT` / `MAC_HEX` 开关、硬件 `DEBUG` 结构化诊断抽屉，以及 3 秒倒计时按行批量键入的「离线部署电脑脚本」抽屉；
+  - `BoardBleManager.kt` 实现 `0x1236` → `0x1237` 级联 CCCD 订阅与**运行时动态取消/恢复 `0x1237` 订阅开关**（连单向固件自动兼容降级，兼容 Android 9–15）；
+  - `PcClipboardStore.kt` 实现 CRC-16 重组、最近 20 条持久化历史、独立「自动写入手机剪贴板」开关与后台通知「一键复制」，由 `.github/workflows/build-android.yml` 经 R8 安全裁剪与非调试性能优化产出 **5.7 MB** `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`。
 
 ---
 
@@ -46,7 +47,7 @@
 
 - **已验证（编译与自动化脚本自检）**：
   - GitHub Actions `espressif/idf:v5.2.2` 双 Profile 固件编译通过（Run `46816407567`），本地拉取后 `SHA256SUMS.txt` 全部 `OK`；
-  - GitHub Actions `ubuntu-latest` CareKey Lite 2.0 APK 编译通过（Run `46816407599`），本地拉取后 `SHA256SUMS.txt` 校验 `OK`；
+  - GitHub Actions `ubuntu-latest` CareKey Lite 3.0 Orion Expressive APK 编译通过（Run `46840559885`，5.7 MB），本地拉取后 `SHA256SUMS.txt` 校验 `OK` 且内置 Win/Mac 离线脚本校验齐全；
   - GitHub Actions `windows-latest`（原生 `cmd.exe` 运行 `CareKey_Clipboard_Win.bat --self-test` 与 `Deploy_CareKey_Win.bat --extract-only` + `fc /b` 字节级比对）与 `macos-latest`（`CareKey_Clipboard_Mac.command --self-test`、`Deploy_CareKey_Mac.command --extract-only` + `cmp -s` 字节级比对与 WebHID HTML CRC16）全部通过（Run `46816407515`）；
   - 本机 macOS 手动验证系统自带「Unicode 十六进制输入」`Option + 533b` 输出「医」，以及本机 `Deploy_CareKey_Mac.command --extract-only` 还原字节一致。
 - **尚未验证（待真机实测）**：
@@ -59,7 +60,7 @@
 
 1. **刷机与装 App**：
    - 将 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（单份固件即完整包含单向打字 + 双向剪贴板）通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子；
-   - 在 Android 手机安装 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`，检查晨雾白磨玻璃与曜石黑深色渲染效果、冷启动静默自动重连，连接板子后确认顶部双链路药丸准确区分「蓝牙已连 · USB 已连 / 电脑未连」，并实测设置抽屉中关闭/开启 `0x1237` 开关是否实时同步给电脑端。
+   - 在 Android 手机安装 `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`（5.7 MB），检查默认海洋青浅色及 5 档明暗/6 套调色板热切换、三 Tab 悬浮药丸、波浪进度条与冷启动静默自动重连，连接板子后确认顶部双链路药丸准确区分「USB·双向 / 未插电脑」，并实测设置页中关闭/开启 `0x1237` 开关是否实时同步给电脑端。
 2. **单向打字、控制键与硬件运维验证（手机 → 电脑）**：
    - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）、2 分钟静默空闲自动息灯与操作唤醒，以及拔插重启后 NVS 偏好（模式/速度/`ASCII_ALT`）断电记忆；
    - 验证一键粘贴（轻点/长按直发）、`回车`/`退格`/`Tab`/`撤销`/`全选` 快捷微键（Win 走 `Ctrl`、Mac 走 `Cmd`），以及设置抽屉「硬件状态诊断（DEBUG）」输出；

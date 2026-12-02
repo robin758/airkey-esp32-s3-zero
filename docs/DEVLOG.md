@@ -74,6 +74,22 @@
   - **Build CareKey Lite Android APK**（Run `46816407599`，1m39s）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite11-glass.apk`（12 MB）；
   - **Build ESP32-S3-Zero Firmware**（Run `46816407567`）：产出 `keyboard_only`（784 KB）与 `bidirectional_hid`（788 KB）双 Profile 合并固件。
 
+### 7. CareKey Lite 3.0 Orion 风格 Material 3 Expressive（Jetpack Compose）三 Tab 全面重构（Commits `c006579`、`66d898f`、`0cf8f11`）
+- **架构升级（原生 Compose + M3E，底层协议 100% 复用并加固）**：
+  - 将 Android 构建链升级至 Gradle `8.13` + AGP `8.13.2` + Kotlin `2.1.21` + `compose-bom:2026.05.01` + `androidx.compose.material3:material3:1.5.0-alpha15` + `androidx.graphics:graphics-shapes:1.0.1`（保留 `viewBinding` 共存）；
+  - `BoardBleManager.kt` 补充 `BoardLinkSnapshot` 响应式 `StateFlow`（消除多页面回调相互覆盖）、`onCharacteristicChanged` 过期 GATT 防护、`OK:STOPPED` 急停清理与 `MAC_HEX:0/1` 指令同步；
+  - `PcClipboardStore.kt` 扩展 5 档明暗模式（浅色 / 暮灰 Dusk / 深色 / 纯黑 OLED / 自动）、6 套精选调色板（默认 **海洋青 Ocean**）与 Android 12+ Material You 壁纸动态取色持久化（全离线零联网，不下载远程字体）。
+- **Orion Store 风格三 Tab 界面重构（`ui/expressive/`）**：
+  - **输入 Tab**（`KeyboardTabScreen.kt`）：顶部双链路状态药丸（手机↔ESP32 蓝牙 + ESP32↔电脑 USB）+ 右侧模式/速率速切胶囊；`28dp` 柔和色阶输入卡集成一键粘贴（轻点粘贴 / 长按直接粘贴并发送）、5 枚自适应 Win/Mac 快捷编辑微键与内联常用语胶囊；待机大主按钮按压弹性形变，发送/离线脚本释放时平滑切换为 M3E **波浪进度条（`LinearWavyProgressIndicator`）** + 暂停/红色急停；底部附带电脑剪贴板速览卡；
+  - **收件箱 Tab**（`InboxTabScreen.kt`）：实时双向通道状态横幅、最新一条高亮大卡与 28dp/4dp 分段圆角历史列表（支持全文底部抽屉查看/复制/填入/删除），空态配缓慢自转的 9 瓣曲奇徽章（`MaterialShapes.Cookie9Sided`）；
+  - **设置 Tab**（`SettingsTabScreen.kt`）：告别拥挤弹窗，采用 Orion 招牌的彩色粉彩几何底托图标 + 4 组 28dp/4dp 分段设置卡（连接与 `DEBUG` 硬件诊断 / 2×2 中文模式+速率滑杆+`ASCII_ALT`+`MAC_HEX` / `0x1237` 动态开关+自动复制+离线部署 Win/Mac 脚本抽屉 / 5 档明暗+Material You+6 套调色板即时热切换）；
+  - **底部悬浮药丸三 Tab Dock**（`OrionFloatingPillDock`）：居中悬浮药丸导航，软键盘弹起时自动平滑收起不遮挡输入；
+  - **设备连接页**（`LiteConnectionActivity.kt`）：顶部 `OrionMorphHero` 90° 弹簧形变状态徽章 + 双链路状态标签 + `LoadingIndicator` 扫描按钮 + ESP32 置顶且按 RSSI 排序的分段设备列表。
+- **构建踩坑与性能优化**：
+  - 首次云端构建中 Kotlin 编译 0 报错一次通过，但 `mergeExtDexLite` 触发 Gradle 默认 512MB 堆 OOM；通过配置 `org.gradle.jvmargs=-Xmx4g` 解决（Commit `66d898f`）；
+  - 随后将 `lite` 切换为 `debuggable false` + 安全 R8 裁剪（`minifyEnabled true`、`shrinkResources true`、完整保留 `com.hidble.phonekeyboard.**` 并沿用 debug 签名可无痛覆盖安装，Commit `0cf8f11`），解锁 Compose 正式级流畅动效的同时将 APK 从 67 MB 压降至 **5.7 MB**；
+  - **云端构建**：GitHub Actions Run `46840559885` 全绿（3m21s），产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite12-orion.apk`（5.7 MB，本地 SHA-256 校验 `OK` 且内置 Win/Mac 纯 ASCII 离线脚本验证齐全，待真机实测）。
+
 ---
 
 ## 2026-12-01｜项目建仓、单向键盘基线审计优化与双系统中文支持
