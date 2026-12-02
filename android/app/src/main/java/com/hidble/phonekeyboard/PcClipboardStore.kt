@@ -215,8 +215,12 @@ object PcClipboardStore {
                             Log.i(TAG, "Clipboard RX complete: ${decoded.length} chars (${fullBytes.size} bytes)")
                         }
                     }
+                    Unit
                 }
+
+                else -> Unit
             }
+            Unit
         }
 
         val item = completedItem ?: return
