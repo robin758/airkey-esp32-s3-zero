@@ -1,26 +1,481 @@
 package com.hidble.phonekeyboard.clinical
 
-import com.hidble.phonekeyboard.PatientRecord
+import java.util.UUID
 
 /**
- * 临床文书离线模板引擎（完全去院名化，仅保留通用住院医师病历书写规范与心内科指南标准）。
- *
- * 核心能力：
- *  1. 「文书类型 × 疾病谱」二维骨架生成（入院记录、首程、查房、入院评估、医患沟通4场景、出院记录、复盘）；
- *  2. 附录 6 大心内科疾病/术后标准出院健康宣教一键套用；
- *  3. 跨文书变量自动预填（读取患者 InitialBaseline 与已有语义块，未填项保留【占位槽】）；
- *  4. 按疾病谱 + 分块类型动态输出高频阴阳性与查体快捷微短语胶囊。
+ * 内置默认临床模板树工厂（全面去院名化，按 科室 → 疾病谱[首位为通用] → 文书分类 → 分块模板 组织）。
+ * 入院记录已按分块式 HIS 规范将「既往史」「个人史」「婚育史」「家族史」拆为 4 个独立分块；
+ * 附录 6 大健康宣教收纳在对应疾病谱「出院记录」分类的最后一个分块（标记 prefillContent = true，勾选即用）。
  */
 object ClinicalTemplateCatalog {
 
-    /** 附录：6 大心内科疾病 / 术后出院健康宣教（已去院名化，完整保留临床指标与安全宣教） */
-    val healthEducationModules: List<HealthEducationSpec> = listOf(
-        HealthEducationSpec(
-            id = "edu_cad_pci",
-            title = "冠心病、心肌梗死及PCI术后宣教",
-            subtitle = "双抗用药 · LDL-C<1.4 · 低盐<5g · 穿刺护理 · 120急症识别",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_ACS),
-            content = """
+    const val DEPT_CARDIO_ID = "dept_cardiology"
+    const val DISEASE_GENERAL_ID = "disease_general"
+    const val DISEASE_ACS_ID = "disease_acs"
+    const val DISEASE_HF_ID = "disease_hf"
+    const val DISEASE_HTN_ID = "disease_htn"
+    const val DISEASE_PSVT_ID = "disease_psvt"
+    const val DISEASE_AF_ID = "disease_af"
+    const val DISEASE_SYNCOPE_ID = "disease_syncope"
+    const val DISEASE_ATHERO_ID = "disease_athero"
+
+    fun buildDefaultDepartments(): List<DepartmentNode> = listOf(
+        DepartmentNode(
+            id = DEPT_CARDIO_ID,
+            name = "心血管内科",
+            diseases = listOf(
+                buildDiseaseNode(DISEASE_GENERAL_ID, "通用模板", isGeneral = true),
+                buildDiseaseNode(DISEASE_ACS_ID, "胸痛 / ACS"),
+                buildDiseaseNode(DISEASE_HF_ID, "心力衰竭"),
+                buildDiseaseNode(DISEASE_HTN_ID, "高血压"),
+                buildDiseaseNode(DISEASE_PSVT_ID, "心悸 / 阵发性室上速"),
+                buildDiseaseNode(DISEASE_AF_ID, "房颤 / 心律失常"),
+                buildDiseaseNode(DISEASE_SYNCOPE_ID, "晕厥 / 头晕"),
+                buildDiseaseNode(DISEASE_ATHERO_ID, "动脉粥样硬化")
+            )
+        )
+    )
+
+    /** 基于模板分类骨架为新创建的疾病谱生成一套可编辑默认文书结构 */
+    fun buildBlankDiseaseCategories(diseaseName: String): List<DocCategoryNode> =
+        buildDiseaseNode(UUID.randomUUID().toString(), diseaseName, isGeneral = true).categories
+
+    private fun buildDiseaseNode(
+        diseaseId: String,
+        diseaseName: String,
+        isGeneral: Boolean = false
+    ): DiseaseNode = DiseaseNode(
+        id = diseaseId,
+        name = diseaseName,
+        isGeneral = isGeneral,
+        categories = listOf(
+            buildAdmissionCategory(diseaseId),
+            buildFirstCourseCategory(diseaseId),
+            buildWardRoundCategory(diseaseId, diseaseName),
+            buildAdmissionAssessCategory(diseaseId, diseaseName),
+            buildCommunicationCategory(diseaseId),
+            buildDischargeCategory(diseaseId)
+        )
+    )
+
+    /* ==================== 1. 入院记录（9 个独立板块，既往/个人/婚育/家族严格拆分） ==================== */
+
+    private fun buildAdmissionCategory(d: String): DocCategoryNode {
+        val ccPrompt = when (d) {
+            DISEASE_ACS_ID -> "写法：主要症状或体征＋持续时间；加重者注明加重时间（一般20字以内）。\n参考示例：胸痛2小时；反复胸闷3月，加重2小时。"
+            DISEASE_HF_ID -> "写法：总病程＋加重时间（一般20字以内）。\n参考示例：反复活动后气促3年，加重3天。"
+            DISEASE_HTN_ID -> "写法：血压升高年限＋本次就诊主症及持续时间（20字以内）。\n参考示例：发现血压升高10年，头晕1天。"
+            DISEASE_PSVT_ID -> "写法：总病程＋本次加重时长（20字以内）。\n参考示例：反复心悸1周，加重2小时。"
+            DISEASE_AF_ID -> "写法：总病程＋本次加重时长（20字以内）。\n参考示例：反复心悸、胸闷6月，加重2天。"
+            DISEASE_SYNCOPE_ID -> "写法：晕厥或头晕发作特点＋时间（20字以内）。\n参考示例：突发意识丧失20秒；反复头晕3天。"
+            else -> "写法：主要症状或体征＋持续时间；加重者注明加重时间，一般20字以内。\n参考示例：胸痛2小时；反复气促3年，加重3天；发现血压升高10年，头晕1天。"
+        }
+
+        val hpiPrompt = when (d) {
+            DISEASE_ACS_ID -> """
+按时间脉络口述以下要素：
+1. 起病与诱因：何时、何诱因（步行/劳累/静息）出现胸痛。
+2. 症状特点：部位（胸骨后/心前区）、性质（压榨样/闷痛）、范围、放射部位（左肩/背）、程度、持续时长、缓解及再发演变；与深呼吸/转身/进食关系。
+3. 伴随与鉴别阴性症状：大汗；无撕裂样背痛、无明显呼吸困难/黑矇/晕厥、无发热咳嗽咯血、无反酸呕吐上腹痛。
+4. 院前诊疗：急诊心电图（导联ST-T变化）、hs-cTnT数值及单位、血压、阿司匹林/硝酸甘油剂量途径与疗效。
+5. 入院目前情况：拟诊入院原因、目前有无持续胸痛、精神/饮食/睡眠/大小便及近期体重变化。
+
+参考范例：患者于入院前2小时步行时出现胸骨后压榨样疼痛，范围约手掌大小，向左肩放射，程度较重，持续约30分钟，休息后稍缓解，随后静息时再次发作。疼痛与深呼吸、转身及进食无明显关系，伴大汗，无撕裂样背痛，无明显呼吸困难、黑矇、晕厥，无发热、咳嗽、咯血，无反酸、嗳气、呕吐及上腹痛。急诊心电图示V4–V6导联ST段水平压低0.1 mV，初测hs-cTnT 32 ng/L；血压142/86 mmHg，予阿司匹林300 mg嚼服、硝酸甘油0.5 mg舌下含服后疼痛减轻。为进一步诊治拟“急性冠脉综合征”收入院。入院时无持续胸痛，精神稍差，睡眠欠佳，饮食、大小便及近期体重无明显变化。
+            """.trimIndent()
+
+            DISEASE_HF_ID -> """
+按时间脉络口述以下要素：
+1. 慢性心衰基础：几年前起病、曾查心超 LVEF、平时长期用药（药名/剂量/频次）、平素活动耐量（如步行300米气促）及夜间能否平卧。
+2. 本次加重：诱因（受凉/劳累/漏服药）、气促发展至静息/不能平卧/夜间憋醒、双下肢对称水肿、每日尿量、近3天体重增加公斤数。
+3. 伴随与鉴别阴性症状：白痰；无胸痛、持续心悸、黑矇晕厥、发热脓痰咯血及单侧腿痛。
+4. 院前诊疗：急诊静脉利尿剂量、2小时尿量及症状缓解程度。
+5. 一般情况：精神、食欲、睡眠、大便情况（前文已写尿少时，切忌结尾写“二便正常”）。
+
+参考范例：患者3年前开始反复活动后气促，外院心超示LVEF 35%，予呋塞米20 mg每日1次口服等治疗后平素步行约300米气促、夜间可平卧。3天前受凉后气促加重至静息时亦有，夜间需垫高枕头并曾憋醒坐起；双下肢对称性水肿、尿量减少至每日约600 mL，3天体重增加2 kg。伴咳少量白痰，无胸痛、持续心悸、黑矇晕厥，无发热脓痰咯血及单侧下肢疼痛。急诊予呋塞米20 mg静注后2小时尿量约500 mL，仍不能平卧遂收入院。病程中精神及食欲下降，夜间憋气睡眠差，大便正常。
+            """.trimIndent()
+
+            DISEASE_HTN_ID -> """
+按时间脉络口述以下要素：
+1. 既往血压基线：发现年限、最高血压、平时规律用药（药名/剂量/频次）及平时控制水平。
+2. 本次诱因与症状：是否漏服/停药、头昏发胀特点（有无天旋地转感）、本次血压数值。
+3. 靶器官及鉴别阴性症状：无突发剧烈头痛、视物模糊/复视、言语不清、肢体无力；无胸痛、呼吸困难、心悸、晕厥；无恶心呕吐及明显尿量减少。
+4. 处理经过与目前情况：恢复用药/调整后复测血压及症状变化、入院目的、饮食睡眠大小便及体重。
+
+参考范例：患者10年前发现血压升高，既往非同日多次诊室血压升高，最高180/100 mmHg，平素口服氨氯地平5 mg每日1次，血压多在130/80 mmHg左右。近3天漏服药物，1天前出现头部昏沉发胀，无天旋地转感，测血压180/100 mmHg，休息后仍高。无突发剧烈头痛、视物模糊、复视、言语不清、肢体无力，无胸痛、呼吸困难、心悸、晕厥，无恶心呕吐及明显尿量减少。恢复原用药当日复测156/92 mmHg，头晕减轻未完全消失遂收入院。近期精神尚可，饮食、睡眠、大小便及体重无明显变化。
+            """.trimIndent()
+
+            DISEASE_PSVT_ID -> """
+按时间脉络口述以下要素：
+1. 起病特点：何时起病、是否突发突止、自觉心跳快而规整还是不齐、每次持续时长及间歇期表现。
+2. 本次发作：诱因（浓茶/咖啡/熬夜/无明显诱因）、持续时间、伴随轻度胸闷；无压榨痛、明显气促、黑矇、晕厥、发热呕吐腹泻、怕热多汗手抖及体重下降。
+3. 急诊记录与转复：发作时心电图（规整窄QRS波、心率、QRS时限）、血压、改良Valsalva或药物转复结果（转窦后心率及症状消失）。
+4. 入院目的及目前饮食、睡眠、大小便、体重情况。
+            """.trimIndent()
+
+            DISEASE_AF_ID -> """
+按时间脉络口述以下要素：
+1. 起病与演变：何时开始反复心悸/胸闷、自觉心跳快而不规整、阵发还是持续、活动耐量变化。
+2. 伴随与鉴别阴性症状：无黑矇晕厥、压榨性胸痛、言语不清及肢体偏瘫；无怕热多汗手抖、发热感染等诱因。
+3. 院前诊疗与抗凝史：发作时心电图示房颤及心室率、平时是否规律抗凝及控制室率（药名/剂量/频次）、急诊处理疗效。
+4. 入院目的及目前精神、饮食、睡眠、大小便及体重情况。
+            """.trimIndent()
+
+            DISEASE_SYNCOPE_ID -> """
+按时间脉络口述以下要素：
+1. 发作情境与前驱：发作时体位（久站/起立/活动/平卧）、有无恶心出汗眼前发黑等前驱症状。
+2. 意识丧失细节：持续秒数、自行清醒速度、有无定向障碍；目击者描述有无抽搐、舌咬伤、口吐白沫及大小便失禁。
+3. 鉴别阴性症状：无胸痛、剧烈头痛、复视、构音障碍、肢体无力、黑便呕血。
+4. 院前检查与用药：卧立位血压、发作时血糖、心电图、血红蛋白；平时降压/利尿剂等用药。
+5. 目前神志、饮食、睡眠、大小便及体重情况。
+            """.trimIndent()
+
+            else -> """
+按时间顺序列明 5 大板块（适合多症状混合或暂未定病种患者）：
+1. 起病与诱因：具体时间节点（区分总病程与本次加重时间）及明确诱因。
+2. 主要症状特点及演变：部位、性质、程度、持续时长、加重/缓解因素及动态变化。
+3. 伴随症状与有鉴别价值的阴性症状（避免照抄无关项或前后矛盾）。
+4. 院前诊疗经过：检查日期+机构+关键结果及单位；药物名称、剂量、途径、频次及疗效；长期用药及漏服停药情况。
+5. 入院目的与目前一般情况：精神、饮食、睡眠、大小便及近期体重变化。
+            """.trimIndent()
+        }
+
+        val pePrompt = when (d) {
+            DISEASE_HF_ID -> "必备：T、P、R、BP 及 SpO₂（写明是否吸氧）；体位（半坐位/端坐位）；颈静脉充盈/怒张及肝颈回流征；双肺呼吸音及湿啰音部位/性质/范围；心界、心率、心律、心音及杂音；双下肢水肿部位、对称性及凹陷程度。"
+            DISEASE_AF_ID -> "必备：T、P、R、BP 及 SpO₂（写明是否吸氧）；重点分别测量心率与脉率，明确心律绝对不齐、第一心音强弱不等及有无脉搏短绌；双肺啰音、颈静脉及双下肢水肿情况。"
+            DISEASE_SYNCOPE_ID -> "必备：T、P、R、BP（含卧位与站立3分钟血压及症状是否再现）、双上肢血压是否对称、SpO₂（写明吸氧状态）；心脏听诊（心率/心律/杂音）；神经系统查体（颅神经、眼震、肌力、共济、病理征）。"
+            else -> "按系统口述：生命体征（T、P、R、BP、吸氧/未吸氧SpO₂）；一般情况及体位（危重勿套“步入病房”）；皮肤黏膜与淋巴结；头颈及颈静脉；胸肺（呼吸音及啰音部位/性质/范围）；心脏（心界、心率、心律齐/不齐、心音及杂音五要素）；腹部；脊柱四肢（水肿部位/对称性/程度）；神经系统。"
+        }
+
+        return DocCategoryNode(
+            id = "${d}_admission",
+            title = "入院记录",
+            deadlineHint = "入院后24小时内完成",
+            stage = RecordStage.ADMISSION,
+            blocks = listOf(
+                BlockTemplateNode("${d}_adm_cc", "主诉", RecordStage.ADMISSION, SectionKeys.CHIEF_COMPLAINT, ccPrompt),
+                BlockTemplateNode("${d}_adm_hpi", "现病史", RecordStage.ADMISSION, SectionKeys.HPI, hpiPrompt),
+                BlockTemplateNode(
+                    "${d}_adm_past",
+                    "既往史",
+                    RecordStage.ADMISSION,
+                    SectionKeys.PAST_HISTORY,
+                    "提示：记录既往疾病及控制情况（须写药名、剂量、频次、疗效）；传染病史（肝炎/结核等）；手术外伤史；输血史；预防接种史；过敏药物/食物及具体过敏反应表现。"
+                ),
+                BlockTemplateNode(
+                    "${d}_adm_personal",
+                    "个人史",
+                    RecordStage.ADMISSION,
+                    SectionKeys.PERSONAL_HISTORY,
+                    "提示：出生地及久居地、疫区疫水接触史、特殊职业暴露、生活作息习惯；吸烟史（每日支数×年限，戒烟年限）；饮酒史（每日量×年限）；其他相关接触史。"
+                ),
+                BlockTemplateNode(
+                    "${d}_adm_marriage",
+                    "婚育史",
+                    RecordStage.ADMISSION,
+                    SectionKeys.MARRIAGE_HISTORY,
+                    "提示：婚姻状况、生育子女数及配偶子女健康情况；女性患者补充月经史（初潮年龄、经期/周期天数、末次月经或绝经年龄）。"
+                ),
+                BlockTemplateNode(
+                    "${d}_adm_family",
+                    "家族史",
+                    RecordStage.ADMISSION,
+                    SectionKeys.FAMILY_HISTORY,
+                    "提示：父母及兄弟姐妹健康状况或死因；重点询问早发心血管病（男<55岁、女<65岁）、猝死、高血压、糖尿病及遗传性疾病史。"
+                ),
+                BlockTemplateNode("${d}_adm_pe", "体格检查", RecordStage.ADMISSION, SectionKeys.PE, pePrompt),
+                BlockTemplateNode(
+                    "${d}_adm_labs",
+                    "实验室及器械检查",
+                    RecordStage.ADMISSION,
+                    SectionKeys.LABS,
+                    "提示：仅写与本次住院相关、当时已获得的结果（勿把入院后尚未出结果的内容写成院前）。\n格式：日期＋检查机构＋检查项目＋主要结果及单位（如心电图、hs-cTnT、NT-proBNP、心超、胸片等）。"
+                ),
+                BlockTemplateNode(
+                    "${d}_adm_dx",
+                    "初步诊断",
+                    RecordStage.ADMISSION,
+                    SectionKeys.PRELIM_DX,
+                    "提示：逐项列出，主要疾病在前；主诉必须能够推导第一诊断；诊断尚未明确者写“××待查”。同时留出上级医师审核后的「入院诊断」栏位。"
+                )
+            )
+        )
+    }
+
+    /* ==================== 2. 首次病程记录（8h 内 · 质控重点） ==================== */
+
+    private fun buildFirstCourseCategory(d: String): DocCategoryNode {
+        val dxBasisPrompt = when (d) {
+            DISEASE_ACS_ID -> """
+按①②③逐条列证据（严禁写“现病史+既往史+查体+辅检”）：
+① 缺血性胸痛特征（部位/压榨性质/持续时长/静息再发/大汗）；
+② 发作时心电图对应导联 ST-T 动态改变；
+③ hs-cTnT 动态升高数值及参考上限（如第99百分位14 ng/L）。
+结尾说明支持诊断及需排查其他心肌损伤原因。
+            """.trimIndent()
+
+            DISEASE_HF_ID -> """
+按①②③④逐条列证据（严禁简写“现病史+查体+辅检”）：
+① 既往慢性心衰基础及超声 LVEF；
+② 本次短期气促加重至静息/不能平卧、尿量减少、体重增加及水肿；
+③ 查体双肺底湿啰音、颈静脉充盈、双下肢凹陷性水肿；
+④ NT-proBNP 数值、胸片肺淤血及复查超声 LVEF。
+结尾交代拟继续排查感染、缺血、心律及依从性等诱因。
+            """.trimIndent()
+
+            DISEASE_HTN_ID -> """
+按①②③逐条列证据：
+① 既往非同日诊室血压反复≥140/90 mmHg 及降压治疗年限；
+② 平素用药血压 vs 漏服/本次重复测量血压及处理后变化；
+③ 靶器官损害评估（神经系统查体、心电图、肌钙蛋白、肌酐及肺水肿情况）。
+            """.trimIndent()
+
+            DISEASE_PSVT_ID -> """
+按①②③逐条列证据：
+① 心悸突发突止、间歇期无症状；
+② 发作时心电图规整窄QRS心动过速、心率及QRS时限；
+③ 改良Valsalva或药物后突然转窦、心率及症状同步消失；注明需结合P波与QRS关系及电生理评估机制。
+            """.trimIndent()
+
+            DISEASE_AF_ID -> """
+按①②③④逐条列证据：
+① 反复心悸胸闷伴心跳快而不规整；
+② 查体心率、心律绝对不齐、第一心音强弱不等及脉搏短绌情况；
+③ 12导联心电图示P波消失、f波、RR绝对不齐及心室率；
+④ 补充 CHA₂DS₂-VASc 卒中评分与 HAS-BLED 出血评分。
+            """.trimIndent()
+
+            else -> """
+按①②③逐条对应每个主要诊断的证据（严禁写“现病史+既往史+查体+辅检”，查到属丙级病历）：
+① 病史关键证据；
+② 查体关键阳性/阴性证据；
+③ 心电图/实验室/影像关键异常结果及单位。
+            """.trimIndent()
+        }
+
+        val ddxPrompt = when (d) {
+            DISEASE_ACS_ID -> """
+结构：疾病名称＋支持/不支持证据＋下一步措施。
+参考排查 5 项：
+① 主动脉夹层：无起病即达高峰撕裂样胸背痛，双臂血压脉搏对称，支持不足；有疑点及时行主动脉影像。
+② 肺栓塞：无制动/咯血/单侧腿肿，不能仅凭阴性排除；按临床概率决定 D-二聚体或 CTPA。
+③ 气胸：呼吸音对称、胸片未见气胸，不支持。
+④ 心包炎：无呼吸/体位相关痛及弥漫 ST 抬高，支持不足。
+⑤ 心肌炎：结合感染史、心超及冠脉结果；冠脉不能解释心肌损伤时再评估心脏磁共振。另酌情鉴别反流、胸壁痛。
+            """.trimIndent()
+
+            DISEASE_HF_ID -> """
+结构：疾病名称＋支持/不支持证据＋下一步措施。
+参考排查 5 项：
+① 心衰：端坐呼吸、颈静脉充盈、湿啰音、下肢水肿 + NT-proBNP/LVEF 支持，继续查诱因。
+② 肺炎：无发热、脓痰、白细胞升高或局灶实变，支持不足；有感染线索复评。
+③ 哮喘/COPD：无相关病史及喘鸣，支持不足；稳定后必要时查肺功能。
+④ 肺栓塞：无单侧腿肿/血栓高危因素但不能据此排除；低氧与淤血不相称时查 D-二聚体或 CTPA。
+⑤ 贫血：结合血红蛋白数值评估是否为主因。
+            """.trimIndent()
+
+            DISEASE_HTN_ID -> """
+结构：疾病名称＋支持/不支持证据＋下一步措施。
+参考排查：
+① 高血压急症/靶器官损害：结合神经体征、心电图、肌钙蛋白、肌酐及肺水肿判断。
+② 继发性高血压：年轻/难治/伴低钾时排查肾实质、肾动脉狭窄、原醛(ARR)、嗜铬细胞瘤、OSAHS。
+③ 后循环缺血：无复视、构音障碍及共济失调，不能仅凭阴性排除；持续新发头晕及时神经评估。
+④ 体位性低血压 / 前庭性眩晕：结合卧立位血压、有无旋转感及眼震鉴别。
+            """.trimIndent()
+
+            DISEASE_PSVT_ID -> """
+参考排查 4 项：
+① 阵发性室上速：突发突止、规整窄QRS、迷走终止支持（AVNRT/AVRT均可能，窦律无预激不能排除隐匿旁道）。
+② 生理性窦速：骤起骤止及终止方式不支持，仍核对发热、贫血、甲亢或应激。
+③ 房颤：发作时 RR 规则，不支持本次为房颤。
+④ 房扑/房速：部分可呈规则心动过速，复核发作及终止时12导联心电图，必要时电生理评估。
+            """.trimIndent()
+
+            DISEASE_AF_ID -> """
+参考排查：
+① 房颤：心电图 f 波与 RR 绝对不齐明确支持，需排查甲亢、高血压心病、冠心病、瓣膜病、饮酒等可逆诱因。
+② 房扑伴不规则下传：复核12导联心电图寻找锯齿状 F 波。
+③ 频发早搏 / 多源性房速：结合基础窦性 P 波及 P 波形态鉴别。
+            """.trimIndent()
+
+            DISEASE_SYNCOPE_ID -> """
+参考排查（头晕/晕厥）：
+① 反射性晕厥：久站后恶心出汗、短暂意识丧失、平卧迅速清醒支持。
+② 体位性低血压：测卧位与站立3分钟血压，核对降压/利尿药及容量状态。
+③ 心源性晕厥：问运动/平卧发作及猝死家族史；单次正常心电图不能排除间歇性心律失常，必要时延长监测。
+④ 癫痫等非晕厥意识丧失：问目击者抽搐/舌咬伤/意识恢复时间，查血糖，必要时神经科评估。
+⑤ 后循环缺血 / 低血糖 / 贫血：结合神经体征、血糖及血红蛋白鉴别。
+            """.trimIndent()
+
+            else -> "固定结构：疾病名称＋支持／不支持证据＋下一步排查或观察措施（列出 3–5 个核心鉴别诊断）。"
+        }
+
+        val planPrompt = when (d) {
+            DISEASE_ACS_ID -> "1. 护理监护饮食（一级护理、心电监护、卧床、低盐饮食；未吸氧SpO₂正常暂不常规吸氧）；\n2. 检查与会诊（血常规、肾功电解质、凝血、动态心电图及肌钙蛋白、心超；评估缺血/出血风险，联系介入定造影时机）；\n3. 治疗方案（排夹层/出血/过敏/肾功后：阿司匹林、肠外抗凝、强化降脂；P2Y12时机结合造影计划；抗缺血结合血压）；\n4. 观察复查与病情告知（血压/心率/尿量/出血，再发胸痛即查ECG，交代造影风险）。"
+            DISEASE_HF_ID -> "1. 一级护理、心电监护、半坐位、低盐饮食，记24h出入量与晨起体重；\n2. 完善血常规、肝肾功电解质、NT-proBNP、肌钙蛋白、感染指标、ECG、胸片及心超查诱因；\n3. 静脉利尿减负荷，监测尿量/血钾/肾功，稳定后启动或滴定心衰规范用药；\n4. 观察气促/啰音/水肿/血压/尿量，交代危重风险。"
+            else -> "按顺序写明：1. 护理、监护、饮食及活动安排 → 2. 检查目的与会诊 → 3. 治疗方案及选择依据 → 4. 观察指标、复查时间与病情告知。"
+        }
+
+        return DocCategoryNode(
+            id = "${d}_first_course",
+            title = "首次病程记录",
+            deadlineHint = "入院后8小时内完成 · 质控重点",
+            stage = RecordStage.COURSE,
+            blocks = listOf(
+                BlockTemplateNode(
+                    "${d}_fc_summary",
+                    "病例特点",
+                    RecordStage.COURSE,
+                    SectionKeys.CASE_SUMMARY,
+                    "提示：患者概况及主诉 → 本次起病、演变及院前诊治疗效（无意义阴性项可省略） → 相关既往史、危险因素、用药和过敏史 → 生命体征与心肺/颈静脉/水肿重点查体 → 辅助检查日期与关键结果。"
+                ),
+                BlockTemplateNode("${d}_fc_dx", "初步诊断与诊断依据", RecordStage.COURSE, SectionKeys.DX_BASIS, dxBasisPrompt),
+                BlockTemplateNode("${d}_fc_ddx", "鉴别诊断", RecordStage.COURSE, SectionKeys.DDX, ddxPrompt),
+                BlockTemplateNode("${d}_fc_plan", "诊疗计划", RecordStage.COURSE, SectionKeys.PLAN, planPrompt)
+            )
+        )
+    }
+
+    /* ==================== 3. 主治 / 主任查房记录（48h / 72h） ==================== */
+
+    private fun buildWardRoundCategory(d: String, diseaseName: String): DocCategoryNode = DocCategoryNode(
+        id = "${d}_ward_round",
+        title = "主治 / 主任查房记录",
+        deadlineHint = "主治48h / 主任72h 内完成",
+        stage = RecordStage.COURSE,
+        blocks = listOf(
+            BlockTemplateNode(
+                "${d}_wr_subj",
+                "查房 · 症状、查体与新辅检",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_SUBJ,
+                "提示：\n1. 【医师姓名】【主治/主任医师】查房，患者诉今日症状及较前变化（胸痛/气促/出血/睡眠等）。\n2. 当日生命体征与心肺查体（心率/心律/杂音/啰音/颈静脉/水肿），注明较入院变化。\n3. 新增辅助检查结果、时间及动态变化。\n4. 病史特点概括及本次追问补充信息。"
+            ),
+            BlockTemplateNode(
+                "${d}_wr_analysis",
+                "查房 · 病情分析与诊断依据",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_ANALYSIS,
+                "提示（${diseaseName}方向）：\n主要问题＋新增证据临床意义＋治疗反应＋当前血流动力学与风险判断 → 列明目前诊断及逐条诊断依据（诊断有变更须写明原因，严禁整段照抄首程）。"
+            ),
+            BlockTemplateNode(
+                "${d}_wr_ddx",
+                "查房 · 鉴别诊断（递进更新）",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_DDX,
+                "重点提示：必须结合新增证据更新支持程度、缩小范围或提出未解决问题的下一步检查，严禁机械复制首程鉴别诊断。"
+            ),
+            BlockTemplateNode(
+                "${d}_wr_plan",
+                "查房 · 诊疗计划",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_PLAN,
+                "提示：具体措施及理由（继续/调整治疗）→ 今日核查及待回结果 → 介入/操作沟通与紧急情况处理预案 → 明确复评时间。"
+            )
+        )
+    )
+
+    /* ==================== 4. 入院评估（当天完成） ==================== */
+
+    private fun buildAdmissionAssessCategory(d: String, diseaseName: String): DocCategoryNode = DocCategoryNode(
+        id = "${d}_assess",
+        title = "入院评估",
+        deadlineHint = "入院当天完成",
+        stage = RecordStage.ADMISSION,
+        blocks = listOf(
+            BlockTemplateNode(
+                "${d}_assess_body",
+                "入院评估（四维）",
+                RecordStage.ADMISSION,
+                SectionKeys.ADMISSION_ASSESS,
+                "提示（${diseaseName}方向）：\n一、诊断评估：考虑诊断及待查问题；支持依据、尚缺证据及拟查项目。\n二、诊疗计划评估：（1）护理监护饮食活动；（2）检查与会诊及目的；（3）治疗方案、选择依据、主要风险及监测。\n三、疗效评估：预期目标、观察指标及复评时间；已治疗者写实际效果与不良反应。\n四、预后评估：（1）预后判断及依据；（2）主要并发症风险及观察预防措施。"
+            )
+        )
+    )
+
+    /* ==================== 5. 医患沟通记录（4 场景） ==================== */
+
+    private fun buildCommunicationCategory(d: String): DocCategoryNode = DocCategoryNode(
+        id = "${d}_comm",
+        title = "医患沟通记录",
+        deadlineHint = "必写日期时间、对象关系及双方签署",
+        stage = RecordStage.COMM_DISCHARGE,
+        blocks = listOf(
+            BlockTemplateNode(
+                "${d}_comm_1",
+                "医患沟通 · 入院首次谈话",
+                RecordStage.COMM_DISCHARGE,
+                SectionKeys.COMM,
+                "每次必写：实际日期时间、沟通对象及与患者关系。\n1. 病情：拟诊、需动态复查项目及危重风险（如再发缺血/心律失常/心衰/猝死）。\n2. 方案：监护、药物及拟行检查/介入评估，告知主要风险及替代方案（有创操作另签同意书）。\n3. 费用：预估住院总费用区间，说明随病情天数及耗材调整，自付按医保核算，自费项目单独确认。\n4. 患方提问、答复及意见，双方签署。"
+            ),
+            BlockTemplateNode(
+                "${d}_comm_2",
+                "医患沟通 · 结果回报 / 方案明确",
+                RecordStage.COMM_DISCHARGE,
+                SectionKeys.COMM,
+                "提示：实际时间与沟通对象 → 告知新回报关键结果及意义 → 后续明确方案、风险与费用变化 → 患方意见及双方签署（病情稳定继续住院者建议每周至少沟通1次）。"
+            ),
+            BlockTemplateNode(
+                "${d}_comm_3",
+                "医患沟通 · 病情变化 / 拒绝暂缓",
+                RecordStage.COMM_DISCHARGE,
+                SectionKeys.COMM,
+                "提示：实际时间与对象 → 病情变化判断及处置 / 或拒绝暂缓的具体项目及原因 → 风险告知与替代方案 → 费用变化 → 患方意见及后续安排，双方签署。"
+            ),
+            BlockTemplateNode(
+                "${d}_comm_4",
+                "医患沟通 · 出院前谈话",
+                RecordStage.COMM_DISCHARGE,
+                SectionKeys.COMM,
+                "提示：实际时间与对象 → 出院时症状稳定与评估可出院 → 逐药核对出院带药（不可自行漏停）→ 饮食/戒烟限酒/保暖作息/活动与血压心率体重指标管理 → 门诊随访、复查项目、待回报告追踪及急症警示症状 → 患方意见并双方签署。"
+            )
+        )
+    )
+
+    /* ==================== 6. 出院记录（含对应病种出院健康宣教于最后一块） ==================== */
+
+    private fun buildDischargeCategory(d: String): DocCategoryNode {
+        val (eduTitle, eduContent) = dischargeEducationFor(d)
+        return DocCategoryNode(
+            id = "${d}_discharge",
+            title = "出院记录",
+            deadlineHint = "出院后24小时内完成",
+            stage = RecordStage.COMM_DISCHARGE,
+            blocks = listOf(
+                BlockTemplateNode(
+                    "${d}_dis_admit",
+                    "出院 · 入院时情况",
+                    RecordStage.COMM_DISCHARGE,
+                    SectionKeys.DISCHARGE_ADMIT,
+                    "提示：核对入院诊断、入院日期、手术名称/日期（未手术可删）、出院诊断、出院日期；简述主诉、主要症状、相关既往史、入院生命体征、重点查体及主要检查结果。"
+                ),
+                BlockTemplateNode(
+                    "${d}_dis_course",
+                    "出院 · 诊疗经过",
+                    RecordStage.COMM_DISCHARGE,
+                    SectionKeys.DISCHARGE_COURSE,
+                    "提示：\n【实验室检查】日期、关键结果及动态变化；\n【器械检查】日期、项目、主要所见及结论（含病理）；\n【诊疗经过】主要治疗及调整原因 → 手术/操作日期、名称、发现与结果 → 疗效 → 并发症及处理 → 出院依据。"
+                ),
+                BlockTemplateNode(
+                    "${d}_dis_orders",
+                    "出院 · 出院情况与医嘱",
+                    RecordStage.COMM_DISCHARGE,
+                    SectionKeys.DISCHARGE_ORDERS,
+                    "提示：\n出院情况（转归、目前症状、查体、尚存问题）与伤口/穿刺部位愈合情况。\n出院医嘱：\n1. 饮食、生活方式、居家监测及个体化控制目标；\n2. 活动康复、警示症状、需复查异常项及他科就诊；\n3. 出院带药：通用名、规格、每次剂量、途径、频次、疗程或复评时间（逐药写全，与处方一致）；\n4. 门诊随诊时间及待回报告追踪安排。"
+                ),
+                BlockTemplateNode(
+                    id = "${d}_dis_edu",
+                    title = eduTitle,
+                    stage = RecordStage.COMM_DISCHARGE,
+                    sectionKey = SectionKeys.HEALTH_EDU,
+                    promptText = eduContent,
+                    prefillContent = true // 固定指南宣教文本默认直接填入正文，免重复口述、可一键直发 HIS
+                )
+            )
+        )
+    }
+
+    private fun dischargeEducationFor(d: String): Pair<String, String> = when (d) {
+        DISEASE_ACS_ID -> "出院健康宣教（冠心病 / 心梗 / PCI术后）" to """
 1. 按出院清单服药，不要自行漏服或停用已处方的抗血小板药。可每月门诊复诊，酌情调整服药方案。黑便、呕血或明显出血立即就医；拔牙及其它手术前先与心内科医师沟通。
 2. 每人每日食盐少于5 g，包括酱油、腌菜等含盐食物；少吃肥肉、动物油和油炸食品，多选蔬菜、全谷物、鱼和豆类。戒烟并避开二手烟，不饮酒，规律作息。
 3. 病情稳定、经评估后逐步达到每周至少150分钟中等强度活动，可分为每周5天、每天30分钟。近期心梗或PCI术后需另按医嘱康复计划活动；胸痛、明显气促或头晕时立即停止。
@@ -30,42 +485,9 @@ object ClinicalTemplateCatalog {
 7. PCI术后保持穿刺处清洁；通常约1周内避免术侧负重及剧烈活动，具体按伤口恢复情况调整。持续出血时平卧、按压并求助；肿块迅速增大或肢体发凉、麻木应立即就医。
 8. 持续或反复胸痛、明显气促、晕厥，立即呼叫120，勿自行驾车。已处方急救药者按医嘱使用，勿因等待药效延误呼救。
 9. 注意保暖、预防感染，规律作息，避免熬夜、过度劳累及情绪激动。学会缓解压力，持续焦虑、情绪低落或失眠时及时就诊。少吃添加糖和精制糕点，多选富含膳食纤维的食物。
-            """.trimIndent()
-        ),
-        HealthEducationSpec(
-            id = "edu_pacemaker",
-            title = "起搏器植入术后宣教",
-            subtitle = "换药拆线 · 上肢活动阶梯 · 程控周期 · 强磁场/手机≥15cm",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_AF, DiseaseProfiles.ID_SYNCOPE),
-            content = """
-1. 术后每3天换药1次，术后2周拆线。保持切口清洁、干燥，未愈合前不浸泡，勿揉搓囊袋；敷料潮湿、脱落或污染时及时更换。切口红肿、渗液、破溃或发热应提前就医。
-2. 术后1个月内，术侧上肢可在肩以下水平活动；1–3个月逐步增加活动幅度，3个月后可自由活动。早期避免提重物、用力推拉及牵拉切口，始终避免撞击、压迫植入部位。不要长期制动，以免出现肩关节僵硬、肩周炎。
-3. 均衡饮食、保证蛋白质摄入；合并高血压、糖尿病或心衰者继续相应饮食和指标管理。规律作息，不自行停用原有心脏病药物。
-4. 定期测心率、血压并记录；反复异常读数或再发黑矇、晕厥需及时就医。
-5. 出院后首次起搏器程控在术后3个月，此后每年程控1次。出现异常症状应提前就诊，电池接近更换期按医师要求缩短随访间隔。随身携带起搏器识别卡；MRI、手术或其他操作前主动告知植入情况。
-6. 手机及带强磁配件与植入部位至少相距15 cm，不放同侧胸前口袋；避免靠近强磁场。
-            """.trimIndent()
-        ),
-        HealthEducationSpec(
-            id = "edu_ablation",
-            title = "电生理消融术后宣教",
-            subtitle = "穿刺护理 · 房颤抗凝不可擅停 · 复发记录 · 食管瘘急症预警",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_PSVT, DiseaseProfiles.ID_AF),
-            content = """
-1. 保持穿刺处清洁、干燥；一般首周避免提重物、剧烈运动，按穿刺途径及愈合情况调整。可从轻松步行开始，逐步恢复，避免熬夜、酗酒及诱发心悸的能量饮料。
-2. 按出院清单服药。房颤消融后不能因恢复窦律自行停抗凝药；按方案持续服用，复诊评估后续疗程。
-3. 每日记录安静时心率、血压；心悸时记下开始时间、持续时长，并尽量留取心电图。持续发作或伴胸痛、气促、黑矇、晕厥时及时就医。
-4. 合并高血压者继续控压；超重者逐步减重。房颤患者尤其应限制酒精、避免酗酒，明显打鼾或睡眠呼吸暂停者按计划评估、治疗。
-5. 按安排至心律失常门诊复诊，复查心电图、动态心电图及用药相关指标。服华法林者按医嘱间隔复查INR，不自行调药。
-6. 持续出血、肿块增大或肢体发凉应及时就医。房颤消融后数周内出现发热、吞咽痛、呕血、言语不清或肢体无力，应急诊就医并主动告知近期房颤消融史。
-            """.trimIndent()
-        ),
-        HealthEducationSpec(
-            id = "edu_hf",
-            title = "心力衰竭健康宣教",
-            subtitle = "晨起称重(3天>2kg预警) · 限盐限液1.5-2.0L · 1-2周复查肾功电解质",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_HF),
-            content = """
+        """.trimIndent()
+
+        DISEASE_HF_ID -> "出院健康宣教（心力衰竭）" to """
 1. 按出院清单持续用药；症状改善、心功能好转后也不自行停药。没有预先约定的调整方案时，不自行加减利尿剂；服止痛药、感冒药或保健品前先咨询。
 2. 少吃腌制品、浓汤和高盐零食，避免过量盐摄入；不要自行采取极端低盐饮食。重度心衰或低钠血症需要限液者，常用每日总液体1.5–2.0 L，水、汤、奶等均计入；无须限液者不盲目限水。
 3. 每天晨起排尿后、早餐前，用同一台秤称重，记录血压、心率、尿量和水肿。3天增加超过2 kg，或气促、水肿、尿少加重，及时联系医师。
@@ -73,14 +495,9 @@ object ClinicalTemplateCatalog {
 5. 病情稳定后按康复计划活动，可分次短距离步行，逐步增加；急性加重时暂停运动。戒烟，不饮酒，注意营养、规律作息，避免感染和过度劳累。
 6. 出院后1–2周复诊，复查肾功能、电解质，评估症状、体重和用药。新用或加量相关药物后按医嘱提前复查，病情稳定后仍需定期随访。
 7. 静息时明显气促、不能平卧、咳粉红色泡沫痰、晕厥或意识改变，立即呼叫120。
-            """.trimIndent()
-        ),
-        HealthEducationSpec(
-            id = "edu_htn",
-            title = "高血压健康宣教",
-            subtitle = "达标值<140/90与<130/80 · 规范居家测压 · 食盐<5g · 急症≥180/120",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_HTN),
-            content = """
+        """.trimIndent()
+
+        DISEASE_HTN_ID -> "出院健康宣教（高血压）" to """
 1. 每日按时服药，血压正常也不自行停药；漏服时按该药的补服说明处理，不自行加倍。起床、蹲起动作放慢，避免头晕跌倒。
 2. 一般先控制诊室血压低于140/90 mmHg，耐受者进一步低于130/80 mmHg；65–79岁通常同样逐步控制。80岁及以上一般先低于150/90 mmHg，耐受后低于140/90 mmHg；高龄、衰弱者根据具体情况控制。
 3. 用合适袖带的上臂式血压计，测前安静坐位休息5分钟；早晚各测，每次2遍、间隔1分钟，记录血压和心率。测前30分钟不吸烟、不喝咖啡、不运动。
@@ -88,14 +505,27 @@ object ClinicalTemplateCatalog {
 5. 血压稳定后逐步达到每周至少150分钟中等强度活动，减少久坐，保证睡眠。超重者逐步减重：一般成人BMI以18.5–23.9为参考，腰围男性低于90 cm、女性低于85 cm；高龄、衰弱者按个体目标，不自行节食。
 6. 定期复诊并带血压记录；血压未达标或调整药物后及时复评，按用药情况复查肾功能、电解质，同时管理血脂、血糖。
 7. 收缩压≥180或舒张压≥120 mmHg、无不适时安静复测，仍高立即联系医师；伴胸痛、气促、剧烈头痛、视力或言语改变、肢体无力等，立即呼叫120，勿自行猛加药降压。
-            """.trimIndent()
-        ),
-        HealthEducationSpec(
-            id = "edu_athero",
-            title = "动脉粥样硬化健康宣教",
-            subtitle = "LDL-C分层目标(<2.6/<1.8/<1.4/<1.0) · 4周复查 · 卒中/缺血预警",
-            linkedDiseaseIds = listOf(DiseaseProfiles.ID_ATHERO, DiseaseProfiles.ID_ACS),
-            content = """
+        """.trimIndent()
+
+        DISEASE_PSVT_ID, DISEASE_AF_ID -> "出院健康宣教（电生理消融术后 / 心律失常）" to """
+1. 保持穿刺处清洁、干燥；一般首周避免提重物、剧烈运动，按穿刺途径及愈合情况调整。可从轻松步行开始，逐步恢复，避免熬夜、酗酒及诱发心悸的能量饮料。
+2. 按出院清单服药。房颤消融后不能因恢复窦律自行停抗凝药；按方案持续服用，复诊评估后续疗程。
+3. 每日记录安静时心率、血压；心悸时记下开始时间、持续时长，并尽量留取心电图。持续发作或伴胸痛、气促、黑矇、晕厥时及时就医。
+4. 合并高血压者继续控压；超重者逐步减重。房颤患者尤其应限制酒精、避免酗酒，明显打鼾或睡眠呼吸暂停者按计划评估、治疗。
+5. 按安排至心律失常门诊复诊，复查心电图、动态心电图及用药相关指标。服华法林者按医嘱间隔复查INR，不自行调药。
+6. 持续出血、肿块增大或肢体发凉应及时就医。房颤消融后数周内出现发热、吞咽痛、呕血、言语不清或肢体无力，应急诊就医并主动告知近期房颤消融史。
+        """.trimIndent()
+
+        DISEASE_SYNCOPE_ID -> "出院健康宣教（起搏器植入术后 / 晕厥随访）" to """
+1. 术后每3天换药1次，术后2周拆线。保持切口清洁、干燥，未愈合前不浸泡，勿揉搓囊袋；敷料潮湿、脱落或污染时及时更换。切口红肿、渗液、破溃或发热应提前就医。
+2. 术后1个月内，术侧上肢可在肩以下水平活动；1–3个月逐步增加活动幅度，3个月后可自由活动。早期避免提重物、用力推拉及牵拉切口，始终避免撞击、压迫植入部位。不要长期制动，以免出现肩关节僵硬、肩周炎。
+3. 均衡饮食、保证蛋白质摄入；合并高血压、糖尿病或心衰者继续相应饮食和指标管理。规律作息，不自行停用原有心脏病药物。
+4. 定期测心率、血压并记录；反复异常读数或再发黑矇、晕厥需及时就医。
+5. 出院后首次起搏器程控在术后3个月，此后每年程控1次。出现异常症状应提前就诊，电池接近更换期按医师要求缩短随访间隔。随身携带起搏器识别卡；MRI、手术或其他操作前主动告知植入情况。
+6. 手机及带强磁配件与植入部位至少相距15 cm，不放同侧胸前口袋；避免靠近强磁场。
+        """.trimIndent()
+
+        else -> "出院健康宣教（动脉粥样硬化 / 通用心血管）" to """
 1. 戒烟并避开二手烟；少盐、少饱和脂肪和反式脂肪，多选蔬菜、全谷物、鱼、豆类，控制体重。病情允许时每周至少150分钟中等强度活动，出现胸痛、明显气促或肢体痛时停止并评估。
 2. 合并高血压者通常以低于130/80 mmHg为目标；高龄、衰弱或有低血压者根据具体情况控制。
 3. 合并糖尿病者，糖化血红蛋白控制目标低于6.5%；高龄、衰弱或有低血压者根据具体情况控制。
@@ -103,722 +533,6 @@ object ClinicalTemplateCatalog {
 5. 启动或调整药物后4周复查，稳定达标后定期随访。
 6. 走路时腿痛、足部伤口不愈合或出现静息痛，应提前就诊。
 7. 持续胸痛，突发口角歪斜、言语不清、肢体无力，或肢体突发剧痛、发凉、苍白，应立即急诊就医。
-            """.trimIndent()
-        )
-    )
-
-    fun defaultHealthEducationFor(diseaseId: String): HealthEducationSpec =
-        healthEducationModules.firstOrNull { diseaseId in it.linkedDiseaseIds }
-            ?: healthEducationModules.first()
-
-    /** 根据「文书类型 × 疾病谱」返回应生成的分块模板列表（支持一次全套生成或单选生成） */
-    fun specsFor(docType: DocumentType, diseaseId: String): List<TemplateBlockSpec> {
-        val d = DiseaseProfiles.byId(diseaseId).id
-        return when (docType) {
-            DocumentType.ADMISSION_NOTE -> buildAdmissionNoteSpecs(d)
-            DocumentType.FIRST_COURSE -> buildFirstCourseSpecs(d)
-            DocumentType.WARD_ROUND -> buildWardRoundSpecs(d)
-            DocumentType.ADMISSION_ASSESS -> buildAdmissionAssessSpecs(d)
-            DocumentType.COMM_ADMISSION -> listOf(buildCommAdmissionSpec(d))
-            DocumentType.COMM_RESULT -> listOf(buildCommResultSpec(d))
-            DocumentType.COMM_CHANGE -> listOf(buildCommChangeSpec())
-            DocumentType.COMM_DISCHARGE -> listOf(buildCommDischargeSpec())
-            DocumentType.DISCHARGE_NOTE -> buildDischargeNoteSpecs(d)
-            DocumentType.RETRO_NOTE -> listOf(buildRetrospectiveSpec(d))
-        }
+        """.trimIndent()
     }
-
-    /** 跨块联动渲染：自动将患者 InitialBaseline 及已有关键语义块内容填入 {{变量}} */
-    fun renderForPatient(rawTemplate: String, patient: PatientRecord): String {
-        val b = patient.baseline
-        val profile = DiseaseProfiles.byId(patient.diseaseProfileId)
-
-        fun blockBody(sectionKey: String): String =
-            patient.blocks.firstOrNull { it.sectionKey == sectionKey && it.content.isNotBlank() }
-                ?.content?.trim().orEmpty()
-
-        val chiefComplaint = b.chiefComplaint.trim()
-            .ifEmpty { blockBody(SectionKeys.CHIEF_COMPLAINT) }
-            .ifEmpty { defaultChiefComplaintSlot(profile.id) }
-
-        val vitals = b.formatVitalsSentence()
-
-        val keyExams = b.keyExams.trim()
-            .ifEmpty { blockBody(SectionKeys.LABS) }
-            .ifEmpty { "【日期＋检查机构＋项目＋主要结果及单位】" }
-
-        val allergy = b.allergy.trim()
-            .ifEmpty { "【否认药物及食物过敏／写明具体过敏原及反应】" }
-
-        val prelimDx = b.initialDiagnosis.trim()
-            .ifEmpty { blockBody(SectionKeys.PRELIM_DX) }
-            .ifEmpty { "【${profile.defaultPrelimDx}】" }
-
-        val finalDx = patient.retrospective.finalDiagnosis.trim()
-            .ifEmpty { prelimDx }
-
-        val admitDate = b.admissionDate.trim().ifEmpty { InitialBaseline.nowTimestamp() }
-        val patientShort = patient.code.trim().ifEmpty { "患者" }
-        val patientMeta = if (patient.note.isNotBlank()) "（${patient.note.trim()}）" else "【性别，年龄】"
-
-        return rawTemplate
-            .replace("{{主诉}}", chiefComplaint)
-            .replace("{{生命体征}}", vitals)
-            .replace("{{关键辅检}}", keyExams)
-            .replace("{{过敏史}}", allergy)
-            .replace("{{初步诊断}}", prelimDx)
-            .replace("{{最终诊断}}", finalDx)
-            .replace("{{入院时间}}", admitDate)
-            .replace("{{患者简称}}", patientShort)
-            .replace("{{患者概况}}", patientMeta)
-            .replace("{{疾病谱}}", profile.name)
-    }
-
-    /** 根据疾病谱与分块语义动态提供快捷阴阳性/查体微短语胶囊 */
-    fun quickChipsFor(diseaseId: String, sectionKey: String): List<String> {
-        val peCommon = listOf(
-            "心率【】次/分，心律齐",
-            "心率【】次/分，心律绝对不齐，脉搏【】次/分（脉搏短绌）",
-            "各瓣膜听诊区未闻及病理性杂音",
-            "双肺呼吸音清，未闻及干湿啰音",
-            "双肺底闻及湿啰音",
-            "颈静脉无怒张",
-            "颈静脉充盈",
-            "双下肢无水肿",
-            "双下肢对称性凹陷性水肿",
-            "未吸氧时SpO₂【】%",
-            "鼻导管吸氧【】L/min下SpO₂【】%"
-        )
-        if (sectionKey == SectionKeys.PE || sectionKey == SectionKeys.ROUND_SUBJ) {
-            return peCommon
-        }
-        return when (diseaseId) {
-            DiseaseProfiles.ID_ACS -> listOf(
-                "胸骨后压榨样疼痛",
-                "向左肩／背部放射",
-                "持续约【】分钟",
-                "含服硝酸甘油0.5mg后缓解",
-                "伴大汗，无撕裂样背痛",
-                "与深呼吸、转身及进食无明显关系",
-                "无咯血及单侧下肢肿痛",
-                "hs-cTnT【】ng/L",
-                "V4–V6导联ST段水平压低【】mV"
-            )
-            DiseaseProfiles.ID_HF -> listOf(
-                "平素步行约【】米即气促",
-                "夜间不能平卧，需垫高枕头",
-                "夜间阵发性呼吸困难",
-                "尿量减少至约【】mL/日",
-                "3天体重增加【】kg",
-                "伴咳少量白痰，无发热脓痰",
-                "双下肢对称性凹陷性水肿",
-                "NT-proBNP【】pg/mL",
-                "LVEF【】%"
-            )
-            DiseaseProfiles.ID_HTN -> listOf(
-                "既往非同日多次诊室血压升高，最高【】mmHg",
-                "近期漏服降压药【】天",
-                "头部昏沉发胀，无视物旋转",
-                "无突发剧烈头痛、视物模糊、言语不清及肢体无力",
-                "无胸痛、呼吸困难及尿量减少",
-                "查血钾、肾素-醛固酮比值(ARR)排查继发"
-            )
-            DiseaseProfiles.ID_PSVT -> listOf(
-                "突发突止心慌，心跳快而规整",
-                "每次持续【】分钟后自行停止",
-                "无黑矇、晕厥及压榨样胸痛",
-                "无怕热、多汗、手抖及体重下降",
-                "发作时心电图示规整窄QRS波心动过速，心率【】次/分",
-                "改良Valsalva动作后转为窦性心律"
-            )
-            DiseaseProfiles.ID_AF -> listOf(
-                "自觉心跳快而不规整",
-                "心率【】次/分，心律绝对不齐，脉搏【】次/分",
-                "第一心音强弱不等",
-                "CHA₂DS₂-VASc评分【】分",
-                "HAS-BLED评分【】分",
-                "无黑矇、晕厥、言语不清及偏瘫",
-                "复查甲功、心脏超声评估左房大小"
-            )
-            DiseaseProfiles.ID_SYNCOPE -> listOf(
-                "久站后伴恶心、出汗，意识丧失约【】秒",
-                "平卧后迅速清醒，无抽搐及舌咬伤",
-                "卧位血压【】mmHg，站立3分钟【】mmHg",
-                "无运动中或平卧发作，无猝死家族史",
-                "发作时指尖血糖【】mmol/L"
-            )
-            else -> listOf(
-                "精神、饮食、睡眠及大小便正常，近期体重无明显变化",
-                "否认高血压、糖尿病病史",
-                "否认药物及食物过敏史",
-                "LDL-C【】mmol/L",
-                "无发热、咳嗽、胸痛、气促、黑矇及晕厥"
-            )
-        }
-    }
-
-    private fun defaultChiefComplaintSlot(diseaseId: String): String = when (diseaseId) {
-        DiseaseProfiles.ID_ACS -> "【胸痛／胸闷】持续【】小时"
-        DiseaseProfiles.ID_HF -> "反复活动后气促【】年，加重【】天"
-        DiseaseProfiles.ID_HTN -> "发现血压升高【】年，【头晕／血压控制不佳】【】天"
-        DiseaseProfiles.ID_PSVT -> "反复心悸【】周，加重【】小时"
-        DiseaseProfiles.ID_AF -> "反复心悸／胸闷【】月，加重【】天"
-        DiseaseProfiles.ID_SYNCOPE -> "突发【头晕／意识丧失】【】小时"
-        else -> "【主要症状或体征】＋【持续时间】"
-    }
-
-    /* ==================== 1. 入院记录（24h 内） ==================== */
-
-    private fun buildAdmissionNoteSpecs(d: String): List<TemplateBlockSpec> {
-        val hpi = when (d) {
-            DiseaseProfiles.ID_ACS -> """
-患者于入院前【起病时间】在【诱因，如步行/情绪激动/静息】时出现【部位，如胸骨后/心前区】【性质，如压榨样/闷胀样】疼痛，范围约【大小】，向【放射部位，如左肩/背部/无明显】放射，程度【轻/中/重】，持续约【时长】分钟，【缓解方式，如休息/含服硝酸甘油后缓解情况】，随后【演变过程，如静息时再次发作】。
-疼痛与深呼吸、转身及进食无明显关系，伴【大汗/恶心/无明显伴随症状】，无撕裂样背痛，无明显呼吸困难、黑矇、晕厥，无发热、咳嗽、咯血，无反酸、嗳气、呕吐及上腹痛。
-院前诊疗：【急诊/外院检查日期及结果，如心电图ST-T改变、hs-cTnT数值及单位】；测血压【】mmHg，予【具体药物、剂量、途径及频次】处理后，疼痛【减轻/缓解/未缓解】，未见明显不良反应。
-为进一步诊治拟“{{初步诊断}}”收入院。入院时【目前胸痛是否持续】，精神【尚可/稍差】，发病后睡眠【可/欠佳】，饮食、大小便及近期体重【无明显变化/具体变化】。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HF -> """
-患者【总病程，如3年前】开始反复活动后气促，至【医院名称】就诊考虑心力衰竭，完善心脏超声示左室射血分数（LVEF）【】%；予【长期用药名称、剂量及频次，如呋塞米20mg每日1次】等治疗后气促减轻，出院后平素【日常活动耐量，如步行约300米即气促】，休息可缓解，夜间【可/不能】平卧。
-【本次加重时间，如3天前】因【诱因，如受凉/劳累/漏服药】后气促加重，由活动后发展至【静息时亦有/更短距离出现】，夜间【需垫高枕头/因憋醒而坐起】；同期出现双下肢对称性水肿、尿量较平时减少，自述每日约【】mL，近【】天体重增加【】kg。伴【咳少量白痰/无明显咳嗽】，无胸痛、持续心悸、黑矇或晕厥，无发热、脓痰、咯血及单侧下肢肿痛。
-本次加重后至【外院/急诊】就诊，考虑慢性心衰急性加重，予【利尿剂等药物剂量及途径】后，【小时数】小时尿量约【】mL，气促【稍缓解但仍不能平卧/明显缓解】，为进一步治疗收入院。
-病程中精神及食欲【下降/尚可】，因夜间憋气睡眠【差/欠佳】，大便【正常/具体变化】（尿量变化已如前述）。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HTN -> """
-患者【总病程，如10年前】发现血压升高，既往有非同日多次诊室血压升高记录，最高【】mmHg，平素规律口服【降压药名称、剂量及频次】，血压多控制在【】mmHg左右。
-近【】天【漏服/停用降压药/情绪劳累/无明显诱因】，【本次症状时间，如1天前】出现【头部昏沉发胀/头痛/头晕】，无天旋地转感，自测/诊室血压【】mmHg，休息后仍高。无突发剧烈头痛、视物模糊、复视、言语不清、肢体无力，无胸痛、呼吸困难、心悸、晕厥，无恶心、呕吐及明显尿量减少。
-【处理经过，如恢复原用药方案或门诊调整用药后】复测血压【】mmHg，症状【减轻但未完全消失/缓解】，为评估血压控制及病因收入院。
-近期精神尚可，饮食、睡眠、大小便及体重无明显变化。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_PSVT -> """
-患者【总病程，如1周前】无明显诱因突发心慌，自觉心跳快而有规律，每次持续【时长，如5–10分钟】后突然自行停止，间歇期无不适。
-【本次加重时间，如2小时前】再次发作，持续约【】分钟未自行缓解，伴【轻度胸闷/无明显伴随症状】，无压榨样胸痛、明显气促、黑矇、晕厥，无发热、呕吐、腹泻，无怕热、多汗、手抖及体重下降，近期无大量饮用浓茶、咖啡或服用刺激性药物。
-急诊/院前发作时心电图示【规整窄QRS波心动过速，心率【】次/分、QRS时限【】ms】，血压【】mmHg；予【改良Valsalva动作/药物名称及剂量】后突然转为窦性心律，心率【】次/分，心慌及胸闷消失。
-为明确心律失常类型及进一步处理收入院。现无心悸，精神、饮食、睡眠及大小便正常，近期体重无明显变化。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_AF -> """
-患者【总病程】开始反复出现心悸、胸闷，自觉心跳快而不规整，每次持续【数小时/持续存在】，伴【活动耐量下降/轻度乏力/无明显伴随症状】。
-【本次加重时间】因【诱因，如受凉/饮酒/劳累/无明显诱因】症状加重，自觉心慌明显，伴【胸闷/轻度气促】，无压榨样胸痛、黑矇、晕厥，无言语不清、肢体偏瘫，无发热、畏寒、怕热多汗及手抖。
-院前诊疗：外院/急诊心电图示心房颤动，心室率约【】次/分；既往长期服用【抗凝药/控制室率药物名称、剂量及频次，或未规律抗凝】；急诊予【处理措施】后心室率降至约【】次/分，症状【部分缓解/仍明显】。
-为进一步评估节律/室率控制及抗凝方案收入院。近期精神【尚可/稍差】，饮食、睡眠、大小便及体重【无明显变化/具体情况】。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_SYNCOPE -> """
-患者于入院前【起病时间】在【体位/情境，如久站/起立/活动中/平卧】时突发【头晕/黑矇/意识丧失】，发作前【有/无】恶心、出汗、眼前发黑等前驱症状；意识丧失持续约【】秒，【平卧后迅速清醒/自行缓解】，清醒后无明显定向障碍。
-目击者诉发作时无四肢强直抽搐、口吐白沫、舌咬伤及大小便失禁；无压榨样胸痛、剧烈头痛、复视、构音障碍、肢体无力及共济失调，无黑便、呕血。
-院前诊疗：【急诊/外院测卧位及立位血压、指尖血糖、心电图及血红蛋白结果】；既往【降压/利尿剂等可能影响容量与血压的长期用药】。
-为进一步明确病因收入院。目前神志清楚，无再发头晕/晕厥，精神、饮食、睡眠、大小便及近期体重【无明显变化/具体变化】。
-            """.trimIndent()
-
-            else -> """
-患者于入院前【时间】在【诱因】下出现【主要症状、部位、性质、程度、持续时间及演变】。
-伴【阳性伴随症状】，无【有鉴别意义的阴性症状】。
-院前诊疗：【检查日期、机构、关键结果及单位】；予【药物名称、剂量、途径、频次】治疗后【疗效及有无不良反应】；平素长期用药及依从性：【具体情况】。
-为进一步诊治拟“{{初步诊断}}”收入院。目前【现症状】，精神、饮食、睡眠、大小便及近期体重【具体情况】。
-            """.trimIndent()
-        }
-
-        val peSpecific = when (d) {
-            DiseaseProfiles.ID_HF -> "体位：【半坐位／端坐位】，神志清楚，口唇【无明显发绀／轻度发绀】。颈静脉【充盈／怒张】，肝颈静脉回流征【阳性／阴性】。双肺呼吸音【粗／清】，【双肺底／双肺】闻及【细湿啰音／干啰音】。心界【向左下扩大／无明显扩大】，心率【】次/分，心律【齐／不齐】，心音【低钝／正常】，各瓣膜听诊区【未闻及明显杂音／闻及具体杂音部位、时相、强度、性质及传导】。腹软，无压痛，肝脾肋下未及。双下肢【对称性轻/中/重度凹陷性水肿】。"
-            DiseaseProfiles.ID_AF -> "神志清楚，【步入／平车推入】病房。颈静脉无怒张。双肺呼吸音清，未闻及明显干湿啰音。心率【】次/分，心律绝对不齐，脉搏【】次/分（【存在／无】脉搏短绌），第一心音强弱不等，各瓣膜听诊区【未闻及明显杂音／闻及杂音详情】。腹软，无压痛。双下肢【无水肿／对称性凹陷性水肿】。"
-            DiseaseProfiles.ID_SYNCOPE -> "神志清楚，对答切题。卧位血压【】mmHg，站立3分钟血压【】mmHg（【有／无】症状再现）。颈动脉搏动对称，双上肢血压【基本对称／差值】。双肺呼吸音清，未闻及干湿啰音。心率【】次/分，心律【齐／不齐】，各瓣膜听诊区未闻及明显病理性杂音。神经系统查体：颅神经检查未见异常，无眼震，四肢肌力5级，共济运动正常，病理征阴性。"
-            else -> "神志清楚，【步入病房／平车推入】，查体合作。全身皮肤黏膜无黄染、出血点，浅表淋巴结未及肿大。颈软，颈静脉【无怒张／充盈】，双臂血压及脉搏【对称／具体差值】。胸廓对称，双肺呼吸音清，未闻及干湿啰音。心前区无隆起，心界【正常／扩大】，心率【】次/分，心律【齐／不齐】，心音有力，各瓣膜听诊区【未闻及明显杂音／杂音详情】。腹平软，无压痛及反跳痛，肝脾肋下未及。脊柱四肢无畸形，双下肢【无水肿／水肿部位对称性及程度】。神经系统查体未见局灶阳性体征。"
-        }
-
-        return listOf(
-            TemplateBlockSpec(
-                title = "主诉",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.CHIEF_COMPLAINT,
-                rawTemplate = "{{主诉}}",
-                hint = "主要症状或体征＋持续时间，一般20字以内"
-            ),
-            TemplateBlockSpec(
-                title = "现病史",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.HPI,
-                rawTemplate = hpi,
-                hint = "起病诱因→症状特点与演变→鉴别阴性症状→院前诊治→一般情况"
-            ),
-            TemplateBlockSpec(
-                title = "既往 / 个人 / 婚育 / 家族史",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.PAST_HISTORY,
-                rawTemplate = """
-既往史：既往【高血压/糖尿病/高脂血症/冠心病等病程、长期用药名/剂量/频次及控制情况；无则写否认】。否认肝炎、结核等传染病史；否认重大手术、外伤及输血史；预防接种史随当地。过敏史：{{过敏史}}。
-个人史：久居本地，否认疫区接触史及特殊职业暴露；吸烟史：【否认／每日【】支×【】年，已戒【】年】；饮酒史：【否认／每日【】两×【】年】。
-婚育、月经史：【已婚/未婚】，配偶及子女体健。【女性填写：初潮【】岁，经期/周期【】天，末次月经/绝经年龄【】岁；男性删除本句】。
-家族史：否认早发心血管病、猝死及家族遗传病史【若有则注明亲属及发病年龄】。
-                """.trimIndent(),
-                hint = "控制情况须写明药名、剂量、频次及疗效"
-            ),
-            TemplateBlockSpec(
-                title = "体格检查",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.PE,
-                rawTemplate = "{{生命体征}}。\n$peSpecific",
-                hint = "重点核对心率/心律/脉率、肺部啰音、颈静脉、水肿及吸氧SpO₂"
-            ),
-            TemplateBlockSpec(
-                title = "实验室及器械检查",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.LABS,
-                rawTemplate = "{{关键辅检}}",
-                hint = "格式：日期＋检查机构＋项目＋主要结果及单位"
-            ),
-            TemplateBlockSpec(
-                title = "初步诊断",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_NOTE.id,
-                sectionKey = SectionKeys.PRELIM_DX,
-                rawTemplate = "初步诊断：\n1. {{初步诊断}}\n2. 【合并症／高危因素，无则删去】\n入院诊断：【待上级医师审核后补填，不可遗漏】",
-                hint = "主诉须能推导第一诊断；诊断未明写××待查"
-            )
-        )
-    }
-
-    /* ==================== 2. 首次病程记录（8h 内 · 质控最严） ==================== */
-
-    private fun buildFirstCourseSpecs(d: String): List<TemplateBlockSpec> {
-        val dxBasis = when (d) {
-            DiseaseProfiles.ID_ACS -> """
-考虑【非ST段抬高型心肌梗死／不稳定型心绞痛／STEMI】：
-①【胸骨后压榨样疼痛持续【】分钟、静息时再发并伴大汗】，符合缺血性胸痛特点；
-②发作时心电图示【导联ST段压低/抬高【】mV或T波动态改变】；
-③心肌损伤标志物【hs-cTnT由【】升至【】ng/L（第99百分位上限14 ng/L）】，提示急性心肌损伤。
-结合症状、心电图与肌钙蛋白动态变化，支持上述诊断，仍需评估其他心肌损伤原因。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HF -> """
-考虑【慢性心力衰竭急性失代偿，射血分数降低/保留，NYHA 【】级】：
-①既往【反复活动后气促【】年、心脏超声LVEF 【】%】，有慢性心衰基础；
-②本次【】天内气促加重至静息时出现、不能平卧，伴尿量减少、体重增加【】kg及下肢水肿；
-③查体见【双肺底湿啰音、颈静脉充盈、双下肢对称性凹陷性水肿】；
-④辅检示【NT-proBNP 【】pg/mL，胸片示肺淤血，心脏超声LVEF 【】%】。
-以上支持心衰急性失代偿；诱因继续结合感染、缺血、心律及用药依从性评估。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HTN -> """
-考虑【高血压【】级（【】危），目前控制不佳】：
-①既往有非同日诊室血压反复≥140/90 mmHg记录，接受降压治疗【】年；
-②平素服药后约【】mmHg，本次【漏服药物/诱因】后重复测量仍约【】mmHg，处理后降至【】mmHg；
-③神经系统查体未见局灶异常，无急性缺血性心电改变，肌钙蛋白及肌酐未见急性异常，无肺水肿，目前【无明确急性靶器官损害证据／具体损害表现】。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_PSVT -> """
-考虑【阵发性室上性心动过速】：
-①心悸呈突发突止特点，间歇期无症状；
-②发作时心电图记录规整窄QRS心动过速，心率【】次/分，QRS时限【】ms；
-③【改良Valsalva动作／药物】后突然终止，恢复窦性心律【】次/分，症状同步消失。
-上述证据支持室上性心动过速，具体机制仍需结合P波与QRS关系及后续电生理评估。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_AF -> """
-考虑【阵发性／持续性心房颤动】：
-①临床表现为反复心悸、胸闷，自觉心跳快而不规整；
-②查体心率【】次/分、心律绝对不齐、第一心音强弱不等，脉搏【】次/分（【存在/无】脉搏短绌）；
-③12导联心电图示P波消失，代之以f波，RR间期绝对不齐，心室率约【】次/分；
-④卒中及出血风险评估：CHA₂DS₂-VASc评分【】分，HAS-BLED评分【】分。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_SYNCOPE -> """
-考虑【反射性晕厥／体位性低血压／心源性晕厥待查】：
-①本次于【久站/起立/活动】时突发【头晕/意识丧失约【】秒】，伴【恶心出汗等前驱症状/无前驱症状】，平卧后【迅速清醒】；
-②查体卧位血压【】mmHg，站立3分钟血压【】mmHg，心肺及神经系统查体【未见明确局灶异常/具体阳性所见】；
-③当前心电图及指尖血糖【结果】，支持进一步排查【具体高危/常见病因】。
-            """.trimIndent()
-
-            else -> """
-考虑{{初步诊断}}：
-①病史依据：【对应主诉及核心现病史演化要点】；
-②体征依据：【对应阳性体征及关键阴性体征】；
-③检查依据：【对应心电图、实验室或影像关键异常数值及单位】。
-以上证据支持目前拟诊，需继续完善相关检查进一步明确病因及危险分层。
-            """.trimIndent()
-        }
-
-        val ddx = when (d) {
-            DiseaseProfiles.ID_ACS -> """
-①主动脉夹层：无起病即达高峰的撕裂样胸背痛，双臂血压、脉搏对称，目前支持不足；仍须结合主动脉病史和灌注体征判断，有疑点时及时行主动脉CTA检查。
-②肺栓塞：无明显制动、咯血或单侧腿肿，不能仅凭阴性症状排除；结合血栓危险因素评估临床概率，必要时查D-二聚体或CTPA。
-③气胸：双肺呼吸音对称、胸片未见气胸，不支持。
-④急性心包炎：无呼吸/体位相关胸痛及弥漫ST段弓背向下抬高，支持不足。
-⑤急性心肌炎：仍须结合近期感染史、超声及冠脉结果判断；若冠脉不能解释心肌损伤再评估心脏磁共振。反流性食管炎、胸壁痛结合进食关系及局部压痛鉴别。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HF -> """
-①心衰急性加重：端坐呼吸、颈静脉充盈、双肺底湿啰音及双下肢凹陷性水肿，结合NT-proBNP升高及LVEF【】%，支持心衰，需进一步明确感染/缺血/依从性等诱因。
-②肺部感染/肺炎：无发热、脓痰、白细胞显著升高或局灶实变，细菌性肺炎支持不足；出现感染线索时及时复评炎症指标及胸部影像。
-③哮喘/COPD急性加重：无明确慢性气道病史及广泛哮鸣音，现有资料支持不足；病情稳定后必要时评估肺功能。
-④肺栓塞：无单侧腿肿或明确血栓高危因素，仍不能仅凭阴性症状排除；低氧与肺淤血不相称时按临床概率查D-二聚体或CTPA。
-⑤重度贫血：血红蛋白【】g/L，不支持其为本次呼吸困难的主要原因。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HTN -> """
-①高血压急症/急性靶器官损害：目前无突发剧烈头痛、局灶神经体征、急性胸痛、急性肺水肿及急性肾损伤表现，暂不支持，仍需监测血压并复核肌钙蛋白、肾功能及心电图。
-②继发性高血压（肾实质/肾动脉狭窄/原醛/嗜铬细胞瘤/OSAHS）：若年龄较轻、血压难治或伴低钾/阵发性升高，需完善肾功、肾血管超声、血钾及肾素-醛固酮比值(ARR)等排查。
-③后循环缺血：无复视、构音障碍及共济失调，但不能仅凭阴性症状排除；持续新发头晕或出现神经体征时及时行头颅影像及神经科评估。
-④体位性低血压/前庭性眩晕：本次头晕以头部昏沉为主、无旋转感及眼震，测卧立位血压辅助鉴别。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_PSVT -> """
-①阵发性室上速：本次突发突止，发作时心电图为规整窄QRS心动过速，迷走刺激后终止，高度支持；房室结折返与房室折返均可能，窦律无预激不能排除隐匿旁道。
-②生理性窦性心动过速：骤起骤止及迷走终止方式不支持，仍需核对发热、贫血、甲亢或应激等诱因。
-③心房颤动：本次发作时RR间期规整，不支持本次为房颤。
-④房扑/房速：部分可表现为规则心动过速，须复核发作及终止时12导联心电图，辨认心房活动与QRS关系；结合复发频率与患者意愿评估电生理检查及消融。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_AF -> """
-①心房颤动：心悸伴心跳不规整，心电图示P波消失、f波及RR绝对不齐，支持明确；需进一步评估甲状腺功能、高血压心脏病、冠心病、瓣膜病及酒精等可逆诱因。
-②房扑伴不规则下传：需复核12导联心电图寻找锯齿状F波。
-③频发房性/室性早搏：早搏常有代偿间歇且存在基础窦性P波，本次心电图不支持。
-④多源性房速：多见于慢阻肺/重症肺病，可见≥3种形态P波，本例心电图不支持。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_SYNCOPE -> """
-①反射性晕厥：久站后伴恶心、出汗，意识丧失短暂，平卧后迅速清醒，支持。
-②体位性低血压：结合起立诱因，需核查卧立位血压（站立3分钟收缩压降≥20或舒张压降≥10 mmHg）及降压/利尿用药、容量状态。
-③心源性晕厥：无运动中或平卧发作及猝死家族史，当前心电图未见明显高危异常，目前支持不足；单次正常心电图不能排除间歇性心律失常，需结合动态心电图及心脏超声评估。
-④癫痫等非晕厥性意识丧失：无明显强直阵挛抽搐、舌咬伤及长时间意识恢复期，支持不足；补问目击者、核查发作血糖，必要时神经科评估。
-⑤后循环缺血/低血糖/贫血：结合神经系统查体、血糖【】mmol/L及血红蛋白【】g/L综合排除。
-            """.trimIndent()
-
-            else -> """
-①【鉴别疾病1】：【支持／不支持证据】，下一步【拟查项目或观察措施】。
-②【鉴别疾病2】：【支持／不支持证据】，下一步【拟查项目或观察措施】。
-③【鉴别疾病3】：【支持／不支持证据】，下一步【拟查项目或观察措施】。
-            """.trimIndent()
-        }
-
-        val plan = when (d) {
-            DiseaseProfiles.ID_ACS -> """
-1. 护理与监测：予【一级护理】、持续心电血氧血压监护、急性期卧床休息及低盐低脂饮食；未吸氧SpO₂ 【≥95%】时暂不常规吸氧。
-2. 完善检查：核查血常规、肝肾功能、电解质、血脂血糖、凝血功能、动态复查12导联心电图及hs-cTnT、心脏超声；评估缺血与出血风险，联系介入团队明确冠脉造影时机。
-3. 治疗方案：排查主动脉夹层、活动性出血、过敏及肾功能后，予规范抗血小板、肠外抗凝、强化降脂及抗缺血药物（P2Y12抑制剂时机结合造影计划确定，抗缺血药物结合血压心率个体化调整）。
-4. 观察与告知：密切监测血压、心率、尿量及出血征象，再发胸痛立即复查心电图；如出现持续缺血、低血压或恶性心律失常即刻复评处置；向患者及家属交代病情及造影风险。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HF -> """
-1. 护理与监测：予【一级护理】、持续心电监护、半坐位休息、低盐饮食，准确记录24小时出入量及每日晨起体重；监测SpO₂，按低氧情况决定氧疗。
-2. 完善检查：完善血常规、肝肾功能、电解质、NT-proBNP、心肌损伤标志物、甲功、感染指标、12导联心电图、胸片及心脏超声，排查心衰加重诱因。
-3. 治疗方案：予静脉利尿减轻容量负荷，监测利尿后尿量、血钾及肾功能变化；血流动力学稳定后逐步评估并启动/滴定心衰规范化药物治疗（ARNI/ACEI/ARB、β受体阻滞剂、MRA、SGLT2i等）。
-4. 观察与告知：观察气促、肺部啰音、水肿、血压、心率、尿量及电解质；如出现静息呼吸困难加重、低血压或少尿无尿及时复评处置，做好病情沟通。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_HTN -> """
-1. 护理与监测：予【二级护理】、低盐低脂饮食，规律监测早晚及症状时血压、心率。
-2. 完善检查：完善血尿常规、肝肾功能、电解质、血脂、血糖/糖化血红蛋白、尿微量白蛋白、心电图、心脏超声及颈动脉超声，评估靶器官损害；必要时排查继发性高血压（肾血管超声、ARR等）。
-3. 治疗方案：核对既往用药及漏服情况，恢复并个体化调整规范降压方案，平稳降压避免急剧低血压。
-4. 观察与告知：监测血压趋势、头晕头痛及神经症状，交代高血压规范服药与急症识别。
-            """.trimIndent()
-
-            DiseaseProfiles.ID_AF -> """
-1. 护理与监测：予【二级／一级护理】、心电监护，记录心室率及节律变化。
-2. 完善检查：完善血常规、肝肾功能、电解质、凝血、甲功、心电图、动态心电图及心脏超声（评估左房大小、瓣膜及心功能），排查可逆诱因。
-3. 治疗方案：根据CHA₂DS₂-VASc及HAS-BLED评分制定个体化抗凝策略；结合症状与心功能选择室率控制或节律控制方案，必要时评估电生理射频消融适应证。
-4. 观察与告知：监测心室率、血压、出血及栓塞征象；告知抗凝获益与出血风险。
-            """.trimIndent()
-
-            else -> """
-1. 护理与监测：予【护理级别】、【监护要求】、【饮食及活动安排】。
-2. 完善检查：完善【血常规、肝肾功电解质、心电图、心脏超声、动态心电图等检查及目的】；必要时请【相关科室】会诊。
-3. 治疗方案：予【具体治疗原则及选择依据】，按病情及安全指标个体化调整用药。
-4. 观察与告知：观察【核心症状、生命体征、关键复查时间】，出现高危表现立即复评处置，向患方告知病情及风险。
-            """.trimIndent()
-        }
-
-        return listOf(
-            TemplateBlockSpec(
-                title = "首程 · 病例特点",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.FIRST_COURSE.id,
-                sectionKey = SectionKeys.CASE_SUMMARY,
-                rawTemplate = """
-患者{{患者简称}}{{患者概况}}，因“{{主诉}}”入院。
-【概括本次起病、症状变化、院前诊疗及效果；无鉴别意义的阴性项不必堆砌】。
-既往史及过敏史：【相关既往史、心血管危险因素及长期用药】；过敏史：{{过敏史}}。
-体格检查：{{生命体征}}；【心肺查体、颈静脉、水肿及其他关键阳性体征】。
-辅助检查：{{关键辅检}}。
-                """.trimIndent(),
-                hint = "精炼归纳阳性特征与有鉴别价值的阴性特征"
-            ),
-            TemplateBlockSpec(
-                title = "首程 · 初步诊断与诊断依据",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.FIRST_COURSE.id,
-                sectionKey = SectionKeys.DX_BASIS,
-                rawTemplate = "1. 初步诊断：{{初步诊断}}\n   入院诊断：【按上级医师审核结果填写，不可空】\n2. 诊断依据：\n$dxBasis",
-                hint = "必查红线：逐条①②③对应证据，严禁写现病史+既往史+查体+辅检"
-            ),
-            TemplateBlockSpec(
-                title = "首程 · 鉴别诊断",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.FIRST_COURSE.id,
-                sectionKey = SectionKeys.DDX,
-                rawTemplate = ddx,
-                hint = "疾病名称＋支持/不支持证据＋下一步措施"
-            ),
-            TemplateBlockSpec(
-                title = "首程 · 诊疗计划",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.FIRST_COURSE.id,
-                sectionKey = SectionKeys.PLAN,
-                rawTemplate = plan,
-                hint = "护理监护饮食→检查会诊→治疗及依据→观察复查与告知"
-            )
-        )
-    }
-
-    /* ==================== 3. 主治 / 主任医师查房（48h / 72h） ==================== */
-
-    private fun buildWardRoundSpecs(d: String): List<TemplateBlockSpec> {
-        val diseaseHint = DiseaseProfiles.byId(d).name
-        return listOf(
-            TemplateBlockSpec(
-                title = "查房 · 症状查体与新辅检",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.WARD_ROUND.id,
-                sectionKey = SectionKeys.ROUND_SUBJ,
-                rawTemplate = """
-【医师姓名】【主治／主任医师】查房，患者诉【今日症状及较前变化，如胸痛/气促/心悸是否缓解、有无出血及睡眠变化】。
-体格检查：{{生命体征}}；神志清楚，【双肺呼吸音及啰音变化】，心率【】次/分、心律【齐／不齐】，【心音及有无新发杂音】，【颈静脉及双下肢水肿变化】。较入院生命体征【平稳／具体变化】。
-辅助检查：【新回报结果、日期时间及动态变化，如肌钙蛋白/BNP/超声/心电图演变】。
-病史特点补充：【概括本例关键病史及本次追问新获信息】。
-                """.trimIndent(),
-                hint = "必须注明症状、查体与辅检较前动态变化"
-            ),
-            TemplateBlockSpec(
-                title = "查房 · 病情分析与诊断依据",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.WARD_ROUND.id,
-                sectionKey = SectionKeys.ROUND_ANALYSIS,
-                rawTemplate = """
-病情分析：结合【主要问题、新增检查证据意义及当前治疗反应】，支持目前诊断（${diseaseHint}方向）；当前血流动力学【稳定／波动】，【有无肺淤血及出血表现】，仍需持续评估【缺血/出血/容量/心律风险】。
-目前诊断：{{初步诊断}}（若诊断修正须写明修正依据：【无修正则删去本括号】）。
-诊断依据：①【关键病史演变】；②【新增体征或动态变化】；③【新增辅检核心证据】。
-                """.trimIndent(),
-                hint = "不可整段照抄首程，诊断变动须阐明原因"
-            ),
-            TemplateBlockSpec(
-                title = "查房 · 鉴别诊断（递进更新）",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.WARD_ROUND.id,
-                sectionKey = SectionKeys.ROUND_DDX,
-                rawTemplate = """
-结合新增检查与治疗反应更新鉴别：
-①【已新增支持证据的核心诊断】：【新结果使支持度提高/明确，下一步明确病变/病因措施】；
-②【结合新结果可进一步缩小/排除的鉴别诊断】：【新增不支持证据】；
-③【当前仍未完全解决的问题】：【若既定检查不足以解释，下一步评估方案】。
-                """.trimIndent(),
-                hint = "重点：须随新证据递进更新，严禁机械复制首程鉴别诊断"
-            ),
-            TemplateBlockSpec(
-                title = "查房 · 诊疗计划调整",
-                stage = RecordStage.COURSE,
-                docTypeId = DocumentType.WARD_ROUND.id,
-                sectionKey = SectionKeys.ROUND_PLAN,
-                rawTemplate = """
-1. 治疗调整：【继续／调整既定药物或监护方案及理由】；
-2. 复核与待回检查：【今日核查血红蛋白、血小板、肾功能、电解质等，或联系介入/专科确定后续操作时机】；
-3. 沟通与预警：【完成介入/调整方案风险、替代方案及费用沟通】；如再发【胸痛/呼吸困难/低血压/严重心律失常】立即复查心电图并紧急复评；
-4. 复评时间：【次日／明确时间】复评症状、检查变化及治疗反应。
-                """.trimIndent(),
-                hint = "写明继续/调整措施及理由、监测指标与复评时间"
-            )
-        )
-    }
-
-    /* ==================== 4. 入院评估（当天完成） ==================== */
-
-    private fun buildAdmissionAssessSpecs(d: String): List<TemplateBlockSpec> {
-        val profile = DiseaseProfiles.byId(d)
-        return listOf(
-            TemplateBlockSpec(
-                title = "入院评估（四维评估）",
-                stage = RecordStage.ADMISSION,
-                docTypeId = DocumentType.ADMISSION_ASSESS.id,
-                sectionKey = SectionKeys.ADMISSION_ASSESS,
-                rawTemplate = """
-入院时间：{{入院时间}}
-患者{{患者简称}}{{患者概况}}，因“{{主诉}}”入院，入院后予以病情评估（${profile.name}方向）。
-
-一、诊断评估
-考虑诊断：{{初步诊断}}；待查问题：【尚待明确的病因或并发症】。
-诊断依据：【支持目前诊断的核心病史、体征及初检结果】；尚缺证据及拟查项目：【待完善的关键检查】。
-
-二、诊疗计划评估
-（1）护理与基础支持：【护理级别、监护、饮食及活动安排】。
-（2）检查与会诊：【拟完善检查及会诊项目与目的】。
-（3）治疗方案：【核心治疗选择依据、主要不良反应风险及监测安排】。
-
-三、疗效评估
-预期目标：【症状缓解、生命体征稳定及关键化验/指标改善目标】；观察指标：【具体指标】；复评时间：【如24–48小时】；院前已治疗效果及不良反应：【具体情况】。
-
-四、预后评估
-（1）预后判断及依据：【近期及远期预后评估与主要影响因素】。
-（2）主要并发症风险及防控：【如恶性心律失常、心衰加重、出血、肾损伤等观察与预防措施】。
-                """.trimIndent(),
-                hint = "入院当天完成：诊断/计划/疗效/预后四维结构化评估"
-            )
-        )
-    }
-
-    /* ==================== 5. 医患沟通记录（4 场景） ==================== */
-
-    private fun buildCommAdmissionSpec(d: String): TemplateBlockSpec {
-        val focus = when (d) {
-            DiseaseProfiles.ID_ACS -> "考虑急性冠脉综合征，需动态复查12导联心电图及肌钙蛋白判断是否心梗；说明症状缓解后仍可能再发缺血，存在严重心律失常、心衰及猝死风险，需住院监护。方案：心电监护、抗栓降脂及根据缺血风险决定冠脉造影及是否PCI；已告知出血、造影剂肾损伤及过敏风险与保守药物局限。费用参考：仅药物及冠脉造影预计住院总费用【8000–12000】元，如需PCI预计【30000–50000】元（随病情天数及耗材调整，自付按医保核算）。"
-            DiseaseProfiles.ID_HF -> "考虑心力衰竭急性加重，说明存在肺水肿加重、低氧、低血压、恶性心律失常、肾功能恶化及猝死风险，需住院监护与利尿调整容量。方案：记出入量与体重、静脉利尿及病因检查、稳定后滴定心衰规范药物；告知电解质紊乱、低血压、肾功能波动等风险。预计住院总费用约【】元（按实际诊疗及医保核算）。"
-            DiseaseProfiles.ID_AF -> "考虑心房颤动，说明存在血栓栓塞（脑卒中）、心衰及心动过速性心肌病风险。方案：评估抗凝指征、控制心室率或评估转律/射频消融；告知抗凝出血风险及药物副作用。预计住院总费用约【】元（如需消融另行告知及签署同意书）。"
-            else -> "考虑{{初步诊断}}，已说明当前病情特点、进一步明确病因的必要性及住院期间可能出现的病情进展与心血管不良事件风险。方案：【监护、检查及初步治疗方案、主要风险与替代选择】。预计住院总费用约【】元（随病情、住院天数及检查调整，个人自付按医保待遇核算）。"
-        }
-        return TemplateBlockSpec(
-            title = "医患沟通 · 第1次（入院首次）",
-            stage = RecordStage.COMM_DISCHARGE,
-            docTypeId = DocumentType.COMM_ADMISSION.id,
-            sectionKey = SectionKeys.COMM,
-            rawTemplate = """
-于{{入院时间}}，与【患者本人及家属（写明关系）】沟通：
-1. 病情：患者{{患者简称}}{{患者概况}}，因“{{主诉}}”入院。$focus
-2. 方案与风险：已说明拟行监护、检查及药物治疗方案、预期效果、主要风险及替代方案；如需有创介入操作将另行签署专项知情同意。
-3. 费用说明：已说明预计住院总费用区间随病情、住院天数及耗材动态调整，自费项目及金额确认后单独告知并征求意见。
-4. 患方提问及意见：患方询问“【具体疑问，无则写无特殊疑问】”，已逐一解答。患方表示理解，同意目前监护、检查及治疗方案；仍有疑问可随时沟通，双方签署。
-            """.trimIndent(),
-            hint = "必写：实际时间、沟通对象及关系、病情/方案风险/费用/患方意见"
-        )
-    }
-
-    private fun buildCommResultSpec(d: String): TemplateBlockSpec = TemplateBlockSpec(
-        title = "医患沟通 · 结果回报与方案明确",
-        stage = RecordStage.COMM_DISCHARGE,
-        docTypeId = DocumentType.COMM_RESULT.id,
-        sectionKey = SectionKeys.COMM,
-        rawTemplate = """
-于【年-月-日 时:分】，与【患者本人及家属（写明关系）】沟通：
-1. 新结果及临床意义：已告知【最新回报检查结果，如肌钙蛋白动态/超声/动态心电图等】，结合临床目前考虑【{{初步诊断}}】。
-2. 后续方案与风险/费用变化：建议【进一步检查或治疗方案，如冠脉造影/消融/调整用药】，已说明目的、预期获益、主要风险及替代方案；预计费用按新方案核算为【】元（自费项目另行确认）。
-3. 患方意见：患方表示理解，【同意上述安排，有创操作知情同意另行签署／表示暂缓，详见说明】。
-        """.trimIndent(),
-        hint = "新结果意义→后续方案→风险与费用变化→患方意见"
-    )
-
-    private fun buildCommChangeSpec(): TemplateBlockSpec = TemplateBlockSpec(
-        title = "医患沟通 · 病情变化 / 拒绝暂缓",
-        stage = RecordStage.COMM_DISCHARGE,
-        docTypeId = DocumentType.COMM_CHANGE.id,
-        sectionKey = SectionKeys.COMM,
-        rawTemplate = """
-于【年-月-日 时:分】，与【患者本人及家属（写明关系）】沟通：
-1. 病情变化／核心事项：【实际发生的病情变化，或患方拟拒绝/暂缓的具体检查及治疗项目】。
-2. 判断、处置与风险告知：已说明目前临床判断、拟采取的调整处置及替代方案，以及【病情恶化风险／拒绝或暂缓该项目可能导致的漏诊、延误治疗及不良后果】；费用变化：【具体说明】。
-3. 患方意见及后续安排：患方充分了解相关风险后，表示【理解并同意调整处置／坚持拒绝或暂缓，原因：【】】，已告知观察警示症状及随时复评通道，双方签署。
-        """.trimIndent(),
-        hint = "拒绝/暂缓须写明具体项目、原因、风险告知及后续安排"
-    )
-
-    private fun buildCommDischargeSpec(): TemplateBlockSpec = TemplateBlockSpec(
-        title = "医患沟通 · 出院前谈话",
-        stage = RecordStage.COMM_DISCHARGE,
-        docTypeId = DocumentType.COMM_DISCHARGE.id,
-        sectionKey = SectionKeys.COMM,
-        rawTemplate = """
-于【年-月-日 时:分】，与【患者本人及家属（写明关系）】沟通：
-患者现无明显胸闷、胸痛及肩背部放射痛，无明显气促、心悸、头晕或晕厥，无恶心、呕吐及腹痛、腹泻，精神尚可，饮食、睡眠及大小便无明显异常，生命体征稳定，结合治疗反应及复查结果评估可出院。
-已向患者及家属说明本次诊疗经过、目前病情及后续管理重点，逐药核对出院带药的名称、剂量、服法及复评安排，强调出院带药不可自行漏服或停用。
-交代低盐低脂饮食、戒烟、限制饮酒，注意保暖、预防感染，规律作息，避免熬夜、过度劳累及情绪激动；按康复安排循序渐进恢复活动，按病情监测血压、心率和体重，管理血脂、血糖。
-已说明门诊随访时间、复查项目及待回报告追踪方式；如出院后出现胸痛、气促加重、晕厥、明显出血等警示症状，立即就医。患者及家属表示理解并同意出院安排，双方签署。
-        """.trimIndent(),
-        hint = "交代诊断疗效、逐药核对、生活管理、复查与警示症状"
-    )
-
-    /* ==================== 6. 出院记录（24h 内） ==================== */
-
-    private fun buildDischargeNoteSpecs(d: String): List<TemplateBlockSpec> {
-        val edu = defaultHealthEducationFor(d)
-        return listOf(
-            TemplateBlockSpec(
-                title = "出院 · 入院时情况",
-                stage = RecordStage.COMM_DISCHARGE,
-                docTypeId = DocumentType.DISCHARGE_NOTE.id,
-                sectionKey = SectionKeys.DISCHARGE_ADMIT,
-                rawTemplate = """
-入院诊断：{{初步诊断}}    入院日期：{{入院时间}}
-出院诊断：{{最终诊断}}    出院日期：【年-月-日】
-手术／操作名称：【实际名称及日期；未行手术者删去本行】
-入院时情况：患者因“{{主诉}}”入院，【简要概括主要症状及相关既往史】；入院查体：{{生命体征}}，【心肺及水肿等重点阳性/关键阴性体征】；入院初检：{{关键辅检}}。
-                """.trimIndent(),
-                hint = "核对入院/出院诊断与日期，切忌张冠李戴"
-            ),
-            TemplateBlockSpec(
-                title = "出院 · 诊疗经过",
-                stage = RecordStage.COMM_DISCHARGE,
-                docTypeId = DocumentType.DISCHARGE_NOTE.id,
-                sectionKey = SectionKeys.DISCHARGE_COURSE,
-                rawTemplate = """
-实验室检查：【日期、关键指标及住院期间动态变化】。
-器械检查：【日期、心电图/心脏超声/CT/造影等主要所见及结论】。
-诊疗经过：入院后予【主要药物治疗及调整原因】；【若行介入/手术：于某日行某术，术中所见及结果】；经治疗后症状【明显缓解/控制平稳】，住院期间【无明显并发症／并发症及处理经过】，复查指标稳定，符合出院指征。
-                """.trimIndent(),
-                hint = "实验室动态 + 器械检查 + 治疗/手术结果 + 出院依据"
-            ),
-            TemplateBlockSpec(
-                title = "出院 · 出院情况与医嘱",
-                stage = RecordStage.COMM_DISCHARGE,
-                docTypeId = DocumentType.DISCHARGE_NOTE.id,
-                sectionKey = SectionKeys.DISCHARGE_ORDERS,
-                rawTemplate = """
-出院情况：患者病情好转，目前无明显【原主要症状】，生命体征平稳，【心肺查体及水肿转归】；尚存问题：【无／具体待追踪项】。伤口愈合：【穿刺点/切口干燥无渗血／不适用】。
-出院医嘱：
-1. 生活与指标管理：【低盐低脂饮食、戒烟限酒、居家监测血压/心率/体重及个体化达标值】。
-2. 活动与警示：循序渐进恢复活动；出现持续胸痛、明显气促、晕厥或明显出血立即就医；【需复查异常项或他科就诊安排】。
-3. 出院带药（与处方一致，逐药写全通用名、规格、每次剂量、途径、频次、疗程/复评时间）：
-   ①【药名 规格 每次剂量 口服 每日几次 疗程】
-   ②【药名 规格 每次剂量 口服 每日几次 疗程】
-4. 门诊随诊：出院后【1–2周／4周】至心内科门诊复诊，复查【血常规/肝肾功/电解质/血脂/心电图等】；待回报告获取方式：【】。
-                """.trimIndent(),
-                hint = "出院带药须含通用名、规格、每次剂量、途径、频次与疗程"
-            ),
-            TemplateBlockSpec(
-                title = "出院 · ${edu.title}",
-                stage = RecordStage.COMM_DISCHARGE,
-                docTypeId = DocumentType.DISCHARGE_NOTE.id,
-                sectionKey = SectionKeys.HEALTH_EDU,
-                rawTemplate = edu.content,
-                hint = "已按当前疾病谱自动匹配对应指南宣教，可直接单块发入 HIS"
-            )
-        )
-    }
-
-    /* ==================== 7. 临床复盘笔记（学习专用，不发 HIS） ==================== */
-
-    private fun buildRetrospectiveSpec(d: String): TemplateBlockSpec = TemplateBlockSpec(
-        title = "临床复盘与学习笔记",
-        stage = RecordStage.RETROSPECTIVE,
-        docTypeId = DocumentType.RETRO_NOTE.id,
-        sectionKey = SectionKeys.RETRO_NOTE,
-        rawTemplate = """
-【仅供个人临床复盘，本块不会发送到电脑 HIS】
-一、入院初始态 vs 最终诊断
-- 入院初判：{{初步诊断}}（主诉：{{主诉}}）
-- 最终确诊：{{最终诊断}}
-- 诊断演变／修正原因：【入院后哪项关键检查、体征或治疗反应改变了判断？】
-
-二、鉴别诊断与临床思维转折
-- 当初最容易误诊/漏诊的点：【】
-- 上级医师查房核心思路：【】
-
-三、指南要点与下次改进
-- 关键指南目标／评分／用药滴定：【】
-- 下次遇到类似病例的问诊/查体/文书改进点：【】
-        """.trimIndent(),
-        hint = "仅供个人回顾学习与 Obsidian 沉淀，不发送给电脑"
-    )
 }

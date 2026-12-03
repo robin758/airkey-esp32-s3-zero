@@ -29,21 +29,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
@@ -75,8 +73,6 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
-import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
-import com.hidble.phonekeyboard.clinical.DiseaseProfiles
 import com.hidble.phonekeyboard.clinical.RecordStage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -92,13 +88,15 @@ private val blockPaletteAccents = listOf(
 )
 
 /**
- * 临床自由分块 + 阶段模板工作台（极简模式关闭时显示在 Tab 0「输入」）。
- * 顶部集成：双链路状态药丸 → 患者切换与疾病谱徽章 → 紧凑入院初始态快照卡 → 方式 1 阶段筛选胶囊。
+ * 精简清爽的临床分块工作台（Tab 0「输入」）：
+ * 顶部双链路药丸 → 当前患者卡（支持直接点铅笔编辑床号/科室/疾病谱） → 4 枚阶段胶囊 → 分块列表与一键发送。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BlockWorkspaceScreen(
     patient: PatientRecord,
+    departmentName: String,
+    diseaseName: String,
     patientCount: Int,
     selectedStage: RecordStage?,
     boardState: BoardLinkSnapshot,
@@ -120,13 +118,12 @@ fun BlockWorkspaceScreen(
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
     onOpenPatientSwitcher: () -> Unit,
-    onOpenBaselineSheet: () -> Unit,
-    onOpenRetroSheet: () -> Unit,
+    onEditCurrentPatient: () -> Unit,
     onOpenTemplatePicker: () -> Unit,
+    onCreateBlankBlockQuick: () -> Unit,
     onExpandBlock: (PatientBlock) -> Unit,
     onRenameBlock: (PatientBlock) -> Unit,
     onPasteToBlock: (PatientBlock) -> Unit,
-    onSaveBlockAsTemplate: (PatientBlock) -> Unit,
     onSendSingleBlock: (PatientBlock) -> Unit,
     onMoveBlock: (PatientBlock, Int) -> Unit,
     onDeleteBlock: (PatientBlock) -> Unit,
@@ -139,9 +136,6 @@ fun BlockWorkspaceScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val diseaseProfile = remember(patient.diseaseProfileId) {
-        DiseaseProfiles.byId(patient.diseaseProfileId)
-    }
 
     val visibleBlocks = remember(patient.blocks, selectedStage) {
         if (selectedStage == null) patient.blocks
@@ -175,7 +169,7 @@ fun BlockWorkspaceScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        // 1. 顶部双药丸栏：左双段双链路（手机↔硬件 ｜ 硬件↔电脑），右模式/速率速切
+        // 1. 顶部双药丸栏：左双链路状态，右模式/速度速切
         item(key = "top_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -221,7 +215,7 @@ fun BlockWorkspaceScreen(
             }
         }
 
-        // 2. 当前患者切换条 + 疾病谱徽章 + 「套模板 / +块」主动作胶囊
+        // 2. 当前患者卡（支持切换、直接编辑默认/当前患者信息、打开模板库/加块）
         item(key = "patient_bar") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -229,173 +223,126 @@ fun BlockWorkspaceScreen(
                 color = cs.surfaceContainerLow,
                 border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenPatientSwitcher()
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
+                        val badgeChar = patient.bedNumber.filter { it.isDigit() }.take(2)
+                            .ifEmpty { patient.code.trim().lastOrNull()?.toString() ?: "患" }
+                        val (bg, fg) = expressiveTonalPair(cs.primary)
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenPatientSwitcher()
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(38.dp)
+                                .background(bg, MaterialShapes.Cookie6Sided.toShape()),
+                            contentAlignment = Alignment.Center
                         ) {
-                            val badgeChar = patient.bedNumber.filter { it.isDigit() }.take(2)
-                                .ifEmpty { patient.code.trim().lastOrNull()?.toString() ?: "患" }
-                            val (bg, fg) = expressiveTonalPair(cs.primary)
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .background(bg, MaterialShapes.Cookie6Sided.toShape()),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Text(
+                                text = badgeChar,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = fg
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = badgeChar,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = fg
+                                    text = patient.displayTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "切换患者",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(top = 2.dp)
+                            ) {
+                                Surface(shape = CircleShape, color = cs.secondaryContainer) {
                                     Text(
-                                        text = patient.displayTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = cs.onSurface,
+                                        text = "$departmentName · $diseaseName",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = cs.onSecondaryContainer,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "切换患者",
-                                        tint = cs.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                                     )
                                 }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(shape = CircleShape, color = cs.secondaryContainer) {
-                                        Text(
-                                            text = diseaseProfile.shortLabel,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = cs.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "${patient.blocks.size}块 · ${patient.totalChars}字 · 共${patientCount}位",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenTemplatePicker()
-                            },
-                            shape = CircleShape,
-                            color = cs.primaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = "套用临床模板或添加信息块",
-                                    tint = cs.onPrimaryContainer,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "模板/加块",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.onPrimaryContainer
+                                    text = "${patient.blocks.size}块 · 共${patientCount}位",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    // 紧凑「入院初始状态快照」条 + 「复盘」入口
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Spacer(Modifier.width(4.dp))
+                    // 直接编辑当前/默认患者的基本信息、科室与疾病谱
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onEditCurrentPatient()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "编辑当前患者信息",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenTemplatePicker()
+                        },
+                        shape = CircleShape,
+                        color = cs.primaryContainer
                     ) {
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(cs.surfaceContainerHigh)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenBaselineSheet()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.MonitorHeart,
-                                contentDescription = "入院初始态",
-                                tint = if (patient.baseline.hasAnyClinicalData()) ExpressiveAccents.Teal else cs.primary,
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "套用模板或添加信息块",
+                                tint = cs.onPrimaryContainer,
                                 modifier = Modifier.size(15.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = patient.baseline.formatCompactSummary(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (patient.baseline.hasAnyClinicalData()) cs.onSurface else cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (patient.retrospective.finalDiagnosis.isNotBlank() || patient.retrospective.diagnosisChanged) {
-                                        ExpressiveAccents.Indigo.copy(alpha = 0.16f)
-                                    } else {
-                                        cs.surfaceContainerHigh
-                                    }
-                                )
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenRetroSheet()
-                                }
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.School,
-                                contentDescription = "复盘摘要",
-                                tint = ExpressiveAccents.Indigo,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                text = if (patient.retrospective.diagnosisChanged) "修正" else "复盘",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = ExpressiveAccents.Indigo
+                                text = "模板/加块",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onPrimaryContainer
                             )
                         }
                     }
@@ -403,7 +350,7 @@ fun BlockWorkspaceScreen(
             }
         }
 
-        // 3. 方式 1：文书阶段分组筛选胶囊条（全部 / 初始与入院 / 病程查房 / 沟通与出院 / 学习复盘）
+        // 3. 精简 4 胶囊阶段筛选条（全部 / 入院 / 病程 / 出院与沟通）
         item(key = "stage_filter_row") {
             Row(
                 modifier = Modifier
@@ -414,7 +361,6 @@ fun BlockWorkspaceScreen(
                 StageFilterPill(
                     label = "全部 (${patient.blocks.size})",
                     selected = selectedStage == null,
-                    isRetro = false,
                     onClick = { onSelectStage(null) }
                 )
                 RecordStage.entries.forEach { st ->
@@ -422,7 +368,6 @@ fun BlockWorkspaceScreen(
                     StageFilterPill(
                         label = if (count > 0) "${st.label} ($count)" else st.label,
                         selected = selectedStage == st,
-                        isRetro = !st.sendableToHis,
                         onClick = { onSelectStage(st) }
                     )
                 }
@@ -440,41 +385,60 @@ fun BlockWorkspaceScreen(
             }
         }
 
-        // 5. 阶段筛选后的信息块列表
+        // 5. 分块列表或干净的空状态引导卡
         if (visibleBlocks.isEmpty()) {
             item(key = "empty_blocks") {
                 Surface(
-                    onClick = onOpenTemplatePicker,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
                     color = cs.surfaceContainerLow,
-                    border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.28f))
+                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 32.dp, horizontal = 24.dp),
+                            .padding(vertical = 26.dp, horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OrionTonalIcon(
                             icon = Icons.Rounded.AutoAwesome,
                             accent = cs.primary,
                             shape = MaterialShapes.Cookie9Sided.toShape(),
-                            size = 54.dp,
-                            iconSize = 25.dp
+                            size = 50.dp,
+                            iconSize = 24.dp
                         )
                         val stageTitle = selectedStage?.label ?: "当前患者"
                         Text(
-                            text = "「$stageTitle」暂无信息块",
+                            text = "「$stageTitle」暂无病历分块",
                             style = MaterialTheme.typography.titleMedium,
                             color = cs.onSurface
                         )
                         Text(
-                            text = "点击一键套用「${diseaseProfile.shortLabel}」规范文书模板（入院记录/首程/查房/沟通/出院宣教），或新建自由块",
+                            text = "可直接套用「$departmentName · $diseaseName」模板，或新建空白块自由语音录入",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OrionActionButton(
+                                text = "从模板库套用",
+                                icon = Icons.Rounded.AutoAwesome,
+                                onClick = onOpenTemplatePicker,
+                                modifier = Modifier.weight(1.15f)
+                            )
+                            OrionActionButton(
+                                text = "新建空白块",
+                                icon = Icons.Rounded.Add,
+                                tonal = true,
+                                onClick = onCreateBlankBlockQuick,
+                                modifier = Modifier.weight(0.95f)
+                            )
+                        }
                     }
                 }
             }
@@ -493,7 +457,6 @@ fun BlockWorkspaceScreen(
                     onExpand = { onExpandBlock(block) },
                     onRename = { onRenameBlock(block) },
                     onPaste = { onPasteToBlock(block) },
-                    onSaveAsTemplate = { onSaveBlockAsTemplate(block) },
                     onSendSingle = { onSendSingleBlock(block) },
                     onMoveUp = { onMoveBlock(block, -1) },
                     onMoveDown = { onMoveBlock(block, 1) },
@@ -502,7 +465,7 @@ fun BlockWorkspaceScreen(
             }
         }
 
-        // 6. 底部整段发送按钮（学习复盘阶段自动屏蔽发电脑，防止误发进 HIS） + 状态提示
+        // 6. 底部整段发送按钮 + 状态提示
         item(key = "send_all_area") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AnimatedContent(
@@ -511,33 +474,23 @@ fun BlockWorkspaceScreen(
                     label = "send_all_switch"
                 ) { busy ->
                     if (!busy) {
-                        if (selectedStage == RecordStage.RETROSPECTIVE) {
-                            OrionActionButton(
-                                text = "编辑最终诊断与复盘收获（不发 HIS）",
-                                icon = Icons.Rounded.School,
-                                tonal = true,
-                                onClick = onOpenRetroSheet,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            val sendableCount = visibleBlocks.count { it.stage.sendableToHis && it.content.isNotBlank() }
-                            val label = when {
-                                selectedStage != null && sendableCount > 0 ->
-                                    "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
-                                selectedStage != null ->
-                                    "发送「${selectedStage.label}」到电脑"
-                                sendableCount <= 1 ->
-                                    "发送到电脑"
-                                else ->
-                                    "发送全部 $sendableCount 块医疗文书到电脑（带标题）"
-                            }
-                            OrionActionButton(
-                                text = label,
-                                icon = Icons.AutoMirrored.Rounded.Send,
-                                onClick = { onSendBatchBlocks(selectedStage) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        val sendableCount = visibleBlocks.count { it.content.isNotBlank() }
+                        val label = when {
+                            selectedStage != null && sendableCount > 0 ->
+                                "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
+                            selectedStage != null ->
+                                "发送「${selectedStage.label}」到电脑"
+                            sendableCount <= 1 ->
+                                "发送到电脑"
+                            else ->
+                                "发送全部 $sendableCount 块到电脑（带标题）"
                         }
+                        OrionActionButton(
+                            text = label,
+                            icon = Icons.AutoMirrored.Rounded.Send,
+                            onClick = { onSendBatchBlocks(selectedStage) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     } else {
                         Spacer(Modifier.height(0.dp))
                     }
@@ -580,24 +533,13 @@ fun BlockWorkspaceScreen(
 private fun StageFilterPill(
     label: String,
     selected: Boolean,
-    isRetro: Boolean,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
-    val bg = when {
-        selected && isRetro -> ExpressiveAccents.Indigo.copy(alpha = 0.22f)
-        selected -> cs.primaryContainer
-        else -> cs.surfaceContainerHigh
-    }
-    val fg = when {
-        selected && isRetro -> ExpressiveAccents.Indigo
-        selected -> cs.onPrimaryContainer
-        else -> cs.onSurfaceVariant
-    }
     Surface(
         shape = CircleShape,
-        color = bg,
+        color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
         modifier = Modifier
             .clip(CircleShape)
             .clickable {
@@ -610,7 +552,7 @@ private fun StageFilterPill(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = fg,
+            color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
@@ -629,7 +571,6 @@ private fun PatientBlockCard(
     onExpand: () -> Unit,
     onRename: () -> Unit,
     onPaste: () -> Unit,
-    onSaveAsTemplate: () -> Unit,
     onSendSingle: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -637,20 +578,13 @@ private fun PatientBlockCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val (badgeBg, badgeFg) = expressiveTonalPair(if (!block.stage.sendableToHis) ExpressiveAccents.Indigo else accent)
-    val unfilledSlots = remember(block.content) {
-        ClinicalQualityGuard.findPlaceholderSlots(block.content).size
-    }
+    val (badgeBg, badgeFg) = expressiveTonalPair(accent)
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = cs.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (!block.stage.sendableToHis) ExpressiveAccents.Indigo.copy(alpha = 0.35f)
-            else cs.outlineVariant.copy(alpha = 0.28f)
-        )
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
     ) {
         Column(
             modifier = Modifier
@@ -658,7 +592,7 @@ private fun PatientBlockCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 块标题头：序号标 + 自定义标题 + 阶段/待填槽徽章 + 放大 + 单块直发 HIS
+            // 块标题头：序号 + 标题 + 字数/阶段 + 放大 + 单块直发电脑
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -695,36 +629,19 @@ private fun PatientBlockCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${block.content.length} 字",
+                            text = if (block.content.isBlank()) "待录入" else "${block.content.length} 字",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant
                         )
                         if (showStageTag) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (!block.stage.sendableToHis) {
-                                    ExpressiveAccents.Indigo.copy(alpha = 0.16f)
-                                } else {
-                                    cs.surfaceContainerHigh
-                                }
+                                color = cs.surfaceContainerHigh
                             ) {
                                 Text(
                                     text = block.stage.shortLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (!block.stage.sendableToHis) ExpressiveAccents.Indigo else cs.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        if (unfilledSlots > 0 && block.stage.sendableToHis) {
-                            Surface(
-                                shape = CircleShape,
-                                color = ExpressiveAccents.Caution.copy(alpha = 0.18f)
-                            ) {
-                                Text(
-                                    text = "待填 $unfilledSlots 处",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = ExpressiveAccents.Caution,
+                                    color = cs.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
@@ -732,7 +649,7 @@ private fun PatientBlockCard(
                     }
                 }
 
-                // 放大沉浸录入按钮
+                // 放大录入按钮
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -748,38 +665,36 @@ private fun PatientBlockCard(
                     )
                 }
 
-                // 单块直接发送按钮（仅医疗块显示；复盘块标“仅复盘”防止误发 HIS）
-                if (block.stage.sendableToHis) {
-                    Spacer(Modifier.width(6.dp))
-                    FilledTonalIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSendSingle()
-                        },
-                        enabled = !sendingBusy && block.content.isNotBlank(),
-                        shapes = IconButtonDefaults.shapes(),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = cs.primary,
-                            contentColor = cs.onPrimary,
-                            disabledContainerColor = cs.surfaceContainerHighest,
-                            disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.45f)
-                        ),
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "发送此块到电脑",
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+                Spacer(Modifier.width(6.dp))
+                // 单块直接发送按钮（无弹窗打断）
+                FilledTonalIconButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSendSingle()
+                    },
+                    enabled = !sendingBusy && block.content.isNotBlank(),
+                    shapes = IconButtonDefaults.shapes(),
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = cs.primary,
+                        contentColor = cs.onPrimary,
+                        disabledContainerColor = cs.surfaceContainerHighest,
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "发送此块到电脑",
+                        modifier = Modifier.size(17.dp)
+                    )
                 }
             }
 
-            // 内容预览区（点击任意处即刻弹出大屏放大录入界面）
+            // 内容预览区（空正文但带模板提示时，轻柔展示提示预览；点击即进入上下分框录入界面）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 74.dp)
+                    .heightIn(min = 68.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(cs.surfaceContainerLowest)
                     .clickable {
@@ -788,24 +703,43 @@ private fun PatientBlockCard(
                     }
                     .padding(horizontal = 13.dp, vertical = 11.dp)
             ) {
-                if (block.content.isBlank()) {
-                    Text(
-                        text = "点击放大录入「${block.title}」内容…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurfaceVariant.copy(alpha = 0.55f)
-                    )
-                } else {
-                    Text(
-                        text = block.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurface,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                when {
+                    block.content.isNotBlank() -> {
+                        Text(
+                            text = block.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurface,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    block.templateHint.isNotBlank() -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "点击打开对照模板语音录入「${block.title}」…",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = cs.primary
+                            )
+                            Text(
+                                text = "提示：${block.templateHint.replace('\n', ' ')}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = "点击放大录入「${block.title}」内容…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant.copy(alpha = 0.55f)
+                        )
+                    }
                 }
             }
 
-            // 轻量底部操作条：粘贴 / 改名 / 存模板 / 调序 / 删除
+            // 轻量底部操作条：粘贴 / 改名 / 调序 / 删除
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -813,9 +747,6 @@ private fun PatientBlockCard(
             ) {
                 BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !sendingBusy, onClick = onPaste)
                 BlockTinyAction(Icons.Rounded.Edit, "改名", enabled = !sendingBusy, onClick = onRename)
-                if (block.content.isNotBlank()) {
-                    BlockTinyAction(Icons.Rounded.BookmarkAdd, "存模板", enabled = !sendingBusy, onClick = onSaveAsTemplate)
-                }
                 Spacer(Modifier.weight(1f))
                 if (canMoveUp) {
                     BlockIconTiny(Icons.Rounded.ArrowUpward, "上移", onClick = onMoveUp)

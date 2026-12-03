@@ -42,11 +42,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,7 +78,8 @@ import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
-import com.hidble.phonekeyboard.clinical.DiseaseProfiles
+import com.hidble.phonekeyboard.clinical.DepartmentNode
+import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,20 +94,31 @@ private val patientAvatarAccents = listOf(
     ExpressiveAccents.Orange
 )
 
-private const val FILTER_DX_CHANGED = "__dx_changed__"
+private fun resolveDeptAndDisease(
+    departments: List<DepartmentNode>,
+    deptId: String,
+    diseaseId: String
+): Pair<String, String> {
+    val dept = departments.firstOrNull { it.id == deptId } ?: departments.firstOrNull()
+    val dis = dept?.diseases?.firstOrNull { it.id == diseaseId }
+        ?: dept?.diseases?.firstOrNull { it.isGeneral }
+        ?: dept?.diseases?.firstOrNull()
+    return (dept?.name ?: "默认科室") to (dis?.name ?: "通用模板")
+}
 
 /**
- * 底部第 2 Tab：「患者」档案库、按疾病谱筛选回顾与 Obsidian .md 导出页。
+ * 底部第 2 Tab：「患者」档案库与标准 Markdown 导出页（极简清爽，无复盘冗余）。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PatientsTabScreen(
     patients: List<PatientRecord>,
+    departments: List<DepartmentNode>,
     activePatientId: String,
     bottomPadding: PaddingValues,
     onCreatePatient: () -> Unit,
     onSelectAndOpenWorkspace: (PatientRecord) -> Unit,
-    onReviewPatient: (PatientRecord) -> Unit,
+    onOpenPatientDetail: (PatientRecord) -> Unit,
     onExportSingleMarkdown: (PatientRecord) -> Unit,
     onExportAllMarkdown: () -> Unit,
     onEditPatientMeta: (PatientRecord) -> Unit,
@@ -119,27 +129,28 @@ fun PatientsTabScreen(
     val haptic = LocalHapticFeedback.current
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
     var query by remember { mutableStateOf("") }
-    var diseaseFilter by remember { mutableStateOf<String?>(null) }
+    var selectedDeptFilter by remember { mutableStateOf<String?>(null) }
+    var selectedDiseaseFilter by remember { mutableStateOf<String?>(null) }
 
-    val filtered = remember(patients, query, diseaseFilter) {
-        val byDisease = when (diseaseFilter) {
-            null -> patients
-            FILTER_DX_CHANGED -> patients.filter { it.retrospective.diagnosisChanged }
-            else -> patients.filter { it.diseaseProfileId == diseaseFilter }
-        }
+    // 病种筛选芯片列表：多科室时先按科室筛选再按病种；单科室直接平铺病种
+    val activeFilterDept = remember(departments, selectedDeptFilter) {
+        if (departments.size == 1) departments.first()
+        else departments.firstOrNull { it.id == selectedDeptFilter }
+    }
+
+    val filtered = remember(patients, departments, query, selectedDeptFilter, selectedDiseaseFilter) {
+        val byDept = if (selectedDeptFilter == null) patients else patients.filter { it.departmentId == selectedDeptFilter }
+        val byDis = if (selectedDiseaseFilter == null) byDept else byDept.filter { it.diseaseId == selectedDiseaseFilter }
         val q = query.trim()
-        if (q.isEmpty()) byDisease
-        else byDisease.filter { p ->
-            val profile = DiseaseProfiles.byId(p.diseaseProfileId)
+        if (q.isEmpty()) byDis
+        else byDis.filter { p ->
+            val (deptName, disName) = resolveDeptAndDisease(departments, p.departmentId, p.diseaseId)
             p.displayTitle.contains(q, ignoreCase = true) ||
                 p.code.contains(q, ignoreCase = true) ||
                 p.bedNumber.contains(q, ignoreCase = true) ||
                 p.note.contains(q, ignoreCase = true) ||
-                profile.name.contains(q, ignoreCase = true) ||
-                p.baseline.chiefComplaint.contains(q, ignoreCase = true) ||
-                p.baseline.initialDiagnosis.contains(q, ignoreCase = true) ||
-                p.retrospective.finalDiagnosis.contains(q, ignoreCase = true) ||
-                p.retrospective.keyTakeaway.contains(q, ignoreCase = true) ||
+                deptName.contains(q, ignoreCase = true) ||
+                disName.contains(q, ignoreCase = true) ||
                 p.blocks.any { b ->
                     b.title.contains(q, ignoreCase = true) || b.content.contains(q, ignoreCase = true)
                 }
@@ -158,7 +169,7 @@ fun PatientsTabScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. 顶部大标题 + 导出全部 .md + 清空 + 新建患者
+        // 1. 顶部标题 + 导出全部 .md + 清空 + 新建患者
         item(key = "patients_header") {
             Row(
                 modifier = Modifier
@@ -173,7 +184,7 @@ fun PatientsTabScreen(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "共 ${patients.size} 位 · 脱敏记录初态与复盘，支持导出 Obsidian .md",
+                        text = "共 ${patients.size} 位 · 本地脱敏分块管理，支持合并导出 .md",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp)
@@ -215,7 +226,7 @@ fun PatientsTabScreen(
             }
         }
 
-        // 2. 搜索条（支持床号/代号/病种/主诉/初终诊/复盘与全部块正文）
+        // 2. 搜索条
         item(key = "patients_search") {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -234,7 +245,7 @@ fun PatientsTabScreen(
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "搜索床号、代号、疾病谱、诊断或复盘关键词…",
+                                text = "搜索床号、代号、科室、疾病谱或病历正文…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurfaceVariant.copy(alpha = 0.6f)
                             )
@@ -263,57 +274,79 @@ fun PatientsTabScreen(
             }
         }
 
-        // 3. 按疾病谱 & 诊断修正筛选胶囊条（助力住院医师按病种回顾性学习）
-        item(key = "disease_filter_bar") {
-            val dxChangedCount = remember(patients) { patients.count { it.retrospective.diagnosisChanged } }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                DiseaseFilterChip(
-                    label = "全部 (${patients.size})",
-                    selected = diseaseFilter == null,
-                    highlightAccent = false
-                ) { diseaseFilter = null }
-
-                if (dxChangedCount > 0) {
-                    DiseaseFilterChip(
-                        label = "诊断修正 ($dxChangedCount)",
-                        selected = diseaseFilter == FILTER_DX_CHANGED,
-                        highlightAccent = true
-                    ) { diseaseFilter = FILTER_DX_CHANGED }
+        // 3. 科室 / 疾病谱筛选条
+        item(key = "filter_bar") {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (departments.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        FilterPillChip(
+                            label = "全部科室 (${patients.size})",
+                            selected = selectedDeptFilter == null
+                        ) {
+                            selectedDeptFilter = null
+                            selectedDiseaseFilter = null
+                        }
+                        departments.forEach { dept ->
+                            val cnt = patients.count { it.departmentId == dept.id }
+                            FilterPillChip(
+                                label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
+                                selected = selectedDeptFilter == dept.id
+                            ) {
+                                selectedDeptFilter = dept.id
+                                selectedDiseaseFilter = null
+                            }
+                        }
+                    }
                 }
-
-                DiseaseProfiles.all.forEach { prof ->
-                    val cnt = patients.count { it.diseaseProfileId == prof.id }
-                    DiseaseFilterChip(
-                        label = if (cnt > 0) "${prof.shortLabel} ($cnt)" else prof.shortLabel,
-                        selected = diseaseFilter == prof.id,
-                        highlightAccent = false
-                    ) { diseaseFilter = prof.id }
+                if (activeFilterDept != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        val baseCount = if (selectedDeptFilter == null) patients.size
+                        else patients.count { it.departmentId == selectedDeptFilter }
+                        FilterPillChip(
+                            label = "全部 ($baseCount)",
+                            selected = selectedDiseaseFilter == null
+                        ) { selectedDiseaseFilter = null }
+                        activeFilterDept.diseases.forEach { dis ->
+                            val cnt = patients.count {
+                                it.departmentId == activeFilterDept.id && it.diseaseId == dis.id
+                            }
+                            FilterPillChip(
+                                label = if (cnt > 0) "${dis.name} ($cnt)" else dis.name,
+                                selected = selectedDiseaseFilter == dis.id
+                            ) { selectedDiseaseFilter = dis.id }
+                        }
+                    }
                 }
             }
         }
 
-        // 4. 患者分段卡片列表
+        // 4. 患者卡片列表
         if (filtered.isEmpty()) {
             item(key = "patients_empty") {
                 OrionEmptyState(
                     icon = Icons.Rounded.FolderShared,
-                    title = if (query.isBlank() && diseaseFilter == null) "还没有患者档案" else "当前筛选下暂无病例",
-                    body = if (query.isBlank() && diseaseFilter == null) {
-                        "点击右上角新增患者（自动生成可改床号与代号），按疾病谱套模书写并沉淀复盘笔记"
+                    title = if (query.isBlank() && selectedDiseaseFilter == null && selectedDeptFilter == null) {
+                        "还没有患者档案"
                     } else {
-                        "可切换上方疾病谱筛选或清空关键词查看全部档案"
-                    }
+                        "当前筛选下暂无病例"
+                    },
+                    body = "点击右上角新增患者（自动生成可改床号与代号），按科室与疾病谱录入并导出 .md"
                 )
             }
         } else {
             itemsIndexed(filtered, key = { _, p -> p.id }) { index, patient ->
                 val isCurrent = patient.id == activePatientId
-                val profile = DiseaseProfiles.byId(patient.diseaseProfileId)
+                val (deptName, disName) = resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
                 val topCorner = if (index == 0) 28.dp else 6.dp
                 val bottomCorner = if (index == filtered.lastIndex) 28.dp else 6.dp
                 val cardShape = RoundedCornerShape(
@@ -329,7 +362,7 @@ fun PatientsTabScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(cardShape)
-                        .clickable { onReviewPatient(patient) },
+                        .clickable { onOpenPatientDetail(patient) },
                     shape = cardShape,
                     color = if (isCurrent) cs.primaryContainer.copy(alpha = 0.35f) else cs.surfaceContainerLow,
                     border = if (isCurrent) BorderStroke(1.dp, cs.primary.copy(alpha = 0.3f)) else null
@@ -385,21 +418,11 @@ fun PatientsTabScreen(
                                 ) {
                                     Surface(shape = CircleShape, color = cs.secondaryContainer) {
                                         Text(
-                                            text = profile.shortLabel,
+                                            text = "$deptName · $disName",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = cs.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                                         )
-                                    }
-                                    if (patient.retrospective.diagnosisChanged) {
-                                        Surface(shape = CircleShape, color = ExpressiveAccents.Caution.copy(alpha = 0.2f)) {
-                                            Text(
-                                                text = "诊断修正",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = ExpressiveAccents.Caution,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                            )
-                                        }
                                     }
                                     Text(
                                         text = "${patient.blocks.size}块 · ${patient.totalChars}字 · ${timeFmt.format(Date(patient.updatedAtMs))}",
@@ -430,47 +453,16 @@ fun PatientsTabScreen(
                             )
                         }
 
-                        // 入院初态 & 复盘速览条（方便回顾学习一眼检索）
-                        if (patient.baseline.hasAnyClinicalData() || patient.retrospective.finalDiagnosis.isNotBlank() || patient.retrospective.keyTakeaway.isNotBlank()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(cs.surfaceContainerLowest)
-                                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (patient.baseline.hasAnyClinicalData()) {
-                                    Text(
-                                        text = "初态：${patient.baseline.formatCompactSummary()}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurface,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (patient.retrospective.finalDiagnosis.isNotBlank()) {
-                                    Text(
-                                        text = "终诊：${patient.retrospective.finalDiagnosis}",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ExpressiveAccents.Indigo,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (patient.retrospective.keyTakeaway.isNotBlank()) {
-                                    Text(
-                                        text = "收获：${patient.retrospective.keyTakeaway}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                        if (patient.note.isNotBlank()) {
+                            Text(
+                                text = "备注：${patient.note}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        // 该患者已录入的分块徽章一览
                         if (patient.blocks.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -480,14 +472,12 @@ fun PatientsTabScreen(
                                     val filled = b.content.isNotBlank()
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (!b.stage.sendableToHis) ExpressiveAccents.Indigo.copy(alpha = 0.14f)
-                                        else if (filled) cs.secondaryContainer else cs.surfaceContainerHigh
+                                        color = if (filled) cs.secondaryContainer else cs.surfaceContainerHigh
                                     ) {
                                         Text(
-                                            text = if (filled) "${b.title} · ${b.content.length}字" else "${b.title} (空)",
+                                            text = if (filled) "${b.title} · ${b.content.length}字" else "${b.title} (待填)",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (!b.stage.sendableToHis) ExpressiveAccents.Indigo
-                                            else if (filled) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                            color = if (filled) cs.onSecondaryContainer else cs.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                         )
                                     }
@@ -505,13 +495,13 @@ fun PatientsTabScreen(
                             }
                         }
 
-                        // 底部快捷动作条：复盘详情 / 导出 .md / 去录入
+                        // 底部 3 动作：查看 / 导出 .md / 去录入
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PatientCardPill("复盘", Icons.Rounded.Description, highlighted = false, modifier = Modifier.weight(1f)) {
-                                onReviewPatient(patient)
+                            PatientCardPill("查看", Icons.Rounded.Description, highlighted = false, modifier = Modifier.weight(1f)) {
+                                onOpenPatientDetail(patient)
                             }
                             PatientCardPill("导出 .md", Icons.Rounded.FileDownload, highlighted = false, modifier = Modifier.weight(1f)) {
                                 onExportSingleMarkdown(patient)
@@ -528,28 +518,16 @@ fun PatientsTabScreen(
 }
 
 @Composable
-private fun DiseaseFilterChip(
+private fun FilterPillChip(
     label: String,
     selected: Boolean,
-    highlightAccent: Boolean,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
-    val bg = when {
-        selected && highlightAccent -> ExpressiveAccents.Caution.copy(alpha = 0.25f)
-        selected -> cs.primaryContainer
-        else -> cs.surfaceContainerHigh
-    }
-    val fg = when {
-        selected && highlightAccent -> ExpressiveAccents.Caution
-        selected -> cs.onPrimaryContainer
-        highlightAccent -> ExpressiveAccents.Caution
-        else -> cs.onSurfaceVariant
-    }
     Surface(
         shape = CircleShape,
-        color = bg,
+        color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
         modifier = Modifier
             .clip(CircleShape)
             .clickable {
@@ -562,7 +540,7 @@ private fun DiseaseFilterChip(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),
-            color = fg,
+            color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }
@@ -610,17 +588,16 @@ private fun PatientCardPill(
 }
 
 /**
- * 患者临床复盘全屏视图：一屏纵览「入院初始态快照 → 全部住院文书块 → 最终诊断与复盘收获」。
+ * 患者病历全屏详情与 Markdown 导出视图（清爽汇总各模块正文，无多余复盘卡片）。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PatientReviewScreen(
+fun PatientDetailScreen(
     patient: PatientRecord,
+    departments: List<DepartmentNode>,
     outputProgress: OutputProgressState,
     onBack: () -> Unit,
     onEditMeta: () -> Unit,
-    onEditBaseline: () -> Unit,
-    onEditRetrospective: () -> Unit,
     onOpenInWorkspace: () -> Unit,
     onExportMarkdown: () -> Unit,
     onCopyMarkdown: () -> Unit,
@@ -636,7 +613,9 @@ fun PatientReviewScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
-    val profile = remember(patient.diseaseProfileId) { DiseaseProfiles.byId(patient.diseaseProfileId) }
+    val (deptName, disName) = remember(departments, patient.departmentId, patient.diseaseId) {
+        resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -670,7 +649,7 @@ fun PatientReviewScreen(
                         Text(patient.displayTitle, style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
                         val notePart = if (patient.note.isNotBlank()) "${patient.note} · " else ""
                         Text(
-                            text = "${profile.name} · ${notePart}${patient.totalChars} 字 · 更新于 ${timeFmt.format(Date(patient.updatedAtMs))}",
+                            text = "$deptName · $disName · ${notePart}${patient.totalChars} 字 · ${timeFmt.format(Date(patient.updatedAtMs))}",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -684,96 +663,6 @@ fun PatientReviewScreen(
                 }
             }
 
-            // 初始状态快照卡（对比复盘基石）
-            item {
-                val b = patient.baseline
-                Surface(
-                    onClick = onEditBaseline,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = cs.surfaceContainerLow,
-                    border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.3f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.MonitorHeart, null, tint = ExpressiveAccents.Teal, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text("入院初始状态快照", style = MaterialTheme.typography.titleSmall, color = ExpressiveAccents.Teal, modifier = Modifier.weight(1f))
-                            Text("点击编辑", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        }
-                        if (!b.hasAnyClinicalData()) {
-                            Text("尚未录入初始生命体征与初检摘要，点击快速补充以便日后对比复盘。", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        } else {
-                            if (b.admissionDate.isNotBlank()) {
-                                Text("入院时间：${b.admissionDate}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                            }
-                            if (b.chiefComplaint.isNotBlank()) {
-                                Text("主诉：${b.chiefComplaint}", style = MaterialTheme.typography.bodyMedium, color = cs.onSurface)
-                            }
-                            Text("生命体征：${b.formatVitalsSentence()}", style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
-                            if (b.keyExams.isNotBlank()) {
-                                Text("关键初检：${b.keyExams}", style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
-                            }
-                            if (b.initialDiagnosis.isNotBlank()) {
-                                Text("入院初诊：${b.initialDiagnosis}", style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = cs.primary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 最终诊断与临床复盘摘要卡
-            item {
-                val r = patient.retrospective
-                Surface(
-                    onClick = onEditRetrospective,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = ExpressiveAccents.Indigo.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.3f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.School, null, tint = ExpressiveAccents.Indigo, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(7.dp))
-                            Text("临床复盘与最终结论", style = MaterialTheme.typography.titleSmall, color = ExpressiveAccents.Indigo, modifier = Modifier.weight(1f))
-                            if (r.diagnosisChanged) {
-                                Surface(shape = CircleShape, color = ExpressiveAccents.Caution.copy(alpha = 0.22f)) {
-                                    Text(
-                                        text = "诊断修正",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = ExpressiveAccents.Caution,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text("编辑", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        }
-                        if (r.finalDiagnosis.isBlank() && r.keyTakeaway.isBlank()) {
-                            Text("点击记录最终确诊、诊断修正原因与个人临床学习收获（绝不发入 HIS）。", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        } else {
-                            if (r.finalDiagnosis.isNotBlank()) {
-                                Text("最终诊断：${r.finalDiagnosis}", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onSurface)
-                            }
-                            if (r.keyTakeaway.isNotBlank()) {
-                                Text("核心收获：${r.keyTakeaway}", style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
-                            }
-                        }
-                    }
-                }
-            }
-
             // 快捷操作条：导出 .md / 复制 Markdown / 去首页录入
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -782,7 +671,7 @@ fun PatientReviewScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OrionActionButton(
-                            text = "导出 Obsidian .md",
+                            text = "导出标准 .md",
                             icon = Icons.Rounded.FileDownload,
                             onClick = onExportMarkdown,
                             modifier = Modifier.weight(1.25f)
@@ -796,7 +685,7 @@ fun PatientReviewScreen(
                         )
                     }
                     OrionActionButton(
-                        text = "切回首页继续分块与套模录入",
+                        text = "切回首页继续录入",
                         icon = Icons.Rounded.EditNote,
                         tonal = true,
                         onClick = onOpenInWorkspace,
@@ -815,13 +704,13 @@ fun PatientReviewScreen(
                 }
             }
 
-            // 逐块完整复盘展示
+            // 逐块病历正文展示
             if (patient.blocks.isEmpty()) {
                 item {
                     OrionEmptyState(
                         icon = Icons.Rounded.Description,
                         title = "这位患者还没有录入信息块",
-                        body = "点上方「切回首页继续分块与套模录入」即可套用临床模板或自由建块"
+                        body = "点上方「切回首页继续录入」即可套用临床模板或自由建块"
                     )
                 }
             } else {
@@ -848,12 +737,12 @@ fun PatientReviewScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     shape = CircleShape,
-                                    color = if (!block.stage.sendableToHis) ExpressiveAccents.Indigo.copy(alpha = 0.16f) else cs.surfaceContainerHigh
+                                    color = cs.surfaceContainerHigh
                                 ) {
                                     Text(
-                                        text = block.stage.shortLabel,
+                                        text = block.docCategoryTitle.ifBlank { block.stage.shortLabel },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (!block.stage.sendableToHis) ExpressiveAccents.Indigo else cs.onSurfaceVariant,
+                                        color = cs.onSurfaceVariant,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
@@ -871,7 +760,7 @@ fun PatientReviewScreen(
                                 )
                             }
                             Text(
-                                text = block.content.ifBlank { "（尚未录入内容）" },
+                                text = block.content.ifBlank { "（尚未录入正文）" },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = if (block.content.isBlank()) cs.onSurfaceVariant.copy(alpha = 0.6f) else cs.onSurface
                             )
@@ -885,10 +774,8 @@ fun PatientReviewScreen(
                                 PatientCardPill("复制", Icons.Rounded.ContentCopy, highlighted = false, modifier = Modifier.weight(0.9f)) {
                                     onCopyBlock(block)
                                 }
-                                if (block.stage.sendableToHis) {
-                                    PatientCardPill("发电脑", Icons.AutoMirrored.Rounded.Send, highlighted = true, modifier = Modifier.weight(1f)) {
-                                        onSendBlock(block)
-                                    }
+                                PatientCardPill("发电脑", Icons.AutoMirrored.Rounded.Send, highlighted = true, modifier = Modifier.weight(1f)) {
+                                    onSendBlock(block)
                                 }
                             }
                         }
@@ -896,11 +783,11 @@ fun PatientReviewScreen(
                 }
             }
 
-            if (!outputProgress.active && patient.nonEmptySendableBlockCount > 0) {
+            if (!outputProgress.active && patient.nonEmptyBlockCount > 0) {
                 item {
                     Spacer(Modifier.height(4.dp))
                     OrionActionButton(
-                        text = "发送全部 ${patient.nonEmptySendableBlockCount} 块医疗文书到电脑（带标题）",
+                        text = "发送全部 ${patient.nonEmptyBlockCount} 块到电脑（带标题）",
                         icon = Icons.AutoMirrored.Rounded.Send,
                         onClick = onSendAllBlocks,
                         modifier = Modifier.fillMaxWidth()
@@ -941,8 +828,8 @@ fun BlockTitleSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             OrionSheetHeader(
-                title = if (isRename) "修改信息块标题与阶段" else "添加信息块",
-                subtitle = "可自定义任意标题并调整归属阶段（复盘阶段不发电脑）",
+                title = if (isRename) "修改信息块标题与阶段" else "新建空白信息块",
+                subtitle = "可自定义任意标题并调整归属阶段",
                 icon = Icons.Rounded.EditNote,
                 accent = cs.primary
             )
@@ -960,7 +847,7 @@ fun BlockTitleSheet(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("所属阶段分组", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                Text("归属阶段", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -974,20 +861,20 @@ fun BlockTitleSheet(
                             border = if (active) BorderStroke(1.dp, cs.primary) else null
                         ) {
                             Text(
-                                text = if (!st.sendableToHis) "${st.label} (不发HIS)" else st.label,
+                                text = st.label,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
                 }
-                Text("快捷标题参考（可不选）", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                Text("常用块标题（点选）", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     PatientNotesStore.SUGGESTED_BLOCK_TITLES.forEach { preset ->
                         val active = title.trim() == preset
@@ -1003,13 +890,13 @@ fun BlockTitleSheet(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
                 OrionActionButton(
-                    text = if (isRename) "保存修改" else "创建并放大录入",
+                    text = if (isRename) "保存修改" else "创建并开始录入",
                     icon = if (isRename) Icons.Rounded.Save else Icons.Rounded.Add,
                     enabled = title.trim().isNotEmpty(),
                     onClick = { onConfirm(title.trim(), stage) },
@@ -1020,13 +907,17 @@ fun BlockTitleSheet(
     }
 }
 
+/**
+ * 新建 / 编辑患者档案抽屉（支持先选科室 → 再选疾病谱[含通用模板]）。
+ */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun PatientMetaSheet(
     editingPatient: PatientRecord?,
+    departments: List<DepartmentNode>,
     suggestedCode: String,
     suggestedBed: String,
-    onConfirm: (code: String, bedNumber: String, note: String, diseaseProfileId: String) -> Unit,
+    onConfirm: (code: String, bedNumber: String, note: String, departmentId: String, diseaseId: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1038,8 +929,20 @@ fun PatientMetaSheet(
         mutableStateOf(editingPatient?.code ?: suggestedCode)
     }
     var note by remember(editingPatient?.id) { mutableStateOf(editingPatient?.note.orEmpty()) }
-    var diseaseId by remember(editingPatient?.id) {
-        mutableStateOf(editingPatient?.diseaseProfileId ?: DiseaseProfiles.ID_ACS)
+
+    val defaultDept = departments.firstOrNull { it.id == editingPatient?.departmentId } ?: departments.firstOrNull()
+    var selectedDeptId by remember(editingPatient?.id, defaultDept?.id) {
+        mutableStateOf(defaultDept?.id.orEmpty())
+    }
+    val currentDept = departments.firstOrNull { it.id == selectedDeptId } ?: departments.firstOrNull()
+    val defaultDisease: DiseaseNode? = currentDept?.diseases?.firstOrNull { it.id == editingPatient?.diseaseId }
+        ?: currentDept?.diseases?.firstOrNull { it.isGeneral }
+        ?: currentDept?.diseases?.firstOrNull()
+    var selectedDiseaseId by remember(editingPatient?.id, selectedDeptId) {
+        mutableStateOf(
+            currentDept?.diseases?.firstOrNull { it.id == editingPatient?.diseaseId }?.id
+                ?: defaultDisease?.id.orEmpty()
+        )
     }
 
     ModalBottomSheet(
@@ -1057,7 +960,7 @@ fun PatientMetaSheet(
         ) {
             OrionSheetHeader(
                 title = if (editingPatient == null) "新建患者档案" else "编辑患者信息",
-                subtitle = "已自动生成默认床号与代号，可随时修改；为护隐私严禁填真实姓名/住院号",
+                subtitle = "默认自动生成床号与代号，均可自由修改；为护隐私请勿填写真实姓名",
                 icon = Icons.Rounded.PersonAdd,
                 accent = ExpressiveAccents.Teal
             )
@@ -1091,21 +994,25 @@ fun PatientMetaSheet(
                     )
                 }
 
-                Text("选择主疾病谱（套用模板时自动匹配，随时可换）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                // 1. 先选择科室
+                Text("1. 选择科室", style = MaterialTheme.typography.labelMedium, color = cs.primary)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    DiseaseProfiles.all.forEach { prof ->
-                        val active = diseaseId == prof.id
+                    departments.forEach { dept ->
+                        val active = dept.id == currentDept?.id
                         Surface(
-                            onClick = { diseaseId = prof.id },
+                            onClick = {
+                                selectedDeptId = dept.id
+                                selectedDiseaseId = (dept.diseases.firstOrNull { it.isGeneral } ?: dept.diseases.firstOrNull())?.id.orEmpty()
+                            },
                             shape = CircleShape,
                             color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
                             border = if (active) BorderStroke(1.2.dp, cs.primary) else null
                         ) {
                             Text(
-                                text = prof.shortLabel,
+                                text = dept.name,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
@@ -1116,11 +1023,46 @@ fun PatientMetaSheet(
                     }
                 }
 
+                // 2. 再选择该科室下的疾病谱（首位为通用模板）
+                if (currentDept != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("2. 选择疾病谱（${currentDept.name}）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                        Text(
+                            text = "尚未明确病种或多种症状并存时，可选「通用模板」",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        currentDept.diseases.forEach { dis ->
+                            val active = selectedDiseaseId == dis.id
+                            Surface(
+                                onClick = { selectedDiseaseId = dis.id },
+                                shape = CircleShape,
+                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                            ) {
+                                Text(
+                                    text = dis.name,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    label = { Text("简短备注（如性别年龄段 / 特征标签）") },
-                    placeholder = { Text("例如：男·68岁 / 拟行造影") },
+                    label = { Text("简短备注（选填，如性别年龄段）") },
+                    placeholder = { Text("例如：男·68岁") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1129,7 +1071,13 @@ fun PatientMetaSheet(
                     text = if (editingPatient == null) "新建并切换为当前患者" else "保存修改",
                     icon = Icons.Rounded.Save,
                     enabled = editingPatient == null || code.trim().isNotEmpty(),
-                    onClick = { onConfirm(code.trim(), bedNumber.trim(), note.trim(), diseaseId) },
+                    onClick = {
+                        val finalDeptId = currentDept?.id.orEmpty()
+                        val finalDisId = selectedDiseaseId.ifBlank {
+                            (currentDept?.diseases?.firstOrNull { it.isGeneral } ?: currentDept?.diseases?.firstOrNull())?.id.orEmpty()
+                        }
+                        onConfirm(code.trim(), bedNumber.trim(), note.trim(), finalDeptId, finalDisId)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1141,8 +1089,10 @@ fun PatientMetaSheet(
 @Composable
 fun QuickPatientSwitcherSheet(
     patients: List<PatientRecord>,
+    departments: List<DepartmentNode>,
     activePatientId: String,
     onSelect: (PatientRecord) -> Unit,
+    onEditPatient: (PatientRecord) -> Unit,
     onCreateNew: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1164,7 +1114,7 @@ fun QuickPatientSwitcherSheet(
         ) {
             OrionSheetHeader(
                 title = "切换当前患者",
-                subtitle = "每位患者独立保存初始态、文书分块与复盘笔记，互不串扰",
+                subtitle = "每位患者独立保存各病历分块，点击右侧图标可编辑床号、科室与疾病谱",
                 icon = Icons.Rounded.FolderShared,
                 accent = cs.primary
             )
@@ -1182,14 +1132,14 @@ fun QuickPatientSwitcherSheet(
                 ) {
                     patients.forEach { p ->
                         val active = p.id == activePatientId
-                        val prof = DiseaseProfiles.byId(p.diseaseProfileId)
+                        val (deptName, disName) = resolveDeptAndDisease(departments, p.departmentId, p.diseaseId)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(if (active) cs.primaryContainer else cs.surfaceContainerHigh)
                                 .clickable { onSelect(p) }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -1205,7 +1155,7 @@ fun QuickPatientSwitcherSheet(
                                         color = if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest
                                     ) {
                                         Text(
-                                            text = prof.shortLabel,
+                                            text = "$deptName · $disName",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
@@ -1219,7 +1169,18 @@ fun QuickPatientSwitcherSheet(
                                     color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
                                 )
                             }
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "编辑患者信息",
+                                tint = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onEditPatient(p) }
+                                    .padding(5.dp)
+                            )
                             if (active) {
+                                Spacer(Modifier.width(4.dp))
                                 Icon(Icons.Rounded.Check, contentDescription = "当前", tint = cs.primary)
                             }
                         }

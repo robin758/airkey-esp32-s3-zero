@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
@@ -84,6 +85,7 @@ fun SettingsTabScreen(
     logErrorCount: Int,
     bottomPadding: PaddingValues,
     onToggleMinimalMode: (Boolean) -> Unit,
+    onOpenTemplateManager: () -> Unit,
     onOpenConnection: () -> Unit,
     onRunDiagnostics: () -> Unit,
     onOpenRuntimeLog: () -> Unit,
@@ -139,7 +141,7 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.3",
+                    text = "v3.4",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -158,6 +160,20 @@ fun SettingsTabScreen(
                 iconAccent = ExpressiveAccents.Ocean,
                 iconShape = MaterialShapes.SoftBurst.toShape()
             )
+            OrionRow(
+                title = "临床模板库管理",
+                subtitle = "自由增删改科室、疾病谱与各文书模板，支持基于已有模板复制衍生与 JSON 备份",
+                icon = Icons.Rounded.AutoAwesome,
+                iconAccent = ExpressiveAccents.Teal,
+                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                onClick = onOpenTemplateManager
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
         }
 
         // 分组 1：连接与硬件

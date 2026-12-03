@@ -12,7 +12,7 @@ android {
         applicationId "com.hidble.carekeyboard"
         minSdk 28
         targetSdk 35
-        versionCode 40034
+        versionCode 40035
         versionName "4.0-test30"
         resValue "bool", "lite_edition", "false"
     }
@@ -29,7 +29,7 @@ android {
             minifyEnabled true
             shrinkResources true
             applicationIdSuffix ".lite"
-            versionNameSuffix "-lite15-clinical"
+            versionNameSuffix "-lite16-clinical"
             signingConfig signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             resValue "bool", "lite_edition", "true"
