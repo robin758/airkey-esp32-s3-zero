@@ -139,7 +139,7 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.2",
+                    text = "v3.3",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
