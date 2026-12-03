@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-03  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前开发分支：`feat/clinical-templates`（Commit `76b9dcc`，`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/clinical-templates`（Commit `3087c10`，`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46843185304`（`keyboard_only` + `bidirectional_hid`，固件源码自 `54312f5` 起未改动）
-> - CareKey Lite 3.3 临床模板与复盘测试版 APK（`feat/clinical-templates` 分支，零联网/零存储权限，含去院名心内科 6 类文书 × 7 疾病谱模板、附录 6 大健康宣教、入院初始态快照、方式 1 阶段分组、下一处待填跳转、发前离线质控体检与个人模板 JSON 备份）：Actions Run `47098156185`（3m56s，**5.7 MB**，`lite15-clinical`）
+> - CareKey Lite 3.4 临床快速录入精简版 APK（`feat/clinical-templates` 分支，零联网/零存储权限，三层可编辑科室→疾病谱[含通用]→文书分类→分块模板库、基于已有模板复制衍生、上下分框“模板参考提示+独立空白语音录入框”、入院记录拆分既往/个人/婚育/家族 4 块、标准 Markdown 合并导出）：Actions Run `47107098765`（2m27s，**5.7 MB**，`lite16-clinical`）
 > - PC 单文件脚本 & 离线引导脚本还原校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46816407515`
 
 ---
