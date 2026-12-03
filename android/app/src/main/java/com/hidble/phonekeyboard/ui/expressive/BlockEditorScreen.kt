@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -47,7 +48,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -80,10 +83,10 @@ import com.hidble.phonekeyboard.clinical.SectionKeys
 
 /**
  * 临床信息块「上下分框沉浸编辑界面」：
- *  - 顶部保留可折叠「质控要点」提醒条；
- *  - 上框：可折叠「参考模板提示」（只读提示，不干扰语音输入，需要时支持一键填入正文）；
- *  - 下框：独立空白正文框，中部支持平滑滚动并在键盘弹起时自动压缩辅助区高度，
- *    确保任何屏幕下正文框都至少保留 160dp+ 充足可视录入区，绝不被软键盘压扁或遮挡。
+ *  - 顶部可折叠「质控要点」提醒条；
+ *  - 上框可折叠「模板参考提示」（附「填入正文」）；
+ *  - 下框独立语音录入正文框，支持一键「AI 润色」（连同上方模板、质控要点与防幻觉提示词发给 DeepSeek/兼容 API）
+ *    以及一键「撤销润色」还原原稿，确认后直发电脑 HIS。
  */
 @Composable
 fun ExpandedBlockEditorScreen(
@@ -94,8 +97,17 @@ fun ExpandedBlockEditorScreen(
     macHexEnabled: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
+    aiConfigured: Boolean,
+    aiPolishing: Boolean,
+    aiError: String?,
+    canUndoAiPolish: Boolean,
     onUpdateContent: (String) -> Unit,
     onRenameTitle: () -> Unit,
+    onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
+    onCancelAiPolish: () -> Unit,
+    onUndoAiPolish: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyBlock: (String) -> Unit,
     onSendThisBlock: (String) -> Unit,
@@ -120,9 +132,9 @@ fun ExpandedBlockEditorScreen(
         title = block.title,
         subtitlePrefix = "$patientTitle · $deptDiseaseLabel",
         placeholder = if (block.templateHint.isNotBlank()) {
-            "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n（发送时仅发送此框正文，上方提示不会发给电脑）"
+            "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「AI 润色」规范整理，再一键发送到电脑。"
         } else {
-            "在此语音输入或打字录入「${block.title}」内容…\n支持点下方「粘贴」，内容自动本机离线保存。"
+            "在此语音输入或打字录入「${block.title}」内容…\n支持「AI 润色」或「粘贴」，内容自动本机离线保存。"
         },
         sendButtonLabel = "发送「${block.title}」到电脑",
         textValue = tfv,
@@ -136,7 +148,16 @@ fun ExpandedBlockEditorScreen(
         macHexEnabled = macHexEnabled,
         phrases = phrases,
         outputProgress = outputProgress,
+        aiConfigured = aiConfigured,
+        aiPolishing = aiPolishing,
+        aiError = aiError,
+        canUndoAiPolish = canUndoAiPolish,
         onRenameTitle = onRenameTitle,
+        onAiPolish = onAiPolish,
+        onCancelAiPolish = onCancelAiPolish,
+        onUndoAiPolish = onUndoAiPolish,
+        onOpenAiSettings = onOpenAiSettings,
+        onDismissAiError = onDismissAiError,
         onReadClipboard = onReadClipboard,
         onCopyText = onCopyBlock,
         onSendText = onSendThisBlock,
@@ -185,7 +206,16 @@ fun MinimalImmersiveEditorScreen(
         macHexEnabled = macHexEnabled,
         phrases = phrases,
         outputProgress = outputProgress,
+        aiConfigured = false,
+        aiPolishing = false,
+        aiError = null,
+        canUndoAiPolish = false,
         onRenameTitle = null,
+        onAiPolish = null,
+        onCancelAiPolish = {},
+        onUndoAiPolish = {},
+        onOpenAiSettings = {},
+        onDismissAiError = {},
         onReadClipboard = onReadClipboard,
         onCopyText = onCopyText,
         onSendText = onSendText,
@@ -214,7 +244,16 @@ private fun ImmersiveTextEditorCore(
     macHexEnabled: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
+    aiConfigured: Boolean,
+    aiPolishing: Boolean,
+    aiError: String?,
+    canUndoAiPolish: Boolean,
     onRenameTitle: (() -> Unit)?,
+    onAiPolish: ((currentDraft: String, qcItems: List<String>) -> Unit)?,
+    onCancelAiPolish: () -> Unit,
+    onUndoAiPolish: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyText: (String) -> Unit,
     onSendText: (String) -> Unit,
@@ -232,13 +271,13 @@ private fun ImmersiveTextEditorCore(
     val haptic = LocalHapticFeedback.current
     val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
     val imeVisible = WindowInsets.isImeVisible
+    val editorLocked = outputProgress.active || aiPolishing
 
     val qcChecklist = remember(sectionKey) {
         ClinicalQualityGuard.checklistFor(sectionKey)
     }
     var qcExpanded by remember(sectionKey) { mutableStateOf(false) }
 
-    // 有参考模板时：正文为空默认展开参考框方便对照语音录入；已有正文默认收起把空间留给正文编辑
     var hintExpanded by remember(title, templateHint) {
         mutableStateOf(templateHint.isNotBlank() && textValue.text.isBlank())
     }
@@ -269,7 +308,7 @@ private fun ImmersiveTextEditorCore(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. 顶部固定栏：返回 + 标题 + 键盘弹起时置顶紧凑「发送」胶囊 + 「完成」
+            // 1. 顶部固定栏：返回 + 标题 + 键盘弹起时置顶紧凑「发送」 + 「完成」
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -319,18 +358,17 @@ private fun ImmersiveTextEditorCore(
                     )
                 }
                 Spacer(Modifier.width(6.dp))
-                // 键盘弹起时，在顶部放一个紧凑「发送」按钮，把底部大块空间完全还给正文输入框
                 if (imeVisible && !outputProgress.active) {
                     Surface(
                         onClick = {
-                            if (textValue.text.isNotBlank()) {
+                            if (textValue.text.isNotBlank() && !aiPolishing) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSendText(textValue.text)
                             }
                         },
-                        enabled = textValue.text.isNotBlank(),
+                        enabled = textValue.text.isNotBlank() && !aiPolishing,
                         shape = CircleShape,
-                        color = if (textValue.text.isNotBlank()) cs.primary else cs.surfaceContainerHighest
+                        color = if (textValue.text.isNotBlank() && !aiPolishing) cs.primary else cs.surfaceContainerHighest
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
@@ -339,14 +377,14 @@ private fun ImmersiveTextEditorCore(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = "发送到电脑",
-                                tint = if (textValue.text.isNotBlank()) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f),
+                                tint = if (textValue.text.isNotBlank() && !aiPolishing) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "发送",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (textValue.text.isNotBlank()) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f)
+                                color = if (textValue.text.isNotBlank() && !aiPolishing) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f)
                             )
                         }
                     }
@@ -369,8 +407,7 @@ private fun ImmersiveTextEditorCore(
                 }
             }
 
-            // 2. 中部可滚动核心区（质控要点 + 上框参考提示 + 下框独立正文录入框）
-            // 放入 verticalScroll 并赋予正文框强制最小高度，彻底杜绝键盘弹出时被压扁！
+            // 2. 中部可滚动核心区（质控要点 + 上框参考提示 + AI 状态条 + 下框独立正文框）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -439,7 +476,7 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                // 2.2 上框：可折叠「模板参考提示」卡（键盘弹起时限高 92dp 且内部可滚，确保下框空间充足）
+                // 2.2 上框：可折叠「模板参考提示」卡
                 if (templateHint.isNotBlank()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -476,7 +513,7 @@ private fun ImmersiveTextEditorCore(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(cs.primaryContainer.copy(alpha = 0.85f))
-                                        .clickable(enabled = !outputProgress.active) {
+                                        .clickable(enabled = !editorLocked) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             insertAtCursor(templateHint)
                                         }
@@ -508,7 +545,7 @@ private fun ImmersiveTextEditorCore(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = if (imeVisible) 92.dp else 160.dp)
+                                        .heightIn(max = if (imeVisible) 92.dp else 155.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(cs.surfaceContainerLow)
                                         .verticalScroll(rememberScrollState())
@@ -525,8 +562,126 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                // 2.3 下框：独立宽敞正文录入框（键盘弹起时至少保留 168dp / 5~6 行，绝不遮挡！）
-                val minBoxHeight = if (imeVisible) 168.dp else 240.dp
+                // 2.25 AI 润色进度 / 撤销还原 / 错误反馈条
+                if (aiPolishing) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Indigo.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = ExpressiveAccents.Indigo
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "AI 正在结合模板与质控要点规范润色…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ExpressiveAccents.Indigo,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "取消",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.error,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onCancelAiPolish() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                } else if (aiError != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.errorContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = aiError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            if (!aiConfigured) {
+                                Text(
+                                    text = "去配置",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.primary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onDismissAiError()
+                                            onOpenAiSettings()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "关闭提示",
+                                tint = cs.onErrorContainer,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDismissAiError() }
+                            )
+                        }
+                    }
+                } else if (canUndoAiPolish) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Safe.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = ExpressiveAccents.Safe,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "AI 已润色，请核对事实无误后再发送",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ExpressiveAccents.Safe,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "撤销还原",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onUndoAiPolish() }
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 2.3 下框：独立宽敞正文录入框
+                val minBoxHeight = if (imeVisible) 168.dp else 230.dp
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -549,7 +704,7 @@ private fun ImmersiveTextEditorCore(
                         BasicTextField(
                             value = textValue,
                             onValueChange = onTextValueChange,
-                            enabled = !outputProgress.active,
+                            enabled = !editorLocked,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                             cursorBrush = SolidColor(cs.primary),
                             modifier = Modifier
@@ -561,8 +716,8 @@ private fun ImmersiveTextEditorCore(
             }
 
             // 3. 底部功能区：
-            //    - 键盘弹起时：单行超紧凑横向工具栏（粘贴/复制/清空 + 微键 + 常用语），只占 ~34dp，把最大视野留给正文框；
-            //    - 键盘收起时：完整展示微键行、常用语行与底部大发送按钮。
+            //    - 键盘弹起时：单行超紧凑横向工具栏（首枚即「✨ AI润色」+ 粘贴/复制/清空 + 微键 + 常用语）；
+            //    - 键盘收起时：完整操作行 + 并排「AI 润色」与「发送到电脑」主按钮。
             if (outputProgress.active) {
                 ActiveSendingProgressCard(
                     outputProgress = outputProgress,
@@ -577,8 +732,21 @@ private fun ImmersiveTextEditorCore(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (onAiPolish != null) {
+                        AiPolishCompactPill(
+                            configured = aiConfigured,
+                            polishing = aiPolishing,
+                            enabled = !outputProgress.active,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (aiPolishing) onCancelAiPolish()
+                                else if (!aiConfigured) onOpenAiSettings()
+                                else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
+                            }
+                        )
+                    }
                     CompactPastePill(
-                        enabled = !outputProgress.active,
+                        enabled = !editorLocked,
                         onTapPaste = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val clip = onReadClipboard()
@@ -593,7 +761,7 @@ private fun ImmersiveTextEditorCore(
                             }
                         }
                     )
-                    if (textValue.text.isNotBlank()) {
+                    if (textValue.text.isNotBlank() && !aiPolishing) {
                         CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCopyText(textValue.text)
@@ -603,19 +771,19 @@ private fun ImmersiveTextEditorCore(
                             onTextValueChange(TextFieldValue(""))
                         }
                     }
-                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, true) {
+                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
                         onSendQuickKey("ENTER", "回车")
                     }
-                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, true) {
+                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, !editorLocked) {
                         onSendQuickKey("BACKSPACE", "退格")
                     }
-                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, true) {
+                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, !editorLocked) {
                         onSendQuickKey("TAB", "Tab")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘Z" else "撤销", Icons.AutoMirrored.Rounded.Undo, true) {
+                    EditorMicroKey(if (isMacShortcut) "⌘Z" else "撤销", Icons.AutoMirrored.Rounded.Undo, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘A" else "全选", Icons.Rounded.SelectAll, true) {
+                    EditorMicroKey(if (isMacShortcut) "⌘A" else "全选", Icons.Rounded.SelectAll, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
                     }
                     phrases.forEachIndexed { idx, phrase ->
@@ -625,6 +793,7 @@ private fun ImmersiveTextEditorCore(
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHigh)
                                 .combinedClickable(
+                                    enabled = !editorLocked,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val src = textValue.text
@@ -649,7 +818,7 @@ private fun ImmersiveTextEditorCore(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cs.primaryContainer.copy(alpha = 0.65f))
-                            .clickable { onAddPhrase() }
+                            .clickable(enabled = !editorLocked) { onAddPhrase() }
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -668,7 +837,7 @@ private fun ImmersiveTextEditorCore(
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     CompactPastePill(
-                        enabled = true,
+                        enabled = !editorLocked,
                         onTapPaste = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val clip = onReadClipboard()
@@ -683,7 +852,7 @@ private fun ImmersiveTextEditorCore(
                             }
                         }
                     )
-                    if (textValue.text.isNotBlank()) {
+                    if (textValue.text.isNotBlank() && !aiPolishing) {
                         CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCopyText(textValue.text)
@@ -693,19 +862,25 @@ private fun ImmersiveTextEditorCore(
                             onTextValueChange(TextFieldValue(""))
                         }
                     }
-                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, true) {
+                    if (onAiPolish != null) {
+                        CompactIconTextPill(Icons.Rounded.Settings, "AI设置") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAiSettings()
+                        }
+                    }
+                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
                         onSendQuickKey("ENTER", "回车")
                     }
-                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, true) {
+                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, !editorLocked) {
                         onSendQuickKey("BACKSPACE", "退格")
                     }
-                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, true) {
+                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, !editorLocked) {
                         onSendQuickKey("TAB", "Tab")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘Z 撤销" else "撤销", Icons.AutoMirrored.Rounded.Undo, true) {
+                    EditorMicroKey(if (isMacShortcut) "⌘Z 撤销" else "撤销", Icons.AutoMirrored.Rounded.Undo, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘A 全选" else "全选", Icons.Rounded.SelectAll, true) {
+                    EditorMicroKey(if (isMacShortcut) "⌘A 全选" else "全选", Icons.Rounded.SelectAll, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
                     }
                 }
@@ -724,6 +899,7 @@ private fun ImmersiveTextEditorCore(
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHigh)
                                 .combinedClickable(
+                                    enabled = !editorLocked,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val src = textValue.text
@@ -748,7 +924,7 @@ private fun ImmersiveTextEditorCore(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cs.primaryContainer.copy(alpha = 0.65f))
-                            .clickable { onAddPhrase() }
+                            .clickable(enabled = !editorLocked) { onAddPhrase() }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -758,15 +934,89 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                OrionActionButton(
-                    text = sendButtonLabel,
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    enabled = textValue.text.isNotBlank(),
-                    onClick = { onSendText(textValue.text) },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (onAiPolish != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OrionActionButton(
+                            text = when {
+                                aiPolishing -> "润色中…"
+                                !aiConfigured -> "配置 AI"
+                                else -> "AI 润色"
+                            },
+                            icon = Icons.Rounded.AutoAwesome,
+                            tonal = true,
+                            enabled = !aiPolishing,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!aiConfigured) onOpenAiSettings()
+                                else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
+                            },
+                            modifier = Modifier.weight(0.78f)
+                        )
+                        OrionActionButton(
+                            text = "发送到电脑",
+                            icon = Icons.AutoMirrored.Rounded.Send,
+                            enabled = textValue.text.isNotBlank() && !aiPolishing,
+                            onClick = { onSendText(textValue.text) },
+                            modifier = Modifier.weight(1.22f)
+                        )
+                    }
+                } else {
+                    OrionActionButton(
+                        text = sendButtonLabel,
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        enabled = textValue.text.isNotBlank(),
+                        onClick = { onSendText(textValue.text) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun AiPolishCompactPill(
+    configured: Boolean,
+    polishing: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(ExpressiveAccents.Indigo.copy(alpha = 0.18f))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (polishing) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(13.dp),
+                strokeWidth = 1.8.dp,
+                color = ExpressiveAccents.Indigo
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = "AI 润色",
+                tint = ExpressiveAccents.Indigo,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = when {
+                polishing -> "取消润色"
+                !configured -> "配置 AI"
+                else -> "AI 润色"
+            },
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = ExpressiveAccents.Indigo
+        )
     }
 }
 

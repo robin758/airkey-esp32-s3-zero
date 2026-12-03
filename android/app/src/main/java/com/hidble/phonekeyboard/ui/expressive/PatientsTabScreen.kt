@@ -132,10 +132,9 @@ fun PatientsTabScreen(
     var selectedDeptFilter by remember { mutableStateOf<String?>(null) }
     var selectedDiseaseFilter by remember { mutableStateOf<String?>(null) }
 
-    // 病种筛选芯片列表：多科室时先按科室筛选再按病种；单科室直接平铺病种
+    // 与模板库一致的两级联动筛选：先点选具体科室，下方才展开该科室下的疾病统计筛选；「全部」时不平铺满屏病种
     val activeFilterDept = remember(departments, selectedDeptFilter) {
-        if (departments.size == 1) departments.first()
-        else departments.firstOrNull { it.id == selectedDeptFilter }
+        selectedDeptFilter?.let { id -> departments.firstOrNull { it.id == id } }
     }
 
     val filtered = remember(patients, departments, query, selectedDeptFilter, selectedDiseaseFilter) {
@@ -277,32 +276,30 @@ fun PatientsTabScreen(
                 }
             }
 
-            // 3. 科室 / 疾病谱筛选条
+            // 3. 科室 → 疾病统计两级联动筛选条（上方始终显示科室，点选具体科室后下方才出现该科疾病统计）
             item(key = "filter_bar") {
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (departments.size > 1) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        FilterPillChip(
+                            label = "全部 (${patients.size})",
+                            selected = selectedDeptFilter == null
                         ) {
+                            selectedDeptFilter = null
+                            selectedDiseaseFilter = null
+                        }
+                        departments.forEach { dept ->
+                            val cnt = patients.count { it.departmentId == dept.id }
                             FilterPillChip(
-                                label = "全部科室 (${patients.size})",
-                                selected = selectedDeptFilter == null
+                                label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
+                                selected = selectedDeptFilter == dept.id
                             ) {
-                                selectedDeptFilter = null
+                                selectedDeptFilter = dept.id
                                 selectedDiseaseFilter = null
-                            }
-                            departments.forEach { dept ->
-                                val cnt = patients.count { it.departmentId == dept.id }
-                                FilterPillChip(
-                                    label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
-                                    selected = selectedDeptFilter == dept.id
-                                ) {
-                                    selectedDeptFilter = dept.id
-                                    selectedDiseaseFilter = null
-                                }
                             }
                         }
                     }
@@ -313,10 +310,9 @@ fun PatientsTabScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            val baseCount = if (selectedDeptFilter == null) patients.size
-                            else patients.count { it.departmentId == selectedDeptFilter }
+                            val deptTotal = patients.count { it.departmentId == activeFilterDept.id }
                             FilterPillChip(
-                                label = "全部 ($baseCount)",
+                                label = "全部病种 ($deptTotal)",
                                 selected = selectedDiseaseFilter == null
                             ) { selectedDiseaseFilter = null }
                             activeFilterDept.diseases.forEach { dis ->
@@ -481,32 +477,30 @@ fun PatientsTabScreen(
                             )
                         }
 
-                        if (patient.blocks.isNotEmpty()) {
+                        // 仅展示清爽的病历大分类进度胶囊（如 入院 4/9、病程 0/4），不再堆叠满屏小块文字
+                        val stageStats = RecordStage.entries.mapNotNull { st ->
+                            val inStage = patient.blocks.filter { it.stage == st }
+                            if (inStage.isEmpty()) null
+                            else Triple(st, inStage.count { it.content.isNotBlank() }, inStage.size)
+                        }
+                        if (stageStats.isNotEmpty()) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                patient.blocks.take(8).forEach { b ->
-                                    val filled = b.content.isNotBlank()
+                                stageStats.forEach { (st, filledCnt, totalCnt) ->
+                                    val hasFilled = filledCnt > 0
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (filled) cs.secondaryContainer else cs.surfaceContainerHigh
+                                        color = if (hasFilled) cs.secondaryContainer else cs.surfaceContainerHigh
                                     ) {
                                         Text(
-                                            text = if (filled) "${b.title} · ${b.content.length}字" else "${b.title} (待填)",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (filled) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                            text = "${st.label} $filledCnt/$totalCnt",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (hasFilled) FontWeight.SemiBold else FontWeight.Normal
+                                            ),
+                                            color = if (hasFilled) cs.onSecondaryContainer else cs.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                if (patient.blocks.size > 8) {
-                                    Surface(shape = CircleShape, color = cs.surfaceContainerHigh) {
-                                        Text(
-                                            text = "+${patient.blocks.size - 8} 块",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -634,6 +628,11 @@ fun PatientDetailScreen(
     val (deptName, disName) = remember(departments, patient.departmentId, patient.diseaseId) {
         resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
     }
+    var selectedStage by remember(patient.id) { mutableStateOf<RecordStage?>(null) }
+    val visibleBlocks = remember(patient.blocks, selectedStage) {
+        if (selectedStage == null) patient.blocks
+        else patient.blocks.filter { it.stage == selectedStage }
+    }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -722,19 +721,44 @@ fun PatientDetailScreen(
                 }
             }
 
+            // 与首页完全一致的 6 栏目筛选条（仅影响本页查看，导出标准 .md 时始终汇总全部非空模块）
+            if (patient.blocks.isNotEmpty()) {
+                item(key = "detail_stage_filter") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        FilterPillChip(
+                            label = "全部 (${patient.blocks.size})",
+                            selected = selectedStage == null
+                        ) { selectedStage = null }
+                        RecordStage.entries.forEach { st ->
+                            val cnt = patient.blocks.count { it.stage == st }
+                            FilterPillChip(
+                                label = if (cnt > 0) "${st.label} ($cnt)" else st.label,
+                                selected = selectedStage == st
+                            ) { selectedStage = st }
+                        }
+                    }
+                }
+            }
+
             // 逐块病历正文展示
-            if (patient.blocks.isEmpty()) {
+            if (visibleBlocks.isEmpty()) {
                 item {
+                    val stageTitle = selectedStage?.label ?: "这位患者"
                     OrionEmptyState(
                         icon = Icons.Rounded.Description,
-                        title = "这位患者还没有录入信息块",
+                        title = "「$stageTitle」暂无病历分块",
                         body = "点上方「切回首页继续录入」即可套用临床模板或自由建块"
                     )
                 }
             } else {
-                itemsIndexed(patient.blocks, key = { _, b -> b.id }) { index, block ->
+                itemsIndexed(visibleBlocks, key = { _, b -> b.id }) { index, block ->
                     val topCorner = if (index == 0) 28.dp else 6.dp
-                    val bottomCorner = if (index == patient.blocks.lastIndex) 28.dp else 6.dp
+                    val bottomCorner = if (index == visibleBlocks.lastIndex) 28.dp else 6.dp
                     val shape = RoundedCornerShape(
                         topStart = topCorner,
                         topEnd = topCorner,

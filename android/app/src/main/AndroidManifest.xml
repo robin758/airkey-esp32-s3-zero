@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 纯离线蓝牙键盘与剪贴板桥接：零网络权限 -->
+    <!-- 蓝牙键鼠与剪贴板桥接权限；INTERNET 仅在用户主动点击「AI 润色」或「测试连接」时发起用户自填 API 的 HTTPS 请求，无后台联网 -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
     <uses-permission

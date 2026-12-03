@@ -34,7 +34,7 @@ data class PatientRecord(
     val code: String,
     val bedNumber: String = "",
     val note: String = "",
-    val departmentId: String = ClinicalTemplateCatalog.DEPT_CARDIO_ID,
+    val departmentId: String = ClinicalTemplateCatalog.DEPT_GENERAL_ID,
     val diseaseId: String = ClinicalTemplateCatalog.DISEASE_GENERAL_ID,
     val blocks: List<PatientBlock> = emptyList(),
     val createdAtMs: Long,
@@ -140,7 +140,7 @@ object PatientNotesStore {
         code: String = "",
         bedNumber: String = "",
         note: String = "",
-        departmentId: String = ClinicalTemplateCatalog.DEPT_CARDIO_ID,
+        departmentId: String = ClinicalTemplateCatalog.DEPT_GENERAL_ID,
         diseaseId: String = ClinicalTemplateCatalog.DISEASE_GENERAL_ID,
         allowBlankBed: Boolean = false
     ): PatientRecord {
@@ -440,9 +440,10 @@ object PatientNotesStore {
                 appendLine()
                 appendLine("_暂无已录入病历内容_")
             } else {
-                // 按文书大类（保留出现顺序）自动分组为标准 H2 + H3 结构
+                // 按标准临床阶段顺序（入院 → 病程 → 评估 → 沟通 → 出院 → 其他）组织 H2 文书大类 + H3 分块标题
+                val stageOrdered = nonEmptyBlocks.sortedBy { it.stage.ordinal }
                 val grouped = linkedMapOf<String, MutableList<PatientBlock>>()
-                nonEmptyBlocks.forEach { block ->
+                stageOrdered.forEach { block ->
                     val groupName = block.docCategoryTitle.trim().ifEmpty { block.stage.label }
                     grouped.getOrPut(groupName) { mutableListOf() }.add(block)
                 }
@@ -498,8 +499,9 @@ object PatientNotesStore {
                     appendLine()
                     appendLine("_暂无已录入内容_")
                 } else {
+                    val stageOrdered = nonEmpty.sortedBy { it.stage.ordinal }
                     val grouped = linkedMapOf<String, MutableList<PatientBlock>>()
-                    nonEmpty.forEach { block ->
+                    stageOrdered.forEach { block ->
                         val groupName = block.docCategoryTitle.trim().ifEmpty { block.stage.label }
                         grouped.getOrPut(groupName) { mutableListOf() }.add(block)
                     }

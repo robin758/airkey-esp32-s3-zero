@@ -353,37 +353,45 @@ object ClinicalTemplateStore {
     }
 
     /**
-     * 向下兼容无损升级：将旧版 3 阶段模板（含用户已自建的科室与病种）自动对齐到 6 栏目：
-     * 入院 / 病程 / 评估 / 沟通 / 出院 / 其他，并补齐「其他文书」分类。
+     * 向下兼容无损升级：
+     *  1. 确保首位存在「通用科室」（不覆盖用户已自建的其他科室与病种）；
+     *  2. 将旧版 3 阶段模板自动对齐到 6 栏目（入院/病程/评估/沟通/出院/其他），并补齐「其他文书」分类。
      */
-    private fun migrateToSixStages(list: List<DepartmentNode>): List<DepartmentNode> = list.map { dept ->
-        dept.copy(
-            diseases = dept.diseases.map { dis ->
-                val upgradedCats = dis.categories.map { cat ->
-                    val targetStage = when {
-                        cat.title.contains("评估") && cat.stage == RecordStage.ADMISSION -> RecordStage.ASSESSMENT
-                        cat.title.contains("沟通") && cat.stage != RecordStage.COMMUNICATION -> RecordStage.COMMUNICATION
-                        cat.title.contains("出院") && cat.stage != RecordStage.DISCHARGE -> RecordStage.DISCHARGE
-                        else -> cat.stage
+    private fun migrateToSixStages(list: List<DepartmentNode>): List<DepartmentNode> {
+        val withGeneral = if (list.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
+            list
+        } else {
+            listOf(ClinicalTemplateCatalog.buildGeneralDepartment()) + list
+        }
+        return withGeneral.map { dept ->
+            dept.copy(
+                diseases = dept.diseases.map { dis ->
+                    val upgradedCats = dis.categories.map { cat ->
+                        val targetStage = when {
+                            cat.title.contains("评估") && cat.stage == RecordStage.ADMISSION -> RecordStage.ASSESSMENT
+                            cat.title.contains("沟通") && cat.stage != RecordStage.COMMUNICATION -> RecordStage.COMMUNICATION
+                            cat.title.contains("出院") && cat.stage != RecordStage.DISCHARGE -> RecordStage.DISCHARGE
+                            else -> cat.stage
+                        }
+                        if (targetStage != cat.stage) {
+                            cat.copy(
+                                stage = targetStage,
+                                blocks = cat.blocks.map { it.copy(stage = targetStage) }
+                            )
+                        } else {
+                            cat
+                        }
                     }
-                    if (targetStage != cat.stage) {
-                        cat.copy(
-                            stage = targetStage,
-                            blocks = cat.blocks.map { it.copy(stage = targetStage) }
-                        )
+                    val hasOther = upgradedCats.any { it.stage == RecordStage.OTHER }
+                    val finalCats = if (hasOther) {
+                        upgradedCats
                     } else {
-                        cat
+                        upgradedCats + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
                     }
+                    dis.copy(categories = finalCats)
                 }
-                val hasOther = upgradedCats.any { it.stage == RecordStage.OTHER }
-                val finalCats = if (hasOther) {
-                    upgradedCats
-                } else {
-                    upgradedCats + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
-                }
-                dis.copy(categories = finalCats)
-            }
-        )
+            )
+        }
     }
 
     private fun deepCloneDisease(src: DiseaseNode, newName: String, isGeneral: Boolean): DiseaseNode {

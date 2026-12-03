@@ -9,6 +9,7 @@ import java.util.UUID
  */
 object ClinicalTemplateCatalog {
 
+    const val DEPT_GENERAL_ID = "dept_general"
     const val DEPT_CARDIO_ID = "dept_cardiology"
     const val DISEASE_GENERAL_ID = "disease_general"
     const val DISEASE_ACS_ID = "disease_acs"
@@ -19,7 +20,16 @@ object ClinicalTemplateCatalog {
     const val DISEASE_SYNCOPE_ID = "disease_syncope"
     const val DISEASE_ATHERO_ID = "disease_athero"
 
+    fun buildGeneralDepartment(): DepartmentNode = DepartmentNode(
+        id = DEPT_GENERAL_ID,
+        name = "通用科室",
+        diseases = listOf(
+            buildDiseaseNode(DISEASE_GENERAL_ID, "通用模板", isGeneral = true)
+        )
+    )
+
     fun buildDefaultDepartments(): List<DepartmentNode> = listOf(
+        buildGeneralDepartment(),
         DepartmentNode(
             id = DEPT_CARDIO_ID,
             name = "心血管内科",

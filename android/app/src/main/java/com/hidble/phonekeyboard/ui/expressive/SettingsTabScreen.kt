@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
@@ -64,6 +65,7 @@ import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.TypingEngine
+import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -83,9 +85,13 @@ fun SettingsTabScreen(
     dynamicColor: Boolean,
     logCount: Int,
     logErrorCount: Int,
+    templateDeptCount: Int,
+    templateDiseaseCount: Int,
+    aiConfig: AiPolishConfig,
     bottomPadding: PaddingValues,
     onToggleMinimalMode: (Boolean) -> Unit,
     onOpenTemplateManager: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onOpenConnection: () -> Unit,
     onRunDiagnostics: () -> Unit,
     onOpenRuntimeLog: () -> Unit,
@@ -141,7 +147,7 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.4",
+                    text = "v3.5",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -149,21 +155,12 @@ fun SettingsTabScreen(
             }
         }
 
-        // 分组 0：工作模式（临床分块 vs 极简快速输入，自动持久化记忆）
-        OrionSection(title = "工作模式") {
-            OrionToggleRow(
-                title = "极简模式（单框快速输入）",
-                subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置；下次打开自动记住",
-                checked = minimalMode,
-                onCheckedChange = onToggleMinimalMode,
-                icon = Icons.Rounded.Bolt,
-                iconAccent = ExpressiveAccents.Ocean,
-                iconShape = MaterialShapes.SoftBurst.toShape()
-            )
+        // 分组 0：临床模板库与 AI 润色助手（最常用，置顶方便管理）
+        OrionSection(title = "临床模板与 AI 助手") {
             OrionRow(
                 title = "临床模板库管理",
-                subtitle = "自由增删改科室、疾病谱与各文书模板，支持基于已有模板复制衍生与 JSON 备份",
-                icon = Icons.Rounded.AutoAwesome,
+                subtitle = "已存 $templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持增删改、复制衍生与 JSON 备份",
+                icon = Icons.Rounded.Description,
                 iconAccent = ExpressiveAccents.Teal,
                 iconShape = MaterialShapes.Cookie6Sided.toShape(),
                 onClick = onOpenTemplateManager
@@ -174,6 +171,53 @@ fun SettingsTabScreen(
                     tint = cs.onSurfaceVariant
                 )
             }
+            OrionRow(
+                title = "AI 病历润色设置（DeepSeek / OpenAI 兼容）",
+                subtitle = if (aiConfig.isConfigured) {
+                    "已配置 · ${aiConfig.model}，点击修改 Key / 防幻觉提示词或测试连接"
+                } else {
+                    "填入 DeepSeek 或兼容 API Key 后，可在编辑页一键结合模板润色正文"
+                },
+                icon = Icons.Rounded.AutoAwesome,
+                iconAccent = ExpressiveAccents.Indigo,
+                iconShape = MaterialShapes.SoftBurst.toShape(),
+                onClick = onOpenAiSettings
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (aiConfig.isConfigured) {
+                        ExpressiveAccents.Safe.copy(alpha = 0.16f)
+                    } else {
+                        cs.surfaceContainerHigh
+                    }
+                ) {
+                    Text(
+                        text = if (aiConfig.isConfigured) "已就绪" else "未配置",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (aiConfig.isConfigured) ExpressiveAccents.Safe else cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        // 分组 1：工作模式（临床分块 vs 极简快速输入，自动持久化记忆）
+        OrionSection(title = "工作模式") {
+            OrionToggleRow(
+                title = "极简模式（单框快速输入）",
+                subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置；下次打开自动记住",
+                checked = minimalMode,
+                onCheckedChange = onToggleMinimalMode,
+                icon = Icons.Rounded.Bolt,
+                iconAccent = ExpressiveAccents.Ocean,
+                iconShape = MaterialShapes.SoftBurst.toShape()
+            )
         }
 
         // 分组 1：连接与硬件

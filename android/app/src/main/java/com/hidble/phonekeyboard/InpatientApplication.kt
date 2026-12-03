@@ -31,6 +31,7 @@ class InpatientApplication : Application() {
         KeyboardRuntime.initialize(this)
         PcClipboardStore.initialize(this)
         com.hidble.phonekeyboard.clinical.ClinicalTemplateStore.initialize(this)
+        com.hidble.phonekeyboard.clinical.AiPolishStore.initialize(this)
         PatientNotesStore.initialize(this)
 
         // 全局挂载 BLE 0x1237 剪贴板回传接收，不随 Activity.onPause 解绑
