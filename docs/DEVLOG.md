@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-03｜入院统一语音采集 AI 拆块、首程 5 块联动生成、极简模式 AI 润色与点选式日期时间（Commit `246f1e6` / `lite20-clinical`）
+
+- **AI 系统提示词默认留空 + 预设库选用 + 极简模式全面接入 AI**（`AiPolishStore.kt` / `AiPolishClient.kt` / `ClinicalTemplateSheets.kt` / `KeyboardTabScreen.kt` / `BlockEditorScreen.kt`）：
+  - 默认系统提示词改为留空（自动无损迁移旧版强填默认词，保留用户自编词），设置页提供 3 套一键填入预设（`临床病历规范润色` / `口语转简洁书面语` / `通用快速润色`）及「清空」与自由编辑；
+  - 极简/快速输入模式（主输入框与全屏沉浸输入框）全面接入「✨ AI 润色」与一键「撤销还原」。
+- **入院病史统一语音采集框 + AI 智能拆解分块**（`PatientNotesStore.kt` Schema v5 / `ClinicalTemplateCatalog.kt` / `BlockWorkspaceScreen.kt` / `AiPolishClient.kt`）：
+  - 「入院」栏目顶部新增可折叠「入院病史统一语音采集（AI 自动拆块）」大框并持久化于患者档案（导出 `.md` 时不混入原始草稿）；
+  - 点击「AI 拆解填入各块」自动按当前患者科室/病种入院模板生成并填充各独立分块；其中 `既往史 / 个人史 / 婚育史 / 家族史 / 体格检查` 5 块严格采用「**患者阳性/特异性发现前置 + 参照当前模板自动剔除冲突项补全其余常规阴性项**」规则；
+  - 检测到已有已填分块时自动弹出轻确认框（「仅填空白块」/「覆盖重填」/「取消」），并支持一键「整批撤销」。
+- **首次病程升级为 5 独立块 + 联动入院记录 AI 生成**（`ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt` / `PatientNotesStore.kt` / `BlockWorkspaceScreen.kt` / `BlockEditorScreen.kt`）：
+  - 首次病程无损拆分为 5 块：`病例特点` / `初步诊断` / `诊断依据` / `鉴别诊断` / `诊疗计划`（自动兼容迁移旧版 4 块模板及已建患者首程）；
+  - 首程卡片顶部新增「联动入院记录 AI 生成（病例特点 / 初步诊断 / 诊断依据）」一键入口（含防误覆盖弹窗与整批撤销，**诊疗计划保持留空**且仍可在单块编辑页按需 AI 润色）；
+  - 单块编辑页中「病例特点 / 初步诊断 / 诊断依据」支持空框直接「AI 依入院生成」；「鉴别诊断」支持语音报出待鉴别疾病名（或留空）后结合入院信息由 AI 展开鉴别要点。
+- **病程交互、点选日期时间与模板库去重**（`ClinicalTemplateSheets.kt` / `PatientsTabScreen.kt` / `LiteKeyboardActivity.kt`）：
+  - 添加新病程与修改病程日期全面升级为点选式 **日历日期选择器 + 24 小时时钟选择器**（保留今天/昨天/前天快选）；
+  - 病程列表默认全部折叠（新建/切换患者/切栏目后亦保持折叠），点击一条展开时其余自动关闭；
+  - 修复为病程新增小模块时的自由命名体验（加 `imePadding()` 防键盘遮挡、锁定本次病程并展示病程高频模块名，且新建病程第 3 步亦支持手输添加自定义模块名）；
+  - 去除新建科室/疾病谱抽屉中「通用模板」与「通用科室」的重复起步选项。
+- **云端构建与校验（Run `47143546004`，2m36s，一次通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite20-clinical.apk`（**6.0 MB**），`SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测闭环流程）。
+
+---
+
 ## 2026-12-03｜AI 模型自动拉取/思考强度/置顶测试反馈 + 按日期折叠病程时间轴（Commit `cb5c6ce` / `lite19-clinical`）
 
 - **AI 设置页体验全面升级**（`AiPolishStore.kt` / `AiPolishClient.kt` / `ClinicalTemplateSheets.kt` / `SettingsTabScreen.kt` / `LiteKeyboardActivity.kt`）：
