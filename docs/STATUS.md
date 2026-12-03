@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-03  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前开发分支：`feat/clinical-templates`（Commit `75cfe9a`，`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/clinical-templates`（Commit `cb5c6ce`，`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46843185304`（`keyboard_only` + `bidirectional_hid`，固件源码自 `54312f5` 起未改动）
-> - CareKey Lite 3.5 临床模板与 AI 润色测试版 APK（`feat/clinical-templates` 分支，按需 `INTERNET` 仅用于用户主动点击「AI 润色/测试连接」，零存储权限；新增「通用科室」、DeepSeek/OpenAI 兼容 AI 防幻觉润色与一键撤销、全屏丝滑 `LazyColumn` 模板库、设置页置顶模板/AI 分组、患者卡片大类展示 + 先科室后疾病统计两级筛选、查看页 6 栏目筛选与临床顺序 Markdown 导出）：Actions Run `47117873840`（3m38s，**5.8 MB**，`lite18-clinical`）
+> - CareKey Lite 3.6 临床模板 + AI 模型/思考强度 + 按日期折叠病程测试版 APK（`feat/clinical-templates` 分支，按需 `INTERNET` 仅用于用户主动点击 AI 润色/获取模型/测试连接，零存储权限；新增 `/models` 自动拉取与点选模型、5 档思考强度与 400 自动降级、测试结果置顶横幅、以及「病程」按日期正/倒序折叠时间轴 + 6 步临床顺位新建 + 日常病程模板 + 按日期顺序 Markdown 导出）：Actions Run `47126302169`（3m47s，**5.9 MB**，`lite19-clinical`）
 > - PC 单文件脚本 & 离线引导脚本还原校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46816407515`
 
 ---

@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-03｜AI 模型自动拉取/思考强度/置顶测试反馈 + 按日期折叠病程时间轴（Commit `cb5c6ce` / `lite19-clinical`）
+
+- **AI 设置页体验全面升级**（`AiPolishStore.kt` / `AiPolishClient.kt` / `ClinicalTemplateSheets.kt` / `SettingsTabScreen.kt` / `LiteKeyboardActivity.kt`）：
+  - **测试连接反馈置顶固定**：将测试结果横幅从滚动区底部移出，固定贴在底部「测试连接 / 保存设置」操作栏正上方（同步弹出简短 Toast），点击测试后无需滚动一眼看到结果；
+  - **一键拉取并手动点选可用模型**：新增 `GET {baseUrl}/models` 模型拉取与本地缓存能力，点击「获取可用模型」后渲染可点击的模型芯片列表直接选用（保留输入框兜底，并针对 DeepSeek 预置快捷芯片）；
+  - **5 档思考强度选择**：新增 `默认 / 关闭思考 / 轻度 / 中度 / 深度`（`ThinkingEffort`），请求时自动附带 `reasoning_effort`（DeepSeek 端点同步附带 `thinking: {type}`），并在遇到不支持思考参数的端点/旧模型返回 HTTP 400 时自动静默降级重试，避免兼容性报错。
+- **「病程」栏目升级为按日期排序的折叠时间轴**（`PatientNotesStore.kt` Schema v4 / `ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt` / `BlockWorkspaceScreen.kt` / `PatientsTabScreen.kt` / `ClinicalTemplateSheets.kt`）：
+  - 新增按日期归组的 `CourseNoteGroup` 模型（`courseGroupId` / `courseDate` / `courseTitle`），自动向下兼容旧版未分组病程块；
+  - 内置 6 步住院临床顺位快选与智能下一步推荐（**首次病程记录 → 首次主治查房 → 首次主任查房 → 日常病程记录 → 主治查房 → 主任查房**），同步为所有科室/病种补齐并无损迁移「日常病程记录」模板；
+  - 首页「病程」与患者详情「查看 → 病程」均改为按日期排序的折叠病程卡片（支持一键切换日期正序/倒序），点开单次病程卡片才展开其下小病程分块；支持修改日期与标题、为单次病程追加小分块、一键发送整次病程（带日期头）到电脑，以及删除整次病程；
+  - 患者卡片胶囊改显 `病程 N次`，标准 Markdown 导出将「病程记录」严格按日期正序归档为 `## 病程记录` → `### yyyy-MM-dd HH:mm · 标题` → `#### 小病程分块`。
+- **云端构建与校验（Run `47126302169`，3m47s，一次通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite19-clinical.apk`（**5.9 MB**），`SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测模型拉取、思考强度与按日期折叠病程流程）。
+
+---
+
 ## 2026-12-03｜通用科室、DeepSeek 兼容 AI 防幻觉润色、全屏丝滑模板库与患者两级筛选（Commit `75cfe9a` / `lite18-clinical`）
 
 - **内置首位「通用科室」**（`ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt`）：在默认模板树首位新增 `通用科室`（含全科/内科通用的 7 类住院文书骨架），覆盖升级时自动无损前插而不影响用户已自建科室与病种。
