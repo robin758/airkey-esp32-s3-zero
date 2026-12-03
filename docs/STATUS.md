@@ -1,12 +1,12 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-03  
+> 更新日期：2026-12-04  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前开发分支：`feat/clinical-templates`（Commit `246f1e6`，`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/clinical-templates`（Commit `22707ae`，`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46843185304`（`keyboard_only` + `bidirectional_hid`，固件源码自 `54312f5` 起未改动）
-> - CareKey Lite 3.7 临床 AI 闭环测试版 APK（`feat/clinical-templates` 分支，按需 `INTERNET` 仅用于用户主动点击 AI 操作，零存储权限；新增 AI 提示词默认留空 + 3 套预设可选、极简模式 AI 润色、入院病史统一语音采集框 AI 一键拆块与 5 大模板块「特异性前置+模板去冲突补全」、首次病程 5 块拆分与依入院一键生成特点/初诊/依据 + 鉴别诊断扩展 + 诊疗计划留空可单块润色、防误覆盖轻确认与整批撤销、点选式日历/时钟选择器、病程默认全部折叠单开互斥及自定义命名修复）：Actions Run `47143546004`（2m36s，**6.0 MB**，`lite20-clinical`）
+> - CareKey Lite 3.8 透明 AI 配置与全科通用模板测试版 APK（`feat/clinical-templates` 分支，按需 `INTERNET` 仅用于用户主动点击 AI 操作，零存储权限；修复拉取可用模型清空未保存 Key 的 Bug、统一更名为「AI 配置」、折叠透明暴露并支持自由编辑全部 5 处 AI 场景提示词与规则、评估大类补齐精简版「出院评估」并重点打磨去院名化全科「通用科室 · 通用模板」）：Actions Run `47154478068`（3m42s，**6.0 MB**，`lite21-clinical`）
 > - PC 单文件脚本 & 离线引导脚本还原校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46816407515`
 
 ---

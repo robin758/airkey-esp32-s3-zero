@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-04｜全场景 AI 提示词透明配置、修复拉模型清 Key Bug、精简出院评估与标杆通用模板（Commit `22707ae` / `lite21-clinical`）
+
+- **修复「AI 配置」页点「获取可用模型」清空已填 API Key 的真机 Bug**（`ClinicalTemplateSheets.kt` / `AiPolishStore.kt`）：
+  - 根因：拉取模型列表后写入本地缓存触发 `AiPolishConfig` 状态流刷新，导致以 `remember(config)` 绑定的输入框草稿（含未点保存的 API Key）被重置回旧值；
+  - 修复：将编辑页全部草稿状态改为进入页面单次初始化 `remember`，并将 `updateCachedModels` 改为仅静默更新模型列表缓存，彻底杜绝误清空。
+- **精简命名为「AI 配置」+ 全部 5 处 AI 场景提示词与规则透明开放**（`SettingsTabScreen.kt` / `BlockEditorScreen.kt` / `AiPolishStore.kt` / `AiPolishClient.kt` / `ClinicalTemplateSheets.kt`）：
+  - 设置入口与页面标题统一更名为简洁的 **「AI 配置」**；
+  - 保留「4. 全局基础提示词（默认留空，适用全部场景）」，下方新增 **「5. 各场景 AI 提示词与规则」** 5 张折叠手风琴卡片，完整透明列出 App 内所有用到 AI 的位置：① 快速输入润色、② 单块病历润色（含诊疗计划）、③ 入院大框 AI 拆解填入各块、④ 首次病程联动入院记录生成核心块、⑤ 鉴别诊断 AI 润色/展开鉴别；每张卡片均用白话注明程序自动附带的上下文及回填位置，并支持自由编辑、一键「恢复推荐」或「清空」；`AiPolishClient` 实时读取这 5 份配置执行。
+- **「评估」大类补齐精简版「出院评估」+ 全面打磨全科「通用科室 · 通用模板」**（`ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt`）：
+  - 新增与「入院评估」同体量的单块四维 **「出院评估」**（诊断符合度 / 住院疗效与转归 / 出院状态与预后风险 / 延续用药与复诊宣教），并对所有已有科室/病种无损自动迁移补齐；
+  - 结合临床病历书写规范与国家《病历书写基本规范》，将首位「通用科室 · 通用模板」彻底去心内化、去院名化打磨为全院内/外科普适标杆模板（多科主诉示例、全科 6 步现病史、国家标准完整阴性既往/个人/婚育/家族底稿、全系统完整体格检查底稿、全科版查房/日常病程/医患沟通与**全科通用出院健康宣教**，并与心血管内科动脉粥样硬化宣教干净分离）。
+- **云端构建与校验（Run `47154478068`，3m42s，一次通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite21-clinical.apk`（**6.0 MB**），`SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测验证）。
+
+---
+
 ## 2026-12-03｜入院统一语音采集 AI 拆块、首程 5 块联动生成、极简模式 AI 润色与点选式日期时间（Commit `246f1e6` / `lite20-clinical`）
 
 - **AI 系统提示词默认留空 + 预设库选用 + 极简模式全面接入 AI**（`AiPolishStore.kt` / `AiPolishClient.kt` / `ClinicalTemplateSheets.kt` / `KeyboardTabScreen.kt` / `BlockEditorScreen.kt`）：
