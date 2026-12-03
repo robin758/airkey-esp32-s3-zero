@@ -22,11 +22,15 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,16 +40,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.hidble.phonekeyboard.clinical.AdmissionTargetBlock
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.clinical.AiPolishStore
 import com.hidble.phonekeyboard.clinical.BlockTemplateNode
+import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
+import com.hidble.phonekeyboard.clinical.CourseTargetBlock
 import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
@@ -144,6 +152,24 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private enum class TemplatePickerMode { APPLY, MANAGE }
+
+    private sealed class PendingAiFillConfirm {
+        data class AdmissionParse(
+            val patientId: String,
+            val deptDiseaseLabel: String,
+            val rawCapture: String,
+            val templates: List<BlockTemplateNode>,
+            val filledCount: Int
+        ) : PendingAiFillConfirm()
+
+        data class FirstCourseGenerate(
+            val patientId: String,
+            val deptDiseaseLabel: String,
+            val group: CourseNoteGroup,
+            val admissionSummary: String,
+            val filledCount: Int
+        ) : PendingAiFillConfirm()
+    }
 
     private sealed class TemplateSubSheet {
         data class EditDepartment(val dept: DepartmentNode?) : TemplateSubSheet()
@@ -270,16 +296,22 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var showRuntimeLogScreen by mutableStateOf(false)
     private var showAiSettingsScreen by mutableStateOf(false)
 
-    // AI 润色运行状态
+    // AI 润色、整批入院拆块与首程生成运行状态
     private var aiPolishing by mutableStateOf(false)
     private var aiPolishError by mutableStateOf<String?>(null)
     private var preAiBackup by mutableStateOf<Pair<Pair<String, String>, String>?>(null)
+    private var preQuickAiBackup by mutableStateOf<String?>(null)
+    private var aiBatchBusyTag by mutableStateOf<String?>(null)
+    private var aiBatchError by mutableStateOf<String?>(null)
+    private var preBatchBlocksBackup by mutableStateOf<Triple<String, String, List<PatientBlock>>?>(null)
+    private var pendingAiFillConfirm by mutableStateOf<PendingAiFillConfirm?>(null)
     private var aiTestingConnection by mutableStateOf(false)
     private var aiTestStatus by mutableStateOf<Pair<Boolean, String>?>(null)
     private var aiFetchingModels by mutableStateOf(false)
     private var aiModelsFetchStatus by mutableStateOf<Pair<Boolean, String>?>(null)
     private var aiFetchedModels by mutableStateOf<List<String>>(emptyList())
     private var aiPolishJob: Job? = null
+    private var aiBatchJob: Job? = null
     private var aiTestJob: Job? = null
     private var aiFetchModelsJob: Job? = null
 
@@ -441,6 +473,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         phrases = phrases,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
+                                        aiConfigured = aiConfig.isConfigured,
+                                        aiPolishing = aiPolishing,
+                                        aiError = aiPolishError,
+                                        canUndoAiPolish = preQuickAiBackup != null,
                                         latestClip = latestClip,
                                         totalClipCount = clipboardItems.size,
                                         clipError = clipboardLastError,
@@ -450,6 +486,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         },
                                         onOpenQuickModeSheet = { showQuickModeSheet = true },
                                         onOpenFullscreenEditor = { showMinimalFullscreenEditor = true },
+                                        onAiPolish = { startQuickAiPolish(textValue.text) },
+                                        onCancelAiPolish = { cancelAiPolish() },
+                                        onUndoAiPolish = { undoQuickAiPolish() },
+                                        onOpenAiSettings = {
+                                            aiTestStatus = null
+                                            aiModelsFetchStatus = null
+                                            aiFetchedModels = aiConfig.cachedModels
+                                            showAiSettingsScreen = true
+                                        },
+                                        onDismissAiError = { aiPolishError = null },
                                         onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
                                         onPasteLongPress = { pasteFromSystemClipboard(autoSend = true) },
                                         onClearInput = { clearInput() },
@@ -485,11 +531,54 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         macHexEnabled = macHexEnabled,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
+                                        aiConfigured = aiConfig.isConfigured,
+                                        aiBatchBusyTag = aiBatchBusyTag,
+                                        aiBatchError = aiBatchError,
+                                        canUndoBatchTag = if (preBatchBlocksBackup?.first == activePatient?.id) {
+                                            preBatchBlocksBackup?.second
+                                        } else null,
                                         latestClip = latestClip,
                                         totalClipCount = clipboardItems.size,
                                         clipError = clipboardLastError,
                                         bottomPadding = dockBottomPadding,
-                                        onSelectStage = { selectedWorkspaceStage = it },
+                                        onSelectStage = {
+                                            selectedWorkspaceStage = it
+                                            expandedCourseGroupId = null
+                                        },
+                                        onUpdateAdmissionCapture = { raw ->
+                                            activePatient?.let { p ->
+                                                PatientNotesStore.updateAdmissionRawCapture(this@LiteKeyboardActivity, p.id, raw)
+                                            }
+                                        },
+                                        onPasteAdmissionCapture = {
+                                            activePatient?.let { p ->
+                                                val clip = readSystemClipboardText(toastIfEmpty = true)
+                                                if (clip.isNotBlank()) {
+                                                    val merged = if (p.admissionRawCapture.isBlank()) clip else "${p.admissionRawCapture.trimEnd()}\n$clip"
+                                                    PatientNotesStore.updateAdmissionRawCapture(this@LiteKeyboardActivity, p.id, merged)
+                                                    Toast.makeText(this@LiteKeyboardActivity, "已粘贴 ${clip.length} 字到入院采集框", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        onTriggerAdmissionAiParse = {
+                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                                requestAdmissionAiParse(activePatient, "${activeDept.name} · ${activeDisease.name}", activeDisease)
+                                            }
+                                        },
+                                        onTriggerFirstCourseAiGenerate = { grp ->
+                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                                requestFirstCourseAiGenerate(activePatient, "${activeDept.name} · ${activeDisease.name}", grp)
+                                            }
+                                        },
+                                        onCancelBatchAi = { cancelBatchAi() },
+                                        onUndoBatchAi = { undoBatchAi() },
+                                        onDismissBatchAiError = { aiBatchError = null },
+                                        onOpenAiSettings = {
+                                            aiTestStatus = null
+                                            aiModelsFetchStatus = null
+                                            aiFetchedModels = aiConfig.cachedModels
+                                            showAiSettingsScreen = true
+                                        },
                                         onToggleCourseExpand = { gid ->
                                             expandedCourseGroupId = if (expandedCourseGroupId == gid) null else gid
                                         },
@@ -592,6 +681,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     },
                                     onSelectAndOpenWorkspace = { patient ->
                                         PatientNotesStore.selectPatient(this@LiteKeyboardActivity, patient.id)
+                                        expandedCourseGroupId = null
                                         switchToTab(LiteTabs.INPUT)
                                     },
                                     onOpenPatientDetail = { patient -> inspectingPatientId = patient.id },
@@ -717,6 +807,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onEditMeta = { patientMetaSheetMode = PatientMetaMode.Edit(inspectingPatient) },
                                 onOpenInWorkspace = {
                                     PatientNotesStore.selectPatient(this@LiteKeyboardActivity, inspectingPatient.id)
+                                    expandedCourseGroupId = null
                                     inspectingPatientId = null
                                     switchToTab(LiteTabs.INPUT)
                                 },
@@ -757,10 +848,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 ?: expDept.diseases.firstOrNull()
                                 ?: ClinicalTemplateStore.findDisease(expDept.id, expPatient.diseaseId)
                             val deptDisLabel = "${expDept.name} · ${expDis.name}"
+                            val admContextSummary = PatientNotesStore.buildAdmissionContextSummary(expPatient)
                             ExpandedBlockEditorScreen(
                                 patientTitle = expPatient.displayTitle,
                                 deptDiseaseLabel = deptDisLabel,
                                 block = expBlock,
+                                hasAdmissionContext = admContextSummary.isNotBlank(),
                                 unicodeMode = unicodeMode,
                                 macHexEnabled = macHexEnabled,
                                 phrases = phrases,
@@ -793,7 +886,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         blockTitle = expBlock.title,
                                         templateHint = expBlock.templateHint,
                                         qcItems = qcItems,
-                                        rawDraft = draftText
+                                        rawDraft = draftText,
+                                        sectionKey = expBlock.sectionKey,
+                                        admissionContext = admContextSummary
                                     )
                                 },
                                 onCancelAiPolish = { cancelAiPolish() },
@@ -863,9 +958,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     )
                                     templatePickerMode = null
                                     if (created.isNotEmpty() && created.first().stage == RecordStage.COURSE) {
-                                        expandedCourseGroupId = created.first().courseGroupId
-                                    }
-                                    if (created.size == 1) {
+                                        // 病程默认保持折叠，点击某条再打开
+                                        expandedCourseGroupId = null
+                                        selectedWorkspaceStage = RecordStage.COURSE
+                                        Toast.makeText(
+                                            this@LiteKeyboardActivity,
+                                            "已新增病程「$docCategoryTitle」（${created.size} 块），点击折叠卡片展开录入",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else if (created.size == 1) {
                                         expandedBlockTarget = target.id to created.first().id
                                     } else if (created.isNotEmpty()) {
                                         selectedWorkspaceStage = created.first().stage
@@ -923,7 +1024,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             )
                         }
 
-                        // 第四层：极简模式全屏沉浸输入界面
+                        // 第四层：极简模式全屏沉浸输入界面（已接入 AI 润色与撤销还原）
                         if (showMinimalFullscreenEditor) {
                             MinimalImmersiveEditorScreen(
                                 textValue = textValue,
@@ -932,6 +1033,20 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 macHexEnabled = macHexEnabled,
                                 phrases = phrases,
                                 outputProgress = outputProgress,
+                                aiConfigured = aiConfig.isConfigured,
+                                aiPolishing = aiPolishing,
+                                aiError = aiPolishError,
+                                canUndoAiPolish = preQuickAiBackup != null,
+                                onAiPolish = { draft -> startQuickAiPolish(draft) },
+                                onCancelAiPolish = { cancelAiPolish() },
+                                onUndoAiPolish = { undoQuickAiPolish() },
+                                onOpenAiSettings = {
+                                    aiTestStatus = null
+                                    aiModelsFetchStatus = null
+                                    aiFetchedModels = aiConfig.cachedModels
+                                    showAiSettingsScreen = true
+                                },
+                                onDismissAiError = { aiPolishError = null },
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
                                 onCopyText = { txt -> copyPlainText(txt, "输入内容") },
                                 onSendText = { txt ->
@@ -943,7 +1058,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onAddPhrase = { phraseEditorIndex = -1 },
                                 onTogglePause = { togglePauseOutput() },
                                 onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
-                                onClose = { showMinimalFullscreenEditor = false }
+                                onClose = {
+                                    cancelAiPolish()
+                                    aiPolishError = null
+                                    showMinimalFullscreenEditor = false
+                                }
                             )
                         }
 
@@ -1094,6 +1213,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             activePatientId = activePatient?.id.orEmpty(),
                             onSelect = { chosen ->
                                 PatientNotesStore.selectPatient(this@LiteKeyboardActivity, chosen.id)
+                                expandedCourseGroupId = null
                                 showPatientSwitcher = false
                             },
                             onEditPatient = { target ->
@@ -1229,26 +1349,24 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             patient = activePatient,
                             disease = activeDisease,
                             suggestedPreset = PatientNotesStore.nextSuggestedCoursePreset(activePatient),
-                            onConfirm = { courseDate, courseTitle, templates ->
-                                val (gid, created) = PatientNotesStore.addCourseNote(
+                            onConfirm = { courseDate, courseTitle, templates, customTitles ->
+                                val (_, created) = PatientNotesStore.addCourseNote(
                                     context = this@LiteKeyboardActivity,
                                     patientId = activePatient.id,
                                     courseDate = courseDate,
                                     courseTitle = courseTitle,
-                                    templates = templates
+                                    templates = templates,
+                                    customTitles = customTitles
                                 )
                                 showAddCourseSheet = false
                                 selectedWorkspaceStage = RecordStage.COURSE
-                                expandedCourseGroupId = gid
-                                if (created.size == 1 && templates.isEmpty()) {
-                                    expandedBlockTarget = activePatient.id to created.first().id
-                                } else {
-                                    Toast.makeText(
-                                        this@LiteKeyboardActivity,
-                                        "已添加「$courseTitle」（${created.size} 块），点击小分块即可录入",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                                // 按用户要求：新建病程后默认保持折叠，点击卡片再展开小病程
+                                expandedCourseGroupId = null
+                                Toast.makeText(
+                                    this@LiteKeyboardActivity,
+                                    "已添加「$courseTitle」（${created.size} 块），点击折叠卡片即可展开录入",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
                             onDismiss = { showAddCourseSheet = false }
                         )
@@ -1280,6 +1398,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 is BlockTitleMode.Add -> mode.defaultStage
                                 is BlockTitleMode.Rename -> mode.currentStage
                             },
+                            lockedToCourseTitle = (mode as? BlockTitleMode.Add)?.courseTitle?.takeIf { it.isNotBlank() },
                             onConfirm = { newTitle, newStage ->
                                 when (mode) {
                                     is BlockTitleMode.Add -> {
@@ -1340,6 +1459,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         )
                                         patientMetaSheetMode = null
                                         selectedWorkspaceStage = null
+                                        expandedCourseGroupId = null
                                         Toast.makeText(this@LiteKeyboardActivity, "已新建「${created.displayTitle}」", Toast.LENGTH_SHORT).show()
                                         if (mode.switchToInputAfter) {
                                             switchToTab(LiteTabs.INPUT)
@@ -1478,6 +1598,53 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         }
                     }
 
+                    pendingAiFillConfirm?.let { req ->
+                        val (titleText, bodyText) = when (req) {
+                            is PendingAiFillConfirm.AdmissionParse ->
+                                "已有 ${req.filledCount} 个入院分块包含正文" to
+                                    "为避免覆盖您已手改的内容，可选择「仅填空白块」，或「覆盖全部重填」（支持一键整批撤销）。"
+                            is PendingAiFillConfirm.FirstCourseGenerate ->
+                                "首程已有 ${req.filledCount} 个核心分块包含正文" to
+                                    "可选择「仅填空白块」保护已有文字，或「覆盖全部重填」（诊疗计划保持留空，支持一键整批撤销）。"
+                        }
+                        AlertDialog(
+                            onDismissRequest = { pendingAiFillConfirm = null },
+                            title = { Text(titleText) },
+                            text = { Text(bodyText) },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    pendingAiFillConfirm = null
+                                    when (req) {
+                                        is PendingAiFillConfirm.AdmissionParse ->
+                                            executeAdmissionAiParse(req.patientId, req.deptDiseaseLabel, req.rawCapture, req.templates, overwriteExisting = false)
+                                        is PendingAiFillConfirm.FirstCourseGenerate ->
+                                            executeFirstCourseAiGenerate(req.patientId, req.deptDiseaseLabel, req.group, req.admissionSummary, overwriteExisting = false)
+                                    }
+                                }) {
+                                    Text("仅填空白块", fontWeight = FontWeight.Bold)
+                                }
+                            },
+                            dismissButton = {
+                                Row {
+                                    TextButton(onClick = { pendingAiFillConfirm = null }) {
+                                        Text("取消")
+                                    }
+                                    TextButton(onClick = {
+                                        pendingAiFillConfirm = null
+                                        when (req) {
+                                            is PendingAiFillConfirm.AdmissionParse ->
+                                                executeAdmissionAiParse(req.patientId, req.deptDiseaseLabel, req.rawCapture, req.templates, overwriteExisting = true)
+                                            is PendingAiFillConfirm.FirstCourseGenerate ->
+                                                executeFirstCourseAiGenerate(req.patientId, req.deptDiseaseLabel, req.group, req.admissionSummary, overwriteExisting = true)
+                                        }
+                                    }) {
+                                        Text("覆盖重填", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        )
+                    }
+
                     if (showClearInboxConfirm) {
                         ClearInboxConfirmDialog(
                             onConfirm = {
@@ -1564,6 +1731,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     override fun onDestroy() {
         silentReconnectJob?.cancel()
         aiPolishJob?.cancel()
+        aiBatchJob?.cancel()
         aiTestJob?.cancel()
         aiFetchModelsJob?.cancel()
         if (outputControl != null) {
@@ -1813,7 +1981,48 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== AI 病历润色、模型拉取与连通性测试 ====================
+    // ==================== AI 病历润色、极简润色、入院拆块与首程联动生成 ====================
+
+    private fun startQuickAiPolish(rawText: String) {
+        if (aiPolishing) return
+        val cfg = AiPolishStore.current(this)
+        if (!cfg.isConfigured) {
+            aiTestStatus = null
+            aiModelsFetchStatus = null
+            aiFetchedModels = cfg.cachedModels
+            showAiSettingsScreen = true
+            Toast.makeText(this, "请先填入 DeepSeek / OpenAI 兼容 API Key", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (rawText.isBlank()) {
+            Toast.makeText(this, "输入框为空，请先输入或粘贴需要润色的文字", Toast.LENGTH_SHORT).show()
+            return
+        }
+        aiPolishError = null
+        aiPolishing = true
+        val backup = rawText
+        aiPolishJob?.cancel()
+        aiPolishJob = lifecycleScope.launch {
+            val result = AiPolishClient.polishQuickText(cfg, rawText)
+            aiPolishing = false
+            result.onSuccess { polished ->
+                preQuickAiBackup = backup
+                textValue = TextFieldValue(polished, TextRange(polished.length))
+                Toast.makeText(this@LiteKeyboardActivity, "AI 润色完成，可核对后发送到电脑", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    aiPolishError = err.message ?: "AI 润色失败"
+                }
+            }
+        }
+    }
+
+    private fun undoQuickAiPolish() {
+        val old = preQuickAiBackup ?: return
+        textValue = TextFieldValue(old, TextRange(old.length))
+        preQuickAiBackup = null
+        Toast.makeText(this, "已恢复 AI 润色前内容", Toast.LENGTH_SHORT).show()
+    }
 
     private fun startAiPolishForBlock(
         patientId: String,
@@ -1822,7 +2031,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
         blockTitle: String,
         templateHint: String,
         qcItems: List<String>,
-        rawDraft: String
+        rawDraft: String,
+        sectionKey: String = SectionKeys.FREE,
+        admissionContext: String = ""
     ) {
         if (aiPolishing) return
         val cfg = AiPolishStore.current(this)
@@ -1834,8 +2045,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
             Toast.makeText(this, "请先填入 DeepSeek / OpenAI 兼容 API Key", Toast.LENGTH_SHORT).show()
             return
         }
-        if (rawDraft.isBlank()) {
-            Toast.makeText(this, "请先在下方正文框语音输入或填入内容后再 AI 润色", Toast.LENGTH_SHORT).show()
+        val isFromAdmissionCapable = sectionKey in setOf(
+            SectionKeys.CASE_SUMMARY,
+            SectionKeys.PRELIM_DX,
+            SectionKeys.DX_BASIS,
+            SectionKeys.DDX
+        ) || blockTitle.contains("鉴别诊断")
+        if (rawDraft.isBlank() && !(isFromAdmissionCapable && admissionContext.isNotBlank())) {
+            val tip = if (isFromAdmissionCapable) {
+                "请先完善入院记录或在此语音输入内容后再点击 AI"
+            } else {
+                "请先在下方正文框语音输入或填入内容后再 AI 润色"
+            }
+            Toast.makeText(this, tip, Toast.LENGTH_SHORT).show()
             return
         }
         aiPolishError = null
@@ -1849,7 +2071,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 blockTitle = blockTitle,
                 templateHint = templateHint,
                 qcItems = qcItems,
-                rawDraft = rawDraft
+                rawDraft = rawDraft,
+                sectionKey = sectionKey,
+                admissionContext = admissionContext
             )
             aiPolishing = false
             result.onSuccess { polished ->
@@ -1860,13 +2084,192 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     blockId = blockId,
                     content = polished
                 )
-                Toast.makeText(this@LiteKeyboardActivity, "AI 润色完成，请核对事实后再发送", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@LiteKeyboardActivity, "AI 处理完成，请核对临床事实后再发送", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 if (err !is CancellationException) {
-                    aiPolishError = err.message ?: "AI 润色失败"
+                    aiPolishError = err.message ?: "AI 处理失败"
                 }
             }
         }
+    }
+
+    private fun requestAdmissionAiParse(patient: PatientRecord, deptDiseaseLabel: String, disease: DiseaseNode) {
+        if (aiBatchBusyTag != null) return
+        val cfg = AiPolishStore.current(this)
+        if (!cfg.isConfigured) {
+            aiTestStatus = null
+            aiModelsFetchStatus = null
+            aiFetchedModels = cfg.cachedModels
+            showAiSettingsScreen = true
+            Toast.makeText(this, "请先填入 DeepSeek / OpenAI 兼容 API Key", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val raw = patient.admissionRawCapture.trim()
+        if (raw.isEmpty()) {
+            Toast.makeText(this, "请先在上方统一语音采集框录入或粘贴病史内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val templates = ClinicalTemplateCatalog.admissionBlocksForDisease(disease)
+        val existingFilled = patient.blocks.count { it.stage == RecordStage.ADMISSION && it.content.isNotBlank() }
+        if (existingFilled > 0) {
+            pendingAiFillConfirm = PendingAiFillConfirm.AdmissionParse(
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                rawCapture = raw,
+                templates = templates,
+                filledCount = existingFilled
+            )
+        } else {
+            executeAdmissionAiParse(patient.id, deptDiseaseLabel, raw, templates, overwriteExisting = true)
+        }
+    }
+
+    private fun executeAdmissionAiParse(
+        patientId: String,
+        deptDiseaseLabel: String,
+        rawCapture: String,
+        templates: List<BlockTemplateNode>,
+        overwriteExisting: Boolean
+    ) {
+        val cfg = AiPolishStore.current(this)
+        aiBatchError = null
+        aiBatchBusyTag = "admission"
+        aiBatchJob?.cancel()
+        val targets = templates.map { tpl ->
+            AdmissionTargetBlock(
+                sectionKey = tpl.sectionKey.ifBlank { tpl.title },
+                title = tpl.title,
+                templateHint = tpl.promptText,
+                isTemplateStandardized = tpl.sectionKey in ClinicalTemplateCatalog.STANDARDIZED_ADMISSION_KEYS
+            )
+        }
+        aiBatchJob = lifecycleScope.launch {
+            val res = AiPolishClient.parseAdmissionCapture(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                rawCapture = rawCapture,
+                targets = targets
+            )
+            aiBatchBusyTag = null
+            res.onSuccess { parsedMap ->
+                val (backup, updated) = PatientNotesStore.applyParsedAdmissionBlocks(
+                    context = this@LiteKeyboardActivity,
+                    patientId = patientId,
+                    templates = templates,
+                    parsedByKeyOrTitle = parsedMap,
+                    overwriteExisting = overwriteExisting
+                )
+                preBatchBlocksBackup = Triple(patientId, "admission", backup)
+                Toast.makeText(
+                    this@LiteKeyboardActivity,
+                    "已自动拆解填入 $updated 个入院分块，请逐块核对后发送",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    aiBatchError = err.message ?: "入院病史拆解失败"
+                }
+            }
+        }
+    }
+
+    private fun requestFirstCourseAiGenerate(patient: PatientRecord, deptDiseaseLabel: String, group: CourseNoteGroup) {
+        if (aiBatchBusyTag != null) return
+        val cfg = AiPolishStore.current(this)
+        if (!cfg.isConfigured) {
+            aiTestStatus = null
+            aiModelsFetchStatus = null
+            aiFetchedModels = cfg.cachedModels
+            showAiSettingsScreen = true
+            Toast.makeText(this, "请先填入 DeepSeek / OpenAI 兼容 API Key", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
+        if (admSummary.isBlank()) {
+            Toast.makeText(this, "请先在「入院」栏目完善入院记录（或入院统一采集框）后再生成首程", Toast.LENGTH_LONG).show()
+            return
+        }
+        val targetKeys = setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX, SectionKeys.DX_BASIS)
+        val existingFilled = group.blocks.count { b ->
+            val matches = b.sectionKey in targetKeys ||
+                b.title.contains("病例特点") ||
+                b.title == "初步诊断" ||
+                b.title.contains("诊断依据")
+            matches && b.content.isNotBlank()
+        }
+        if (existingFilled > 0) {
+            pendingAiFillConfirm = PendingAiFillConfirm.FirstCourseGenerate(
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                admissionSummary = admSummary,
+                filledCount = existingFilled
+            )
+        } else {
+            executeFirstCourseAiGenerate(patient.id, deptDiseaseLabel, group, admSummary, overwriteExisting = true)
+        }
+    }
+
+    private fun executeFirstCourseAiGenerate(
+        patientId: String,
+        deptDiseaseLabel: String,
+        group: CourseNoteGroup,
+        admissionSummary: String,
+        overwriteExisting: Boolean
+    ) {
+        val cfg = AiPolishStore.current(this)
+        aiBatchError = null
+        aiBatchBusyTag = group.groupId
+        aiBatchJob?.cancel()
+        val summaryHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.CASE_SUMMARY }?.templateHint.orEmpty()
+        val prelimHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.PRELIM_DX }?.templateHint.orEmpty()
+        val dxHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.DX_BASIS }?.templateHint.orEmpty()
+        val targets = listOf(
+            CourseTargetBlock(SectionKeys.CASE_SUMMARY, "病例特点", summaryHint),
+            CourseTargetBlock(SectionKeys.PRELIM_DX, "初步诊断", prelimHint),
+            CourseTargetBlock(SectionKeys.DX_BASIS, "诊断依据", dxHint)
+        )
+        aiBatchJob = lifecycleScope.launch {
+            val res = AiPolishClient.generateFirstCourseFromAdmission(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                admissionSummary = admissionSummary,
+                targets = targets
+            )
+            aiBatchBusyTag = null
+            res.onSuccess { generatedMap ->
+                val (backup, updated) = PatientNotesStore.applyGeneratedFirstCourseBlocks(
+                    context = this@LiteKeyboardActivity,
+                    patientId = patientId,
+                    courseGroupId = group.groupId,
+                    generatedByKeyOrTitle = generatedMap,
+                    overwriteExisting = overwriteExisting
+                )
+                preBatchBlocksBackup = Triple(patientId, group.groupId, backup)
+                Toast.makeText(
+                    this@LiteKeyboardActivity,
+                    "已依据入院记录生成 $updated 项首程核心块（诊疗计划保持留空）",
+                    Toast.LENGTH_LONG
+                ).show()
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    aiBatchError = err.message ?: "首程核心块生成失败"
+                }
+            }
+        }
+    }
+
+    private fun cancelBatchAi() {
+        aiBatchJob?.cancel()
+        aiBatchJob = null
+        aiBatchBusyTag = null
+    }
+
+    private fun undoBatchAi() {
+        val snap = preBatchBlocksBackup ?: return
+        PatientNotesStore.restorePatientBlocks(this, snap.first, snap.third)
+        preBatchBlocksBackup = null
+        Toast.makeText(this, "已整批撤销还原操作前的分块内容", Toast.LENGTH_SHORT).show()
     }
 
     private fun cancelAiPolish() {

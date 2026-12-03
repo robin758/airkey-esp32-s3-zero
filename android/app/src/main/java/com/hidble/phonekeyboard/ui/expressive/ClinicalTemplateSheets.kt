@@ -1,5 +1,7 @@
 package com.hidble.phonekeyboard.ui.expressive
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -34,7 +36,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -89,6 +95,9 @@ import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.ThinkingEffort
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * 全屏丝滑「三层可编辑临床模板库与管理页」：
@@ -757,7 +766,7 @@ fun AiSettingsScreen(
         apiKey = apiKey.trim(),
         model = model.trim(),
         thinkingEffort = thinkingEffort,
-        systemPrompt = systemPrompt.trim().ifEmpty { AiPolishStore.DEFAULT_SYSTEM_PROMPT },
+        systemPrompt = systemPrompt.trim(),
         temperature = config.temperature,
         cachedModels = availableModels.ifEmpty { config.cachedModels }
     )
@@ -1017,32 +1026,71 @@ fun AiSettingsScreen(
                     }
                 }
 
-                // 4. 防幻觉临床系统提示词
+                // 4. 系统提示词（默认留空，可一键选用临床规范预设或自由编辑）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "4. 防幻觉临床系统提示词",
+                        text = "4. 系统提示词（默认留空，按需选用或自编）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary,
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "恢复默认",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.primary,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { systemPrompt = AiPolishStore.DEFAULT_SYSTEM_PROMPT }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    if (systemPrompt.isNotBlank()) {
+                        Text(
+                            text = "清空",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.error,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { systemPrompt = "" }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    AiPolishStore.PROMPT_PRESETS.forEach { preset ->
+                        val active = systemPrompt.trim() == preset.prompt.trim()
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                systemPrompt = preset.prompt
+                            },
+                            shape = CircleShape,
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                        ) {
+                            Text(
+                                text = "选用：${preset.label}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                val matchedPreset = AiPolishStore.PROMPT_PRESETS.firstOrNull { it.prompt.trim() == systemPrompt.trim() }
+                Text(
+                    text = matchedPreset?.desc
+                        ?: if (systemPrompt.isBlank()) "当前未设自定义提示词；可点上方「选用」快速填入预设，或在下方自由编写"
+                        else "当前使用您的自定义提示词",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant
+                )
 
                 OutlinedTextField(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
-                    minLines = 5,
+                    placeholder = { Text("默认留空；可点上方预设一键填入，或输入您自己的临床病历书写风格与润色要求…") },
+                    minLines = 4,
                     maxLines = 10,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1120,10 +1168,143 @@ fun AiSettingsScreen(
     }
 }
 
+/** 解析 yyyy-MM-dd HH:mm 到 Calendar，解析失败自动回退当前时间 */
+private fun parseCourseDateTimeToCalendar(raw: String): Calendar {
+    val cal = Calendar.getInstance()
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+    val parsed = runCatching { fmt.parse(raw.trim()) }.getOrNull()
+    if (parsed != null) cal.time = parsed
+    return cal
+}
+
+/** 点选式病程日期时间选择器（日历弹窗 + 24小时时钟弹窗 + 今天/昨天/前天快选，无需手动打字） */
+@Composable
+private fun CourseDateTimePickerRow(
+    dateTimeText: String,
+    onDateTimeChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val cal = remember(dateTimeText) { parseCourseDateTimeToCalendar(dateTimeText) }
+    val fmtDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
+    val fmtTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val fmtFull = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    val displayDate = fmtDate.format(cal.time)
+    val displayTime = fmtTime.format(cal.time)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("病程日期时间（点选）", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
+            listOf(0 to "今天", -1 to "昨天", -2 to "前天").forEach { (offset, label) ->
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        val target = Calendar.getInstance().apply {
+                            if (offset != 0) add(Calendar.DAY_OF_YEAR, offset)
+                            set(Calendar.HOUR_OF_DAY, cal.get(Calendar.HOUR_OF_DAY))
+                            set(Calendar.MINUTE, cal.get(Calendar.MINUTE))
+                        }
+                        onDateTimeChange(fmtFull.format(target.time))
+                    },
+                    shape = CircleShape,
+                    color = cs.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val cur = parseCourseDateTimeToCalendar(dateTimeText)
+                    DatePickerDialog(
+                        context,
+                        { _, year, month, dayOfMonth ->
+                            cur.set(Calendar.YEAR, year)
+                            cur.set(Calendar.MONTH, month)
+                            cur.set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                            onDateTimeChange(fmtFull.format(cur.time))
+                        },
+                        cur.get(Calendar.YEAR),
+                        cur.get(Calendar.MONTH),
+                        cur.get(Calendar.DAY_OF_MONTH)
+                    ).show()
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = cs.primaryContainer.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.25f)),
+                modifier = Modifier.weight(1.2f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.DateRange, contentDescription = "选择日期", tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Column {
+                        Text("日期", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text(displayDate, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = cs.onSurface)
+                    }
+                }
+            }
+
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val cur = parseCourseDateTimeToCalendar(dateTimeText)
+                    TimePickerDialog(
+                        context,
+                        { _, hourOfDay, minute ->
+                            cur.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                            cur.set(Calendar.MINUTE, minute)
+                            onDateTimeChange(fmtFull.format(cur.time))
+                        },
+                        cur.get(Calendar.HOUR_OF_DAY),
+                        cur.get(Calendar.MINUTE),
+                        true
+                    ).show()
+                },
+                shape = RoundedCornerShape(16.dp),
+                color = cs.secondaryContainer.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.3f)),
+                modifier = Modifier.weight(0.85f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = "选择时间", tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Column {
+                        Text("时间", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text(displayTime, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = cs.onSurface)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 新建按日期归档的「单次病程记录」抽屉：
- * 临床标准 6 步顺位快选（首程 → 首次主治查房 → 首次主任查房 → 日常病程 → 主治查房 → 主任查房），
- * 自动填充日期时间并匹配当前患者病种下的小病程分块模板。
+ * - 临床标准 6 步顺位快选（首程 → 首次主治查房 → 首次主任查房 → 日常病程 → 主治查房 → 主任查房）；
+ * - 点选式日历 + 24小时时钟选择日期时间；
+ * - 勾选模板分块 + 支持直接输入新增自定义小病程模块名。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1131,7 +1312,7 @@ fun AddCourseNoteSheet(
     patient: PatientRecord,
     disease: DiseaseNode,
     suggestedPreset: ClinicalTemplateCatalog.CourseTypePreset,
-    onConfirm: (courseDate: String, courseTitle: String, templates: List<BlockTemplateNode>) -> Unit,
+    onConfirm: (courseDate: String, courseTitle: String, templates: List<BlockTemplateNode>, customTitles: List<String>) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1148,6 +1329,8 @@ fun AddCourseNoteSheet(
     var checkedIds by remember(templateBlocks) {
         mutableStateOf(templateBlocks.map { it.id }.toSet())
     }
+    var customDraft by remember { mutableStateOf("") }
+    var customTitles by remember { mutableStateOf<List<String>>(emptyList()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1158,13 +1341,14 @@ fun AddCourseNoteSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             OrionSheetHeader(
                 title = "添加按日期病程记录",
-                subtitle = "${patient.displayTitle} · ${disease.name}（自动按日期排序，点开编辑小病程）",
+                subtitle = "${patient.displayTitle} · ${disease.name}（创建后默认折叠，点击展开小病程）",
                 icon = Icons.Rounded.EditNote,
                 accent = cs.primary
             )
@@ -1203,65 +1387,34 @@ fun AddCourseNoteSheet(
                     }
                 }
 
-                // 2. 日期时间 + 快速切换今天/昨天/前天
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("2. 病程日期时间", style = MaterialTheme.typography.titleSmall, color = cs.primary, modifier = Modifier.weight(1f))
-                    listOf(0 to "今天", -1 to "昨天", -2 to "前天").forEach { (offset, label) ->
-                        Surface(
-                            onClick = { courseDate = PatientNotesStore.currentCourseDateTimeString(offset) },
-                            shape = CircleShape,
-                            color = cs.surfaceContainerHigh
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
+                // 2. 点选式日期时间 + 可改病程标题
+                CourseDateTimePickerRow(
+                    dateTimeText = courseDate,
+                    onDateTimeChange = { courseDate = it }
+                )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = courseDate,
-                        onValueChange = { courseDate = it },
-                        label = { Text("日期时间") },
-                        placeholder = { Text("2026-12-03 09:30") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(1.05f)
-                    )
-                    OutlinedTextField(
-                        value = courseTitle,
-                        onValueChange = { courseTitle = it },
-                        label = { Text("病程标题") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.weight(0.95f)
-                    )
-                }
+                OutlinedTextField(
+                    value = courseTitle,
+                    onValueChange = { courseTitle = it },
+                    label = { Text("病程标题（可自由改名）") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                // 3. 勾选小病程分块（全部取消勾选则建 1 个空白病程块）
+                // 3. 勾选小病程分块 + 自定义新增小模块名
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "3. 本次包含的小病程分块（${checkedIds.size}/${templateBlocks.size}）",
+                        text = "3. 包含的小病程模块（${checkedIds.size + customTitles.size} 块）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary,
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        text = if (checkedIds.isNotEmpty()) "改建空白" else "全选模板",
+                        text = if (checkedIds.isNotEmpty()) "取消模板" else "全选模板",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = cs.primary,
                         modifier = Modifier
@@ -1310,12 +1463,83 @@ fun AddCourseNoteSheet(
                     }
                 }
 
+                // 自定义小病程名称输入框（支持自由添加）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = customDraft,
+                        onValueChange = { customDraft = it },
+                        placeholder = { Text("自定义小病程名称，如：会诊意见") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = {
+                            val clean = customDraft.trim()
+                            if (clean.isNotEmpty()) {
+                                customTitles = customTitles + clean
+                                customDraft = ""
+                            }
+                        },
+                        enabled = customDraft.trim().isNotEmpty(),
+                        shape = CircleShape,
+                        color = if (customDraft.trim().isNotEmpty()) cs.primaryContainer else cs.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("添加", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
+                        }
+                    }
+                }
+
+                if (customTitles.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        customTitles.forEachIndexed { idx, ct ->
+                            Surface(shape = CircleShape, color = cs.secondaryContainer) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(ct, style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = "移除",
+                                        tint = cs.onSecondaryContainer,
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                customTitles = customTitles.filterIndexed { i, _ -> i != idx }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val chosenTemplates = templateBlocks.filter { it.id in checkedIds }
+                val totalSelected = chosenTemplates.size + customTitles.size + if (customDraft.trim().isNotEmpty()) 1 else 0
                 OrionActionButton(
-                    text = if (chosenTemplates.isEmpty()) "创建空白病程记录" else "创建本次病程（${chosenTemplates.size} 块）",
+                    text = if (totalSelected == 0) "创建空白病程记录" else "创建本次病程（$totalSelected 块）",
                     icon = Icons.Rounded.Add,
                     enabled = courseTitle.trim().isNotEmpty(),
-                    onClick = { onConfirm(courseDate.trim(), courseTitle.trim(), chosenTemplates) },
+                    onClick = {
+                        val finalCustom = (customTitles + customDraft.trim()).filter { it.isNotEmpty() }
+                        onConfirm(courseDate.trim(), courseTitle.trim(), chosenTemplates, finalCustom)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1323,7 +1547,7 @@ fun AddCourseNoteSheet(
     }
 }
 
-/** 修改单次病程的日期时间与名称 */
+/** 修改单次病程的日期时间与名称（点选式日期时间） */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun EditCourseMetaSheet(
@@ -1345,13 +1569,14 @@ fun EditCourseMetaSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             OrionSheetHeader(
                 title = "修改病程日期与标题",
-                subtitle = "日期格式 yyyy-MM-dd HH:mm 将自动参与时间轴排序",
+                subtitle = "点选日期与时间后将自动按时间轴排序",
                 icon = Icons.Rounded.Edit,
                 accent = cs.primary
             )
@@ -1361,29 +1586,9 @@ fun EditCourseMetaSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "今天", -1 to "昨天", -2 to "前天").forEach { (offset, label) ->
-                        Surface(
-                            onClick = { dateText = PatientNotesStore.currentCourseDateTimeString(offset) },
-                            shape = CircleShape,
-                            color = cs.surfaceContainerHigh
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = dateText,
-                    onValueChange = { dateText = it },
-                    label = { Text("病程日期时间") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
+                CourseDateTimePickerRow(
+                    dateTimeText = dateText,
+                    onDateTimeChange = { dateText = it }
                 )
                 OutlinedTextField(
                     value = titleText,
@@ -1549,7 +1754,7 @@ fun DepartmentEditSheet(
                             border = if (blankActive) BorderStroke(1.2.dp, cs.primary) else null
                         ) {
                             Text(
-                                text = "仅带「通用模板」起步",
+                                text = "基于「通用模板」起步",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (blankActive) FontWeight.Bold else FontWeight.Medium
                                 ),
@@ -1557,7 +1762,7 @@ fun DepartmentEditSheet(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
-                        departments.forEach { src ->
+                        departments.filterNot { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }.forEach { src ->
                             val active = cloneSourceId == src.id
                             Surface(
                                 onClick = { cloneSourceId = src.id },
@@ -1679,7 +1884,9 @@ fun DiseaseEditSheet(
                             )
                         }
                         allDepartments.forEach { d ->
-                            d.diseases.forEach { dis ->
+                            d.diseases
+                                .filterNot { d.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && it.isGeneral }
+                                .forEach { dis ->
                                 val pair = d.id to dis.id
                                 val active = cloneSource == pair
                                 val label = if (allDepartments.size > 1) "${d.name} · ${dis.name}" else dis.name

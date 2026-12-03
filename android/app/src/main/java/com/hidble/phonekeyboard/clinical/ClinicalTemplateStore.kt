@@ -373,13 +373,35 @@ object ClinicalTemplateStore {
                             cat.title.contains("出院") && cat.stage != RecordStage.DISCHARGE -> RecordStage.DISCHARGE
                             else -> cat.stage
                         }
-                        if (targetStage != cat.stage) {
+                        val stageFixed = if (targetStage != cat.stage) {
                             cat.copy(
                                 stage = targetStage,
                                 blocks = cat.blocks.map { it.copy(stage = targetStage) }
                             )
                         } else {
                             cat
+                        }
+                        // 无损将旧版首次病程的「初步诊断与诊断依据」拆为独立的「初步诊断」+「诊断依据」（共 5 块）
+                        if (stageFixed.stage == RecordStage.COURSE &&
+                            stageFixed.title.contains("首次病程") &&
+                            stageFixed.blocks.none { it.sectionKey == SectionKeys.PRELIM_DX }
+                        ) {
+                            val nextBlocks = stageFixed.blocks.toMutableList()
+                            val dxIdx = nextBlocks.indexOfFirst {
+                                it.sectionKey == SectionKeys.DX_BASIS || it.title.contains("诊断依据")
+                            }
+                            if (dxIdx >= 0) {
+                                val oldDx = nextBlocks[dxIdx]
+                                if (oldDx.title == "初步诊断与诊断依据") {
+                                    nextBlocks[dxIdx] = oldDx.copy(title = "诊断依据")
+                                }
+                                nextBlocks.add(dxIdx, ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
+                            } else {
+                                nextBlocks.add(ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
+                            }
+                            stageFixed.copy(blocks = nextBlocks)
+                        } else {
+                            stageFixed
                         }
                     }
                     val hasDaily = upgradedCats.any { it.stage == RecordStage.COURSE && it.title.contains("日常") }

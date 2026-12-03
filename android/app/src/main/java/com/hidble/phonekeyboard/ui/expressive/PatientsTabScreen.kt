@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1071,6 +1072,7 @@ fun BlockTitleSheet(
     isRename: Boolean,
     initialTitle: String,
     initialStage: RecordStage = RecordStage.ADMISSION,
+    lockedToCourseTitle: String? = null,
     onConfirm: (title: String, stage: RecordStage) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1078,6 +1080,12 @@ fun BlockTitleSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(initialTitle, isRename) { mutableStateOf(initialTitle) }
     var stage by remember(initialStage, isRename) { mutableStateOf(initialStage) }
+    val isCourseAdd = !isRename && !lockedToCourseTitle.isNullOrBlank()
+    val suggestions = if (isCourseAdd || stage == RecordStage.COURSE) {
+        PatientNotesStore.SUGGESTED_COURSE_BLOCK_TITLES
+    } else {
+        PatientNotesStore.SUGGESTED_BLOCK_TITLES
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1088,13 +1096,22 @@ fun BlockTitleSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             OrionSheetHeader(
-                title = if (isRename) "修改信息块标题与阶段" else "新建空白信息块",
-                subtitle = "可自定义任意标题并调整归属阶段",
+                title = when {
+                    isRename -> "修改信息块标题与阶段"
+                    isCourseAdd -> "为「$lockedToCourseTitle」新增模块"
+                    else -> "新建空白信息块"
+                },
+                subtitle = if (isCourseAdd) {
+                    "在下方输入框自由输入任意模块名，或点选常用病程名"
+                } else {
+                    "可自由输入任意标题并调整归属阶段"
+                },
                 icon = Icons.Rounded.EditNote,
                 accent = cs.primary
             )
@@ -1107,41 +1124,49 @@ fun BlockTitleSheet(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    placeholder = { Text("例如：现病史、既往史、外院CT、家属沟通") },
+                    label = { Text("模块名称（可自由输入）") },
+                    placeholder = {
+                        Text(
+                            if (isCourseAdd) "例如：病例特点、会诊意见、心电图复查、病情变化"
+                            else "例如：现病史、既往史、外院CT、家属沟通"
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("归属阶段", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RecordStage.entries.forEach { st ->
-                        val active = stage == st
-                        Surface(
-                            onClick = { stage = st },
-                            shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.dp, cs.primary) else null
-                        ) {
-                            Text(
-                                text = st.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
+                if (!isCourseAdd) {
+                    Text("归属阶段", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RecordStage.entries.forEach { st ->
+                            val active = stage == st
+                            Surface(
+                                onClick = { stage = st },
+                                shape = CircleShape,
+                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                border = if (active) BorderStroke(1.dp, cs.primary) else null
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
-                Text("常用块标题（点选）", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                Text("常用块名称（可选快填，也可直接手打）", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    PatientNotesStore.SUGGESTED_BLOCK_TITLES.forEach { preset ->
+                    suggestions.forEach { preset ->
                         val active = title.trim() == preset
                         Surface(
                             onClick = { title = preset },
@@ -1164,7 +1189,7 @@ fun BlockTitleSheet(
                     text = if (isRename) "保存修改" else "创建并开始录入",
                     icon = if (isRename) Icons.Rounded.Save else Icons.Rounded.Add,
                     enabled = title.trim().isNotEmpty(),
-                    onClick = { onConfirm(title.trim(), stage) },
+                    onClick = { onConfirm(title.trim(), if (isCourseAdd) RecordStage.COURSE else stage) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

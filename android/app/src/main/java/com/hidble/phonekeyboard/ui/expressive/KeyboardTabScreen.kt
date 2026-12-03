@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
@@ -113,6 +115,10 @@ fun KeyboardTabScreen(
     phrases: List<String>,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
+    aiConfigured: Boolean,
+    aiPolishing: Boolean,
+    aiError: String?,
+    canUndoAiPolish: Boolean,
     latestClip: ReceivedClipboardItem?,
     totalClipCount: Int,
     clipError: String?,
@@ -120,6 +126,11 @@ fun KeyboardTabScreen(
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
     onOpenFullscreenEditor: () -> Unit,
+    onAiPolish: () -> Unit,
+    onCancelAiPolish: () -> Unit,
+    onUndoAiPolish: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onDismissAiError: () -> Unit,
     onPasteTap: () -> Unit,
     onPasteLongPress: () -> Unit,
     onClearInput: () -> Unit,
@@ -329,6 +340,89 @@ fun KeyboardTabScreen(
                     }
                 }
 
+                // AI 润色进度 / 错误 / 一键撤销还原条
+                if (aiPolishing) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Indigo.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = ExpressiveAccents.Indigo
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "AI 正在润色输入内容…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ExpressiveAccents.Indigo,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "取消",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.error,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onCancelAiPolish() }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                } else if (aiError != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.errorContainer.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(aiError, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "关闭",
+                                tint = cs.onErrorContainer,
+                                modifier = Modifier.size(18.dp).clickable { onDismissAiError() }
+                            )
+                        }
+                    }
+                } else if (canUndoAiPolish) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Safe.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, null, tint = ExpressiveAccents.Safe, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("AI 已润色，可核对后发送到电脑", style = MaterialTheme.typography.labelSmall, color = ExpressiveAccents.Safe, modifier = Modifier.weight(1f))
+                            Text(
+                                text = "撤销还原",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary,
+                                modifier = Modifier.clip(CircleShape).clickable { onUndoAiPolish() }.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
                 // 大面积清爽文本输入区
                 Box(
                     modifier = Modifier
@@ -340,7 +434,7 @@ fun KeyboardTabScreen(
                 ) {
                     if (textValue.text.isEmpty()) {
                         Text(
-                            text = "在此输入或粘贴要键入电脑的文字…\n提示：长按上方「粘贴」可直接粘贴并发送",
+                            text = "在此输入或粘贴要键入电脑的文字…\n提示：支持点下方「AI 润色」整理，长按「粘贴」可直接发送",
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant.copy(alpha = 0.55f)
                         )
@@ -348,7 +442,7 @@ fun KeyboardTabScreen(
                     BasicTextField(
                         value = textValue,
                         onValueChange = onTextChange,
-                        enabled = !outputProgress.active,
+                        enabled = !outputProgress.active && !aiPolishing,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                         cursorBrush = SolidColor(cs.primary),
                         modifier = Modifier
@@ -474,12 +568,33 @@ fun KeyboardTabScreen(
             label = "action_zone"
         ) { isSending ->
             if (!isSending) {
-                OrionActionButton(
-                    text = "发送到电脑",
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    onClick = onSendPrimary,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OrionActionButton(
+                        text = when {
+                            aiPolishing -> "润色中…"
+                            !aiConfigured -> "配置 AI"
+                            else -> "AI 润色"
+                        },
+                        icon = Icons.Rounded.AutoAwesome,
+                        tonal = true,
+                        enabled = !aiPolishing,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (!aiConfigured) onOpenAiSettings() else onAiPolish()
+                        },
+                        modifier = Modifier.weight(0.78f)
+                    )
+                    OrionActionButton(
+                        text = "发送到电脑",
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        enabled = !aiPolishing,
+                        onClick = onSendPrimary,
+                        modifier = Modifier.weight(1.22f)
+                    )
+                }
             } else {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),

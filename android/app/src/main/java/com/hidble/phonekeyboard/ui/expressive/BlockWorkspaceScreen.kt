@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -56,11 +58,15 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,6 +86,7 @@ import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.RecordStage
+import com.hidble.phonekeyboard.clinical.SectionKeys
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,11 +125,23 @@ fun BlockWorkspaceScreen(
     macHexEnabled: Boolean,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
+    aiConfigured: Boolean,
+    aiBatchBusyTag: String?,
+    aiBatchError: String?,
+    canUndoBatchTag: String?,
     latestClip: ReceivedClipboardItem?,
     totalClipCount: Int,
     clipError: String?,
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
+    onUpdateAdmissionCapture: (String) -> Unit,
+    onPasteAdmissionCapture: () -> Unit,
+    onTriggerAdmissionAiParse: () -> Unit,
+    onTriggerFirstCourseAiGenerate: (CourseNoteGroup) -> Unit,
+    onCancelBatchAi: () -> Unit,
+    onUndoBatchAi: () -> Unit,
+    onDismissBatchAiError: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onToggleCourseExpand: (String) -> Unit,
     onToggleCourseSortOrder: () -> Unit,
     onAddCourseNote: () -> Unit,
@@ -469,6 +488,30 @@ fun BlockWorkspaceScreen(
                 }
             }
 
+            // 4.5 入院栏目顶部：可折叠「入院病史统一语音采集框」（床边一口气语音采集 → AI 自动拆解并按模板填入下方各独立分块）
+            if (selectedStage == RecordStage.ADMISSION) {
+                item(key = "admission_unified_capture") {
+                    AdmissionUnifiedCaptureCard(
+                        patientId = patient.id,
+                        captureText = patient.admissionRawCapture,
+                        hasFilledAdmissionBlocks = visibleBlocks.any { it.content.isNotBlank() },
+                        aiConfigured = aiConfigured,
+                        parsing = aiBatchBusyTag == "admission",
+                        otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != "admission",
+                        errorText = if (aiBatchBusyTag == null) aiBatchError else null,
+                        canUndo = canUndoBatchTag == "admission",
+                        onCaptureChange = onUpdateAdmissionCapture,
+                        onPaste = onPasteAdmissionCapture,
+                        onClear = { onUpdateAdmissionCapture("") },
+                        onTriggerParse = onTriggerAdmissionAiParse,
+                        onCancel = onCancelBatchAi,
+                        onUndo = onUndoBatchAi,
+                        onDismissError = onDismissBatchAiError,
+                        onOpenAiSettings = onOpenAiSettings
+                    )
+                }
+            }
+
             // 5. 分块列表（其中「病程」栏目采用按日期排序的折叠时间轴，点开才展开小病程分块）
             if (selectedStage == RecordStage.COURSE) {
                 if (courseGroups.isEmpty()) {
@@ -595,6 +638,16 @@ fun BlockWorkspaceScreen(
                             expanded = expandedCourseGroupId == group.groupId,
                             accent = accent,
                             sendingBusy = outputProgress.active,
+                            aiConfigured = aiConfigured,
+                            aiGeneratingThis = aiBatchBusyTag == group.groupId,
+                            otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != group.groupId,
+                            aiErrorText = if (expandedCourseGroupId == group.groupId && aiBatchBusyTag == null) aiBatchError else null,
+                            canUndoThis = canUndoBatchTag == group.groupId,
+                            onTriggerFirstCourseAi = { onTriggerFirstCourseAiGenerate(group) },
+                            onCancelBatchAi = onCancelBatchAi,
+                            onUndoBatchAi = onUndoBatchAi,
+                            onDismissBatchAiError = onDismissBatchAiError,
+                            onOpenAiSettings = onOpenAiSettings,
                             onToggleExpand = { onToggleCourseExpand(group.groupId) },
                             onEditMeta = { onEditCourseMeta(group) },
                             onAddSubBlock = { onAddBlockToCourse(group) },
@@ -787,12 +840,271 @@ private fun StageFilterPill(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun AdmissionUnifiedCaptureCard(
+    patientId: String,
+    captureText: String,
+    hasFilledAdmissionBlocks: Boolean,
+    aiConfigured: Boolean,
+    parsing: Boolean,
+    otherAiBusy: Boolean,
+    errorText: String?,
+    canUndo: Boolean,
+    onCaptureChange: (String) -> Unit,
+    onPaste: () -> Unit,
+    onClear: () -> Unit,
+    onTriggerParse: () -> Unit,
+    onCancel: () -> Unit,
+    onUndo: () -> Unit,
+    onDismissError: () -> Unit,
+    onOpenAiSettings: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    var expanded by remember(patientId) { mutableStateOf(!hasFilledAdmissionBlocks) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.28f))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        expanded = !expanded
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OrionTonalIcon(
+                    icon = Icons.Rounded.AutoAwesome,
+                    accent = ExpressiveAccents.Indigo,
+                    shape = MaterialShapes.SoftBurst.toShape(),
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "入院病史统一语音采集（AI 自动拆块）",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (captureText.isBlank()) {
+                            "一次性语音录入全部病史/查体，一键按模板拆填下方各块"
+                        } else {
+                            "已暂存 ${captureText.length} 字 · 点开可继续语音补充或重新拆解"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = expanded || parsing || canUndo) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    OutlinedTextField(
+                        value = captureText,
+                        onValueChange = onCaptureChange,
+                        enabled = !parsing,
+                        placeholder = {
+                            Text("床边一次性语音录入主诉、现病史、既往/个人/婚育/家族史、体格检查与辅助检查；AI 拆块时会自动把阳性特异性发现放在最前面，后面按标准模板去冲突补全…")
+                        },
+                        minLines = 4,
+                        maxLines = 8,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (parsing) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = ExpressiveAccents.Indigo.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = ExpressiveAccents.Indigo
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "AI 正在拆解病史并按模板生成入院各块…",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ExpressiveAccents.Indigo,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "取消",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.error,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onCancel() }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    } else if (errorText != null) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.errorContainer.copy(alpha = 0.55f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = errorText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "关闭错误",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onDismissError() }
+                                )
+                            }
+                        }
+                    } else if (canUndo) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = ExpressiveAccents.Safe.copy(alpha = 0.14f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, null, tint = ExpressiveAccents.Safe, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "已填入下方入院各块，请点开核对后发送",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ExpressiveAccents.Safe,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "整批撤销",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.primary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onUndo() }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !parsing, onClick = onPaste)
+                        if (captureText.isNotEmpty() && !parsing) {
+                            BlockTinyAction(Icons.Rounded.Clear, "清空", enabled = true, onClick = onClear)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (!aiConfigured) onOpenAiSettings() else onTriggerParse()
+                            },
+                            enabled = !parsing && !otherAiBusy && (captureText.isNotBlank() || !aiConfigured),
+                            shape = CircleShape,
+                            color = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.primary else cs.surfaceContainerHighest
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = when {
+                                        parsing -> "拆解中…"
+                                        !aiConfigured -> "先配置 AI"
+                                        else -> "AI 拆解填入各块"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "提示：既往/个人/婚育/家族史及体格检查会自动「阳性特异性前置 + 常规模板去冲突补全」，填完可点进任意块微调。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun CourseNoteGroupCard(
     group: CourseNoteGroup,
     patientBlocks: List<PatientBlock>,
     expanded: Boolean,
     accent: Color,
     sendingBusy: Boolean,
+    aiConfigured: Boolean,
+    aiGeneratingThis: Boolean,
+    otherAiBusy: Boolean,
+    aiErrorText: String?,
+    canUndoThis: Boolean,
+    onTriggerFirstCourseAi: () -> Unit,
+    onCancelBatchAi: () -> Unit,
+    onUndoBatchAi: () -> Unit,
+    onDismissBatchAiError: () -> Unit,
+    onOpenAiSettings: () -> Unit,
     onToggleExpand: () -> Unit,
     onEditMeta: () -> Unit,
     onAddSubBlock: () -> Unit,
@@ -918,14 +1230,108 @@ private fun CourseNoteGroupCard(
                 )
             }
 
-            // 点开后呈现该次病程下的各个小病程分块（点击任意块即进入上下分框语音+AI录入）
+            // 点开后呈现该次病程下的各个小病程分块（首次病程顶部额外提供「依据入院记录 AI 生成」入口）
             AnimatedVisibility(visible = expanded) {
+                val isFirstCourse = group.title.contains("首次病程") ||
+                    group.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
+                    if (isFirstCourse) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = ExpressiveAccents.Indigo.copy(alpha = 0.10f),
+                            border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.22f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "联动入院记录生成首程核心块",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = ExpressiveAccents.Indigo
+                                        )
+                                        Text(
+                                            text = "自动填入「病例特点 / 初步诊断 / 诊断依据」，诊疗计划留空",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            when {
+                                                aiGeneratingThis -> onCancelBatchAi()
+                                                !aiConfigured -> onOpenAiSettings()
+                                                else -> onTriggerFirstCourseAi()
+                                            }
+                                        },
+                                        enabled = !otherAiBusy,
+                                        shape = CircleShape,
+                                        color = if (aiGeneratingThis) cs.errorContainer else ExpressiveAccents.Indigo
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (aiGeneratingThis) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(13.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                    color = cs.onErrorContainer
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
+                                            } else {
+                                                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = if (aiConfigured) "AI 生成" else "配 AI",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (aiErrorText != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
+                                        Icon(
+                                            imageVector = Icons.Rounded.Clear,
+                                            contentDescription = "关闭",
+                                            tint = cs.error,
+                                            modifier = Modifier.size(16.dp).clickable { onDismissBatchAiError() }
+                                        )
+                                    }
+                                } else if (canUndoThis) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("已依据入院记录填入，请核对后发送", style = MaterialTheme.typography.labelSmall, color = ExpressiveAccents.Safe, modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = "整批撤销",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = cs.primary,
+                                            modifier = Modifier.clip(CircleShape).clickable { onUndoBatchAi() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     group.blocks.forEachIndexed { subIdx, block ->
                         val subAccent = blockPaletteAccents[subIdx % blockPaletteAccents.size]
                         val fullIdx = patientBlocks.indexOfFirst { it.id == block.id }

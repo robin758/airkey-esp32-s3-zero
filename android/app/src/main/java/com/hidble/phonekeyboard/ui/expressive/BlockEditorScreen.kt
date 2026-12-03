@@ -93,6 +93,7 @@ fun ExpandedBlockEditorScreen(
     patientTitle: String,
     deptDiseaseLabel: String,
     block: PatientBlock,
+    hasAdmissionContext: Boolean = false,
     unicodeMode: Int,
     macHexEnabled: Boolean,
     phrases: List<String>,
@@ -128,15 +129,31 @@ fun ExpandedBlockEditorScreen(
         }
     }
 
+    val isDdx = block.sectionKey == SectionKeys.DDX || block.title.contains("鉴别诊断")
+    val isFromAdmissionCapable = block.sectionKey in setOf(
+        SectionKeys.CASE_SUMMARY,
+        SectionKeys.PRELIM_DX,
+        SectionKeys.DX_BASIS
+    )
+    val aiActionLabel = when {
+        isDdx && tfv.text.isNotBlank() -> "AI 润色鉴别"
+        isDdx && hasAdmissionContext -> "AI 生成鉴别"
+        isFromAdmissionCapable && tfv.text.isBlank() && hasAdmissionContext -> "AI 依入院生成"
+        else -> "AI 润色"
+    }
+    val smartPlaceholder = when {
+        isDdx -> "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
+        isFromAdmissionCapable && hasAdmissionContext -> "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
+        block.templateHint.isNotBlank() -> "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「AI 润色」规范整理，再一键发送到电脑。"
+        else -> "在此语音输入或打字录入「${block.title}」内容…\n支持「AI 润色」或「粘贴」，内容自动本机离线保存。"
+    }
+
     ImmersiveTextEditorCore(
         title = block.title,
         subtitlePrefix = "$patientTitle · $deptDiseaseLabel",
-        placeholder = if (block.templateHint.isNotBlank()) {
-            "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「AI 润色」规范整理，再一键发送到电脑。"
-        } else {
-            "在此语音输入或打字录入「${block.title}」内容…\n支持「AI 润色」或「粘贴」，内容自动本机离线保存。"
-        },
+        placeholder = smartPlaceholder,
         sendButtonLabel = "发送「${block.title}」到电脑",
+        aiActionLabel = aiActionLabel,
         textValue = tfv,
         onTextValueChange = { next ->
             tfv = next
@@ -172,7 +189,7 @@ fun ExpandedBlockEditorScreen(
 }
 
 /**
- * 极简模式专属「沉浸放大输入界面」（保持零干扰轻量体验）。
+ * 极简模式专属「沉浸放大输入界面」（同样支持一键 AI 润色与撤销还原）。
  */
 @Composable
 fun MinimalImmersiveEditorScreen(
@@ -182,6 +199,15 @@ fun MinimalImmersiveEditorScreen(
     macHexEnabled: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
+    aiConfigured: Boolean,
+    aiPolishing: Boolean,
+    aiError: String?,
+    canUndoAiPolish: Boolean,
+    onAiPolish: (String) -> Unit,
+    onCancelAiPolish: () -> Unit,
+    onUndoAiPolish: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyText: (String) -> Unit,
     onSendText: (String) -> Unit,
@@ -196,8 +222,9 @@ fun MinimalImmersiveEditorScreen(
     ImmersiveTextEditorCore(
         title = "沉浸输入",
         subtitlePrefix = "极简模式",
-        placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n提示：长按「粘贴」可直接粘贴并发送。",
+        placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n支持「AI 润色」整理，长按「粘贴」可直接粘贴并发送。",
         sendButtonLabel = "发送到电脑",
+        aiActionLabel = "AI 润色",
         textValue = textValue,
         onTextValueChange = onTextChange,
         templateHint = "",
@@ -206,16 +233,16 @@ fun MinimalImmersiveEditorScreen(
         macHexEnabled = macHexEnabled,
         phrases = phrases,
         outputProgress = outputProgress,
-        aiConfigured = false,
-        aiPolishing = false,
-        aiError = null,
-        canUndoAiPolish = false,
+        aiConfigured = aiConfigured,
+        aiPolishing = aiPolishing,
+        aiError = aiError,
+        canUndoAiPolish = canUndoAiPolish,
         onRenameTitle = null,
-        onAiPolish = null,
-        onCancelAiPolish = {},
-        onUndoAiPolish = {},
-        onOpenAiSettings = {},
-        onDismissAiError = {},
+        onAiPolish = { draft, _ -> onAiPolish(draft) },
+        onCancelAiPolish = onCancelAiPolish,
+        onUndoAiPolish = onUndoAiPolish,
+        onOpenAiSettings = onOpenAiSettings,
+        onDismissAiError = onDismissAiError,
         onReadClipboard = onReadClipboard,
         onCopyText = onCopyText,
         onSendText = onSendText,
@@ -236,6 +263,7 @@ private fun ImmersiveTextEditorCore(
     subtitlePrefix: String,
     placeholder: String,
     sendButtonLabel: String,
+    aiActionLabel: String,
     textValue: TextFieldValue,
     onTextValueChange: (TextFieldValue) -> Unit,
     templateHint: String,
@@ -734,6 +762,7 @@ private fun ImmersiveTextEditorCore(
                 ) {
                     if (onAiPolish != null) {
                         AiPolishCompactPill(
+                            label = aiActionLabel,
                             configured = aiConfigured,
                             polishing = aiPolishing,
                             enabled = !outputProgress.active,
@@ -941,9 +970,9 @@ private fun ImmersiveTextEditorCore(
                     ) {
                         OrionActionButton(
                             text = when {
-                                aiPolishing -> "润色中…"
+                                aiPolishing -> "处理中…"
                                 !aiConfigured -> "配置 AI"
-                                else -> "AI 润色"
+                                else -> aiActionLabel
                             },
                             icon = Icons.Rounded.AutoAwesome,
                             tonal = true,
@@ -953,14 +982,14 @@ private fun ImmersiveTextEditorCore(
                                 if (!aiConfigured) onOpenAiSettings()
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             },
-                            modifier = Modifier.weight(0.78f)
+                            modifier = Modifier.weight(0.88f)
                         )
                         OrionActionButton(
                             text = "发送到电脑",
                             icon = Icons.AutoMirrored.Rounded.Send,
                             enabled = textValue.text.isNotBlank() && !aiPolishing,
                             onClick = { onSendText(textValue.text) },
-                            modifier = Modifier.weight(1.22f)
+                            modifier = Modifier.weight(1.12f)
                         )
                     }
                 } else {
@@ -979,6 +1008,7 @@ private fun ImmersiveTextEditorCore(
 
 @Composable
 private fun AiPolishCompactPill(
+    label: String,
     configured: Boolean,
     polishing: Boolean,
     enabled: Boolean,
@@ -1002,7 +1032,7 @@ private fun AiPolishCompactPill(
         } else {
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "AI 润色",
+                contentDescription = label,
                 tint = ExpressiveAccents.Indigo,
                 modifier = Modifier.size(14.dp)
             )
@@ -1010,9 +1040,9 @@ private fun AiPolishCompactPill(
         Spacer(Modifier.width(4.dp))
         Text(
             text = when {
-                polishing -> "取消润色"
+                polishing -> "取消"
                 !configured -> "配置 AI"
-                else -> "AI 润色"
+                else -> label
             },
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
             color = ExpressiveAccents.Indigo

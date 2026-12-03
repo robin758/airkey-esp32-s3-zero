@@ -51,6 +51,7 @@ data class PatientRecord(
     val note: String = "",
     val departmentId: String = ClinicalTemplateCatalog.DEPT_GENERAL_ID,
     val diseaseId: String = ClinicalTemplateCatalog.DISEASE_GENERAL_ID,
+    val admissionRawCapture: String = "",
     val blocks: List<PatientBlock> = emptyList(),
     val createdAtMs: Long,
     val updatedAtMs: Long
@@ -102,6 +103,19 @@ object PatientNotesStore {
         "诊断依据",
         "鉴别诊断",
         "诊疗计划"
+    )
+
+    val SUGGESTED_COURSE_BLOCK_TITLES: List<String> = listOf(
+        "病例特点",
+        "初步诊断",
+        "诊断依据",
+        "鉴别诊断",
+        "诊疗计划",
+        "查房记录",
+        "病情变化",
+        "会诊记录",
+        "有创操作记录",
+        "阶段小结"
     )
 
     private val lock = Any()
@@ -396,13 +410,217 @@ object PatientNotesStore {
         }
     }
 
-    /** 创建按日期归档的一次病程记录（包含多个小分块，若 templates 为空则创建 1 个空白正文块） */
+    /** 更新某患者的「入院病史统一语音采集框」草稿内容 */
+    fun updateAdmissionRawCapture(context: Context, patientId: String, rawText: String) {
+        val app = context.applicationContext
+        initialize(app)
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val nextList = _state.value.patients.map { p ->
+                if (p.id == patientId) p.copy(admissionRawCapture = rawText, updatedAtMs = now) else p
+            }
+            saveToDiskLocked(app, nextList)
+            _state.value = _state.value.copy(patients = nextList)
+        }
+    }
+
+    /** 汇总当前患者的入院记录信息（优先取已录入的入院各块；若尚未拆块则回退读取统一语音采集大框） */
+    fun buildAdmissionContextSummary(patient: PatientRecord): String {
+        val parts = mutableListOf<String>()
+        if (patient.note.isNotBlank()) {
+            parts += "【患者备注/概况】\n${patient.note.trim()}"
+        }
+        val admBlocks = patient.blocks.filter { it.stage == RecordStage.ADMISSION && it.content.isNotBlank() }
+        if (admBlocks.isNotEmpty()) {
+            admBlocks.forEach { b ->
+                parts += "【${b.title.ifBlank { "入院记录" }}】\n${b.content.trim()}"
+            }
+        } else if (patient.admissionRawCapture.isNotBlank()) {
+            parts += "【入院采集原始记录】\n${patient.admissionRawCapture.trim()}"
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    /**
+     * 将 AI 从入院统一语音采集框拆解出的结果批量填入入院各独立分块：
+     * - 若患者尚未创建对应入院模板块，自动补建；
+     * - 返回 (修改前 blocks 快照, 实际更新的块数)，供 UI 提供整批一键撤销。
+     */
+    fun applyParsedAdmissionBlocks(
+        context: Context,
+        patientId: String,
+        templates: List<BlockTemplateNode>,
+        parsedByKeyOrTitle: Map<String, String>,
+        overwriteExisting: Boolean
+    ): Pair<List<PatientBlock>, Int> {
+        val app = context.applicationContext
+        initialize(app)
+        synchronized(lock) {
+            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return emptyList<PatientBlock>() to 0
+            val backup = patient.blocks
+            val mutableBlocks = patient.blocks.toMutableList()
+            val now = System.currentTimeMillis()
+            var updatedCount = 0
+
+            templates.forEach { tpl ->
+                val parsedText = (parsedByKeyOrTitle[tpl.sectionKey] ?: parsedByKeyOrTitle[tpl.title]).orEmpty().trim()
+                val existingIdx = mutableBlocks.indexOfFirst { b ->
+                    b.stage == RecordStage.ADMISSION && (
+                        (tpl.sectionKey.isNotBlank() && b.sectionKey == tpl.sectionKey) ||
+                            b.title == tpl.title
+                        )
+                }
+                if (existingIdx >= 0) {
+                    val cur = mutableBlocks[existingIdx]
+                    val nextHint = cur.templateHint.ifBlank { tpl.promptText }
+                    if (parsedText.isNotEmpty() && (overwriteExisting || cur.content.isBlank())) {
+                        mutableBlocks[existingIdx] = cur.copy(
+                            content = parsedText,
+                            templateHint = nextHint,
+                            updatedAtMs = now
+                        )
+                        updatedCount++
+                    } else if (nextHint != cur.templateHint) {
+                        mutableBlocks[existingIdx] = cur.copy(templateHint = nextHint)
+                    }
+                } else {
+                    mutableBlocks.add(
+                        PatientBlock(
+                            id = UUID.randomUUID().toString(),
+                            title = tpl.title,
+                            content = parsedText,
+                            templateHint = tpl.promptText,
+                            stage = RecordStage.ADMISSION,
+                            docCategoryTitle = "入院记录",
+                            sectionKey = tpl.sectionKey,
+                            updatedAtMs = now
+                        )
+                    )
+                    if (parsedText.isNotEmpty()) updatedCount++
+                }
+            }
+
+            val nextList = _state.value.patients.map { p ->
+                if (p.id == patientId) p.copy(blocks = mutableBlocks, updatedAtMs = now) else p
+            }
+            saveToDiskLocked(app, nextList)
+            _state.value = _state.value.copy(patients = nextList)
+            return backup to updatedCount
+        }
+    }
+
+    /**
+     * 将 AI 依据入院记录生成的「病例特点 / 初步诊断 / 诊断依据」写入指定首次病程卡片：
+     * - 自动兼容旧版 4 块首次病程（缺独立「初步诊断」块时自动在「诊断依据」前插入并规范标题）；
+     * - 绝不改动「诊疗计划」与「鉴别诊断」；
+     * - 返回 (修改前 blocks 快照, 实际更新块数) 供整批一键撤销。
+     */
+    fun applyGeneratedFirstCourseBlocks(
+        context: Context,
+        patientId: String,
+        courseGroupId: String,
+        generatedByKeyOrTitle: Map<String, String>,
+        overwriteExisting: Boolean
+    ): Pair<List<PatientBlock>, Int> {
+        val app = context.applicationContext
+        initialize(app)
+        synchronized(lock) {
+            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return emptyList<PatientBlock>() to 0
+            val backup = patient.blocks
+            val mutableBlocks = patient.blocks.toMutableList()
+            val now = System.currentTimeMillis()
+            var updatedCount = 0
+
+            fun belongsToGroup(b: PatientBlock): Boolean {
+                val effectiveKey = b.courseGroupId.ifBlank { "legacy_${b.docCategoryTitle.ifBlank { "病程记录" }}" }
+                return b.stage == RecordStage.COURSE && effectiveKey == courseGroupId
+            }
+
+            val groupSample = mutableBlocks.firstOrNull { belongsToGroup(it) } ?: return backup to 0
+            val prelimText = (generatedByKeyOrTitle[SectionKeys.PRELIM_DX] ?: generatedByKeyOrTitle["初步诊断"]).orEmpty().trim()
+            if (prelimText.isNotEmpty() &&
+                mutableBlocks.none { belongsToGroup(it) && (it.sectionKey == SectionKeys.PRELIM_DX || it.title == "初步诊断") }
+            ) {
+                val dxIdx = mutableBlocks.indexOfFirst {
+                    belongsToGroup(it) && (it.sectionKey == SectionKeys.DX_BASIS || it.title.contains("诊断依据"))
+                }
+                val newPrelim = PatientBlock(
+                    id = UUID.randomUUID().toString(),
+                    title = "初步诊断",
+                    content = prelimText,
+                    templateHint = ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(patient.diseaseId).promptText,
+                    stage = RecordStage.COURSE,
+                    docCategoryTitle = groupSample.docCategoryTitle,
+                    sectionKey = SectionKeys.PRELIM_DX,
+                    updatedAtMs = now,
+                    courseGroupId = groupSample.courseGroupId,
+                    courseDate = groupSample.courseDate,
+                    courseTitle = groupSample.courseTitle
+                )
+                if (dxIdx >= 0) {
+                    val oldDx = mutableBlocks[dxIdx]
+                    if (oldDx.title == "初步诊断与诊断依据") {
+                        mutableBlocks[dxIdx] = oldDx.copy(title = "诊断依据")
+                    }
+                    mutableBlocks.add(dxIdx, newPrelim)
+                } else {
+                    mutableBlocks.add(newPrelim)
+                }
+                updatedCount++
+            }
+
+            val allowedKeys = setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX, SectionKeys.DX_BASIS)
+            for (i in mutableBlocks.indices) {
+                val b = mutableBlocks[i]
+                if (!belongsToGroup(b)) continue
+                val key = when {
+                    b.sectionKey in allowedKeys -> b.sectionKey
+                    b.title.contains("病例特点") -> SectionKeys.CASE_SUMMARY
+                    b.title == "初步诊断" -> SectionKeys.PRELIM_DX
+                    b.title.contains("诊断依据") -> SectionKeys.DX_BASIS
+                    else -> null
+                } ?: continue
+                val text = (generatedByKeyOrTitle[key] ?: generatedByKeyOrTitle[b.title]).orEmpty().trim()
+                if (text.isNotEmpty() && (overwriteExisting || b.content.isBlank())) {
+                    // 防止刚新插的 prelim 重复计数
+                    if (b.content != text) {
+                        mutableBlocks[i] = b.copy(content = text, updatedAtMs = now)
+                        updatedCount++
+                    }
+                }
+            }
+
+            val nextList = _state.value.patients.map { p ->
+                if (p.id == patientId) p.copy(blocks = mutableBlocks, updatedAtMs = now) else p
+            }
+            saveToDiskLocked(app, nextList)
+            _state.value = _state.value.copy(patients = nextList)
+            return backup to updatedCount
+        }
+    }
+
+    /** 整批撤销还原患者全部信息块到操作前快照 */
+    fun restorePatientBlocks(context: Context, patientId: String, backupBlocks: List<PatientBlock>) {
+        val app = context.applicationContext
+        initialize(app)
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val nextList = _state.value.patients.map { p ->
+                if (p.id == patientId) p.copy(blocks = backupBlocks, updatedAtMs = now) else p
+            }
+            saveToDiskLocked(app, nextList)
+            _state.value = _state.value.copy(patients = nextList)
+        }
+    }
+
+    /** 创建按日期归档的一次病程记录（包含多个模板分块 + 可选自定义小分块，均为空时建 1 个空白块） */
     fun addCourseNote(
         context: Context,
         patientId: String,
         courseDate: String,
         courseTitle: String,
-        templates: List<BlockTemplateNode>
+        templates: List<BlockTemplateNode>,
+        customTitles: List<String> = emptyList()
     ): Pair<String, List<PatientBlock>> {
         val app = context.applicationContext
         initialize(app)
@@ -411,23 +629,38 @@ object PatientNotesStore {
             val groupId = "crs_${UUID.randomUUID().toString().take(8)}"
             val cleanDate = courseDate.trim().ifEmpty { currentCourseDateTimeString() }
             val cleanTitle = courseTitle.trim().ifEmpty { "病程记录" }
-            val created = if (templates.isNotEmpty()) {
-                templates.map { tpl ->
-                    PatientBlock(
-                        id = UUID.randomUUID().toString(),
-                        title = tpl.title,
-                        content = if (tpl.prefillContent) tpl.promptText else "",
-                        templateHint = tpl.promptText,
-                        stage = RecordStage.COURSE,
-                        docCategoryTitle = cleanTitle,
-                        sectionKey = tpl.sectionKey,
-                        updatedAtMs = now,
-                        courseGroupId = groupId,
-                        courseDate = cleanDate,
-                        courseTitle = cleanTitle
-                    )
-                }
-            } else {
+            val cleanCustom = customTitles.map { it.trim() }.filter { it.isNotEmpty() }
+            val templateCreated = templates.map { tpl ->
+                PatientBlock(
+                    id = UUID.randomUUID().toString(),
+                    title = tpl.title,
+                    content = if (tpl.prefillContent) tpl.promptText else "",
+                    templateHint = tpl.promptText,
+                    stage = RecordStage.COURSE,
+                    docCategoryTitle = cleanTitle,
+                    sectionKey = tpl.sectionKey,
+                    updatedAtMs = now,
+                    courseGroupId = groupId,
+                    courseDate = cleanDate,
+                    courseTitle = cleanTitle
+                )
+            }
+            val customCreated = cleanCustom.map { ct ->
+                PatientBlock(
+                    id = UUID.randomUUID().toString(),
+                    title = ct,
+                    content = "",
+                    templateHint = "",
+                    stage = RecordStage.COURSE,
+                    docCategoryTitle = cleanTitle,
+                    sectionKey = SectionKeys.FREE,
+                    updatedAtMs = now,
+                    courseGroupId = groupId,
+                    courseDate = cleanDate,
+                    courseTitle = cleanTitle
+                )
+            }
+            val created = (templateCreated + customCreated).ifEmpty {
                 listOf(
                     PatientBlock(
                         id = UUID.randomUUID().toString(),
@@ -841,6 +1074,7 @@ object PatientNotesStore {
                     }
                     val dept = ClinicalTemplateStore.findDepartment(rawDept)
                     val dis = ClinicalTemplateStore.findDisease(dept.id, rawDisease)
+                    val admissionRawCapture = obj.optString("admissionRawCapture", "")
                     val created = obj.optLong("created", System.currentTimeMillis())
                     val updated = obj.optLong("updated", created)
 
@@ -889,6 +1123,7 @@ object PatientNotesStore {
                             note = note,
                             departmentId = dept.id,
                             diseaseId = dis.id,
+                            admissionRawCapture = admissionRawCapture,
                             blocks = blocks,
                             createdAtMs = created,
                             updatedAtMs = updated
@@ -925,7 +1160,7 @@ object PatientNotesStore {
                 }
                 arr.put(
                     JSONObject().apply {
-                        put("schema", 4)
+                        put("schema", 5)
                         put("id", p.id)
                         put("code", p.code)
                         put("name", p.displayTitle)
@@ -933,6 +1168,9 @@ object PatientNotesStore {
                         put("note", p.note)
                         put("departmentId", p.departmentId)
                         put("diseaseId", p.diseaseId)
+                        if (p.admissionRawCapture.isNotBlank()) {
+                            put("admissionRawCapture", p.admissionRawCapture)
+                        }
                         put("created", p.createdAtMs)
                         put("updated", p.updatedAtMs)
                         put("blocks", blocksArr)

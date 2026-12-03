@@ -86,6 +86,32 @@ object ClinicalTemplateCatalog {
         CourseTypePreset("chief", "主任查房", "疑难分析 / 出院前定案", "round")
     )
 
+    /** 常规含标准模板的 5 个入院板块（AI 拆块时自动“特异性/阳性前置 + 模板去冲突补全”） */
+    val STANDARDIZED_ADMISSION_KEYS: Set<String> = setOf(
+        SectionKeys.PAST_HISTORY,
+        SectionKeys.PERSONAL_HISTORY,
+        SectionKeys.MARRIAGE_HISTORY,
+        SectionKeys.FAMILY_HISTORY,
+        SectionKeys.PE
+    )
+
+    /** 获取指定疾病谱的入院记录分块模板列表（复用用户自定义修改，缺失时回退标准 9 块） */
+    fun admissionBlocksForDisease(disease: DiseaseNode): List<BlockTemplateNode> {
+        val cat = disease.categories.firstOrNull { it.stage == RecordStage.ADMISSION && it.title.contains("入院记录") }
+            ?: disease.categories.firstOrNull { it.stage == RecordStage.ADMISSION }
+            ?: buildAdmissionCategory(disease.id)
+        return cat.blocks
+    }
+
+    /** 首次病程默认独立「初步诊断」模板块 */
+    fun buildFirstCoursePrelimDxBlock(d: String): BlockTemplateNode = BlockTemplateNode(
+        id = "${d}_fc_prelim",
+        title = "初步诊断",
+        stage = RecordStage.COURSE,
+        sectionKey = SectionKeys.PRELIM_DX,
+        promptText = "提示：按主要诊断在前、并发症与伴随疾病在后的顺序逐项列出；诊断尚未完全明确者可写“××待查”。（可一键依据入院记录由 AI 自动生成）"
+    )
+
     /** 按临床病程类型自动匹配当前患者病种下的对应模板分块（完整复用用户自定义修改） */
     fun blocksForCoursePreset(disease: DiseaseNode, preset: CourseTypePreset): List<BlockTemplateNode> {
         val cat = when (preset.templateKind) {
@@ -205,10 +231,10 @@ object ClinicalTemplateCatalog {
         }
 
         val pePrompt = when (d) {
-            DISEASE_HF_ID -> "必备：T、P、R、BP 及 SpO₂（写明是否吸氧）；体位（半坐位/端坐位）；颈静脉充盈/怒张及肝颈回流征；双肺呼吸音及湿啰音部位/性质/范围；心界、心率、心律、心音及杂音；双下肢水肿部位、对称性及凹陷程度。"
-            DISEASE_AF_ID -> "必备：T、P、R、BP 及 SpO₂（写明是否吸氧）；重点分别测量心率与脉率，明确心律绝对不齐、第一心音强弱不等及有无脉搏短绌；双肺啰音、颈静脉及双下肢水肿情况。"
-            DISEASE_SYNCOPE_ID -> "必备：T、P、R、BP（含卧位与站立3分钟血压及症状是否再现）、双上肢血压是否对称、SpO₂（写明吸氧状态）；心脏听诊（心率/心律/杂音）；神经系统查体（颅神经、眼震、肌力、共济、病理征）。"
-            else -> "按系统口述：生命体征（T、P、R、BP、吸氧/未吸氧SpO₂）；一般情况及体位（危重勿套“步入病房”）；皮肤黏膜与淋巴结；头颈及颈静脉；胸肺（呼吸音及啰音部位/性质/范围）；心脏（心界、心率、心律齐/不齐、心音及杂音五要素）；腹部；脊柱四肢（水肿部位/对称性/程度）；神经系统。"
+            DISEASE_HF_ID -> "常规模板：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（吸氧/未吸氧）。神志清楚，半坐位/端坐位，查体合作。口唇无明显发绀，颈静脉无/见充盈怒张，肝颈静脉回流征阴/阳性。双肺呼吸音粗/清，双肺底可闻及/未闻及湿啰音。心界向左下扩大/正常，心率 ___次/分，律齐/不齐，各瓣膜听诊区未闻及明显病理性杂音。腹平软，无压痛及反跳痛，肝脾肋下未触及，移动性浊音阴性。双下肢见/无对称性凹陷性水肿。生理反射存在，病理反射未引出。"
+            DISEASE_AF_ID -> "常规模板：T ___℃、P ___次/分（脉率）、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（未吸氧）。神志清楚，自主体位，查体合作。颈静脉无怒张，双肺呼吸音清，未闻及明显干湿啰音。心界正常，心率 ___次/分，心律绝对不齐，第一心音强弱不等，存在/无脉搏短绌，各瓣膜听诊区未闻及明显病理性杂音。腹平软，无压痛反跳痛。双下肢无水肿。神经系统查体未见明显定位体征。"
+            DISEASE_SYNCOPE_ID -> "常规模板：T ___℃、P ___次/分、R ___次/分、卧位BP ___/___ mmHg、立位3分钟BP ___/___ mmHg（双上肢血压对称），SpO₂ ___%（未吸氧）。神志清楚，自主体位，对答切题。双侧瞳孔等大等圆，对光反射灵敏，无眼震，颈软。双肺呼吸音清，未闻及干湿啰音。心率 ___次/分，律齐，各瓣膜区未闻及病理性杂音。腹软无压痛。四肢肌力V级、肌张力正常，共济运动稳准，病理征阴性。"
+            else -> "常规模板：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（未吸氧）。发育正常，营养中等，神志清楚，自主体位，查体合作。全身皮肤黏膜无黄染及出血点，浅表淋巴结未触及肿大。口唇无发绀，咽无充血，双侧扁桃体无肿大，颈软，气管居中，甲状腺无肿大，颈静脉无怒张。胸廓对称，双肺呼吸音清，未闻及干湿性啰音。心前区无隆起，心界不大，心率 ___次/分，律齐，心音有力，各瓣膜听诊区未闻及病理性杂音。腹平软，无压痛及反跳痛，肝脾肋下未触及，肝肾区无叩击痛，肠鸣音正常。脊柱四肢无畸形，双下肢无水肿。生理反射存在，病理反射未引出。"
         }
 
         return DocCategoryNode(
@@ -224,28 +250,28 @@ object ClinicalTemplateCatalog {
                     "既往史",
                     RecordStage.ADMISSION,
                     SectionKeys.PAST_HISTORY,
-                    "提示：记录既往疾病及控制情况（须写药名、剂量、频次、疗效）；传染病史（肝炎/结核等）；手术外伤史；输血史；预防接种史；过敏药物/食物及具体过敏反应表现。"
+                    "常规模板：平素体健。否认高血压、糖尿病、冠心病、脑血管病等慢性病史；否认肝炎、结核、伤寒等传染病史；否认重大手术及外伤史；否认输血及血制品使用史；否认药物及食物过敏史；预防接种史随社会。（若有慢性病/手术/过敏等阳性史，请前置写明病程、用药剂量频次与控制情况，并删去对应否认项）"
                 ),
                 BlockTemplateNode(
                     "${d}_adm_personal",
                     "个人史",
                     RecordStage.ADMISSION,
                     SectionKeys.PERSONAL_HISTORY,
-                    "提示：出生地及久居地、疫区疫水接触史、特殊职业暴露、生活作息习惯；吸烟史（每日支数×年限，戒烟年限）；饮酒史（每日量×年限）；其他相关接触史。"
+                    "常规模板：生于原籍，久居本地，否认疫区疫水接触史，否认放射性及毒物接触史，生活作息尚规律。否认吸烟史，否认饮酒史，否认冶游史。（若有吸烟/饮酒/职业暴露等，前置写明每日支数或饮酒量及年限）"
                 ),
                 BlockTemplateNode(
                     "${d}_adm_marriage",
                     "婚育史",
                     RecordStage.ADMISSION,
                     SectionKeys.MARRIAGE_HISTORY,
-                    "提示：婚姻状况、生育子女数及配偶子女健康情况；女性患者补充月经史（初潮年龄、经期/周期天数、末次月经或绝经年龄）。"
+                    "常规模板：适龄结婚，配偶及子女体健（未婚/离异/丧偶按实际改写）。女性患者补充月经史：初潮年龄、经期/周期天数、末次月经或已绝经年龄，痛经及经量情况。"
                 ),
                 BlockTemplateNode(
                     "${d}_adm_family",
                     "家族史",
                     RecordStage.ADMISSION,
                     SectionKeys.FAMILY_HISTORY,
-                    "提示：父母及兄弟姐妹健康状况或死因；重点询问早发心血管病（男<55岁、女<65岁）、猝死、高血压、糖尿病及遗传性疾病史。"
+                    "常规模板：父母及兄弟姐妹体健（或注明已故原因），否认高血压、糖尿病、冠心病、早发心血管病（男<55岁、女<65岁）、猝死及家族遗传性疾病史。"
                 ),
                 BlockTemplateNode("${d}_adm_pe", "体格检查", RecordStage.ADMISSION, SectionKeys.PE, pePrompt),
                 BlockTemplateNode(
@@ -391,9 +417,10 @@ object ClinicalTemplateCatalog {
                     "病例特点",
                     RecordStage.COURSE,
                     SectionKeys.CASE_SUMMARY,
-                    "提示：患者概况及主诉 → 本次起病、演变及院前诊治疗效（无意义阴性项可省略） → 相关既往史、危险因素、用药和过敏史 → 生命体征与心肺/颈静脉/水肿重点查体 → 辅助检查日期与关键结果。"
+                    "提示：患者概况及主诉 → 本次起病、演变及院前诊治疗效（无意义阴性项可省略） → 相关既往史、危险因素、用药和过敏史 → 生命体征与心肺/颈静脉/水肿重点查体 → 辅助检查日期与关键结果。（支持一键依据入院记录 AI 生成）"
                 ),
-                BlockTemplateNode("${d}_fc_dx", "初步诊断与诊断依据", RecordStage.COURSE, SectionKeys.DX_BASIS, dxBasisPrompt),
+                buildFirstCoursePrelimDxBlock(d),
+                BlockTemplateNode("${d}_fc_dx", "诊断依据", RecordStage.COURSE, SectionKeys.DX_BASIS, dxBasisPrompt),
                 BlockTemplateNode("${d}_fc_ddx", "鉴别诊断", RecordStage.COURSE, SectionKeys.DDX, ddxPrompt),
                 BlockTemplateNode("${d}_fc_plan", "诊疗计划", RecordStage.COURSE, SectionKeys.PLAN, planPrompt)
             )
