@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-03｜通用科室、DeepSeek 兼容 AI 防幻觉润色、全屏丝滑模板库与患者两级筛选（Commit `75cfe9a` / `lite18-clinical`）
+
+- **内置首位「通用科室」**（`ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt`）：在默认模板树首位新增 `通用科室`（含全科/内科通用的 7 类住院文书骨架），覆盖升级时自动无损前插而不影响用户已自建科室与病种。
+- **DeepSeek / OpenAI 兼容 AI 病历润色引擎**（`AiPolishStore.kt` / `AiPolishClient.kt` / `BlockEditorScreen.kt` / `ClinicalTemplateSheets.kt`）：
+  - 新增零第三方依赖的 OpenAI Chat Completions 兼容客户端（默认对齐 DeepSeek `https://api.deepseek.com` / `deepseek-chat`，内置 DeepSeek 对话、DeepSeek 推理、硅基流动、通义千问一键预设及自定义端点）；
+  - 编辑器上下分框界面新增「✨ AI 润色」按钮（键盘弹起时位于底部单行工具栏首位，收起时与「发送到电脑」并排），发送「科室/病种 + 模块标题 + 上方参考模板 + 质控要点 + 医生原始草稿」及**防幻觉临床系统提示词**（严禁虚构症状/体征/数值/药名、严禁照搬范例数值、保持时间与阴阳性前后一致、纯正文输出），润色后回填下框并提供一键「撤销还原」；
+  - `AndroidManifest.xml` 新增按需 `INTERNET` 权限，仅在用户手动点击「AI 润色」或「测试连接」时发起请求，API Key 仅存本机私有配置且绝不写入日志或导出文件。
+- **设置页置顶「临床模板与 AI 助手」分组 + 模板库升级为全屏 `LazyColumn` 页面**（`SettingsTabScreen.kt` / `ClinicalTemplateSheets.kt`）：
+  - 将「临床模板库管理」（展示实时科室/病种数）与「AI 病历润色设置」（展示就绪状态）置于设置页最醒目顶部独立分组；
+  - 将原 `ModalBottomSheet` 模板库改造为全屏 `TemplateLibraryScreen`（顶部返回/导入导出 + 纯 `LazyColumn` + 底部固定主操作栏），彻底根治底部抽屉滑到顶/底时的拖拽手势顿挫。
+- **患者页与查看页全面精简对齐**（`PatientsTabScreen.kt` / `PatientNotesStore.kt`）：
+  - 患者卡片去除零碎小块标签，仅展示简洁的病历大分类进度胶囊（如 `入院 4/9`、`病程 0/4`）；
+  - 患者列表顶部默认只显示科室栏，点选具体科室后下方才展开该科室疾病统计筛选；
+  - 患者「查看」详情页新增与首页一致的 6 栏目筛选条（`全部 / 入院 / 病程 / 评估 / 沟通 / 出院 / 其他`），标准 Markdown 导出升级为按临床阶段顺序自动规范合并。
+- **云端构建与校验（Run `47117873840`，3m38s，一次通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite18-clinical.apk`（**5.8 MB**），`SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测与 DeepSeek API 连通验证）。
+
+---
+
 ## 2026-12-03｜二轮真机体验精修：修复键盘遮挡输入框、6 栏目对齐自动跳转与去除默认患者（Commit `a0f007e` / `lite17-clinical`）
 
 - **键盘弹起布局彻底重构**（`BlockEditorScreen.kt`）：将编辑页中部改为 `verticalScroll` 可滚区域，下框正文区锁定最小可视高度 `168dp`（键盘收起时 `240dp`），上框「模板参考提示」在键盘弹起时限高 `92dp` 内部可滚；键盘弹起时「发送」按钮置顶至标题栏，底部三行工具条收敛为单行紧凑横向条，彻底解决软键盘压扁/遮挡正文输入框的问题。
