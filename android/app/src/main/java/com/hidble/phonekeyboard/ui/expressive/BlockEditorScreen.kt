@@ -892,7 +892,7 @@ private fun ImmersiveTextEditorCore(
                         }
                     }
                     if (onAiPolish != null) {
-                        CompactIconTextPill(Icons.Rounded.Settings, "AI设置") {
+                        CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenAiSettings()
                         }

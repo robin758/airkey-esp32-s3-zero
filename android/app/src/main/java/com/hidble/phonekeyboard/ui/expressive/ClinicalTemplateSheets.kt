@@ -3,6 +3,7 @@ package com.hidble.phonekeyboard.ui.expressive
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Save
@@ -743,12 +746,20 @@ fun AiSettingsScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
-    var baseUrl by remember(config) { mutableStateOf(config.baseUrl) }
-    var apiKey by remember(config) { mutableStateOf(config.apiKey) }
+    // 关键修复：草稿编辑状态仅在进入页面时初始化一次，不绑定 remember(config)，
+    // 彻底避免点「获取可用模型」更新缓存时把刚填还没保存的 API Key / Base URL 清空。
+    var baseUrl by remember { mutableStateOf(config.baseUrl) }
+    var apiKey by remember { mutableStateOf(config.apiKey) }
     var showKey by remember { mutableStateOf(false) }
-    var model by remember(config) { mutableStateOf(config.model) }
-    var thinkingEffort by remember(config) { mutableStateOf(config.thinkingEffort) }
-    var systemPrompt by remember(config) { mutableStateOf(config.systemPrompt) }
+    var model by remember { mutableStateOf(config.model) }
+    var thinkingEffort by remember { mutableStateOf(config.thinkingEffort) }
+    var systemPrompt by remember { mutableStateOf(config.systemPrompt) }
+    var quickPolishPrompt by remember { mutableStateOf(config.quickPolishPrompt) }
+    var blockPolishPrompt by remember { mutableStateOf(config.blockPolishPrompt) }
+    var admissionSplitPrompt by remember { mutableStateOf(config.admissionSplitPrompt) }
+    var firstCoursePrompt by remember { mutableStateOf(config.firstCoursePrompt) }
+    var ddxPrompt by remember { mutableStateOf(config.ddxPrompt) }
+    var expandedSceneId by remember { mutableStateOf<String?>(null) }
 
     // 合并动态拉取模型与常用推荐模型，方便直接点选
     val selectableModels = remember(availableModels, baseUrl) {
@@ -767,6 +778,11 @@ fun AiSettingsScreen(
         model = model.trim(),
         thinkingEffort = thinkingEffort,
         systemPrompt = systemPrompt.trim(),
+        quickPolishPrompt = quickPolishPrompt.trim(),
+        blockPolishPrompt = blockPolishPrompt.trim(),
+        admissionSplitPrompt = admissionSplitPrompt.trim(),
+        firstCoursePrompt = firstCoursePrompt.trim(),
+        ddxPrompt = ddxPrompt.trim(),
         temperature = config.temperature,
         cachedModels = availableModels.ifEmpty { config.cachedModels }
     )
@@ -800,9 +816,9 @@ fun AiSettingsScreen(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("AI 病历润色设置", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
+                    Text("AI 配置", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     Text(
-                        text = "DeepSeek / OpenAI Chat Completions 兼容接口",
+                        text = "接口、模型、思考强度与全部场景提示词/规则",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant
                     )
@@ -1026,13 +1042,13 @@ fun AiSettingsScreen(
                     }
                 }
 
-                // 4. 系统提示词（默认留空，可一键选用临床规范预设或自由编辑）
+                // 4. 全局基础提示词（默认留空，适用全部 AI 场景；按需选用或自编）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "4. 系统提示词（默认留空，按需选用或自编）",
+                        text = "4. 全局基础提示词（默认留空，适用全部场景）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary,
                         modifier = Modifier.weight(1f)
@@ -1089,15 +1105,79 @@ fun AiSettingsScreen(
                 OutlinedTextField(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
-                    placeholder = { Text("默认留空；可点上方预设一键填入，或输入您自己的临床病历书写风格与润色要求…") },
-                    minLines = 4,
-                    maxLines = 10,
+                    placeholder = { Text("默认留空；可点上方预设一键填入，或输入适用于全部场景的通用文风与要求…") },
+                    minLines = 3,
+                    maxLines = 8,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // 5. 全部 5 处 AI 场景的专属提示词与规则（完全透明，点开即可查看/修改/恢复推荐/清空）
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "5. 各场景 AI 提示词与规则（点开查看/编辑）",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.primary
+                    )
+                    Text(
+                        text = "App 中所有用到 AI 的地方都在下方列出；可自由改写，改完点底部「保存配置」生效",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
+
+                ScenePromptAccordionCard(
+                    title = "① 快速输入模式 · AI 润色",
+                    contextSummary = "传入：上方规则 + 您在极简模式输入框里的文字；结果直接回填到输入框（支持撤销）。",
+                    value = quickPolishPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
+                    expanded = expandedSceneId == "quick",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "quick") null else "quick" },
+                    onValueChange = { quickPolishPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "② 单块病历编辑 · AI 润色（含诊疗计划）",
+                    contextSummary = "传入：当前科室病种 + 分块标题 + 上方参考模板 + 质控要点 + 您的原始草稿 + 下方规则；结果回填当前分块正文（支持撤销）。",
+                    value = blockPolishPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
+                    expanded = expandedSceneId == "block",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "block") null else "block" },
+                    onValueChange = { blockPolishPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "③ 入院大框 · AI 拆解填入各块",
+                    contextSummary = "传入：顶部大框语音原文 + 模板库当前入院各块名称与参考模板 + 下方拆解规则 + 程序自动附加的回填格式协议；一次性解析后按块填入下方入院分块（支持防覆盖选择与整批撤销）。",
+                    value = admissionSplitPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
+                    expanded = expandedSceneId == "admission",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "admission") null else "admission" },
+                    onValueChange = { admissionSplitPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "④ 首次病程 · 联动入院记录生成核心块",
+                    contextSummary = "传入：该患者已录入的入院记录（或入院采集大框）+ 首次病程目标块模板 + 下方生成规则 + 回填格式协议；自动填入「病例特点 / 初步诊断 / 诊断依据」，诊疗计划保持留空（支持整批撤销）。",
+                    value = firstCoursePrompt,
+                    defaultValue = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+                    expanded = expandedSceneId == "first_course",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "first_course") null else "first_course" },
+                    onValueChange = { firstCoursePrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "⑤ 鉴别诊断 · AI 润色 / 展开鉴别",
+                    contextSummary = "传入：该患者入院记录 + 您在鉴别诊断框里语音口述的疾病名（留空时由 AI 依入院拟出常见鉴别）+ 下方规则；结果直接回填「鉴别诊断」块（支持撤销）。",
+                    value = ddxPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_DDX_PROMPT,
+                    expanded = expandedSceneId == "ddx",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "ddx") null else "ddx" },
+                    onValueChange = { ddxPrompt = it }
+                )
             }
 
-            // 底部固定区：测试反馈横幅固定紧贴按钮上方（无需滚动，一眼看到！） + 测试连接 / 保存设置
+            // 底部固定区：测试反馈横幅固定紧贴按钮上方（无需滚动，一眼看到！） + 测试连接 / 保存配置
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = cs.surfaceContainerLow,
@@ -1156,11 +1236,144 @@ fun AiSettingsScreen(
                             }
                         }
                         OrionActionButton(
-                            text = "保存设置",
+                            text = "保存配置",
                             icon = Icons.Rounded.Save,
                             onClick = { onSave(currentDraftConfig()) },
                             modifier = Modifier.weight(1.1f)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 折叠式分场景 AI 提示词与规则卡片（带自动上下文/填回说明、恢复推荐与清空） */
+@Composable
+private fun ScenePromptAccordionCard(
+    title: String,
+    contextSummary: String,
+    value: String,
+    defaultValue: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onValueChange: (String) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val statusBadge = when {
+        value.trim().isEmpty() -> "已留空"
+        value.trim() == defaultValue.trim() -> "推荐规则"
+        else -> "已自定义"
+    }
+    val badgeColor = when {
+        value.trim().isEmpty() -> cs.onSurfaceVariant
+        value.trim() == defaultValue.trim() -> cs.primary
+        else -> ExpressiveAccents.Safe
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) cs.primary.copy(alpha = 0.35f) else cs.outlineVariant.copy(alpha = 0.28f)
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggle()
+                    }
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
+                    Text(
+                        text = statusBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 13.dp, end = 13.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = cs.secondaryContainer.copy(alpha = 0.45f)
+                    ) {
+                        Text(
+                            text = contextSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        placeholder = { Text("留空时不附带此场景专属规则；可自行输入或点下方恢复推荐…") },
+                        minLines = 3,
+                        maxLines = 10,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (value.trim().isNotEmpty()) {
+                            Text(
+                                text = "清空",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.error,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onValueChange("") }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (value.trim() != defaultValue.trim()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "恢复推荐",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onValueChange(defaultValue) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }

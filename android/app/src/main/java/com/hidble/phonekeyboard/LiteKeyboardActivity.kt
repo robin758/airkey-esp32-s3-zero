@@ -1105,7 +1105,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     aiTestStatus = null
                                     aiModelsFetchStatus = null
                                     showAiSettingsScreen = false
-                                    Toast.makeText(this@LiteKeyboardActivity, "AI 润色配置已保存", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(this@LiteKeyboardActivity, "AI 配置已保存", Toast.LENGTH_SHORT).show()
                                 },
                                 onBack = {
                                     aiTestJob?.cancel()

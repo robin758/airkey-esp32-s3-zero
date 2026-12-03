@@ -416,13 +416,45 @@ object ClinicalTemplateStore {
                             upgradedCats + dailyCat
                         }
                     }
-                    val hasOther = withDaily.any { it.stage == RecordStage.OTHER }
-                    val finalCats = if (hasOther) {
+                    val hasDisAssess = withDaily.any { it.stage == RecordStage.ASSESSMENT && it.title.contains("出院评估") }
+                    val withDisAssess = if (hasDisAssess) {
                         withDaily
                     } else {
-                        withDaily + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
+                        val lastAssessIdx = withDaily.indexOfLast { it.stage == RecordStage.ASSESSMENT }
+                        val disAssessCat = ClinicalTemplateCatalog.buildDischargeAssessCategory(dis.id, dis.name)
+                        if (lastAssessIdx >= 0) {
+                            withDaily.toMutableList().apply { add(lastAssessIdx + 1, disAssessCat) }
+                        } else {
+                            withDaily + disAssessCat
+                        }
                     }
-                    dis.copy(categories = finalCats)
+                    val hasOther = withDisAssess.any { it.stage == RecordStage.OTHER }
+                    val finalCats = if (hasOther) {
+                        withDisAssess
+                    } else {
+                        withDisAssess + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
+                    }
+                    // 对内置「通用科室 -> 通用模板」无损升级旧版残留心内科描述的出院宣教与全科骨架（不覆写用户自增分类）
+                    if (dept.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && dis.id == ClinicalTemplateCatalog.DISEASE_GENERAL_ID) {
+                        val freshGeneral = ClinicalTemplateCatalog.buildGeneralDepartment().diseases.first()
+                        val builtInIds = freshGeneral.categories.map { it.id }.toSet()
+                        val customExtraCats = finalCats.filterNot { it.id in builtInIds }
+                        val refreshedCats = finalCats.map { curCat ->
+                            val freshCat = freshGeneral.categories.firstOrNull { it.id == curCat.id }
+                            if (freshCat == null) curCat
+                            else {
+                                val hasLegacyCardioLeak = curCat.blocks.any {
+                                    it.title.contains("动脉粥样硬化") || it.promptText.contains("再发缺血/心律失常/心衰/猝死") ||
+                                        it.promptText.contains("心肺/颈静脉/水肿") || it.promptText.contains("胸痛/气促/出血")
+                                }
+                                if (hasLegacyCardioLeak) freshCat else curCat
+                            }
+                        }
+                        val merged = refreshedCats.filter { it.id in builtInIds } + customExtraCats
+                        dis.copy(categories = merged)
+                    } else {
+                        dis.copy(categories = finalCats)
+                    }
                 }
             )
         }

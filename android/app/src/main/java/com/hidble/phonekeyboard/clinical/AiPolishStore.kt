@@ -43,6 +43,11 @@ data class AiPolishConfig(
     val model: String = AiPolishStore.DEFAULT_MODEL,
     val thinkingEffort: ThinkingEffort = ThinkingEffort.DEFAULT,
     val systemPrompt: String = AiPolishStore.DEFAULT_SYSTEM_PROMPT,
+    val quickPolishPrompt: String = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
+    val blockPolishPrompt: String = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
+    val admissionSplitPrompt: String = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
+    val firstCoursePrompt: String = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+    val ddxPrompt: String = AiPolishStore.DEFAULT_DDX_PROMPT,
     val temperature: Float = 0.2f,
     val cachedModels: List<String> = emptyList()
 ) {
@@ -51,9 +56,9 @@ data class AiPolishConfig(
 }
 
 /**
- * AI 病历润色本机配置持久层（仅存本机私有目录，绝不写入日志或导出文件）。
- * - 系统提示词默认留空，由医生在设置页按需选用预设或自行编写；
- * - 支持 DeepSeek 官方与任意 OpenAI Chat Completions 兼容端点，缓存 `/models` 模型列表与思考强度。
+ * AI 配置本机持久层（仅存本机私有目录，绝不写入日志或导出文件）。
+ * - 全局系统提示词默认留空，由医生按需选用预设或自行编写；
+ * - App 内全部 5 个 AI 场景的提示词与规则均独立持久化、在「AI 配置」页透明展示并支持自由编辑/恢复推荐/清空。
  */
 object AiPolishStore {
 
@@ -63,6 +68,11 @@ object AiPolishStore {
     private const val KEY_MODEL = "model"
     private const val KEY_THINKING_EFFORT = "thinking_effort"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
+    private const val KEY_QUICK_POLISH_PROMPT = "quick_polish_prompt"
+    private const val KEY_BLOCK_POLISH_PROMPT = "block_polish_prompt"
+    private const val KEY_ADMISSION_SPLIT_PROMPT = "admission_split_prompt"
+    private const val KEY_FIRST_COURSE_PROMPT = "first_course_prompt"
+    private const val KEY_DDX_PROMPT = "ddx_prompt"
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_CACHED_MODELS = "cached_models"
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
@@ -70,6 +80,28 @@ object AiPolishStore {
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
     const val DEFAULT_SYSTEM_PROMPT = ""
+
+    val DEFAULT_QUICK_POLISH_PROMPT: String =
+        "请帮我将以下文字润色通顺、修正语音听写错别字与标点，保持原意不变，仅直接输出润色后的纯文本（不要 Markdown 井号、星号或多余解释）。"
+
+    val DEFAULT_BLOCK_POLISH_PROMPT: String =
+        "请对照本模块的临床书写规范与语言风格润色上述原始草稿：忠于原事实不编造数据、修正语音听写同音错别字与计量单位，直接输出可粘贴进医院 HIS 系统的纯文本正文（不要 Markdown 标题或星号）。"
+
+    val DEFAULT_ADMISSION_SPLIT_PROMPT: String = """
+1. 标记为【忠实提炼块】（主诉、现病史、实验室及器械检查、初步诊断等）：严格忠于原始记录提炼整理，规范医学术语与计量单位；若原始记录完全未提及辅助检查内容，对应值输出空字符串 ""；初步诊断若原文未明说但病史充分，可给出倾向性拟诊。
+2. 标记为【模板特异性前置块】（既往史、个人史、婚育史、家族史、体格检查）：
+   - 第一步：务必把原始记录中提及的该患者特异性/阳性信息（如已有慢病、手术外伤史、过敏史、烟酒史、月经异常、家族病史、实测生命体征与异常阳性体征）醒目放在该段最前面；
+   - 第二步：紧随其后，参照该块的「参考模板」补全其余常规阴性/常规查体表述，并自动剔除或改写与前面阳性发现相矛盾的阴性语句（例如前面写了高血压10年，后面绝不能出现“否认高血压”）。
+    """.trimIndent()
+
+    val DEFAULT_FIRST_COURSE_PROMPT: String = """
+1. 病例特点：高度浓缩提炼入院记录，依次涵盖患者概况与主诉、起病及演变、相关既往史/危险因素、重点阳性及具鉴别意义的阴性体征、关键辅助检查结果；严禁编造入院记录未提及的检查数值或体征。
+2. 初步诊断：按主要诊断在前、并发症及伴随病在后的顺序列出，未完全确诊者可写“××待查”。
+3. 诊断依据：按①②③逐条结合具体病史、查体发现与辅助检查证据支撑初步诊断，严禁写“现病史+既往史+查体+辅检”这类空洞套话。
+    """.trimIndent()
+
+    val DEFAULT_DDX_PROMPT: String =
+        "请结合上述患者入院信息与医学临床知识，围绕医生口述的疾病（若未指定具体病名则结合入院记录列出最需鉴别的 3–5 种常见疾病），逐一展开规范的「鉴别诊断」（说明疾病名称、支持依据、不支持/排除要点及必要时的进一步排查检查）；格式自然清晰，直接输出纯文本正文（勿用 Markdown 井号或星号）。"
 
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
 
@@ -135,7 +167,6 @@ object AiPolishStore {
 
             var savedPrompt = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT).orEmpty()
             if (!prefs.getBoolean(KEY_PROMPT_EMPTY_MIGRATED, false)) {
-                // 仅迁移旧版自动强填的默认提示词为留空；若用户自己写过自定义提示词则原样保留
                 if (savedPrompt.startsWith(LEGACY_AUTO_PROMPT_PREFIX) && savedPrompt.contains("严禁凭空编造任何临床事实")) {
                     savedPrompt = DEFAULT_SYSTEM_PROMPT
                 }
@@ -145,12 +176,20 @@ object AiPolishStore {
                     .apply()
             }
 
+            fun readScenePrompt(key: String, defaultValue: String): String =
+                if (prefs.contains(key)) prefs.getString(key, "").orEmpty() else defaultValue
+
             _config.value = AiPolishConfig(
                 baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty().ifBlank { DEFAULT_BASE_URL },
                 apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
                 model = prefs.getString(KEY_MODEL, DEFAULT_MODEL).orEmpty().ifBlank { DEFAULT_MODEL },
                 thinkingEffort = ThinkingEffort.fromId(prefs.getString(KEY_THINKING_EFFORT, ThinkingEffort.DEFAULT.id)),
                 systemPrompt = savedPrompt,
+                quickPolishPrompt = readScenePrompt(KEY_QUICK_POLISH_PROMPT, DEFAULT_QUICK_POLISH_PROMPT),
+                blockPolishPrompt = readScenePrompt(KEY_BLOCK_POLISH_PROMPT, DEFAULT_BLOCK_POLISH_PROMPT),
+                admissionSplitPrompt = readScenePrompt(KEY_ADMISSION_SPLIT_PROMPT, DEFAULT_ADMISSION_SPLIT_PROMPT),
+                firstCoursePrompt = readScenePrompt(KEY_FIRST_COURSE_PROMPT, DEFAULT_FIRST_COURSE_PROMPT),
+                ddxPrompt = readScenePrompt(KEY_DDX_PROMPT, DEFAULT_DDX_PROMPT),
                 temperature = prefs.getFloat(KEY_TEMPERATURE, 0.2f).coerceIn(0f, 1f),
                 cachedModels = models
             )
@@ -170,6 +209,11 @@ object AiPolishStore {
             apiKey = next.apiKey.trim(),
             model = next.model.trim().ifEmpty { DEFAULT_MODEL },
             systemPrompt = next.systemPrompt.trim(),
+            quickPolishPrompt = next.quickPolishPrompt.trim(),
+            blockPolishPrompt = next.blockPolishPrompt.trim(),
+            admissionSplitPrompt = next.admissionSplitPrompt.trim(),
+            firstCoursePrompt = next.firstCoursePrompt.trim(),
+            ddxPrompt = next.ddxPrompt.trim(),
             temperature = next.temperature.coerceIn(0f, 1f),
             cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
@@ -183,6 +227,11 @@ object AiPolishStore {
                 .putString(KEY_MODEL, clean.model)
                 .putString(KEY_THINKING_EFFORT, clean.thinkingEffort.id)
                 .putString(KEY_SYSTEM_PROMPT, clean.systemPrompt)
+                .putString(KEY_QUICK_POLISH_PROMPT, clean.quickPolishPrompt)
+                .putString(KEY_BLOCK_POLISH_PROMPT, clean.blockPolishPrompt)
+                .putString(KEY_ADMISSION_SPLIT_PROMPT, clean.admissionSplitPrompt)
+                .putString(KEY_FIRST_COURSE_PROMPT, clean.firstCoursePrompt)
+                .putString(KEY_DDX_PROMPT, clean.ddxPrompt)
                 .putFloat(KEY_TEMPERATURE, clean.temperature)
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
@@ -191,8 +240,19 @@ object AiPolishStore {
         }
     }
 
+    /** 仅静默持久化拉取到的可用模型列表缓存，不改动其他字段 */
     fun updateCachedModels(context: Context, models: List<String>) {
-        val cur = current(context)
-        save(context, cur.copy(cachedModels = models))
+        val app = context.applicationContext
+        initialize(app)
+        val cleanModels = models.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        synchronized(lock) {
+            val arr = JSONArray()
+            cleanModels.forEach(arr::put)
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_CACHED_MODELS, arr.toString())
+                .apply()
+            _config.value = _config.value.copy(cachedModels = cleanModels)
+        }
     }
 }
