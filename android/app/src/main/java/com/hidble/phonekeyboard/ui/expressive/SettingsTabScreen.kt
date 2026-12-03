@@ -174,9 +174,9 @@ fun SettingsTabScreen(
             OrionRow(
                 title = "AI 病历润色设置（DeepSeek / OpenAI 兼容）",
                 subtitle = if (aiConfig.isConfigured) {
-                    "已配置 · ${aiConfig.model}，点击修改 Key / 防幻觉提示词或测试连接"
+                    "已配置 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}），点击选模型 / 调提示词 / 测连接"
                 } else {
-                    "填入 DeepSeek 或兼容 API Key 后，可在编辑页一键结合模板润色正文"
+                    "填入 DeepSeek 或兼容 API Key 后，可拉取模型并结合模板一键润色正文"
                 },
                 icon = Icons.Rounded.AutoAwesome,
                 iconAccent = ExpressiveAccents.Indigo,

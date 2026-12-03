@@ -1,6 +1,7 @@
 package com.hidble.phonekeyboard.ui.expressive
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -38,6 +39,8 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
@@ -68,9 +71,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
+import com.hidble.phonekeyboard.CourseNoteGroup
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.PatientBlock
+import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
@@ -100,6 +105,8 @@ fun BlockWorkspaceScreen(
     diseaseName: String,
     patientCount: Int,
     selectedStage: RecordStage?,
+    expandedCourseGroupId: String?,
+    courseSortAscending: Boolean,
     boardState: BoardLinkSnapshot,
     phoneHidState: KeyboardSnapshot,
     remembered: LiteConnectionMemory.Device?,
@@ -116,6 +123,13 @@ fun BlockWorkspaceScreen(
     clipError: String?,
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
+    onToggleCourseExpand: (String) -> Unit,
+    onToggleCourseSortOrder: () -> Unit,
+    onAddCourseNote: () -> Unit,
+    onEditCourseMeta: (CourseNoteGroup) -> Unit,
+    onAddBlockToCourse: (CourseNoteGroup) -> Unit,
+    onSendCourseGroup: (CourseNoteGroup) -> Unit,
+    onDeleteCourseGroup: (CourseNoteGroup) -> Unit,
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
     onCreateFirstPatient: () -> Unit,
@@ -143,6 +157,9 @@ fun BlockWorkspaceScreen(
         val all = patient?.blocks.orEmpty()
         if (selectedStage == null) all
         else all.filter { it.stage == selectedStage }
+    }
+    val courseGroups = remember(patient?.blocks, courseSortAscending) {
+        patient?.let { PatientNotesStore.extractCourseGroups(it, ascending = courseSortAscending) }.orEmpty()
     }
 
     val dualLink = resolveDualLinkDisplay(
@@ -427,7 +444,11 @@ fun BlockWorkspaceScreen(
                         onClick = { onSelectStage(null) }
                     )
                     RecordStage.entries.forEach { st ->
-                        val count = patient.blocks.count { it.stage == st }
+                        val count = if (st == RecordStage.COURSE) {
+                            courseGroups.size
+                        } else {
+                            patient.blocks.count { it.stage == st }
+                        }
                         StageFilterPill(
                             label = if (count > 0) "${st.label} ($count)" else st.label,
                             selected = selectedStage == st,
@@ -448,8 +469,147 @@ fun BlockWorkspaceScreen(
                 }
             }
 
-            // 5. 分块列表或干净的空状态引导卡
-            if (visibleBlocks.isEmpty()) {
+            // 5. 分块列表（其中「病程」栏目采用按日期排序的折叠时间轴，点开才展开小病程分块）
+            if (selectedStage == RecordStage.COURSE) {
+                if (courseGroups.isEmpty()) {
+                    item(key = "empty_course_groups") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(28.dp),
+                            color = cs.surfaceContainerLow,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 26.dp, horizontal = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OrionTonalIcon(
+                                    icon = Icons.Rounded.EditNote,
+                                    accent = cs.primary,
+                                    shape = MaterialShapes.Cookie9Sided.toShape(),
+                                    size = 50.dp,
+                                    iconSize = 24.dp
+                                )
+                                Text(
+                                    text = "暂无按日期归档的病程记录",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = "按住院顺位快速添加：首程 → 首次主治查房 → 首次主任查房 → 日常病程，自动按日期排序，点开编辑小病程",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OrionActionButton(
+                                        text = "添加按日期病程",
+                                        icon = Icons.Rounded.Add,
+                                        onClick = onAddCourseNote,
+                                        modifier = Modifier.weight(1.15f)
+                                    )
+                                    OrionActionButton(
+                                        text = "套用模板",
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        tonal = true,
+                                        onClick = onOpenTemplatePicker,
+                                        modifier = Modifier.weight(0.85f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item(key = "course_toolbar") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "共 ${courseGroups.size} 次病程 · 点选展开小病程",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleCourseSortOrder()
+                                },
+                                shape = CircleShape,
+                                color = cs.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = if (courseSortAscending) "日期正序 ↑" else "日期倒序 ↓",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onAddCourseNote()
+                                },
+                                shape = CircleShape,
+                                color = cs.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "添加病程",
+                                        tint = cs.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(
+                                        text = "添加病程",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = cs.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    itemsIndexed(courseGroups, key = { _, g -> g.groupId }) { groupIdx, group ->
+                        val accent = blockPaletteAccents[groupIdx % blockPaletteAccents.size]
+                        CourseNoteGroupCard(
+                            group = group,
+                            patientBlocks = patient.blocks,
+                            expanded = expandedCourseGroupId == group.groupId,
+                            accent = accent,
+                            sendingBusy = outputProgress.active,
+                            onToggleExpand = { onToggleCourseExpand(group.groupId) },
+                            onEditMeta = { onEditCourseMeta(group) },
+                            onAddSubBlock = { onAddBlockToCourse(group) },
+                            onSendWholeCourse = { onSendCourseGroup(group) },
+                            onDeleteWholeCourse = { onDeleteCourseGroup(group) },
+                            onExpandBlock = onExpandBlock,
+                            onRenameBlock = onRenameBlock,
+                            onPasteToBlock = onPasteToBlock,
+                            onSendSingleBlock = onSendSingleBlock,
+                            onMoveBlock = onMoveBlock,
+                            onDeleteBlock = onDeleteBlock
+                        )
+                    }
+                }
+            } else if (visibleBlocks.isEmpty()) {
                 item(key = "empty_blocks") {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -538,7 +698,10 @@ fun BlockWorkspaceScreen(
                     ) { busy ->
                         if (!busy) {
                             val sendableCount = visibleBlocks.count { it.content.isNotBlank() }
+                            val sendableCourseCount = courseGroups.count { it.filledCount > 0 }
                             val label = when {
+                                selectedStage == RecordStage.COURSE && sendableCourseCount > 0 ->
+                                    "按日期发送全部 $sendableCourseCount 次病程到电脑"
                                 selectedStage != null && sendableCount > 0 ->
                                     "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
                                 selectedStage != null ->
@@ -624,6 +787,201 @@ private fun StageFilterPill(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+private fun CourseNoteGroupCard(
+    group: CourseNoteGroup,
+    patientBlocks: List<PatientBlock>,
+    expanded: Boolean,
+    accent: Color,
+    sendingBusy: Boolean,
+    onToggleExpand: () -> Unit,
+    onEditMeta: () -> Unit,
+    onAddSubBlock: () -> Unit,
+    onSendWholeCourse: () -> Unit,
+    onDeleteWholeCourse: () -> Unit,
+    onExpandBlock: (PatientBlock) -> Unit,
+    onRenameBlock: (PatientBlock) -> Unit,
+    onPasteToBlock: (PatientBlock) -> Unit,
+    onSendSingleBlock: (PatientBlock) -> Unit,
+    onMoveBlock: (PatientBlock, Int) -> Unit,
+    onDeleteBlock: (PatientBlock) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val (badgeBg, badgeFg) = expressiveTonalPair(accent)
+
+    val dateParts = group.dateText.trim().split(' ')
+    val mdPart = dateParts.getOrNull(0)?.let { d ->
+        if (d.length >= 10 && d[4] == '-') d.substring(5, 10) else d.take(6)
+    }.orEmpty().ifBlank { "病程" }
+    val hmPart = dateParts.getOrNull(1)?.take(5).orEmpty()
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        color = if (expanded) cs.surfaceContainer else cs.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (expanded) cs.primary.copy(alpha = 0.35f) else cs.outlineVariant.copy(alpha = 0.28f)
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 折叠标题头：左日期时间胶囊 · 中间病程名称与统计 · 右编辑/发整次/删除/展开箭头
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleExpand()
+                    }
+                    .padding(horizontal = 13.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = badgeBg
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = mdPart,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = badgeFg,
+                            maxLines = 1
+                        )
+                        if (hmPart.isNotEmpty()) {
+                            Text(
+                                text = hmPart,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg.copy(alpha = 0.8f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${group.filledCount}/${group.blocks.size} 块已填 · ${group.totalChars} 字",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (group.filledCount > 0) cs.primary else cs.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                BlockIconTiny(
+                    icon = Icons.Rounded.Edit,
+                    desc = "修改病程日期与标题",
+                    onClick = onEditMeta
+                )
+                Spacer(Modifier.width(4.dp))
+                val canSendGroup = !sendingBusy && group.filledCount > 0
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (canSendGroup) cs.primaryContainer else cs.surfaceContainerHigh)
+                        .clickable(enabled = canSendGroup) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSendWholeCourse()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = "发送整次病程到电脑",
+                        tint = if (canSendGroup) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                BlockIconTiny(
+                    icon = Icons.Rounded.DeleteOutline,
+                    desc = "删除本次病程",
+                    tint = cs.error.copy(alpha = 0.8f),
+                    onClick = onDeleteWholeCourse
+                )
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起小病程" else "展开小病程",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            // 点开后呈现该次病程下的各个小病程分块（点击任意块即进入上下分框语音+AI录入）
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    group.blocks.forEachIndexed { subIdx, block ->
+                        val subAccent = blockPaletteAccents[subIdx % blockPaletteAccents.size]
+                        val fullIdx = patientBlocks.indexOfFirst { it.id == block.id }
+                        PatientBlockCard(
+                            block = block,
+                            index = subIdx,
+                            showStageTag = false,
+                            canMoveUp = fullIdx > 0,
+                            canMoveDown = fullIdx in 0 until patientBlocks.lastIndex,
+                            accent = subAccent,
+                            sendingBusy = sendingBusy,
+                            onExpand = { onExpandBlock(block) },
+                            onRename = { onRenameBlock(block) },
+                            onPaste = { onPasteToBlock(block) },
+                            onSendSingle = { onSendSingleBlock(block) },
+                            onMoveUp = { onMoveBlock(block, -1) },
+                            onMoveDown = { onMoveBlock(block, 1) },
+                            onDelete = { onDeleteBlock(block) }
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAddSubBlock()
+                        },
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = cs.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "为「${group.title}」新增一个小病程块",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 private fun PatientBlockCard(
     block: PatientBlock,
     index: Int,
@@ -698,14 +1056,24 @@ private fun PatientBlockCard(
                             color = cs.onSurfaceVariant
                         )
                         if (showStageTag) {
+                            val stageBadgeText = if (block.stage == RecordStage.COURSE && block.courseDate.isNotBlank()) {
+                                val md = block.courseDate.trim().let { d ->
+                                    if (d.length >= 10 && d[4] == '-') d.substring(5, 10) else d.take(5)
+                                }
+                                "$md · ${block.courseTitle.ifBlank { block.stage.shortLabel }}"
+                            } else {
+                                block.stage.shortLabel
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = cs.surfaceContainerHigh
                             ) {
                                 Text(
-                                    text = block.stage.shortLabel,
+                                    text = stageBadgeText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }

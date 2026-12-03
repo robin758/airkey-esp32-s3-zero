@@ -62,10 +62,64 @@ object ClinicalTemplateCatalog {
             buildAdmissionCategory(diseaseId),
             buildFirstCourseCategory(diseaseId),
             buildWardRoundCategory(diseaseId, diseaseName),
+            buildDailyCourseCategory(diseaseId),
             buildAdmissionAssessCategory(diseaseId, diseaseName),
             buildCommunicationCategory(diseaseId),
             buildDischargeCategory(diseaseId),
             buildOtherCategory(diseaseId)
+        )
+    )
+
+    data class CourseTypePreset(
+        val id: String,
+        val title: String,
+        val hint: String,
+        val templateKind: String
+    )
+
+    val COURSE_TYPE_PRESETS: List<CourseTypePreset> = listOf(
+        CourseTypePreset("first", "首次病程记录", "入院8小时内", "first"),
+        CourseTypePreset("first_attending", "首次主治查房", "入院48小时内", "round"),
+        CourseTypePreset("first_chief", "首次主任查房", "入院72小时内", "round"),
+        CourseTypePreset("daily", "日常病程记录", "逐日 / 隔日记录", "daily"),
+        CourseTypePreset("attending", "主治查房", "复评与方案调整", "round"),
+        CourseTypePreset("chief", "主任查房", "疑难分析 / 出院前定案", "round")
+    )
+
+    /** 按临床病程类型自动匹配当前患者病种下的对应模板分块（完整复用用户自定义修改） */
+    fun blocksForCoursePreset(disease: DiseaseNode, preset: CourseTypePreset): List<BlockTemplateNode> {
+        val cat = when (preset.templateKind) {
+            "first" -> disease.categories.firstOrNull { it.stage == RecordStage.COURSE && it.title.contains("首次病程") }
+            "daily" -> disease.categories.firstOrNull { it.stage == RecordStage.COURSE && it.title.contains("日常") }
+            else -> disease.categories.firstOrNull { it.stage == RecordStage.COURSE && it.title.contains("查房") }
+        } ?: when (preset.templateKind) {
+            "first" -> buildFirstCourseCategory(disease.id)
+            "daily" -> buildDailyCourseCategory(disease.id)
+            else -> buildWardRoundCategory(disease.id, disease.name)
+        }
+        return cat.blocks
+    }
+
+    fun buildDailyCourseCategory(d: String): DocCategoryNode = DocCategoryNode(
+        id = "${d}_daily",
+        title = "日常病程记录",
+        deadlineHint = "逐日 / 隔日记录病情演变",
+        stage = RecordStage.COURSE,
+        blocks = listOf(
+            BlockTemplateNode(
+                "${d}_daily_subj",
+                "日常 · 症状体征与新辅检",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_SUBJ,
+                "提示：记录患者今日主诉症状及较前变化（胸痛/气促/头晕/尿量/睡眠饮食等）、生命体征与重点阳性/阴性查体，以及新回报的关键检验/影像结果（写全日期与单位）。"
+            ),
+            BlockTemplateNode(
+                "${d}_daily_plan",
+                "日常 · 病情分析与处理",
+                RecordStage.COURSE,
+                SectionKeys.ROUND_PLAN,
+                "提示：结合今日演变与新检查结果分析当前疗效与诊断方向；写明继续或调整治疗的具体药物/剂量及依据、待回报告追踪与下一步观察重点。"
+            )
         )
     )
 

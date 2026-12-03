@@ -51,6 +51,7 @@ import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
+import com.hidble.phonekeyboard.ui.expressive.AddCourseNoteSheet
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
 import com.hidble.phonekeyboard.ui.expressive.BlockTitleSheet
 import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
@@ -64,6 +65,7 @@ import com.hidble.phonekeyboard.ui.expressive.DebugReportState
 import com.hidble.phonekeyboard.ui.expressive.DepartmentEditSheet
 import com.hidble.phonekeyboard.ui.expressive.DiseaseEditSheet
 import com.hidble.phonekeyboard.ui.expressive.EditBlockTemplateSheet
+import com.hidble.phonekeyboard.ui.expressive.EditCourseMetaSheet
 import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
 import com.hidble.phonekeyboard.ui.expressive.InboxTabScreen
 import com.hidble.phonekeyboard.ui.expressive.KeyboardTabScreen
@@ -107,7 +109,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private sealed class BlockTitleMode {
-        data class Add(val patientId: String, val defaultStage: RecordStage) : BlockTitleMode()
+        data class Add(
+            val patientId: String,
+            val defaultStage: RecordStage,
+            val courseGroupId: String = "",
+            val courseDate: String = "",
+            val courseTitle: String = ""
+        ) : BlockTitleMode()
         data class Rename(
             val patientId: String,
             val blockId: String,
@@ -123,6 +131,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     private sealed class DangerAction {
         data class DeleteBlock(val patientId: String, val block: PatientBlock) : DangerAction()
+        data class DeleteCourseGroup(val patientId: String, val group: CourseNoteGroup) : DangerAction()
         data class DeletePatient(val patient: PatientRecord) : DangerAction()
         data object ClearAllPatients : DangerAction()
         data class DeleteDepartment(val dept: DepartmentNode) : DangerAction()
@@ -253,6 +262,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     // 全屏二级界面状态（患者病历详情、信息块放大编辑、极简沉浸输入、模板库全屏、AI 设置、运行日志）
     private var selectedWorkspaceStage by mutableStateOf<RecordStage?>(null)
+    private var expandedCourseGroupId by mutableStateOf<String?>(null)
+    private var courseSortAscending by mutableStateOf(true)
     private var inspectingPatientId by mutableStateOf<String?>(null)
     private var expandedBlockTarget by mutableStateOf<Pair<String, String>?>(null)
     private var showMinimalFullscreenEditor by mutableStateOf(false)
@@ -265,12 +276,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var preAiBackup by mutableStateOf<Pair<Pair<String, String>, String>?>(null)
     private var aiTestingConnection by mutableStateOf(false)
     private var aiTestStatus by mutableStateOf<Pair<Boolean, String>?>(null)
+    private var aiFetchingModels by mutableStateOf(false)
+    private var aiModelsFetchStatus by mutableStateOf<Pair<Boolean, String>?>(null)
+    private var aiFetchedModels by mutableStateOf<List<String>>(emptyList())
     private var aiPolishJob: Job? = null
     private var aiTestJob: Job? = null
+    private var aiFetchModelsJob: Job? = null
 
     // 弹窗 / 底部抽屉状态
     private var showQuickModeSheet by mutableStateOf(false)
     private var showOfflineDeploySheet by mutableStateOf(false)
+    private var showAddCourseSheet by mutableStateOf(false)
+    private var editingCourseGroup by mutableStateOf<Pair<String, CourseNoteGroup>?>(null)
     private var templatePickerMode by mutableStateOf<TemplatePickerMode?>(null)
     private var pickerDeptId by mutableStateOf("")
     private var pickerDiseaseId by mutableStateOf("")
@@ -455,6 +472,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         diseaseName = activeDisease?.name.orEmpty(),
                                         patientCount = patientState.patients.size,
                                         selectedStage = selectedWorkspaceStage,
+                                        expandedCourseGroupId = expandedCourseGroupId,
+                                        courseSortAscending = courseSortAscending,
                                         boardState = boardState,
                                         phoneHidState = phoneHidState,
                                         remembered = rememberedDevice,
@@ -471,6 +490,31 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         clipError = clipboardLastError,
                                         bottomPadding = dockBottomPadding,
                                         onSelectStage = { selectedWorkspaceStage = it },
+                                        onToggleCourseExpand = { gid ->
+                                            expandedCourseGroupId = if (expandedCourseGroupId == gid) null else gid
+                                        },
+                                        onToggleCourseSortOrder = {
+                                            courseSortAscending = !courseSortAscending
+                                        },
+                                        onAddCourseNote = { showAddCourseSheet = true },
+                                        onEditCourseMeta = { grp ->
+                                            activePatient?.let { p -> editingCourseGroup = p.id to grp }
+                                        },
+                                        onAddBlockToCourse = { grp ->
+                                            activePatient?.let { p ->
+                                                blockTitleSheetMode = BlockTitleMode.Add(
+                                                    patientId = p.id,
+                                                    defaultStage = RecordStage.COURSE,
+                                                    courseGroupId = grp.groupId,
+                                                    courseDate = grp.dateText,
+                                                    courseTitle = grp.title
+                                                )
+                                            }
+                                        },
+                                        onSendCourseGroup = { grp -> sendCourseGroupToPc(grp) },
+                                        onDeleteCourseGroup = { grp ->
+                                            activePatient?.let { p -> requestDeleteCourseGroup(p.id, grp) }
+                                        },
                                         onOpenConnection = {
                                             startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
                                         },
@@ -625,6 +669,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     },
                                     onOpenAiSettings = {
                                         aiTestStatus = null
+                                        aiModelsFetchStatus = null
+                                        aiFetchedModels = aiConfig.cachedModels
                                         showAiSettingsScreen = true
                                     },
                                     onOpenConnection = {
@@ -694,6 +740,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 },
                                 onCopyBlock = { block -> copyPlainText(block.content, block.title) },
                                 onSendBlock = { block -> sendBlockToPc(block) },
+                                onSendCourseGroup = { grp -> sendCourseGroupToPc(grp) },
                                 onSendAllBlocks = { sendBatchBlocksOfPatient(inspectingPatient, null) },
                                 onTogglePause = { togglePauseOutput() },
                                 onEmergencyStop = { stopOutput("已急停，所有按键已松开") }
@@ -753,6 +800,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onUndoAiPolish = { undoAiPolish() },
                                 onOpenAiSettings = {
                                     aiTestStatus = null
+                                    aiModelsFetchStatus = null
+                                    aiFetchedModels = aiConfig.cachedModels
                                     showAiSettingsScreen = true
                                 },
                                 onDismissAiError = { aiPolishError = null },
@@ -813,6 +862,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         templates = blocks
                                     )
                                     templatePickerMode = null
+                                    if (created.isNotEmpty() && created.first().stage == RecordStage.COURSE) {
+                                        expandedCourseGroupId = created.first().courseGroupId
+                                    }
                                     if (created.size == 1) {
                                         expandedBlockTarget = target.id to created.first().id
                                     } else if (created.isNotEmpty()) {
@@ -922,18 +974,25 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         if (showAiSettingsScreen) {
                             AiSettingsScreen(
                                 config = aiConfig,
+                                availableModels = aiFetchedModels.ifEmpty { aiConfig.cachedModels },
+                                fetchingModels = aiFetchingModels,
+                                modelsFetchStatus = aiModelsFetchStatus,
                                 testing = aiTestingConnection,
                                 testStatus = aiTestStatus,
+                                onFetchModels = { url, key -> fetchAiModels(url, key) },
                                 onTestConnection = { draftCfg -> testAiConnection(draftCfg) },
                                 onSave = { savedCfg ->
                                     AiPolishStore.save(this@LiteKeyboardActivity, savedCfg)
                                     aiTestStatus = null
+                                    aiModelsFetchStatus = null
                                     showAiSettingsScreen = false
                                     Toast.makeText(this@LiteKeyboardActivity, "AI 润色配置已保存", Toast.LENGTH_SHORT).show()
                                 },
                                 onBack = {
                                     aiTestJob?.cancel()
+                                    aiFetchModelsJob?.cancel()
                                     aiTestingConnection = false
+                                    aiFetchingModels = false
                                     showAiSettingsScreen = false
                                 }
                             )
@@ -1165,6 +1224,54 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         }
                     }
 
+                    if (showAddCourseSheet && activePatient != null && activeDisease != null) {
+                        AddCourseNoteSheet(
+                            patient = activePatient,
+                            disease = activeDisease,
+                            suggestedPreset = PatientNotesStore.nextSuggestedCoursePreset(activePatient),
+                            onConfirm = { courseDate, courseTitle, templates ->
+                                val (gid, created) = PatientNotesStore.addCourseNote(
+                                    context = this@LiteKeyboardActivity,
+                                    patientId = activePatient.id,
+                                    courseDate = courseDate,
+                                    courseTitle = courseTitle,
+                                    templates = templates
+                                )
+                                showAddCourseSheet = false
+                                selectedWorkspaceStage = RecordStage.COURSE
+                                expandedCourseGroupId = gid
+                                if (created.size == 1 && templates.isEmpty()) {
+                                    expandedBlockTarget = activePatient.id to created.first().id
+                                } else {
+                                    Toast.makeText(
+                                        this@LiteKeyboardActivity,
+                                        "已添加「$courseTitle」（${created.size} 块），点击小分块即可录入",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            onDismiss = { showAddCourseSheet = false }
+                        )
+                    }
+
+                    editingCourseGroup?.let { (pid, grp) ->
+                        EditCourseMetaSheet(
+                            group = grp,
+                            onConfirm = { newDate, newTitle ->
+                                PatientNotesStore.updateCourseMeta(
+                                    context = this@LiteKeyboardActivity,
+                                    patientId = pid,
+                                    courseGroupId = grp.groupId,
+                                    newDate = newDate,
+                                    newTitle = newTitle
+                                )
+                                editingCourseGroup = null
+                                Toast.makeText(this@LiteKeyboardActivity, "病程日期与标题已更新", Toast.LENGTH_SHORT).show()
+                            },
+                            onDismiss = { editingCourseGroup = null }
+                        )
+                    }
+
                     blockTitleSheetMode?.let { mode ->
                         BlockTitleSheet(
                             isRename = mode is BlockTitleMode.Rename,
@@ -1180,8 +1287,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             context = this@LiteKeyboardActivity,
                                             patientId = mode.patientId,
                                             title = newTitle,
-                                            stage = newStage
+                                            stage = newStage,
+                                            courseGroupId = mode.courseGroupId,
+                                            courseDate = mode.courseDate,
+                                            courseTitle = mode.courseTitle
                                         )
+                                        if (created.stage == RecordStage.COURSE && created.courseGroupId.isNotBlank()) {
+                                            expandedCourseGroupId = created.courseGroupId
+                                        }
                                         blockTitleSheetMode = null
                                         expandedBlockTarget = mode.patientId to created.id
                                     }
@@ -1264,6 +1377,31 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     }
                                     pendingDangerAction = null
                                     Toast.makeText(this@LiteKeyboardActivity, "已删除信息块", Toast.LENGTH_SHORT).show()
+                                },
+                                onDismiss = { pendingDangerAction = null }
+                            )
+
+                            is DangerAction.DeleteCourseGroup -> ConfirmDangerDialog(
+                                title = "删除病程「${action.group.title}」",
+                                message = "将连同本次病程（${action.group.dateText}）下全部 ${action.group.blocks.size} 个小分块（共 ${action.group.totalChars} 字）一起删除，确定继续？",
+                                confirmLabel = "删除病程",
+                                onConfirm = {
+                                    PatientNotesStore.deleteCourseGroup(
+                                        this@LiteKeyboardActivity,
+                                        action.patientId,
+                                        action.group.groupId
+                                    )
+                                    if (expandedCourseGroupId == action.group.groupId) {
+                                        expandedCourseGroupId = null
+                                    }
+                                    val deletedIds = action.group.blocks.map { it.id }.toSet()
+                                    if (expandedBlockTarget?.first == action.patientId &&
+                                        expandedBlockTarget?.second in deletedIds
+                                    ) {
+                                        expandedBlockTarget = null
+                                    }
+                                    pendingDangerAction = null
+                                    Toast.makeText(this@LiteKeyboardActivity, "已删除本次病程记录", Toast.LENGTH_SHORT).show()
                                 },
                                 onDismiss = { pendingDangerAction = null }
                             )
@@ -1427,6 +1565,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         silentReconnectJob?.cancel()
         aiPolishJob?.cancel()
         aiTestJob?.cancel()
+        aiFetchModelsJob?.cancel()
         if (outputControl != null) {
             outputGeneration++
             outputControl?.cancel()
@@ -1664,7 +1803,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    // ==================== AI 病历润色与连通性测试 ====================
+    private fun requestDeleteCourseGroup(patientId: String, group: CourseNoteGroup) {
+        if (group.totalChars == 0) {
+            PatientNotesStore.deleteCourseGroup(this, patientId, group.groupId)
+            if (expandedCourseGroupId == group.groupId) expandedCourseGroupId = null
+            Toast.makeText(this, "已删除空白病程「${group.title}」", Toast.LENGTH_SHORT).show()
+        } else {
+            pendingDangerAction = DangerAction.DeleteCourseGroup(patientId, group)
+        }
+    }
+
+    // ==================== AI 病历润色、模型拉取与连通性测试 ====================
 
     private fun startAiPolishForBlock(
         patientId: String,
@@ -1679,6 +1828,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val cfg = AiPolishStore.current(this)
         if (!cfg.isConfigured) {
             aiTestStatus = null
+            aiModelsFetchStatus = null
+            aiFetchedModels = cfg.cachedModels
             showAiSettingsScreen = true
             Toast.makeText(this, "请先填入 DeepSeek / OpenAI 兼容 API Key", Toast.LENGTH_SHORT).show()
             return
@@ -1744,10 +1895,35 @@ class LiteKeyboardActivity : AppCompatActivity() {
         aiTestJob = lifecycleScope.launch {
             val result = AiPolishClient.testConnection(draftConfig)
             aiTestingConnection = false
-            aiTestStatus = result.fold(
+            val pair = result.fold(
                 onSuccess = { true to it },
                 onFailure = { false to (it.message ?: "连接测试失败") }
             )
+            aiTestStatus = pair
+            Toast.makeText(this@LiteKeyboardActivity, pair.second, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun fetchAiModels(baseUrl: String, apiKey: String) {
+        aiFetchModelsJob?.cancel()
+        aiFetchingModels = true
+        aiModelsFetchStatus = null
+        aiFetchModelsJob = lifecycleScope.launch {
+            val result = AiPolishClient.fetchModels(baseUrl, apiKey)
+            aiFetchingModels = false
+            result.onSuccess { models ->
+                aiFetchedModels = models
+                AiPolishStore.updateCachedModels(this@LiteKeyboardActivity, models)
+                val msg = "已获取 ${models.size} 个可用模型，点击上方芯片即可选用"
+                aiModelsFetchStatus = true to msg
+                Toast.makeText(this@LiteKeyboardActivity, msg, Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                if (err !is CancellationException) {
+                    val msg = err.message ?: "获取模型列表失败"
+                    aiModelsFetchStatus = false to msg
+                    Toast.makeText(this@LiteKeyboardActivity, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -1793,6 +1969,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
             return
         }
         startOutputWithText(block.content, taskTitle = "发送「${block.title}」")
+    }
+
+    private fun sendCourseGroupToPc(group: CourseNoteGroup) {
+        val combined = PatientNotesStore.formatCourseGroupForTyping(group)
+        if (combined.isBlank()) {
+            Toast.makeText(this, "「${group.title}」暂无可发送的正文内容", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startOutputWithText(combined, taskTitle = "发送「${group.title}」")
     }
 
     private fun sendBatchBlocksOfPatient(patient: PatientRecord, stageFilter: RecordStage?) {

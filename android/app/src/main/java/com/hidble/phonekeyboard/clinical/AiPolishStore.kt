@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 
 data class AiProviderPreset(
     val id: String,
@@ -12,12 +13,31 @@ data class AiProviderPreset(
     val model: String
 )
 
+enum class ThinkingEffort(
+    val id: String,
+    val label: String,
+    val desc: String
+) {
+    DEFAULT("default", "默认", "按模型默认策略"),
+    NONE("none", "关闭思考", "极速直出，日常润色推荐"),
+    LOW("low", "轻度", "轻量思考，兼顾速度"),
+    MEDIUM("medium", "中度", "平衡逻辑与速度"),
+    HIGH("high", "深度", "复杂鉴别/查房分析");
+
+    companion object {
+        fun fromId(raw: String?): ThinkingEffort =
+            entries.firstOrNull { it.id == raw } ?: DEFAULT
+    }
+}
+
 data class AiPolishConfig(
     val baseUrl: String = AiPolishStore.DEFAULT_BASE_URL,
     val apiKey: String = "",
     val model: String = AiPolishStore.DEFAULT_MODEL,
+    val thinkingEffort: ThinkingEffort = ThinkingEffort.DEFAULT,
     val systemPrompt: String = AiPolishStore.DEFAULT_SYSTEM_PROMPT,
-    val temperature: Float = 0.2f
+    val temperature: Float = 0.2f,
+    val cachedModels: List<String> = emptyList()
 ) {
     val isConfigured: Boolean
         get() = baseUrl.trim().isNotEmpty() && apiKey.trim().isNotEmpty() && model.trim().isNotEmpty()
@@ -25,8 +45,7 @@ data class AiPolishConfig(
 
 /**
  * AI 病历润色本机配置持久层（仅存本机私有目录，绝不写入日志或导出文件）。
- * 默认对齐 DeepSeek 官方 OpenAI 兼容接口（https://api.deepseek.com / deepseek-chat），
- * 同时兼容硅基流动、通义千问及任意 OpenAI Chat Completions 兼容端点。
+ * 支持 DeepSeek 官方与任意 OpenAI Chat Completions 兼容端点，缓存 `/models` 拉取的模型列表与思考强度。
  */
 object AiPolishStore {
 
@@ -34,8 +53,10 @@ object AiPolishStore {
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model"
+    private const val KEY_THINKING_EFFORT = "thinking_effort"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
     private const val KEY_TEMPERATURE = "temperature"
+    private const val KEY_CACHED_MODELS = "cached_models"
 
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
@@ -69,12 +90,23 @@ object AiPolishStore {
             if (initialized) return
             initialized = true
             val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val models = runCatching {
+                val arr = JSONArray(prefs.getString(KEY_CACHED_MODELS, "[]"))
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.optString(i).trim()
+                        if (m.isNotEmpty()) add(m)
+                    }
+                }
+            }.getOrDefault(emptyList())
             _config.value = AiPolishConfig(
                 baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty().ifBlank { DEFAULT_BASE_URL },
                 apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
                 model = prefs.getString(KEY_MODEL, DEFAULT_MODEL).orEmpty().ifBlank { DEFAULT_MODEL },
+                thinkingEffort = ThinkingEffort.fromId(prefs.getString(KEY_THINKING_EFFORT, ThinkingEffort.DEFAULT.id)),
                 systemPrompt = prefs.getString(KEY_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT).orEmpty().ifBlank { DEFAULT_SYSTEM_PROMPT },
-                temperature = prefs.getFloat(KEY_TEMPERATURE, 0.2f).coerceIn(0f, 1f)
+                temperature = prefs.getFloat(KEY_TEMPERATURE, 0.2f).coerceIn(0f, 1f),
+                cachedModels = models
             )
         }
     }
@@ -92,18 +124,28 @@ object AiPolishStore {
             apiKey = next.apiKey.trim(),
             model = next.model.trim().ifEmpty { DEFAULT_MODEL },
             systemPrompt = next.systemPrompt.trim().ifEmpty { DEFAULT_SYSTEM_PROMPT },
-            temperature = next.temperature.coerceIn(0f, 1f)
+            temperature = next.temperature.coerceIn(0f, 1f),
+            cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
         synchronized(lock) {
+            val arr = JSONArray()
+            clean.cachedModels.forEach(arr::put)
             app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_BASE_URL, clean.baseUrl)
                 .putString(KEY_API_KEY, clean.apiKey)
                 .putString(KEY_MODEL, clean.model)
+                .putString(KEY_THINKING_EFFORT, clean.thinkingEffort.id)
                 .putString(KEY_SYSTEM_PROMPT, clean.systemPrompt)
                 .putFloat(KEY_TEMPERATURE, clean.temperature)
+                .putString(KEY_CACHED_MODELS, arr.toString())
                 .apply()
             _config.value = clean
         }
+    }
+
+    fun updateCachedModels(context: Context, models: List<String>) {
+        val cur = current(context)
+        save(context, cur.copy(cachedModels = models))
     }
 }

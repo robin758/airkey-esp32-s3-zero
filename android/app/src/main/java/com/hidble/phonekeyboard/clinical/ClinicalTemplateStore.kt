@@ -382,11 +382,23 @@ object ClinicalTemplateStore {
                             cat
                         }
                     }
-                    val hasOther = upgradedCats.any { it.stage == RecordStage.OTHER }
-                    val finalCats = if (hasOther) {
+                    val hasDaily = upgradedCats.any { it.stage == RecordStage.COURSE && it.title.contains("日常") }
+                    val withDaily = if (hasDaily) {
                         upgradedCats
                     } else {
-                        upgradedCats + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
+                        val lastCourseIdx = upgradedCats.indexOfLast { it.stage == RecordStage.COURSE }
+                        val dailyCat = ClinicalTemplateCatalog.buildDailyCourseCategory(dis.id)
+                        if (lastCourseIdx >= 0) {
+                            upgradedCats.toMutableList().apply { add(lastCourseIdx + 1, dailyCat) }
+                        } else {
+                            upgradedCats + dailyCat
+                        }
+                    }
+                    val hasOther = withDaily.any { it.stage == RecordStage.OTHER }
+                    val finalCats = if (hasOther) {
+                        withDaily
+                    } else {
+                        withDaily + ClinicalTemplateCatalog.buildOtherCategory(dis.id)
                     }
                     dis.copy(categories = finalCats)
                 }
