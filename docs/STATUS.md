@@ -1,12 +1,12 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-02  
+> 更新日期：2026-12-03  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前基线 Commit：`328664b`（`main` 分支）  
+> 当前开发分支：`feat/clinical-templates`（Commit `76b9dcc`，`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `46843185304`（`keyboard_only` + `bidirectional_hid`，固件源码自 `54312f5` 起未改动）
-> - CareKey Lite 3.2 Orion Expressive APK（零联网/零存储权限，含双段链路药丸、300 条环形运行日志、极简沉浸输入、临床分块与 Obsidian `.md` 导出）：Actions Run `46856372610`（2m50s，**5.4 MB**）
+> - CareKey Lite 3.3 临床模板与复盘测试版 APK（`feat/clinical-templates` 分支，零联网/零存储权限，含去院名心内科 6 类文书 × 7 疾病谱模板、附录 6 大健康宣教、入院初始态快照、方式 1 阶段分组、下一处待填跳转、发前离线质控体检与个人模板 JSON 备份）：Actions Run `47098156185`（3m56s，**5.7 MB**，`lite15-clinical`）
 > - PC 单文件脚本 & 离线引导脚本还原校验（Win `cmd` + PS 5.1 + macOS IOKit + WebHID）：Actions Run `46816407515`
 
 ---

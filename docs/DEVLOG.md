@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-03｜临床文书模板引擎、入院初始状态快照、发前离线质控与病例复盘系统（分支 `feat/clinical-templates`）
+
+### 1. 架构升级与数据层（Commit `76b9dcc`）
+- **开发分支与安全回退保障**：在独立分支 `feat/clinical-templates` 推进开发（`main` 保持 `ea0e120` 稳定不动），同步保留本地全量备份快照；ESP32-S3-Zero 固件代码零改动，Android 客户端继续严守零联网/零外部存储权限。
+- **新增临床领域引擎（`com.hidble.phonekeyboard.clinical/`）**：
+  - `ClinicalModels.kt`：定义 4 阶段分组（`初始与入院` / `病程查房` / `沟通与出院` / `学习复盘`，其中 `学习复盘` 强制 `sendableToHis = false` 防止误发进 HIS）、心血管内科 7 大疾病谱（胸痛/ACS、心衰、高血压、室上速、房颤、晕厥/头晕、动脉硬化/通用，架构预留跨科室 `departmentId`）、10 类核心住院文书模型、`InitialBaseline`（入院初始状态快照）与 `RetrospectiveSummary`（最终诊断/诊断修正/核心收获）。
+  - `ClinicalTemplateCatalog.kt`：内置全面**去院名化**的 6 大住院文书（入院记录 24h、首次病程 8h、主治/主任查房 48h/72h、入院评估、医患沟通 4 场景、出院记录 24h）× 7 大疾病谱骨架与附录 6 大疾病/术后标准出院健康宣教；实现跨文书变量渲染（`{{主诉}}`/`{{生命体征}}`/`{{关键辅检}}`/`{{过敏史}}`/`{{初步诊断}}` 自动从患者初始快照或已有语义块预填，未填处保留 `【占位槽】`）及按病种动态切换的高频阴阳性/查体微短语胶囊。
+  - `ClinicalQualityGuard.kt`：提供分块定向质控红线速查清单与发前纯本地体检（扫描未填 `【...】`/`____`、诊断依据丙级病历套话红线、尿量与二便矛盾、水肿矛盾、房颤心率脉率核对、SpO₂ 吸氧状态漏注、危重体位与步入病房矛盾及 18 位证件号脱敏提醒；无问题零弹窗，命中后支持一键跳转修改或人工核实放行）。
+  - `CustomTemplateStore.kt`：支持将任意信息块「存为我的自定义模板」（可自定义科室名便于轮转扩展），并支持 SAF 零权限 JSON 导出备份与导入合并。
+- **患者存储向下兼容升级（`PatientNotesStore.kt` Schema v2）**：
+  - 兼容读取旧版 v1 JSON；新建患者默认自动生成可自由修改的脱敏床号（`01床` 顺延）与代号（`患者 A` 顺延）；升级 Obsidian `.md` 导出为「YAML Frontmatter + 入院初始状态快照表格 + 按阶段分组住院文书 + 临床复盘摘要」。
+- **工作台、编辑器与复盘页全面升级**：
+  - `BlockWorkspaceScreen.kt`：新增顶部疾病谱徽章、紧凑折叠「入院初始态」快照条、方式 1 阶段筛选胶囊、块待填槽计数提示与「模板/加块」统一抽屉（`ClinicalTemplateSheets.kt`）；学习复盘阶段屏蔽发电脑按钮；
+  - `BlockEditorScreen.kt`：放大编辑页新增可折叠质控红线速查条、工具栏「下一处待填 (`N`)」一键全选跳转覆盖与病种快捷短语切换（极简模式保持原样零干扰）；
+  - `PatientsTabScreen.kt`：新增按疾病谱与「诊断修正」筛选胶囊、卡片展示初态/终诊/收获，复盘全屏页增加初始态对比卡与最终结论卡。
+- **云端构建与校验（Run `47098156185`，3m56s，一次通过）**：
+  - `.github/workflows/build-android.yml` 增配 `feat/**` 分支构建，产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite15-clinical.apk`（**5.7 MB**），拉回本地 `dist/carekey-lite-clinical-apk/` 后 `SHA256SUMS.txt` 校验 `OK`，确认零 `INTERNET` 权限且内置 Win/Mac 离线脚本齐全（待 Android 真机实测体验与 ESP32-S3-Zero 实机联调）。
+
+---
+
 ## 2026-12-02｜双向剪贴板回传全链路开发、单文件 PC 脚本精简与云端构建全绿
 
 ### 1. 双向剪贴板回传全栈实现（Commits `7177aeb`、`c949b95`）
