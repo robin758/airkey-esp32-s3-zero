@@ -54,7 +54,8 @@ object ClinicalTemplateCatalog {
             buildWardRoundCategory(diseaseId, diseaseName),
             buildAdmissionAssessCategory(diseaseId, diseaseName),
             buildCommunicationCategory(diseaseId),
-            buildDischargeCategory(diseaseId)
+            buildDischargeCategory(diseaseId),
+            buildOtherCategory(diseaseId)
         )
     )
 
@@ -380,12 +381,12 @@ object ClinicalTemplateCatalog {
         id = "${d}_assess",
         title = "入院评估",
         deadlineHint = "入院当天完成",
-        stage = RecordStage.ADMISSION,
+        stage = RecordStage.ASSESSMENT,
         blocks = listOf(
             BlockTemplateNode(
                 "${d}_assess_body",
                 "入院评估（四维）",
-                RecordStage.ADMISSION,
+                RecordStage.ASSESSMENT,
                 SectionKeys.ADMISSION_ASSESS,
                 "提示（${diseaseName}方向）：\n一、诊断评估：考虑诊断及待查问题；支持依据、尚缺证据及拟查项目。\n二、诊疗计划评估：（1）护理监护饮食活动；（2）检查与会诊及目的；（3）治疗方案、选择依据、主要风险及监测。\n三、疗效评估：预期目标、观察指标及复评时间；已治疗者写实际效果与不良反应。\n四、预后评估：（1）预后判断及依据；（2）主要并发症风险及观察预防措施。"
             )
@@ -398,33 +399,33 @@ object ClinicalTemplateCatalog {
         id = "${d}_comm",
         title = "医患沟通记录",
         deadlineHint = "必写日期时间、对象关系及双方签署",
-        stage = RecordStage.COMM_DISCHARGE,
+        stage = RecordStage.COMMUNICATION,
         blocks = listOf(
             BlockTemplateNode(
                 "${d}_comm_1",
                 "医患沟通 · 入院首次谈话",
-                RecordStage.COMM_DISCHARGE,
+                RecordStage.COMMUNICATION,
                 SectionKeys.COMM,
                 "每次必写：实际日期时间、沟通对象及与患者关系。\n1. 病情：拟诊、需动态复查项目及危重风险（如再发缺血/心律失常/心衰/猝死）。\n2. 方案：监护、药物及拟行检查/介入评估，告知主要风险及替代方案（有创操作另签同意书）。\n3. 费用：预估住院总费用区间，说明随病情天数及耗材调整，自付按医保核算，自费项目单独确认。\n4. 患方提问、答复及意见，双方签署。"
             ),
             BlockTemplateNode(
                 "${d}_comm_2",
                 "医患沟通 · 结果回报 / 方案明确",
-                RecordStage.COMM_DISCHARGE,
+                RecordStage.COMMUNICATION,
                 SectionKeys.COMM,
                 "提示：实际时间与沟通对象 → 告知新回报关键结果及意义 → 后续明确方案、风险与费用变化 → 患方意见及双方签署（病情稳定继续住院者建议每周至少沟通1次）。"
             ),
             BlockTemplateNode(
                 "${d}_comm_3",
                 "医患沟通 · 病情变化 / 拒绝暂缓",
-                RecordStage.COMM_DISCHARGE,
+                RecordStage.COMMUNICATION,
                 SectionKeys.COMM,
                 "提示：实际时间与对象 → 病情变化判断及处置 / 或拒绝暂缓的具体项目及原因 → 风险告知与替代方案 → 费用变化 → 患方意见及后续安排，双方签署。"
             ),
             BlockTemplateNode(
                 "${d}_comm_4",
                 "医患沟通 · 出院前谈话",
-                RecordStage.COMM_DISCHARGE,
+                RecordStage.COMMUNICATION,
                 SectionKeys.COMM,
                 "提示：实际时间与对象 → 出院时症状稳定与评估可出院 → 逐药核对出院带药（不可自行漏停）→ 饮食/戒烟限酒/保暖作息/活动与血压心率体重指标管理 → 门诊随访、复查项目、待回报告追踪及急症警示症状 → 患方意见并双方签署。"
             )
@@ -439,33 +440,33 @@ object ClinicalTemplateCatalog {
             id = "${d}_discharge",
             title = "出院记录",
             deadlineHint = "出院后24小时内完成",
-            stage = RecordStage.COMM_DISCHARGE,
+            stage = RecordStage.DISCHARGE,
             blocks = listOf(
                 BlockTemplateNode(
                     "${d}_dis_admit",
                     "出院 · 入院时情况",
-                    RecordStage.COMM_DISCHARGE,
+                    RecordStage.DISCHARGE,
                     SectionKeys.DISCHARGE_ADMIT,
                     "提示：核对入院诊断、入院日期、手术名称/日期（未手术可删）、出院诊断、出院日期；简述主诉、主要症状、相关既往史、入院生命体征、重点查体及主要检查结果。"
                 ),
                 BlockTemplateNode(
                     "${d}_dis_course",
                     "出院 · 诊疗经过",
-                    RecordStage.COMM_DISCHARGE,
+                    RecordStage.DISCHARGE,
                     SectionKeys.DISCHARGE_COURSE,
                     "提示：\n【实验室检查】日期、关键结果及动态变化；\n【器械检查】日期、项目、主要所见及结论（含病理）；\n【诊疗经过】主要治疗及调整原因 → 手术/操作日期、名称、发现与结果 → 疗效 → 并发症及处理 → 出院依据。"
                 ),
                 BlockTemplateNode(
                     "${d}_dis_orders",
                     "出院 · 出院情况与医嘱",
-                    RecordStage.COMM_DISCHARGE,
+                    RecordStage.DISCHARGE,
                     SectionKeys.DISCHARGE_ORDERS,
                     "提示：\n出院情况（转归、目前症状、查体、尚存问题）与伤口/穿刺部位愈合情况。\n出院医嘱：\n1. 饮食、生活方式、居家监测及个体化控制目标；\n2. 活动康复、警示症状、需复查异常项及他科就诊；\n3. 出院带药：通用名、规格、每次剂量、途径、频次、疗程或复评时间（逐药写全，与处方一致）；\n4. 门诊随诊时间及待回报告追踪安排。"
                 ),
                 BlockTemplateNode(
                     id = "${d}_dis_edu",
                     title = eduTitle,
-                    stage = RecordStage.COMM_DISCHARGE,
+                    stage = RecordStage.DISCHARGE,
                     sectionKey = SectionKeys.HEALTH_EDU,
                     promptText = eduContent,
                     prefillContent = true // 固定指南宣教文本默认直接填入正文，免重复口述、可一键直发 HIS
@@ -473,6 +474,38 @@ object ClinicalTemplateCatalog {
             )
         )
     }
+
+    /* ==================== 7. 其他文书（术前/阶段小结、会诊转科、特殊记录） ==================== */
+
+    fun buildOtherCategory(d: String): DocCategoryNode = DocCategoryNode(
+        id = "${d}_other",
+        title = "其他文书",
+        deadlineHint = "术前小结 / 会诊转科 / 特殊操作",
+        stage = RecordStage.OTHER,
+        blocks = listOf(
+            BlockTemplateNode(
+                "${d}_other_summary",
+                "阶段小结 / 术前小结",
+                RecordStage.OTHER,
+                SectionKeys.FREE,
+                "提示：简要病史与目前诊断 → 入院后重要检查及治疗经过 → 拟行手术/操作名称、指征、术前准备及风险防范措施。"
+            ),
+            BlockTemplateNode(
+                "${d}_other_consult",
+                "会诊 / 转科记录",
+                RecordStage.OTHER,
+                SectionKeys.FREE,
+                "提示：简要病情摘要 → 关键阳性体征及辅助检查 → 已行主要治疗及疗效 → 请求会诊目的 / 转科原因及目前注意事项。"
+            ),
+            BlockTemplateNode(
+                "${d}_other_proc",
+                "操作 / 抢救记录",
+                RecordStage.OTHER,
+                SectionKeys.FREE,
+                "提示：具体日期时间 → 操作/抢救指征与病情变化 → 过程、用药剂量途径与生命体征变化 → 结果及后续监测交代。"
+            )
+        )
+    )
 
     private fun dischargeEducationFor(d: String): Pair<String, String> = when (d) {
         DISEASE_ACS_ID -> "出院健康宣教（冠心病 / 心梗 / PCI术后）" to """

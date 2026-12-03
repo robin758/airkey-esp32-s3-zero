@@ -261,6 +261,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var pickerDeptId by mutableStateOf("")
     private var pickerDiseaseId by mutableStateOf("")
     private var pickerCategoryId by mutableStateOf("")
+    private var pickerPreferredStage by mutableStateOf<RecordStage?>(null)
     private var templateSubSheet by mutableStateOf<TemplateSubSheet?>(null)
     private var debugReportState by mutableStateOf<DebugReportState?>(null)
     private var inspectingClipItem by mutableStateOf<ReceivedClipboardItem?>(null)
@@ -340,13 +341,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
             val patientState by PatientNotesStore.state.collectAsState()
             val departments by ClinicalTemplateStore.departments.collectAsState()
             val runtimeLogs by LogStore.entries.collectAsState()
-            val activePatient = patientState.activePatient ?: PatientNotesStore.activePatient(this@LiteKeyboardActivity)
-            val activeDept = departments.firstOrNull { it.id == activePatient.departmentId }
-                ?: ClinicalTemplateStore.findDepartment(activePatient.departmentId)
-            val activeDisease = activeDept.diseases.firstOrNull { it.id == activePatient.diseaseId }
-                ?: activeDept.diseases.firstOrNull { it.isGeneral }
-                ?: activeDept.diseases.firstOrNull()
-                ?: ClinicalTemplateStore.findDisease(activeDept.id, activePatient.diseaseId)
+            val activePatient = patientState.activePatient
+            val activeDept = activePatient?.let { p ->
+                departments.firstOrNull { it.id == p.departmentId }
+                    ?: ClinicalTemplateStore.findDepartment(p.departmentId)
+            }
+            val activeDisease = if (activePatient != null && activeDept != null) {
+                activeDept.diseases.firstOrNull { it.id == activePatient.diseaseId }
+                    ?: activeDept.diseases.firstOrNull { it.isGeneral }
+                    ?: activeDept.diseases.firstOrNull()
+                    ?: ClinicalTemplateStore.findDisease(activeDept.id, activePatient.diseaseId)
+            } else null
             val imeVisible = WindowInsets.isImeVisible
 
             val latestClip = clipboardItems.firstOrNull()
@@ -428,8 +433,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 } else {
                                     BlockWorkspaceScreen(
                                         patient = activePatient,
-                                        departmentName = activeDept.name,
-                                        diseaseName = activeDisease.name,
+                                        departmentName = activeDept?.name.orEmpty(),
+                                        diseaseName = activeDisease?.name.orEmpty(),
                                         patientCount = patientState.patients.size,
                                         selectedStage = selectedWorkspaceStage,
                                         boardState = boardState,
@@ -452,41 +457,59 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             startActivity(Intent(this@LiteKeyboardActivity, LiteConnectionActivity::class.java))
                                         },
                                         onOpenQuickModeSheet = { showQuickModeSheet = true },
+                                        onCreateFirstPatient = {
+                                            patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
+                                        },
                                         onOpenPatientSwitcher = { showPatientSwitcher = true },
                                         onEditCurrentPatient = {
-                                            patientMetaSheetMode = PatientMetaMode.Edit(activePatient)
+                                            activePatient?.let { patientMetaSheetMode = PatientMetaMode.Edit(it) }
                                         },
                                         onOpenTemplatePicker = {
-                                            openTemplatePicker(
-                                                mode = TemplatePickerMode.APPLY,
-                                                seedDeptId = activePatient.departmentId,
-                                                seedDiseaseId = activePatient.diseaseId
-                                            )
+                                            activePatient?.let { p ->
+                                                openTemplatePicker(
+                                                    mode = TemplatePickerMode.APPLY,
+                                                    seedDeptId = p.departmentId,
+                                                    seedDiseaseId = p.diseaseId,
+                                                    preferredStage = selectedWorkspaceStage
+                                                )
+                                            }
                                         },
                                         onCreateBlankBlockQuick = {
-                                            blockTitleSheetMode = BlockTitleMode.Add(
-                                                patientId = activePatient.id,
-                                                defaultStage = selectedWorkspaceStage ?: RecordStage.ADMISSION
-                                            )
+                                            activePatient?.let { p ->
+                                                blockTitleSheetMode = BlockTitleMode.Add(
+                                                    patientId = p.id,
+                                                    defaultStage = selectedWorkspaceStage ?: RecordStage.ADMISSION
+                                                )
+                                            }
                                         },
                                         onExpandBlock = { block ->
-                                            expandedBlockTarget = activePatient.id to block.id
+                                            activePatient?.let { p -> expandedBlockTarget = p.id to block.id }
                                         },
                                         onRenameBlock = { block ->
-                                            blockTitleSheetMode = BlockTitleMode.Rename(
-                                                patientId = activePatient.id,
-                                                blockId = block.id,
-                                                currentTitle = block.title,
-                                                currentStage = block.stage
-                                            )
+                                            activePatient?.let { p ->
+                                                blockTitleSheetMode = BlockTitleMode.Rename(
+                                                    patientId = p.id,
+                                                    blockId = block.id,
+                                                    currentTitle = block.title,
+                                                    currentStage = block.stage
+                                                )
+                                            }
                                         },
-                                        onPasteToBlock = { block -> pasteClipboardIntoBlock(activePatient.id, block) },
+                                        onPasteToBlock = { block ->
+                                            activePatient?.let { p -> pasteClipboardIntoBlock(p.id, block) }
+                                        },
                                         onSendSingleBlock = { block -> sendBlockToPc(block) },
                                         onMoveBlock = { block, delta ->
-                                            PatientNotesStore.moveBlock(this@LiteKeyboardActivity, activePatient.id, block.id, delta)
+                                            activePatient?.let { p ->
+                                                PatientNotesStore.moveBlock(this@LiteKeyboardActivity, p.id, block.id, delta)
+                                            }
                                         },
-                                        onDeleteBlock = { block -> requestDeleteBlock(activePatient.id, block) },
-                                        onSendBatchBlocks = { stage -> sendBatchBlocksOfPatient(activePatient, stage) },
+                                        onDeleteBlock = { block ->
+                                            activePatient?.let { p -> requestDeleteBlock(p.id, block) }
+                                        },
+                                        onSendBatchBlocks = { stage ->
+                                            activePatient?.let { p -> sendBatchBlocksOfPatient(p, stage) }
+                                        },
                                         onTogglePause = { togglePauseOutput() },
                                         onEmergencyStop = { stopOutput("已急停，所有按键已松开") },
                                         onOpenInbox = { switchToTab(LiteTabs.INBOX) },
@@ -500,7 +523,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 LiteTabs.PATIENTS -> PatientsTabScreen(
                                     patients = patientState.patients,
                                     departments = departments,
-                                    activePatientId = activePatient.id,
+                                    activePatientId = activePatient?.id.orEmpty(),
                                     bottomPadding = dockBottomPadding,
                                     onCreatePatient = {
                                         patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
@@ -517,10 +540,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         )
                                     },
                                     onExportAllMarkdown = {
-                                        launchExportMarkdown(
-                                            fileName = PatientNotesStore.suggestedMarkdownFileName(null),
-                                            markdownContent = PatientNotesStore.exportAllPatientsToMarkdown(patientState.patients)
-                                        )
+                                        if (patientState.patients.isNotEmpty()) {
+                                            launchExportMarkdown(
+                                                fileName = PatientNotesStore.suggestedMarkdownFileName(null),
+                                                markdownContent = PatientNotesStore.exportAllPatientsToMarkdown(patientState.patients)
+                                            )
+                                        }
                                     },
                                     onEditPatientMeta = { patient ->
                                         patientMetaSheetMode = PatientMetaMode.Edit(patient)
@@ -572,8 +597,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     onOpenTemplateManager = {
                                         openTemplatePicker(
                                             mode = TemplatePickerMode.MANAGE,
-                                            seedDeptId = activePatient.departmentId,
-                                            seedDiseaseId = activePatient.diseaseId
+                                            seedDeptId = activePatient?.departmentId,
+                                            seedDiseaseId = activePatient?.diseaseId,
+                                            preferredStage = null
                                         )
                                     },
                                     onOpenConnection = {
@@ -838,7 +864,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         QuickPatientSwitcherSheet(
                             patients = patientState.patients,
                             departments = departments,
-                            activePatientId = activePatient.id,
+                            activePatientId = activePatient?.id.orEmpty(),
                             onSelect = { chosen ->
                                 PatientNotesStore.selectPatient(this@LiteKeyboardActivity, chosen.id)
                                 showPatientSwitcher = false
@@ -864,30 +890,36 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 selectedDiseaseId = pickerDiseaseId,
                                 selectedCategoryId = pickerCategoryId,
                                 defaultStage = selectedWorkspaceStage ?: RecordStage.ADMISSION,
-                                managementOnly = mode == TemplatePickerMode.MANAGE,
+                                managementOnly = mode == TemplatePickerMode.MANAGE || activePatient == null,
                                 onSelectDept = { dept ->
                                     pickerDeptId = dept.id
                                     val firstDis = dept.diseases.firstOrNull { it.isGeneral } ?: dept.diseases.firstOrNull()
                                     pickerDiseaseId = firstDis?.id.orEmpty()
-                                    pickerCategoryId = firstDis?.categories?.firstOrNull()?.id.orEmpty()
+                                    pickerCategoryId = firstDis?.let { dis ->
+                                        pickerPreferredStage?.let { st -> dis.categories.firstOrNull { it.stage == st }?.id }
+                                            ?: dis.categories.firstOrNull()?.id
+                                    }.orEmpty()
                                 },
                                 onSelectDisease = { dis ->
                                     pickerDiseaseId = dis.id
-                                    pickerCategoryId = dis.categories.firstOrNull()?.id.orEmpty()
+                                    pickerCategoryId = pickerPreferredStage?.let { st ->
+                                        dis.categories.firstOrNull { it.stage == st }?.id
+                                    } ?: dis.categories.firstOrNull()?.id.orEmpty()
                                 },
                                 onSelectCategory = { cat ->
                                     pickerCategoryId = cat.id
                                 },
                                 onApplyTemplates = { docCategoryTitle, blocks ->
+                                    val target = activePatient ?: return@TemplateTreePickerSheet
                                     val created = PatientNotesStore.addTemplateBlocks(
                                         context = this@LiteKeyboardActivity,
-                                        patientId = activePatient.id,
+                                        patientId = target.id,
                                         docCategoryTitle = docCategoryTitle,
                                         templates = blocks
                                     )
                                     templatePickerMode = null
                                     if (created.size == 1) {
-                                        expandedBlockTarget = activePatient.id to created.first().id
+                                        expandedBlockTarget = target.id to created.first().id
                                     } else if (created.isNotEmpty()) {
                                         selectedWorkspaceStage = created.first().stage
                                         Toast.makeText(
@@ -898,14 +930,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     }
                                 },
                                 onCreateBlankBlock = { title, stage ->
+                                    val target = activePatient ?: return@TemplateTreePickerSheet
                                     val created = PatientNotesStore.addBlock(
                                         context = this@LiteKeyboardActivity,
-                                        patientId = activePatient.id,
+                                        patientId = target.id,
                                         title = title,
                                         stage = stage
                                     )
                                     templatePickerMode = null
-                                    expandedBlockTarget = activePatient.id to created.id
+                                    expandedBlockTarget = target.id to created.id
                                 },
                                 onRequestCreateDepartment = {
                                     templateSubSheet = TemplateSubSheet.EditDepartment(dept = null)
@@ -1179,7 +1212,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
                             DangerAction.ClearAllPatients -> ConfirmDangerDialog(
                                 title = "清空全部患者档案",
-                                message = "确定清空本机全部患者与分块资料并重置为默认「01床 · 患者 A」？建议先点击导出 .md 备份。",
+                                message = "确定清空本机全部患者与分块资料？建议先点击导出 .md 备份。",
                                 confirmLabel = "清空全部",
                                 onConfirm = {
                                     PatientNotesStore.clearAllPatients(this@LiteKeyboardActivity)
@@ -1560,13 +1593,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun openTemplatePicker(
         mode: TemplatePickerMode,
         seedDeptId: String? = null,
-        seedDiseaseId: String? = null
+        seedDiseaseId: String? = null,
+        preferredStage: RecordStage? = null
     ) {
         val dept = ClinicalTemplateStore.findDepartment(seedDeptId)
         val dis = ClinicalTemplateStore.findDisease(dept.id, seedDiseaseId)
         pickerDeptId = dept.id
         pickerDiseaseId = dis.id
-        pickerCategoryId = dis.categories.firstOrNull()?.id.orEmpty()
+        pickerPreferredStage = preferredStage
+        pickerCategoryId = preferredStage?.let { st ->
+            dis.categories.firstOrNull { it.stage == st }?.id
+        } ?: dis.categories.firstOrNull()?.id.orEmpty()
         templatePickerMode = mode
     }
 
@@ -1615,6 +1652,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun importClipboardTextAsNewBlock(text: String) {
         if (text.isBlank()) return
         val patient = PatientNotesStore.activePatient(this)
+        if (patient == null) {
+            Toast.makeText(this, "请先新建一位患者档案，再将剪贴板存为信息块", Toast.LENGTH_LONG).show()
+            patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
+            return
+        }
         val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         val title = "来自电脑 $timeLabel"
         val stage = selectedWorkspaceStage ?: RecordStage.ADMISSION

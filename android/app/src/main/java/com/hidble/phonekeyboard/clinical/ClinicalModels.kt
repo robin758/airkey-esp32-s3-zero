@@ -1,7 +1,8 @@
 package com.hidble.phonekeyboard.clinical
 
 /**
- * 精简后的 3 阶段文书分组（首页顶部胶囊：全部 / 入院 / 病程 / 出院与沟通）。
+ * 6 阶段病历文书栏目（首页顶部筛选胶囊：全部 / 入院 / 病程 / 评估 / 沟通 / 出院 / 其他），
+ * 与模板库中的「病历文书分类」严格绑定，点「套用模板」自动跳转到对应分类。
  */
 enum class RecordStage(
     val id: String,
@@ -10,13 +11,19 @@ enum class RecordStage(
 ) {
     ADMISSION("admission", "入院", "入院"),
     COURSE("course", "病程", "病程"),
-    COMM_DISCHARGE("comm_discharge", "出院与沟通", "出院沟通");
+    ASSESSMENT("assessment", "评估", "评估"),
+    COMMUNICATION("communication", "沟通", "沟通"),
+    DISCHARGE("discharge", "出院", "出院"),
+    OTHER("other", "其他", "其他");
 
     companion object {
         fun fromId(raw: String?): RecordStage = when (raw) {
             "admission" -> ADMISSION
             "course" -> COURSE
-            "comm_discharge" -> COMM_DISCHARGE
+            "assessment" -> ASSESSMENT
+            "communication" -> COMMUNICATION
+            "discharge", "comm_discharge" -> DISCHARGE
+            "other" -> OTHER
             else -> ADMISSION
         }
     }

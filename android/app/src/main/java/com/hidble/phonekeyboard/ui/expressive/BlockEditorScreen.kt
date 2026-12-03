@@ -11,12 +11,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -79,7 +82,8 @@ import com.hidble.phonekeyboard.clinical.SectionKeys
  * 临床信息块「上下分框沉浸编辑界面」：
  *  - 顶部保留可折叠「质控要点」提醒条；
  *  - 上框：可折叠「参考模板提示」（只读提示，不干扰语音输入，需要时支持一键填入正文）；
- *  - 下框：独立空白正文框，医生可对着上方模板直接语音输入，后续也天然适配 AI 润色回填后再一键发给电脑 HIS。
+ *  - 下框：独立空白正文框，中部支持平滑滚动并在键盘弹起时自动压缩辅助区高度，
+ *    确保任何屏幕下正文框都至少保留 160dp+ 充足可视录入区，绝不被软键盘压扁或遮挡。
  */
 @Composable
 fun ExpandedBlockEditorScreen(
@@ -118,7 +122,7 @@ fun ExpandedBlockEditorScreen(
         placeholder = if (block.templateHint.isNotBlank()) {
             "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n（发送时仅发送此框正文，上方提示不会发给电脑）"
         } else {
-            "在此语音输入或打字录入「${block.title}」内容…\n支持点上方「粘贴」，内容自动本机离线保存。"
+            "在此语音输入或打字录入「${block.title}」内容…\n支持点下方「粘贴」，内容自动本机离线保存。"
         },
         sendButtonLabel = "发送「${block.title}」到电脑",
         textValue = tfv,
@@ -171,7 +175,7 @@ fun MinimalImmersiveEditorScreen(
     ImmersiveTextEditorCore(
         title = "沉浸输入",
         subtitlePrefix = "极简模式",
-        placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n提示：长按上方「粘贴」可直接粘贴并发送。",
+        placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n提示：长按「粘贴」可直接粘贴并发送。",
         sendButtonLabel = "发送到电脑",
         textValue = textValue,
         onTextValueChange = onTextChange,
@@ -195,7 +199,7 @@ fun MinimalImmersiveEditorScreen(
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ImmersiveTextEditorCore(
     title: String,
@@ -227,6 +231,7 @@ private fun ImmersiveTextEditorCore(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
+    val imeVisible = WindowInsets.isImeVisible
 
     val qcChecklist = remember(sectionKey) {
         ClinicalQualityGuard.checklistFor(sectionKey)
@@ -261,10 +266,10 @@ private fun ImmersiveTextEditorCore(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(9.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. 顶部栏：返回 + 标题（块模式下点按可改名）+ 字数 + 完成
+            // 1. 顶部固定栏：返回 + 标题 + 键盘弹起时置顶紧凑「发送」胶囊 + 「完成」
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -278,7 +283,7 @@ private fun ImmersiveTextEditorCore(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -296,12 +301,12 @@ private fun ImmersiveTextEditorCore(
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         if (onRenameTitle != null) {
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = "修改标题",
                                 tint = cs.primary,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -313,7 +318,40 @@ private fun ImmersiveTextEditorCore(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
+                // 键盘弹起时，在顶部放一个紧凑「发送」按钮，把底部大块空间完全还给正文输入框
+                if (imeVisible && !outputProgress.active) {
+                    Surface(
+                        onClick = {
+                            if (textValue.text.isNotBlank()) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSendText(textValue.text)
+                            }
+                        },
+                        enabled = textValue.text.isNotBlank(),
+                        shape = CircleShape,
+                        color = if (textValue.text.isNotBlank()) cs.primary else cs.surfaceContainerHighest
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "发送到电脑",
+                                tint = if (textValue.text.isNotBlank()) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "发送",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (textValue.text.isNotBlank()) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -326,355 +364,400 @@ private fun ImmersiveTextEditorCore(
                         text = "完成",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = cs.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
                     )
                 }
             }
 
-            // 1.5 可折叠质控要点提醒条（保留作为避坑速查，不做强拦截）
-            if (qcChecklist != null) {
-                val isCriticalChecklist = sectionKey == SectionKeys.DX_BASIS || sectionKey == SectionKeys.ROUND_ANALYSIS
-                val stripBg = if (isCriticalChecklist) cs.errorContainer.copy(alpha = 0.45f) else cs.secondaryContainer.copy(alpha = 0.52f)
-                val stripAccent = if (isCriticalChecklist) cs.error else cs.primary
-                Surface(
-                    onClick = { qcExpanded = !qcExpanded },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = stripBg
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+            // 2. 中部可滚动核心区（质控要点 + 上框参考提示 + 下框独立正文录入框）
+            // 放入 verticalScroll 并赋予正文框强制最小高度，彻底杜绝键盘弹出时被压扁！
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // 2.1 可折叠质控要点提醒条
+                if (qcChecklist != null) {
+                    val isCriticalChecklist = sectionKey == SectionKeys.DX_BASIS || sectionKey == SectionKeys.ROUND_ANALYSIS
+                    val stripBg = if (isCriticalChecklist) cs.errorContainer.copy(alpha = 0.45f) else cs.secondaryContainer.copy(alpha = 0.52f)
+                    val stripAccent = if (isCriticalChecklist) cs.error else cs.primary
+                    Surface(
+                        onClick = { qcExpanded = !qcExpanded },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = stripBg
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = stripAccent,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = qcChecklist.title,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = stripAccent,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (qcExpanded) "收起" else "展开",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant
-                            )
-                            Icon(
-                                imageVector = if (qcExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = stripAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = qcChecklist.title,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = stripAccent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = if (qcExpanded) "收起" else "展开",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = if (qcExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = qcExpanded) {
+                                Column(
+                                    modifier = Modifier.padding(top = 3.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    qcChecklist.items.forEachIndexed { i, tip ->
+                                        Text(
+                                            text = "${i + 1}. $tip",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurface
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        AnimatedVisibility(visible = qcExpanded) {
-                            Column(
-                                modifier = Modifier.padding(top = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    }
+                }
+
+                // 2.2 上框：可折叠「模板参考提示」卡（键盘弹起时限高 92dp 且内部可滚，确保下框空间充足）
+                if (templateHint.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.22f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { hintExpanded = !hintExpanded },
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                qcChecklist.items.forEachIndexed { i, tip ->
+                                Icon(
+                                    imageVector = Icons.Rounded.Description,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "模板参考提示",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cs.primaryContainer.copy(alpha = 0.85f))
+                                        .clickable(enabled = !outputProgress.active) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            insertAtCursor(templateHint)
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentPasteGo,
+                                        contentDescription = "填入正文",
+                                        tint = cs.onPrimaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = "${i + 1}. $tip",
+                                        text = "填入正文",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = cs.onPrimaryContainer
+                                    )
+                                }
+                                Spacer(Modifier.width(5.dp))
+                                Icon(
+                                    imageVector = if (hintExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (hintExpanded) "收起提示" else "展开提示",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = hintExpanded) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = if (imeVisible) 92.dp else 160.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(cs.surfaceContainerLow)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = templateHint,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurface
+                                        color = cs.onSurface.copy(alpha = 0.88f)
                                     )
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // 2. 上框：可折叠「参考模板提示」卡（对照语音录入，支持需要时一键填入正文）
-            if (templateHint.isNotBlank()) {
+                // 2.3 下框：独立宽敞正文录入框（键盘弹起时至少保留 168dp / 5~6 行，绝不遮挡！）
+                val minBoxHeight = if (imeVisible) 168.dp else 240.dp
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = cs.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.22f))
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.surfaceContainerLowest,
+                    border = BorderStroke(1.2.dp, if (imeVisible) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.35f))
                 ) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 13.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .heightIn(min = minBoxHeight)
+                            .padding(14.dp)
                     ) {
-                        Row(
+                        if (textValue.text.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = cs.onSurfaceVariant.copy(alpha = 0.55f)
+                            )
+                        }
+                        BasicTextField(
+                            value = textValue,
+                            onValueChange = onTextValueChange,
+                            enabled = !outputProgress.active,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
+                            cursorBrush = SolidColor(cs.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { hintExpanded = !hintExpanded },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Description,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "模板参考提示",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = cs.primary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(cs.primaryContainer.copy(alpha = 0.85f))
-                                    .clickable(enabled = !outputProgress.active) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        insertAtCursor(templateHint)
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ContentPasteGo,
-                                    contentDescription = "填入正文",
-                                    tint = cs.onPrimaryContainer,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "填入正文",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = cs.onPrimaryContainer
-                                )
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = if (hintExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = if (hintExpanded) "收起提示" else "展开提示",
-                                tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        AnimatedVisibility(visible = hintExpanded) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 155.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(cs.surfaceContainerLow)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(horizontal = 11.dp, vertical = 9.dp)
-                            ) {
-                                Text(
-                                    text = templateHint,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onSurface.copy(alpha = 0.88f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. 轻量工具行：粘贴(轻点/长按直发) + 复制 + 清空
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(cs.secondaryContainer)
-                        .combinedClickable(
-                            enabled = !outputProgress.active,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                val clip = onReadClipboard()
-                                if (clip.isNotBlank()) insertAtCursor(clip)
-                            },
-                            onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val clip = onReadClipboard()
-                                if (clip.isNotBlank()) {
-                                    onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
-                                    onSendText(clip)
-                                }
-                            }
-                        )
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.ContentPaste, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "粘贴",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.onSecondaryContainer
-                    )
-                }
-
-                if (textValue.text.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCopyText(textValue.text)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, null, tint = cs.primary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("复制", style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
-                    }
-                }
-
-                if (textValue.text.isNotEmpty() && !outputProgress.active) {
-                    Box(
-                        modifier = Modifier
-                            .size(31.dp)
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onTextValueChange(TextFieldValue(""))
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Clear, contentDescription = "清空", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                    }
-                }
-            }
-
-            // 4. 下框：独立空白正文录入框（供语音输入 / 打字，未来可直接接入 AI 润色回填）
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                shape = RoundedCornerShape(24.dp),
-                color = cs.surfaceContainerLowest,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                ) {
-                    if (textValue.text.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.55f)
+                                .heightIn(min = minBoxHeight - 28.dp)
                         )
                     }
-                    BasicTextField(
-                        value = textValue,
-                        onValueChange = onTextValueChange,
-                        enabled = !outputProgress.active,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
-                        cursorBrush = SolidColor(cs.primary),
-                        modifier = Modifier.fillMaxSize()
-                    )
                 }
             }
 
-            // 5. 快捷编辑微键条
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !outputProgress.active) {
-                    onSendQuickKey("ENTER", "回车")
-                }
-                EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, !outputProgress.active) {
-                    onSendQuickKey("BACKSPACE", "退格")
-                }
-                EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, !outputProgress.active) {
-                    onSendQuickKey("TAB", "Tab")
-                }
-                EditorMicroKey(
-                    if (isMacShortcut) "⌘Z 撤销" else "撤销",
-                    Icons.AutoMirrored.Rounded.Undo,
-                    !outputProgress.active
-                ) {
-                    onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
-                }
-                EditorMicroKey(
-                    if (isMacShortcut) "⌘A 全选" else "全选",
-                    Icons.Rounded.SelectAll,
-                    !outputProgress.active
-                ) {
-                    onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
-                }
-            }
-
-            // 6. 个人常用语胶囊条（清爽不杂乱）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                phrases.forEachIndexed { idx, phrase ->
-                    val label = if (phrase.length > 10) phrase.take(10) + "…" else phrase
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh)
-                            .combinedClickable(
-                                enabled = !outputProgress.active,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val src = textValue.text
-                                    val s = textValue.selection.start.coerceIn(0, src.length)
-                                    val e = textValue.selection.end.coerceIn(0, src.length)
-                                    val from = minOf(s, e)
-                                    val to = maxOf(s, e)
-                                    val merged = src.substring(0, from) + phrase + src.substring(to)
-                                    onTextValueChange(TextFieldValue(merged, TextRange(from + phrase.length)))
-                                },
-                                onLongClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLongPressPhrase(idx)
-                                }
-                            )
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(cs.primaryContainer.copy(alpha = 0.65f))
-                        .clickable(enabled = !outputProgress.active) { onAddPhrase() }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("常用语", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
-                }
-            }
-
-            // 7. 底部直接发送按钮（仅发下方正文框，无多余拦截弹窗）
+            // 3. 底部功能区：
+            //    - 键盘弹起时：单行超紧凑横向工具栏（粘贴/复制/清空 + 微键 + 常用语），只占 ~34dp，把最大视野留给正文框；
+            //    - 键盘收起时：完整展示微键行、常用语行与底部大发送按钮。
             if (outputProgress.active) {
                 ActiveSendingProgressCard(
                     outputProgress = outputProgress,
                     onTogglePause = onTogglePause,
                     onEmergencyStop = onEmergencyStop
                 )
+            } else if (imeVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactPastePill(
+                        enabled = !outputProgress.active,
+                        onTapPaste = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val clip = onReadClipboard()
+                            if (clip.isNotBlank()) insertAtCursor(clip)
+                        },
+                        onLongPressPasteAndSend = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val clip = onReadClipboard()
+                            if (clip.isNotBlank()) {
+                                onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+                                onSendText(clip)
+                            }
+                        }
+                    )
+                    if (textValue.text.isNotBlank()) {
+                        CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCopyText(textValue.text)
+                        }
+                        CompactIconTextPill(Icons.Rounded.Clear, "清空") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTextValueChange(TextFieldValue(""))
+                        }
+                    }
+                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, true) {
+                        onSendQuickKey("ENTER", "回车")
+                    }
+                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, true) {
+                        onSendQuickKey("BACKSPACE", "退格")
+                    }
+                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, true) {
+                        onSendQuickKey("TAB", "Tab")
+                    }
+                    EditorMicroKey(if (isMacShortcut) "⌘Z" else "撤销", Icons.AutoMirrored.Rounded.Undo, true) {
+                        onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
+                    }
+                    EditorMicroKey(if (isMacShortcut) "⌘A" else "全选", Icons.Rounded.SelectAll, true) {
+                        onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
+                    }
+                    phrases.forEachIndexed { idx, phrase ->
+                        val label = if (phrase.length > 8) phrase.take(8) + "…" else phrase
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val src = textValue.text
+                                        val s = textValue.selection.start.coerceIn(0, src.length)
+                                        val e = textValue.selection.end.coerceIn(0, src.length)
+                                        val from = minOf(s, e)
+                                        val to = maxOf(s, e)
+                                        val merged = src.substring(0, from) + phrase + src.substring(to)
+                                        onTextValueChange(TextFieldValue(merged, TextRange(from + phrase.length)))
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressPhrase(idx)
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurface)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cs.primaryContainer.copy(alpha = 0.65f))
+                            .clickable { onAddPhrase() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("常用语", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
+                    }
+                }
             } else {
+                // 键盘收起时的完整操作条
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    CompactPastePill(
+                        enabled = true,
+                        onTapPaste = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val clip = onReadClipboard()
+                            if (clip.isNotBlank()) insertAtCursor(clip)
+                        },
+                        onLongPressPasteAndSend = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val clip = onReadClipboard()
+                            if (clip.isNotBlank()) {
+                                onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+                                onSendText(clip)
+                            }
+                        }
+                    )
+                    if (textValue.text.isNotBlank()) {
+                        CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onCopyText(textValue.text)
+                        }
+                        CompactIconTextPill(Icons.Rounded.Clear, "清空") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTextValueChange(TextFieldValue(""))
+                        }
+                    }
+                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, true) {
+                        onSendQuickKey("ENTER", "回车")
+                    }
+                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, true) {
+                        onSendQuickKey("BACKSPACE", "退格")
+                    }
+                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, true) {
+                        onSendQuickKey("TAB", "Tab")
+                    }
+                    EditorMicroKey(if (isMacShortcut) "⌘Z 撤销" else "撤销", Icons.AutoMirrored.Rounded.Undo, true) {
+                        onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
+                    }
+                    EditorMicroKey(if (isMacShortcut) "⌘A 全选" else "全选", Icons.Rounded.SelectAll, true) {
+                        onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    phrases.forEachIndexed { idx, phrase ->
+                        val label = if (phrase.length > 10) phrase.take(10) + "…" else phrase
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val src = textValue.text
+                                        val s = textValue.selection.start.coerceIn(0, src.length)
+                                        val e = textValue.selection.end.coerceIn(0, src.length)
+                                        val from = minOf(s, e)
+                                        val to = maxOf(s, e)
+                                        val merged = src.substring(0, from) + phrase + src.substring(to)
+                                        onTextValueChange(TextFieldValue(merged, TextRange(from + phrase.length)))
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressPhrase(idx)
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cs.primaryContainer.copy(alpha = 0.65f))
+                            .clickable { onAddPhrase() }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("常用语", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
+                    }
+                }
+
                 OrionActionButton(
                     text = sendButtonLabel,
                     icon = Icons.AutoMirrored.Rounded.Send,
@@ -684,6 +767,57 @@ private fun ImmersiveTextEditorCore(
                 )
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CompactPastePill(
+    enabled: Boolean,
+    onTapPaste: () -> Unit,
+    onLongPressPasteAndSend: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(cs.secondaryContainer)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onTapPaste,
+                onLongClick = onLongPressPasteAndSend
+            )
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.ContentPaste, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "粘贴",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = cs.onSecondaryContainer
+        )
+    }
+}
+
+@Composable
+private fun CompactIconTextPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(cs.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = cs.primary, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
     }
 }
 
@@ -706,11 +840,11 @@ private fun EditorMicroKey(
         color = cs.surfaceContainerHigh
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = label, tint = cs.primary, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(5.dp))
+            Icon(icon, contentDescription = label, tint = cs.primary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelMedium, color = cs.onSurface)
         }
     }

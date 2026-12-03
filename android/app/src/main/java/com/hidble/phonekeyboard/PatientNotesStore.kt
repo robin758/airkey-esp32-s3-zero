@@ -103,22 +103,9 @@ object PatientNotesStore {
             val loaded = loadFromDiskLocked(app)
             val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val savedActive = prefs.getString(KEY_ACTIVE_PATIENT_ID, "").orEmpty()
-            val list = if (loaded.isEmpty()) {
-                val starter = createEmptyPatient(
-                    code = "患者 A",
-                    bedNumber = "01床",
-                    note = "",
-                    departmentId = ClinicalTemplateCatalog.DEPT_CARDIO_ID,
-                    diseaseId = ClinicalTemplateCatalog.DISEASE_GENERAL_ID
-                )
-                saveToDiskLocked(app, listOf(starter))
-                listOf(starter)
-            } else {
-                loaded
-            }
-            val activeId = list.firstOrNull { it.id == savedActive }?.id ?: list.first().id
+            val activeId = loaded.firstOrNull { it.id == savedActive }?.id ?: loaded.firstOrNull()?.id.orEmpty()
             prefs.edit().putString(KEY_ACTIVE_PATIENT_ID, activeId).apply()
-            _state.value = PatientWorkspaceState(patients = list, activePatientId = activeId)
+            _state.value = PatientWorkspaceState(patients = loaded, activePatientId = activeId)
         }
     }
 
@@ -129,9 +116,9 @@ object PatientNotesStore {
         return nextPatientAutoCode(existing) to nextPatientAutoBed(existing)
     }
 
-    fun activePatient(context: Context): PatientRecord {
+    fun activePatient(context: Context): PatientRecord? {
         initialize(context)
-        return _state.value.activePatient ?: createPatient(context)
+        return _state.value.activePatient
     }
 
     fun selectPatient(context: Context, patientId: String) {
@@ -227,22 +214,12 @@ object PatientNotesStore {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
-            val remaining = _state.value.patients.filterNot { it.id == patientId }
-            val nextList = remaining.ifEmpty {
-                listOf(
-                    createEmptyPatient(
-                        code = "患者 A",
-                        bedNumber = "01床",
-                        note = "",
-                        departmentId = ClinicalTemplateCatalog.DEPT_CARDIO_ID,
-                        diseaseId = ClinicalTemplateCatalog.DISEASE_GENERAL_ID
-                    )
-                )
-            }
+            val nextList = _state.value.patients.filterNot { it.id == patientId }
             val nextActive = if (_state.value.activePatientId == patientId) {
-                nextList.first().id
+                nextList.firstOrNull()?.id.orEmpty()
             } else {
-                nextList.firstOrNull { it.id == _state.value.activePatientId }?.id ?: nextList.first().id
+                nextList.firstOrNull { it.id == _state.value.activePatientId }?.id
+                    ?: nextList.firstOrNull()?.id.orEmpty()
             }
             saveToDiskLocked(app, nextList)
             app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -257,20 +234,13 @@ object PatientNotesStore {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
-            val starter = createEmptyPatient(
-                code = "患者 A",
-                bedNumber = "01床",
-                note = "",
-                departmentId = ClinicalTemplateCatalog.DEPT_CARDIO_ID,
-                diseaseId = ClinicalTemplateCatalog.DISEASE_GENERAL_ID
-            )
-            val nextList = listOf(starter)
+            val nextList = emptyList<PatientRecord>()
             saveToDiskLocked(app, nextList)
             app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_ACTIVE_PATIENT_ID, starter.id)
+                .putString(KEY_ACTIVE_PATIENT_ID, "")
                 .apply()
-            _state.value = PatientWorkspaceState(patients = nextList, activePatientId = starter.id)
+            _state.value = PatientWorkspaceState(patients = nextList, activePatientId = "")
         }
     }
 
@@ -652,15 +622,25 @@ object PatientNotesStore {
                             if (bTitle == "随记" && bContent.isBlank() && obj.optInt("schema", 1) < 3) {
                                 continue
                             }
+                            val rawStage = b.optString("stage")
+                            val bSectionKey = b.optString("sectionKey", "")
+                            val bCatTitle = b.optString("docCategoryTitle", "")
+                            val migratedStage = when {
+                                rawStage == "comm_discharge" && (bTitle.contains("沟通") || bCatTitle.contains("沟通") || bSectionKey == SectionKeys.COMM) ->
+                                    RecordStage.COMMUNICATION
+                                rawStage == "admission" && (bTitle.contains("评估") || bCatTitle.contains("评估") || bSectionKey == SectionKeys.ADMISSION_ASSESS) ->
+                                    RecordStage.ASSESSMENT
+                                else -> RecordStage.fromId(rawStage)
+                            }
                             add(
                                 PatientBlock(
                                     id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
                                     title = bTitle,
                                     content = bContent,
                                     templateHint = b.optString("templateHint", ""),
-                                    stage = RecordStage.fromId(b.optString("stage")),
-                                    docCategoryTitle = b.optString("docCategoryTitle", ""),
-                                    sectionKey = b.optString("sectionKey", ""),
+                                    stage = migratedStage,
+                                    docCategoryTitle = bCatTitle,
+                                    sectionKey = bSectionKey,
                                     updatedAtMs = b.optLong("updated", updated)
                                 )
                             )

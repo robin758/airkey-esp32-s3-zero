@@ -190,26 +190,28 @@ fun PatientsTabScreen(
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                FilledTonalIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExportAllMarkdown()
-                    },
-                    shapes = IconButtonDefaults.shapes()
-                ) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = "导出全部 .md")
+                if (patients.isNotEmpty()) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onExportAllMarkdown()
+                        },
+                        shapes = IconButtonDefaults.shapes()
+                    ) {
+                        Icon(Icons.Rounded.FileDownload, contentDescription = "导出全部 .md")
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClearAllPatients()
+                        },
+                        shapes = IconButtonDefaults.shapes()
+                    ) {
+                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空全部患者")
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
-                Spacer(Modifier.width(6.dp))
-                FilledTonalIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClearAllPatients()
-                    },
-                    shapes = IconButtonDefaults.shapes()
-                ) {
-                    Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空全部患者")
-                }
-                Spacer(Modifier.width(6.dp))
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -226,104 +228,106 @@ fun PatientsTabScreen(
             }
         }
 
-        // 2. 搜索条
-        item(key = "patients_search") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = CircleShape,
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        if (patients.isNotEmpty()) {
+            // 2. 搜索条
+            item(key = "patients_search") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    color = cs.surfaceContainerLow,
+                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
                 ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "搜索床号、代号、科室、疾病谱或病历正文…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = cs.onSurfaceVariant.copy(alpha = 0.6f)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "搜索床号、代号、科室、疾病谱或病历正文…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = cs.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                            BasicTextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
+                                cursorBrush = SolidColor(cs.primary),
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = cs.onSurface),
-                            cursorBrush = SolidColor(cs.primary),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (query.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Clear,
-                            contentDescription = "清除搜索",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .clickable { query = "" }
-                        )
+                        if (query.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Rounded.Clear,
+                                contentDescription = "清除搜索",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable { query = "" }
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // 3. 科室 / 疾病谱筛选条
-        item(key = "filter_bar") {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (departments.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        FilterPillChip(
-                            label = "全部科室 (${patients.size})",
-                            selected = selectedDeptFilter == null
+            // 3. 科室 / 疾病谱筛选条
+            item(key = "filter_bar") {
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (departments.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            selectedDeptFilter = null
-                            selectedDiseaseFilter = null
-                        }
-                        departments.forEach { dept ->
-                            val cnt = patients.count { it.departmentId == dept.id }
                             FilterPillChip(
-                                label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
-                                selected = selectedDeptFilter == dept.id
+                                label = "全部科室 (${patients.size})",
+                                selected = selectedDeptFilter == null
                             ) {
-                                selectedDeptFilter = dept.id
+                                selectedDeptFilter = null
                                 selectedDiseaseFilter = null
+                            }
+                            departments.forEach { dept ->
+                                val cnt = patients.count { it.departmentId == dept.id }
+                                FilterPillChip(
+                                    label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
+                                    selected = selectedDeptFilter == dept.id
+                                ) {
+                                    selectedDeptFilter = dept.id
+                                    selectedDiseaseFilter = null
+                                }
                             }
                         }
                     }
-                }
-                if (activeFilterDept != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        val baseCount = if (selectedDeptFilter == null) patients.size
-                        else patients.count { it.departmentId == selectedDeptFilter }
-                        FilterPillChip(
-                            label = "全部 ($baseCount)",
-                            selected = selectedDiseaseFilter == null
-                        ) { selectedDiseaseFilter = null }
-                        activeFilterDept.diseases.forEach { dis ->
-                            val cnt = patients.count {
-                                it.departmentId == activeFilterDept.id && it.diseaseId == dis.id
-                            }
+                    if (activeFilterDept != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            val baseCount = if (selectedDeptFilter == null) patients.size
+                            else patients.count { it.departmentId == selectedDeptFilter }
                             FilterPillChip(
-                                label = if (cnt > 0) "${dis.name} ($cnt)" else dis.name,
-                                selected = selectedDiseaseFilter == dis.id
-                            ) { selectedDiseaseFilter = dis.id }
+                                label = "全部 ($baseCount)",
+                                selected = selectedDiseaseFilter == null
+                            ) { selectedDiseaseFilter = null }
+                            activeFilterDept.diseases.forEach { dis ->
+                                val cnt = patients.count {
+                                    it.departmentId == activeFilterDept.id && it.diseaseId == dis.id
+                                }
+                                FilterPillChip(
+                                    label = if (cnt > 0) "${dis.name} ($cnt)" else dis.name,
+                                    selected = selectedDiseaseFilter == dis.id
+                                ) { selectedDiseaseFilter = dis.id }
+                            }
                         }
                     }
                 }
@@ -333,15 +337,29 @@ fun PatientsTabScreen(
         // 4. 患者卡片列表
         if (filtered.isEmpty()) {
             item(key = "patients_empty") {
-                OrionEmptyState(
-                    icon = Icons.Rounded.FolderShared,
-                    title = if (query.isBlank() && selectedDiseaseFilter == null && selectedDeptFilter == null) {
-                        "还没有患者档案"
-                    } else {
-                        "当前筛选下暂无病例"
-                    },
-                    body = "点击右上角新增患者（自动生成可改床号与代号），按科室与疾病谱录入并导出 .md"
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OrionEmptyState(
+                        icon = Icons.Rounded.FolderShared,
+                        title = if (patients.isEmpty()) {
+                            "还没有患者档案"
+                        } else {
+                            "当前筛选下暂无病例"
+                        },
+                        body = if (patients.isEmpty()) {
+                            "点击下方直接新建患者（自动生成可改床号与代号），按科室与疾病谱录入并导出 .md"
+                        } else {
+                            "可切换上方筛选条件或清空关键词查看全部患者"
+                        }
+                    )
+                    if (patients.isEmpty()) {
+                        OrionActionButton(
+                            text = "新建患者档案",
+                            icon = Icons.Rounded.PersonAdd,
+                            onClick = onCreatePatient,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         } else {
             itemsIndexed(filtered, key = { _, p -> p.id }) { index, patient ->

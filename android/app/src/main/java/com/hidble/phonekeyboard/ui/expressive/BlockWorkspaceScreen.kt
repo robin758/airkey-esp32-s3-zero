@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -89,12 +90,12 @@ private val blockPaletteAccents = listOf(
 
 /**
  * 精简清爽的临床分块工作台（Tab 0「输入」）：
- * 顶部双链路药丸 → 当前患者卡（支持直接点铅笔编辑床号/科室/疾病谱） → 4 枚阶段胶囊 → 分块列表与一键发送。
+ * 顶部双链路药丸 → 无患者时直接引导新建；有患者时展示患者卡 + 6 栏目筛选胶囊（入院/病程/评估/沟通/出院/其他）+ 分块列表。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BlockWorkspaceScreen(
-    patient: PatientRecord,
+    patient: PatientRecord?,
     departmentName: String,
     diseaseName: String,
     patientCount: Int,
@@ -117,6 +118,7 @@ fun BlockWorkspaceScreen(
     onSelectStage: (RecordStage?) -> Unit,
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
+    onCreateFirstPatient: () -> Unit,
     onOpenPatientSwitcher: () -> Unit,
     onEditCurrentPatient: () -> Unit,
     onOpenTemplatePicker: () -> Unit,
@@ -137,9 +139,10 @@ fun BlockWorkspaceScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
-    val visibleBlocks = remember(patient.blocks, selectedStage) {
-        if (selectedStage == null) patient.blocks
-        else patient.blocks.filter { it.stage == selectedStage }
+    val visibleBlocks = remember(patient?.blocks, selectedStage) {
+        val all = patient?.blocks.orEmpty()
+        if (selectedStage == null) all
+        else all.filter { it.stage == selectedStage }
     }
 
     val dualLink = resolveDualLinkDisplay(
@@ -215,179 +218,9 @@ fun BlockWorkspaceScreen(
             }
         }
 
-        // 2. 当前患者卡（支持切换、直接编辑默认/当前患者信息、打开模板库/加块）
-        item(key = "patient_bar") {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenPatientSwitcher()
-                            }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val badgeChar = patient.bedNumber.filter { it.isDigit() }.take(2)
-                            .ifEmpty { patient.code.trim().lastOrNull()?.toString() ?: "患" }
-                        val (bg, fg) = expressiveTonalPair(cs.primary)
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .background(bg, MaterialShapes.Cookie6Sided.toShape()),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = badgeChar,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = fg
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = patient.displayTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = cs.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "切换患者",
-                                    tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(top = 2.dp)
-                            ) {
-                                Surface(shape = CircleShape, color = cs.secondaryContainer) {
-                                    Text(
-                                        text = "$departmentName · $diseaseName",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = cs.onSecondaryContainer,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "${patient.blocks.size}块 · 共${patientCount}位",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.width(4.dp))
-                    // 直接编辑当前/默认患者的基本信息、科室与疾病谱
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onEditCurrentPatient()
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "编辑当前患者信息",
-                            tint = cs.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    Spacer(Modifier.width(6.dp))
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenTemplatePicker()
-                        },
-                        shape = CircleShape,
-                        color = cs.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "套用模板或添加信息块",
-                                tint = cs.onPrimaryContainer,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "模板/加块",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = cs.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. 精简 4 胶囊阶段筛选条（全部 / 入院 / 病程 / 出院与沟通）
-        item(key = "stage_filter_row") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                StageFilterPill(
-                    label = "全部 (${patient.blocks.size})",
-                    selected = selectedStage == null,
-                    onClick = { onSelectStage(null) }
-                )
-                RecordStage.entries.forEach { st ->
-                    val count = patient.blocks.count { it.stage == st }
-                    StageFilterPill(
-                        label = if (count > 0) "${st.label} ($count)" else st.label,
-                        selected = selectedStage == st,
-                        onClick = { onSelectStage(st) }
-                    )
-                }
-            }
-        }
-
-        // 4. 发送中全局波浪进度卡片
-        if (outputProgress.active) {
-            item(key = "active_progress") {
-                ActiveSendingProgressCard(
-                    outputProgress = outputProgress,
-                    onTogglePause = onTogglePause,
-                    onEmergencyStop = onEmergencyStop
-                )
-            }
-        }
-
-        // 5. 分块列表或干净的空状态引导卡
-        if (visibleBlocks.isEmpty()) {
-            item(key = "empty_blocks") {
+        if (patient == null) {
+            // 无患者时的清爽初始态：不自动塞默认患者，直接引导医生自己新建
+            item(key = "no_patient_hero") {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(28.dp),
@@ -397,105 +230,39 @@ fun BlockWorkspaceScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 26.dp, horizontal = 20.dp),
+                            .padding(vertical = 32.dp, horizontal = 22.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OrionTonalIcon(
-                            icon = Icons.Rounded.AutoAwesome,
+                            icon = Icons.Rounded.PersonAdd,
                             accent = cs.primary,
                             shape = MaterialShapes.Cookie9Sided.toShape(),
-                            size = 50.dp,
-                            iconSize = 24.dp
+                            size = 56.dp,
+                            iconSize = 26.dp
                         )
-                        val stageTitle = selectedStage?.label ?: "当前患者"
                         Text(
-                            text = "「$stageTitle」暂无病历分块",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "还没有患者档案",
+                            style = MaterialTheme.typography.titleLarge,
                             color = cs.onSurface
                         )
                         Text(
-                            text = "可直接套用「$departmentName · $diseaseName」模板，或新建空白块自由语音录入",
+                            text = "点击下方直接新建患者，先选科室再选疾病谱（或通用模板），即可按分块快速语音录入并发送到电脑。",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OrionActionButton(
-                                text = "从模板库套用",
-                                icon = Icons.Rounded.AutoAwesome,
-                                onClick = onOpenTemplatePicker,
-                                modifier = Modifier.weight(1.15f)
-                            )
-                            OrionActionButton(
-                                text = "新建空白块",
-                                icon = Icons.Rounded.Add,
-                                tonal = true,
-                                onClick = onCreateBlankBlockQuick,
-                                modifier = Modifier.weight(0.95f)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            itemsIndexed(visibleBlocks, key = { _, b -> b.id }) { index, block ->
-                val accent = blockPaletteAccents[index % blockPaletteAccents.size]
-                val fullIdx = patient.blocks.indexOfFirst { it.id == block.id }
-                PatientBlockCard(
-                    block = block,
-                    index = index,
-                    showStageTag = selectedStage == null,
-                    canMoveUp = fullIdx > 0,
-                    canMoveDown = fullIdx in 0 until patient.blocks.lastIndex,
-                    accent = accent,
-                    sendingBusy = outputProgress.active,
-                    onExpand = { onExpandBlock(block) },
-                    onRename = { onRenameBlock(block) },
-                    onPaste = { onPasteToBlock(block) },
-                    onSendSingle = { onSendSingleBlock(block) },
-                    onMoveUp = { onMoveBlock(block, -1) },
-                    onMoveDown = { onMoveBlock(block, 1) },
-                    onDelete = { onDeleteBlock(block) }
-                )
-            }
-        }
-
-        // 6. 底部整段发送按钮 + 状态提示
-        item(key = "send_all_area") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AnimatedContent(
-                    targetState = outputProgress.active,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                    label = "send_all_switch"
-                ) { busy ->
-                    if (!busy) {
-                        val sendableCount = visibleBlocks.count { it.content.isNotBlank() }
-                        val label = when {
-                            selectedStage != null && sendableCount > 0 ->
-                                "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
-                            selectedStage != null ->
-                                "发送「${selectedStage.label}」到电脑"
-                            sendableCount <= 1 ->
-                                "发送到电脑"
-                            else ->
-                                "发送全部 $sendableCount 块到电脑（带标题）"
-                        }
+                        Spacer(Modifier.height(4.dp))
                         OrionActionButton(
-                            text = label,
-                            icon = Icons.AutoMirrored.Rounded.Send,
-                            onClick = { onSendBatchBlocks(selectedStage) },
+                            text = "新建患者档案",
+                            icon = Icons.Rounded.PersonAdd,
+                            onClick = onCreateFirstPatient,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
-                        Spacer(Modifier.height(0.dp))
                     }
                 }
+            }
 
+            item(key = "no_patient_status") {
                 val statusColor = when (statusBanner.tone) {
                     StatusTone.SUCCESS -> ExpressiveAccents.Safe
                     StatusTone.WARN -> ExpressiveAccents.Caution
@@ -509,6 +276,303 @@ fun BlockWorkspaceScreen(
                     color = statusColor,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
+            }
+        } else {
+            // 2. 当前患者卡（支持切换、直接编辑当前患者信息、打开模板库/加块）
+            item(key = "patient_bar") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = cs.surfaceContainerLow,
+                    border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenPatientSwitcher()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val badgeChar = patient.bedNumber.filter { it.isDigit() }.take(2)
+                                .ifEmpty { patient.code.trim().lastOrNull()?.toString() ?: "患" }
+                            val (bg, fg) = expressiveTonalPair(cs.primary)
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .background(bg, MaterialShapes.Cookie6Sided.toShape()),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = badgeChar,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = fg
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = patient.displayTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "切换患者",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(top = 2.dp)
+                                ) {
+                                    Surface(shape = CircleShape, color = cs.secondaryContainer) {
+                                        Text(
+                                            text = "$departmentName · $diseaseName",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.onSecondaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${patient.blocks.size}块 · 共${patientCount}位",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.width(4.dp))
+                        // 直接编辑当前患者的基本信息、科室与疾病谱
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(cs.surfaceContainerHigh)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onEditCurrentPatient()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "编辑当前患者信息",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenTemplatePicker()
+                            },
+                            shape = CircleShape,
+                            color = cs.primaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "套用模板或添加信息块",
+                                    tint = cs.onPrimaryContainer,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "模板/加块",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. 6 栏目阶段筛选条（全部 / 入院 / 病程 / 评估 / 沟通 / 出院 / 其他）
+            item(key = "stage_filter_row") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    StageFilterPill(
+                        label = "全部 (${patient.blocks.size})",
+                        selected = selectedStage == null,
+                        onClick = { onSelectStage(null) }
+                    )
+                    RecordStage.entries.forEach { st ->
+                        val count = patient.blocks.count { it.stage == st }
+                        StageFilterPill(
+                            label = if (count > 0) "${st.label} ($count)" else st.label,
+                            selected = selectedStage == st,
+                            onClick = { onSelectStage(st) }
+                        )
+                    }
+                }
+            }
+
+            // 4. 发送中全局波浪进度卡片
+            if (outputProgress.active) {
+                item(key = "active_progress") {
+                    ActiveSendingProgressCard(
+                        outputProgress = outputProgress,
+                        onTogglePause = onTogglePause,
+                        onEmergencyStop = onEmergencyStop
+                    )
+                }
+            }
+
+            // 5. 分块列表或干净的空状态引导卡
+            if (visibleBlocks.isEmpty()) {
+                item(key = "empty_blocks") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        color = cs.surfaceContainerLow,
+                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 26.dp, horizontal = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OrionTonalIcon(
+                                icon = Icons.Rounded.AutoAwesome,
+                                accent = cs.primary,
+                                shape = MaterialShapes.Cookie9Sided.toShape(),
+                                size = 50.dp,
+                                iconSize = 24.dp
+                            )
+                            val stageTitle = selectedStage?.label ?: "当前患者"
+                            Text(
+                                text = "「$stageTitle」暂无病历分块",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = "点下方「套用模板」将直接跳至「$departmentName · $diseaseName」对应分类，或新建空白块",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OrionActionButton(
+                                    text = "套用模板",
+                                    icon = Icons.Rounded.AutoAwesome,
+                                    onClick = onOpenTemplatePicker,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OrionActionButton(
+                                    text = "新建空白块",
+                                    icon = Icons.Rounded.Add,
+                                    tonal = true,
+                                    onClick = onCreateBlankBlockQuick,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(visibleBlocks, key = { _, b -> b.id }) { index, block ->
+                    val accent = blockPaletteAccents[index % blockPaletteAccents.size]
+                    val fullIdx = patient.blocks.indexOfFirst { it.id == block.id }
+                    PatientBlockCard(
+                        block = block,
+                        index = index,
+                        showStageTag = selectedStage == null,
+                        canMoveUp = fullIdx > 0,
+                        canMoveDown = fullIdx in 0 until patient.blocks.lastIndex,
+                        accent = accent,
+                        sendingBusy = outputProgress.active,
+                        onExpand = { onExpandBlock(block) },
+                        onRename = { onRenameBlock(block) },
+                        onPaste = { onPasteToBlock(block) },
+                        onSendSingle = { onSendSingleBlock(block) },
+                        onMoveUp = { onMoveBlock(block, -1) },
+                        onMoveDown = { onMoveBlock(block, 1) },
+                        onDelete = { onDeleteBlock(block) }
+                    )
+                }
+            }
+
+            // 6. 底部整段发送按钮 + 状态提示
+            item(key = "send_all_area") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AnimatedContent(
+                        targetState = outputProgress.active,
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "send_all_switch"
+                    ) { busy ->
+                        if (!busy) {
+                            val sendableCount = visibleBlocks.count { it.content.isNotBlank() }
+                            val label = when {
+                                selectedStage != null && sendableCount > 0 ->
+                                    "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
+                                selectedStage != null ->
+                                    "发送「${selectedStage.label}」到电脑"
+                                sendableCount <= 1 ->
+                                    "发送到电脑"
+                                else ->
+                                    "发送全部 $sendableCount 块到电脑（带标题）"
+                            }
+                            OrionActionButton(
+                                text = label,
+                                icon = Icons.AutoMirrored.Rounded.Send,
+                                onClick = { onSendBatchBlocks(selectedStage) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Spacer(Modifier.height(0.dp))
+                        }
+                    }
+
+                    val statusColor = when (statusBanner.tone) {
+                        StatusTone.SUCCESS -> ExpressiveAccents.Safe
+                        StatusTone.WARN -> ExpressiveAccents.Caution
+                        StatusTone.DANGER -> cs.error
+                        StatusTone.ACCENT -> cs.primary
+                        StatusTone.NORMAL -> cs.onSurfaceVariant
+                    }
+                    Text(
+                        text = statusBanner.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
             }
         }
 

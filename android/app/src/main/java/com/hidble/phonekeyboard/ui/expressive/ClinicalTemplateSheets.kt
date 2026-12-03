@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -265,7 +269,7 @@ fun TemplateTreePickerSheet(
                             }
                         }
 
-                        // 3. 病历文书分类
+                        // 3. 病历文书分类（严格对应 6 栏目，点入时自动滚动并锁定到对应文书分类）
                         SectionActionHeader(
                             title = "3. 病历文书分类",
                             addLabel = "分类",
@@ -279,13 +283,19 @@ fun TemplateTreePickerSheet(
                                 }
                             }
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                        val categoryListState = rememberLazyListState()
+                        val activeCatIndex = currentDisease.categories.indexOfFirst { it.id == currentCategory?.id }
+                        LaunchedEffect(currentDisease.id, activeCatIndex) {
+                            if (activeCatIndex >= 0) {
+                                categoryListState.animateScrollToItem(activeCatIndex)
+                            }
+                        }
+                        LazyRow(
+                            state = categoryListState,
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            currentDisease.categories.forEach { cat ->
+                            items(currentDisease.categories, key = { it.id }) { cat ->
                                 val active = cat.id == currentCategory?.id
                                 Surface(
                                     onClick = {
@@ -298,15 +308,31 @@ fun TemplateTreePickerSheet(
                                 ) {
                                     Column(
                                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        Text(
-                                            text = cat.title,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                                            ),
-                                            color = if (active) cs.onPrimaryContainer else cs.onSurface
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = cat.title,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurface
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest
+                                            ) {
+                                                Text(
+                                                    text = cat.stage.shortLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = cat.deadlineHint.ifBlank { "${cat.blocks.size} 个模板块" },
                                             style = MaterialTheme.typography.labelSmall,
