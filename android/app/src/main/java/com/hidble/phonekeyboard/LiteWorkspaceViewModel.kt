@@ -797,7 +797,6 @@ class LiteWorkspaceViewModel : ViewModel() {
         val dischargeSummary = PatientNotesStore.buildDischargeRecordSummary(patient)
         val qcItems = com.hidble.phonekeyboard.clinical.ClinicalQualityGuard.checklistFor(
             sectionKey = targetBlock.sectionKey,
-            title = targetBlock.title,
             isCardiology = patient.departmentId == ClinicalTemplateCatalog.DEPT_CARDIO_ID
         )?.items.orEmpty()
         val previousContent = targetBlock.content

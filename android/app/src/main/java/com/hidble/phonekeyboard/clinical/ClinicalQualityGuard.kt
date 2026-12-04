@@ -83,7 +83,7 @@ object ClinicalQualityGuard {
                 "总结住院疗效转归、出院达标状态、近远期预后风险与延续用药/复诊宣教落实情况。"
             )
         )
-        SectionKeys.COMM -> QcChecklist(
+        SectionKeys.COMM, SectionKeys.COMM_ADMIT, SectionKeys.COMM_DISCHARGE -> QcChecklist(
             title = "医患沟通四要素",
             items = listOf(
                 "必写实际日期时间、沟通对象及关系、患方意见并双方签署。",
