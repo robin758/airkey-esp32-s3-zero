@@ -704,8 +704,9 @@ fun PatientDetailScreen(
             }
     }
     val activeDatedGroups = remember(selectedStage, datedGroupsByStage) {
-        if (selectedStage != null && selectedStage.isDatedMultiRecord) {
-            datedGroupsByStage[selectedStage].orEmpty()
+        val stage = selectedStage
+        if (stage != null && stage.isDatedMultiRecord) {
+            datedGroupsByStage[stage].orEmpty()
         } else emptyList()
     }
 
@@ -825,8 +826,9 @@ fun PatientDetailScreen(
             }
 
             // 逐块病历正文展示（病程 / 评估 / 沟通 / 其他 4 个多条记录栏目采用与首页一致的按日期折叠时间轴）
-            if (selectedStage != null && selectedStage!!.isDatedMultiRecord) {
-                val curStage = selectedStage!!
+            val activeDatedStage = selectedStage?.takeIf { it.isDatedMultiRecord }
+            if (activeDatedStage != null) {
+                val curStage = activeDatedStage
                 val noun = curStage.recordNoun
                 if (activeDatedGroups.isEmpty()) {
                     item {
