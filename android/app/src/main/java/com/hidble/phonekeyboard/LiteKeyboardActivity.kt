@@ -488,7 +488,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         },
                                         onTriggerFirstCourseAiGenerate = { grp ->
                                             if (activePatient != null && activeDept != null && activeDisease != null) {
-                                                vm.requestFirstCourseAiGenerate(
+                                                vm.requestDatedGroupAiGenerate(
                                                     context = this@LiteKeyboardActivity,
                                                     patient = activePatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
@@ -777,6 +777,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     stage = expBlock.stage
                                 )
                             } else ""
+                            val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(expPatient)
+                            val dischargeRecordSummary = PatientNotesStore.buildDischargeRecordSummary(
+                                patient = expPatient,
+                                excludeBlockId = expBlock.id
+                            )
                             val (quickImportLabel, quickImportText) = when {
                                 expBlock.stage == RecordStage.COURSE &&
                                     (expBlock.sectionKey == SectionKeys.PRELIM_DX || expBlock.title == "初步诊断") ->
@@ -787,6 +792,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 expBlock.sectionKey == SectionKeys.ROUND_DDX ||
                                     (expBlock.stage == RecordStage.COURSE && expBlock.title.contains("鉴别诊断") && !expBlock.courseTitle.contains("首次病程")) ->
                                     "从首程导入鉴别诊断" to PatientNotesStore.findFirstCourseDdxImportText(expPatient)
+                                expBlock.sectionKey == SectionKeys.DISCHARGE_ADMIT ||
+                                    (expBlock.stage == RecordStage.DISCHARGE && expBlock.title.contains("入院时情况")) ->
+                                    "从首程导入病例特点" to PatientNotesStore.findFirstCourseCaseSummary(expPatient)
                                 else -> null to ""
                             }
                             ExpandedBlockEditorScreen(
@@ -799,6 +807,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 hasFirstCourseContext = PatientNotesStore.findFirstCourseGroup(expPatient)
                                     ?.blocks?.any { it.content.isNotBlank() } == true,
                                 hasSameGroupContext = currentCourseFindings.isNotBlank(),
+                                hasAllCoursesContext = allCoursesSummary.isNotBlank(),
+                                hasDischargeRecordContext = dischargeRecordSummary.isNotBlank(),
                                 quickImportLabel = quickImportLabel,
                                 quickImportText = quickImportText,
                                 onQuickImportMissing = {
@@ -847,6 +857,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         prelimDxContext = prelimDxContext,
                                         firstCourseContext = firstCourseContext,
                                         currentCourseFindings = currentCourseFindings,
+                                        allCoursesContext = allCoursesSummary,
+                                        dischargeRecordContext = dischargeRecordSummary,
                                         courseTitle = expBlock.courseTitle,
                                         onToast = showToast
                                     )
@@ -1319,8 +1331,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             disease = activeDisease,
                             stage = addStage,
                             suggestedPreset = PatientNotesStore.nextSuggestedPresetForStage(activePatient, activeDisease, addStage),
-                            onConfirm = { recordDate, recordTitle, templates, customTitles ->
-                                val (_, created) = PatientNotesStore.addDatedNoteGroup(
+                            initialAutoAiComm = AiPolishStore.isAutoAiCommEnabled(this@LiteKeyboardActivity),
+                            onAutoAiCommPrefChange = { enabled ->
+                                AiPolishStore.setAutoAiCommEnabled(this@LiteKeyboardActivity, enabled)
+                            },
+                            onConfirm = { recordDate, recordTitle, templates, customTitles, autoAiGenerate ->
+                                val (newGroupId, created) = PatientNotesStore.addDatedNoteGroup(
                                     context = this@LiteKeyboardActivity,
                                     patientId = activePatient.id,
                                     stage = addStage,
@@ -1331,8 +1347,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 )
                                 vm.addDatedRecordStage = null
                                 vm.selectedWorkspaceStage = addStage
-                                vm.expandedCourseGroupId = null
-                                showToast("已添加${addStage.recordNoun}「$recordTitle」（${created.size} 块），点击折叠卡片即可展开录入", false)
+                                if (autoAiGenerate && activeDept != null) {
+                                    vm.expandedCourseGroupId = newGroupId
+                                    vm.triggerAutoAiForNewCommGroup(
+                                        context = this@LiteKeyboardActivity,
+                                        patientId = activePatient.id,
+                                        deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
+                                        groupId = newGroupId,
+                                        onToast = showToast
+                                    )
+                                } else {
+                                    vm.expandedCourseGroupId = null
+                                    showToast("已添加${addStage.recordNoun}「$recordTitle」（${created.size} 块），点击折叠卡片即可展开录入", false)
+                                }
                             },
                             onDismiss = { vm.addDatedRecordStage = null }
                         )
@@ -1562,82 +1589,120 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     }
 
                     vm.pendingAiFillConfirm?.let { req ->
-                        val (titleText, bodyText) = when (req) {
-                            is PendingAiFillConfirm.AdmissionParse ->
-                                "已有 ${req.filledCount} 个入院分块包含正文" to
-                                    "为避免覆盖您已手改的内容，可选择「仅填空白块」，或「覆盖全部重填」（支持增量一键撤销）。"
-                            is PendingAiFillConfirm.FirstCourseGenerate ->
-                                "首程已有 ${req.filledCount} 个核心分块包含正文" to
-                                    "可选择「仅填空白块」保护已有文字，或「覆盖全部重填」（优先对齐入院初步诊断、不改诊疗计划，支持增量一键撤销）。"
-                        }
-                        AlertDialog(
-                            onDismissRequest = { vm.pendingAiFillConfirm = null },
-                            title = { Text(titleText) },
-                            text = { Text(bodyText) },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    vm.pendingAiFillConfirm = null
-                                    when (req) {
-                                        is PendingAiFillConfirm.AdmissionParse ->
-                                            vm.executeAdmissionAiParse(
-                                                this@LiteKeyboardActivity,
-                                                req.patientId,
-                                                req.deptDiseaseLabel,
-                                                req.rawCapture,
-                                                req.templates,
-                                                overwriteExisting = false,
-                                                onToast = showToast
-                                            )
-                                        is PendingAiFillConfirm.FirstCourseGenerate ->
-                                            vm.executeFirstCourseAiGenerate(
+                        when (req) {
+                            is PendingAiFillConfirm.GroupSingleBlockGenerate -> {
+                                AlertDialog(
+                                    onDismissRequest = { vm.pendingAiFillConfirm = null },
+                                    title = { Text("「${req.group.title}」已有手改正文") },
+                                    text = {
+                                        Text("当前已录入 ${req.targetBlock.content.length} 字，为防误覆盖，是否依据最新病历重新生成并替换？（支持一键撤销还原）")
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            vm.pendingAiFillConfirm = null
+                                            vm.executeGroupSingleBlockAiGenerate(
                                                 this@LiteKeyboardActivity,
                                                 req.patientId,
                                                 req.deptDiseaseLabel,
                                                 req.group,
-                                                req.admissionSummary,
-                                                overwriteExisting = false,
+                                                req.targetBlock,
                                                 onToast = showToast
                                             )
-                                    }
-                                }) {
-                                    Text("仅填空白块", fontWeight = FontWeight.Bold)
-                                }
-                            },
-                            dismissButton = {
-                                Row {
-                                    TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
-                                        Text("取消")
-                                    }
-                                    TextButton(onClick = {
-                                        vm.pendingAiFillConfirm = null
-                                        when (req) {
-                                            is PendingAiFillConfirm.AdmissionParse ->
-                                                vm.executeAdmissionAiParse(
-                                                    this@LiteKeyboardActivity,
-                                                    req.patientId,
-                                                    req.deptDiseaseLabel,
-                                                    req.rawCapture,
-                                                    req.templates,
-                                                    overwriteExisting = true,
-                                                    onToast = showToast
-                                                )
-                                            is PendingAiFillConfirm.FirstCourseGenerate ->
-                                                vm.executeFirstCourseAiGenerate(
-                                                    this@LiteKeyboardActivity,
-                                                    req.patientId,
-                                                    req.deptDiseaseLabel,
-                                                    req.group,
-                                                    req.admissionSummary,
-                                                    overwriteExisting = true,
-                                                    onToast = showToast
-                                                )
+                                        }) {
+                                            Text("覆盖重生成", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                                         }
-                                    }) {
-                                        Text("覆盖重填", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
+                                            Text("取消")
+                                        }
                                     }
-                                }
+                                )
                             }
-                        )
+
+                            is PendingAiFillConfirm.AdmissionParse,
+                            is PendingAiFillConfirm.FirstCourseGenerate -> {
+                                val (titleText, bodyText) = when (req) {
+                                    is PendingAiFillConfirm.AdmissionParse ->
+                                        "已有 ${req.filledCount} 个入院分块包含正文" to
+                                            "为避免覆盖您已手改的内容，可选择「仅填空白块」，或「覆盖全部重填」（支持增量一键撤销）。"
+                                    is PendingAiFillConfirm.FirstCourseGenerate ->
+                                        "首程已有 ${req.filledCount} 个核心分块包含正文" to
+                                            "可选择「仅填空白块」保护已有文字，或「覆盖全部重填」（优先对齐入院初步诊断、不改诊疗计划，支持增量一键撤销）。"
+                                    else -> "" to ""
+                                }
+                                AlertDialog(
+                                    onDismissRequest = { vm.pendingAiFillConfirm = null },
+                                    title = { Text(titleText) },
+                                    text = { Text(bodyText) },
+                                    confirmButton = {
+                                        TextButton(onClick = {
+                                            vm.pendingAiFillConfirm = null
+                                            when (req) {
+                                                is PendingAiFillConfirm.AdmissionParse ->
+                                                    vm.executeAdmissionAiParse(
+                                                        this@LiteKeyboardActivity,
+                                                        req.patientId,
+                                                        req.deptDiseaseLabel,
+                                                        req.rawCapture,
+                                                        req.templates,
+                                                        overwriteExisting = false,
+                                                        onToast = showToast
+                                                    )
+                                                is PendingAiFillConfirm.FirstCourseGenerate ->
+                                                    vm.executeFirstCourseAiGenerate(
+                                                        this@LiteKeyboardActivity,
+                                                        req.patientId,
+                                                        req.deptDiseaseLabel,
+                                                        req.group,
+                                                        req.admissionSummary,
+                                                        overwriteExisting = false,
+                                                        onToast = showToast
+                                                    )
+                                                else -> Unit
+                                            }
+                                        }) {
+                                            Text("仅填空白块", fontWeight = FontWeight.Bold)
+                                        }
+                                    },
+                                    dismissButton = {
+                                        Row {
+                                            TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
+                                                Text("取消")
+                                            }
+                                            TextButton(onClick = {
+                                                vm.pendingAiFillConfirm = null
+                                                when (req) {
+                                                    is PendingAiFillConfirm.AdmissionParse ->
+                                                        vm.executeAdmissionAiParse(
+                                                            this@LiteKeyboardActivity,
+                                                            req.patientId,
+                                                            req.deptDiseaseLabel,
+                                                            req.rawCapture,
+                                                            req.templates,
+                                                            overwriteExisting = true,
+                                                            onToast = showToast
+                                                        )
+                                                    is PendingAiFillConfirm.FirstCourseGenerate ->
+                                                        vm.executeFirstCourseAiGenerate(
+                                                            this@LiteKeyboardActivity,
+                                                            req.patientId,
+                                                            req.deptDiseaseLabel,
+                                                            req.group,
+                                                            req.admissionSummary,
+                                                            overwriteExisting = true,
+                                                            onToast = showToast
+                                                        )
+                                                    else -> Unit
+                                                }
+                                            }) {
+                                                Text("覆盖重填", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
 
                     if (vm.showClearInboxConfirm) {

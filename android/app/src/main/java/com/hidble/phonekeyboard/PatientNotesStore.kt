@@ -433,11 +433,22 @@ object PatientNotesStore {
             initialize(app)
             synchronized(lock) {
                 val now = System.currentTimeMillis()
+                val existingPatient = _state.value.patients.firstOrNull { it.id == patientId }
+                val firstCourseCaseSummary = if (targetStage == RecordStage.DISCHARGE) {
+                    existingPatient?.let { findFirstCourseCaseSummary(it) }.orEmpty()
+                } else ""
                 val created = templates.map { tpl ->
+                    val initialContent = when {
+                        targetStage == RecordStage.DISCHARGE &&
+                            (tpl.sectionKey == SectionKeys.DISCHARGE_ADMIT || tpl.title.contains("入院时情况")) &&
+                            firstCourseCaseSummary.isNotBlank() -> firstCourseCaseSummary
+                        tpl.prefillContent -> tpl.promptText
+                        else -> ""
+                    }
                     PatientBlock(
                         id = UUID.randomUUID().toString(),
                         title = tpl.title,
-                        content = if (tpl.prefillContent) tpl.promptText else "",
+                        content = initialContent,
                         templateHint = tpl.promptText,
                         stage = tpl.stage,
                         docCategoryTitle = docCategoryTitle,
@@ -638,6 +649,50 @@ object PatientNotesStore {
         if (dxBasis.isNotEmpty()) {
             parts += "诊断依据：\n$dxBasis"
         }
+        return parts.joinToString("\n\n")
+    }
+
+    /** 读取首次病程「病例特点」正文，供「出院 · 入院时情况」自动预填与一键同步 */
+    fun findFirstCourseCaseSummary(patient: PatientRecord): String {
+        val first = findFirstCourseGroup(patient) ?: return ""
+        return first.blocks.firstOrNull { b ->
+            b.content.isNotBlank() &&
+                (b.sectionKey == SectionKeys.CASE_SUMMARY || b.title.contains("病例特点"))
+        }?.content?.trim().orEmpty()
+    }
+
+    /** 汇总患者住院期间全部按日期病程记录（首程 + 历次查房 + 日常病程），供出院诊疗经过、出院评估与出院沟通 AI 使用 */
+    fun buildAllCoursesTimelineSummary(patient: PatientRecord): String {
+        val groups = extractCourseGroups(patient, ascending = true)
+        val parts = mutableListOf<String>()
+        groups.forEach { grp ->
+            val filled = grp.blocks.filter { it.content.isNotBlank() }
+            if (filled.isNotEmpty()) {
+                val entry = buildString {
+                    appendLine("【${grp.dateText} · ${grp.title}】")
+                    filled.forEach { b ->
+                        appendLine("- ${b.title}：${b.content.trim()}")
+                    }
+                }.trimEnd()
+                parts += entry
+            }
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    /** 汇总患者已录入的「出院记录」核心分块（跳过宣教块与当前块），供出院评估与出院前沟通 AI 参照 */
+    fun buildDischargeRecordSummary(patient: PatientRecord, excludeBlockId: String = ""): String {
+        val parts = mutableListOf<String>()
+        patient.blocks
+            .filter {
+                it.stage == RecordStage.DISCHARGE &&
+                    it.id != excludeBlockId &&
+                    it.sectionKey != SectionKeys.HEALTH_EDU &&
+                    it.content.isNotBlank()
+            }
+            .forEach { b ->
+                parts += "【${b.title}】\n${b.content.trim()}"
+            }
         return parts.joinToString("\n\n")
     }
 

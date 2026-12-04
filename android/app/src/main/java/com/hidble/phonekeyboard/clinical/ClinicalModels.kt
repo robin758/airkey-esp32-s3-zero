@@ -70,6 +70,8 @@ object SectionKeys {
     const val ADMISSION_ASSESS = "admission_assess"
     const val DISCHARGE_ASSESS = "discharge_assess"
     const val COMM = "comm"
+    const val COMM_ADMIT = "comm_admit"
+    const val COMM_DISCHARGE = "comm_discharge"
 
     const val DISCHARGE_ADMIT = "discharge_admit"
     const val DISCHARGE_COURSE = "discharge_course"
@@ -91,6 +93,8 @@ object AiSceneModes {
     const val DX_BASIS = "dx_basis"
     const val DDX = "ddx"
     const val COURSE_ANALYSIS_PLAN = "course_analysis_plan"
+    const val ASSESS_COMM = "assess_comm"
+    const val DISCHARGE_COURSE = "discharge_course"
 
     data class Option(val id: String, val label: String, val shortLabel: String)
 
@@ -99,11 +103,13 @@ object AiSceneModes {
         Option(BLOCK_POLISH, "② 通用单块润色", "② 通用润色"),
         Option(DX_BASIS, "⑤ 依诊断生成依据", "⑤ 诊断依据"),
         Option(DDX, "⑥ 鉴别诊断展开", "⑥ 鉴别诊断"),
-        Option(COURSE_ANALYSIS_PLAN, "⑦ 查房/病程分析与计划", "⑦ 分析/计划")
+        Option(COURSE_ANALYSIS_PLAN, "⑦ 查房/病程分析与计划", "⑦ 分析/计划"),
+        Option(ASSESS_COMM, "⑧ 评估/医患沟通生成", "⑧ 评估/沟通"),
+        Option(DISCHARGE_COURSE, "⑨ 出院诊疗经过汇总", "⑨ 诊疗经过")
     )
 
     fun normalize(raw: String?): String = when (raw?.trim()) {
-        BLOCK_POLISH, DX_BASIS, DDX, COURSE_ANALYSIS_PLAN -> raw.trim()
+        BLOCK_POLISH, DX_BASIS, DDX, COURSE_ANALYSIS_PLAN, ASSESS_COMM, DISCHARGE_COURSE -> raw.trim()
         else -> AUTO
     }
 
@@ -119,6 +125,8 @@ object AiContextFlags {
     const val PRELIM_DX = "prelim_dx"
     const val FIRST_COURSE = "first_course"
     const val SAME_GROUP = "same_group"
+    const val ALL_COURSES = "all_courses"
+    const val DISCHARGE_RECORD = "discharge_record"
 
     data class Option(val id: String, val label: String, val desc: String)
 
@@ -126,7 +134,9 @@ object AiContextFlags {
         Option(ADMISSION, "入院记录", "患者入院各分块或入院语音采集内容"),
         Option(PRELIM_DX, "初步诊断", "首程/入院最新确认的初步诊断"),
         Option(FIRST_COURSE, "首次病程基线", "首次病程记录汇总（无首程则回退入院）"),
-        Option(SAME_GROUP, "本次同组其他分块", "同一次病程/评估/沟通/文书下已填的其他块")
+        Option(SAME_GROUP, "本次同组其他分块", "同一次病程/评估/沟通/文书下已填的其他块"),
+        Option(ALL_COURSES, "全部病程时间轴", "首程 + 历次查房与日常病程完整演变"),
+        Option(DISCHARGE_RECORD, "出院记录汇总", "已录入的出院诊疗经过、出院情况与医嘱")
     )
 
     val VALID_IDS: Set<String> = ALL_OPTIONS.map { it.id }.toSet()

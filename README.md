@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite23-clinical.apk`（约 6.0 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首次病程与查房一键导入/7 场景透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite24-clinical.apk`（约 6.0 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首程/评估/沟通/出院全闭环一键 AI 生成与首程病例特点自动引用、9 场景透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。

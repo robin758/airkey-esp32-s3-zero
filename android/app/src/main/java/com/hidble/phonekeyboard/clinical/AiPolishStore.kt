@@ -59,6 +59,8 @@ data class AiPolishConfig(
     val dxBasisPrompt: String = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
     val ddxPrompt: String = AiPolishStore.DEFAULT_DDX_PROMPT,
     val courseAnalysisPlanPrompt: String = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
+    val assessCommPrompt: String = AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
+    val dischargeCoursePrompt: String = AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
     val temperature: Float = 0.2f,
     val cachedModels: List<String> = emptyList()
 ) {
@@ -69,7 +71,7 @@ data class AiPolishConfig(
 /**
  * AI 配置本机持久层（仅存本机私有目录，绝不写入日志或导出文件）。
  * - 全局系统提示词默认留空，由医生按需选用预设或自行编写；
- * - App 内全部 7 个 AI 场景的提示词与规则均独立持久化、在「AI 配置」页透明展示并支持自由编辑/恢复推荐/清空。
+ * - App 内全部 9 个 AI 场景的提示词与规则均独立持久化、在「AI 配置」页透明展示并支持自由编辑/恢复推荐/清空。
  */
 object AiPolishStore {
 
@@ -90,6 +92,9 @@ object AiPolishStore {
     private const val KEY_DX_BASIS_PROMPT = "dx_basis_prompt"
     private const val KEY_DDX_PROMPT = "ddx_prompt"
     private const val KEY_COURSE_ANALYSIS_PLAN_PROMPT = "course_analysis_plan_prompt"
+    private const val KEY_ASSESS_COMM_PROMPT = "assess_comm_prompt"
+    private const val KEY_DISCHARGE_COURSE_PROMPT = "discharge_course_prompt"
+    private const val KEY_AUTO_AI_COMM_ENABLED = "auto_ai_comm_enabled"
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_CACHED_MODELS = "cached_models"
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
@@ -134,6 +139,21 @@ object AiPolishStore {
 2. 若当前模块为「诊疗计划」或「病情分析与诊疗计划」：结合最新病情变化与医生给出的新医嘱/调药意图，分点清晰写明当前病情判断、继续或调整治疗的具体措施及理由、待回报告追踪、复查安排及观察沟通重点；
 3. 严禁编造未提供的检查数值、药物剂量或未下达的操作医嘱；
 4. 直接输出纯文本正文，不要 Markdown 井号（#）、星号（**）或多余解释。
+    """.trimIndent()
+
+    val DEFAULT_ASSESS_COMM_PROMPT: String = """
+请结合上方提供的患者病历资料与本模块结构要求，严谨生成可直接录入医院 HIS 的中文纯文本正文：
+1. 若为「入院评估」：依据首次病程（或入院记录）严格按「一、诊断评估；二、诊疗计划评估；三、疗效评估；四、预后评估」四维提炼，突出该患者的具体诊断、拟查项目、核心方案与并发症防范；
+2. 若为「出院评估」：综合出院记录、全部病程时间轴与入院基线，按「一、诊断评估（入/出院诊断符合度）；二、疗效评估（症状与检查前后对比及转归）；三、出院状态与预后评估；四、延续随访评估（带药核对/复诊/宣教）」四维总结；
+3. 若为「入院首次谈话 / 出院前谈话」等医患沟通：贴合本患者的实际诊断、核心方案、专病风险或出院带药/复诊要点生成规范告知正文；资料中未给出的沟通时间、家属关系、预估费用及具体带药规格请保留「___」或「【待核对】」占位符，严禁编造；
+4. 仅输出纯文本正文，不要 Markdown 井号（#）或星号（**）。
+    """.trimIndent()
+
+    val DEFAULT_DISCHARGE_COURSE_PROMPT: String = """
+请汇总上方提供的【患者入院基线】与【住院期间全部病程时间轴（首程、查房与日常病程）】，生成规范、精炼的出院记录「诊疗经过」纯文本正文：
+1. 按临床惯例依次提炼：【实验室及器械检查】（按时间序摘录住院期间关键阳性/具对比意义的阴性检查及动态复查变化，保留原日期与单位）→【诊疗经过】（入院后核心监护与药物治疗、中途调整方案及理由、有创操作/手术经过及结果（如有）、症状体征及指标好转趋势、并发症处理及达出院标准依据）；
+2. 严格忠于已有病历记录，严禁编造未提及的化验数值、药物剂量、手术日期或住院天数；资料不足处用「【待核对】」留槽；
+3. 直接输出纯文本正文，不要 Markdown 井号（#）或星号（**）。
     """.trimIndent()
 
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
@@ -232,6 +252,8 @@ object AiPolishStore {
                 dxBasisPrompt = readScenePrompt(KEY_DX_BASIS_PROMPT, DEFAULT_DX_BASIS_PROMPT),
                 ddxPrompt = readScenePrompt(KEY_DDX_PROMPT, DEFAULT_DDX_PROMPT),
                 courseAnalysisPlanPrompt = readScenePrompt(KEY_COURSE_ANALYSIS_PLAN_PROMPT, DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT),
+                assessCommPrompt = readScenePrompt(KEY_ASSESS_COMM_PROMPT, DEFAULT_ASSESS_COMM_PROMPT),
+                dischargeCoursePrompt = readScenePrompt(KEY_DISCHARGE_COURSE_PROMPT, DEFAULT_DISCHARGE_COURSE_PROMPT),
                 temperature = prefs.getFloat(KEY_TEMPERATURE, 0.2f).coerceIn(0f, 1f),
                 cachedModels = models
             )
@@ -258,6 +280,8 @@ object AiPolishStore {
             dxBasisPrompt = next.dxBasisPrompt.trim(),
             ddxPrompt = next.ddxPrompt.trim(),
             courseAnalysisPlanPrompt = next.courseAnalysisPlanPrompt.trim(),
+            assessCommPrompt = next.assessCommPrompt.trim(),
+            dischargeCoursePrompt = next.dischargeCoursePrompt.trim(),
             temperature = next.temperature.coerceIn(0f, 1f),
             cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
@@ -278,6 +302,8 @@ object AiPolishStore {
                 .putString(KEY_DX_BASIS_PROMPT, clean.dxBasisPrompt)
                 .putString(KEY_DDX_PROMPT, clean.ddxPrompt)
                 .putString(KEY_COURSE_ANALYSIS_PLAN_PROMPT, clean.courseAnalysisPlanPrompt)
+                .putString(KEY_ASSESS_COMM_PROMPT, clean.assessCommPrompt)
+                .putString(KEY_DISCHARGE_COURSE_PROMPT, clean.dischargeCoursePrompt)
                 .putFloat(KEY_TEMPERATURE, clean.temperature)
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
@@ -300,6 +326,20 @@ object AiPolishStore {
                 .apply()
             _config.value = _config.value.copy(cachedModels = cleanModels)
         }
+    }
+
+    /** 「+ 添加沟通（入院/出院）」自动 AI 生成开关（默认开启，并记住医生上次选择） */
+    fun isAutoAiCommEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_AI_COMM_ENABLED, true)
+
+    fun setAutoAiCommEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_AI_COMM_ENABLED, enabled)
+            .apply()
     }
 
     private fun getOrCreateKeystoreSecret(): SecretKey? = runCatching {

@@ -90,6 +90,13 @@ sealed class PendingAiFillConfirm {
         val admissionSummary: String,
         val filledCount: Int
     ) : PendingAiFillConfirm()
+
+    data class GroupSingleBlockGenerate(
+        val patientId: String,
+        val deptDiseaseLabel: String,
+        val group: CourseNoteGroup,
+        val targetBlock: PatientBlock
+    ) : PendingAiFillConfirm()
 }
 
 sealed class TemplateSubSheet {
@@ -377,6 +384,8 @@ class LiteWorkspaceViewModel : ViewModel() {
         prelimDxContext: String = "",
         firstCourseContext: String = "",
         currentCourseFindings: String = "",
+        allCoursesContext: String = "",
+        dischargeRecordContext: String = "",
         courseTitle: String = "",
         onToast: (String, Boolean) -> Unit
     ) {
@@ -395,10 +404,13 @@ class LiteWorkspaceViewModel : ViewModel() {
             aiSceneMode = aiSceneMode,
             aiContextFlags = aiContextFlags,
             draftText = rawDraft,
+            courseTitle = courseTitle,
             hasAdmission = admissionContext.isNotBlank(),
             hasPrelimDx = prelimDxContext.isNotBlank(),
             hasFirstCourse = firstCourseContext.isNotBlank(),
-            hasSameGroupFindings = currentCourseFindings.isNotBlank()
+            hasSameGroupFindings = currentCourseFindings.isNotBlank(),
+            hasAllCourses = allCoursesContext.isNotBlank(),
+            hasDischargeRecord = dischargeRecordContext.isNotBlank()
         )
         if (!resolvedPlan.allowEmptyDraft && rawDraft.isBlank()) {
             onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容后再点击 AI", false)
@@ -426,6 +438,8 @@ class LiteWorkspaceViewModel : ViewModel() {
                     prelimDxContext = prelimDxContext,
                     firstCourseContext = firstCourseContext,
                     currentCourseFindings = currentCourseFindings,
+                    allCoursesContext = allCoursesContext,
+                    dischargeRecordContext = dischargeRecordContext,
                     courseTitle = courseTitle
                 )
                 result.onSuccess { polished ->
@@ -646,6 +660,193 @@ class LiteWorkspaceViewModel : ViewModel() {
                     if (err !is CancellationException) {
                         aiBatchErrorScope = scope
                         aiBatchErrorMessage = err.message ?: "首程核心块生成失败"
+                    }
+                }
+            } finally {
+                if (aiBatchBusyScope == scope) {
+                    aiBatchBusyScope = null
+                }
+            }
+        }
+    }
+
+    /**
+     * 折叠卡片顶部统一 AI 生成入口：
+     * - 首次病程记录 → 联动入院批量生成核心块；
+     * - 入院/出院评估、入院/出院医患沟通 → 自动按场景 ⑧ 结合首程或出院记录+全病程生成并支持增量撤销。
+     */
+    fun requestDatedGroupAiGenerate(
+        context: Context,
+        patient: PatientRecord,
+        deptDiseaseLabel: String,
+        group: CourseNoteGroup,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (group.stage == RecordStage.COURSE) {
+            requestFirstCourseAiGenerate(context, patient, deptDiseaseLabel, group, onToast)
+            return
+        }
+        if (aiBatchBusyScope != null) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            openAiSettings(cfg.cachedModels, com.hidble.phonekeyboard.clinical.AiSceneModes.ASSESS_COMM)
+            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            return
+        }
+        val targetBlock = group.blocks.firstOrNull() ?: return
+        val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
+        val firstCourseSummary = PatientNotesStore.buildFirstCourseContextSummary(patient)
+        val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(patient)
+        val dischargeSummary = PatientNotesStore.buildDischargeRecordSummary(patient)
+        val isDischargeScoped = group.title.contains("出院") ||
+            targetBlock.sectionKey in setOf(SectionKeys.DISCHARGE_ASSESS, SectionKeys.COMM_DISCHARGE) ||
+            targetBlock.title.contains("出院")
+
+        val hasUpstream = if (isDischargeScoped) {
+            dischargeSummary.isNotBlank() || allCoursesSummary.isNotBlank() || admSummary.isNotBlank()
+        } else {
+            firstCourseSummary.isNotBlank() || admSummary.isNotBlank()
+        }
+        if (!hasUpstream) {
+            val tip = if (isDischargeScoped) {
+                "请先完善出院记录、住院病程或入院记录后再点击 AI 生成"
+            } else {
+                "请先完善首次病程或入院记录后再点击 AI 生成"
+            }
+            onToast(tip, true)
+            return
+        }
+        val hasCustomEditedText = targetBlock.content.isNotBlank() &&
+            targetBlock.content.trim() != targetBlock.templateHint.trim()
+        if (hasCustomEditedText) {
+            pendingAiFillConfirm = PendingAiFillConfirm.GroupSingleBlockGenerate(
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                targetBlock = targetBlock
+            )
+        } else {
+            executeGroupSingleBlockAiGenerate(app, patient.id, deptDiseaseLabel, group, targetBlock, onToast)
+        }
+    }
+
+    /** 新建「入院首次谈话 / 出院前沟通」且开启自动生成开关时自动触发 AI（未配置或无前文时静默保留预设底稿） */
+    fun triggerAutoAiForNewCommGroup(
+        context: Context,
+        patientId: String,
+        deptDiseaseLabel: String,
+        groupId: String,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (aiBatchBusyScope != null) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            onToast("已套用预设沟通底稿（配置 AI Key 后可自动结合病历生成）", false)
+            return
+        }
+        val patient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId } ?: return
+        val group = PatientNotesStore.extractDatedGroups(patient, RecordStage.COMMUNICATION, ascending = true)
+            .firstOrNull { it.groupId == groupId } ?: return
+        val targetBlock = group.blocks.firstOrNull() ?: return
+        val isDischargeScoped = group.title.contains("出院") ||
+            targetBlock.sectionKey == SectionKeys.COMM_DISCHARGE ||
+            targetBlock.title.contains("出院")
+        val hasUpstream = if (isDischargeScoped) {
+            PatientNotesStore.buildDischargeRecordSummary(patient).isNotBlank() ||
+                PatientNotesStore.buildAllCoursesTimelineSummary(patient).isNotBlank() ||
+                PatientNotesStore.buildAdmissionContextSummary(patient).isNotBlank()
+        } else {
+            PatientNotesStore.buildFirstCourseContextSummary(patient).isNotBlank() ||
+                PatientNotesStore.buildAdmissionContextSummary(patient).isNotBlank()
+        }
+        if (!hasUpstream) {
+            onToast("尚未录入前文病历，已保留标准沟通底稿供直接编辑", false)
+            return
+        }
+        executeGroupSingleBlockAiGenerate(app, patientId, deptDiseaseLabel, group, targetBlock, onToast)
+    }
+
+    fun executeGroupSingleBlockAiGenerate(
+        context: Context,
+        patientId: String,
+        deptDiseaseLabel: String,
+        group: CourseNoteGroup,
+        targetBlock: PatientBlock,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        val patient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId } ?: return
+        val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
+        dismissBatchAiError()
+        aiBatchBusyScope = scope
+        aiBatchJob?.cancel()
+
+        val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
+        val prelimDx = PatientNotesStore.findFirstCoursePrelimDx(patient)
+        val firstCourseSummary = PatientNotesStore.buildFirstCourseContextSummary(patient)
+        val sameGroupFindings = PatientNotesStore.buildCurrentCourseFindingsSummary(
+            patient = patient,
+            courseGroupId = group.groupId,
+            excludeBlockId = targetBlock.id,
+            stage = group.stage
+        )
+        val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(patient)
+        val dischargeSummary = PatientNotesStore.buildDischargeRecordSummary(patient)
+        val qcItems = com.hidble.phonekeyboard.clinical.ClinicalQualityGuard.checklistFor(
+            sectionKey = targetBlock.sectionKey,
+            title = targetBlock.title,
+            isCardiology = patient.departmentId == ClinicalTemplateCatalog.DEPT_CARDIO_ID
+        )?.items.orEmpty()
+        val previousContent = targetBlock.content
+
+        aiBatchJob = vmScope.launch {
+            try {
+                val res = AiPolishClient.polishClinicalBlock(
+                    config = cfg,
+                    deptDiseaseLabel = deptDiseaseLabel,
+                    blockTitle = targetBlock.title,
+                    templateHint = targetBlock.templateHint,
+                    qcItems = qcItems,
+                    rawDraft = targetBlock.content,
+                    stage = targetBlock.stage,
+                    sectionKey = targetBlock.sectionKey,
+                    aiSceneMode = targetBlock.aiSceneMode,
+                    aiContextFlags = targetBlock.aiContextFlags,
+                    admissionContext = admSummary,
+                    prelimDxContext = prelimDx,
+                    firstCourseContext = firstCourseSummary,
+                    currentCourseFindings = sameGroupFindings,
+                    allCoursesContext = allCoursesSummary,
+                    dischargeRecordContext = dischargeSummary,
+                    courseTitle = group.title
+                )
+                res.onSuccess { generated ->
+                    val stillExists = PatientNotesStore.state.value.patients
+                        .firstOrNull { it.id == patientId }
+                        ?.blocks?.any { it.id == targetBlock.id } == true
+                    if (!stillExists) {
+                        onToast("目标记录已不存在，已跳过回填", false)
+                        return@onSuccess
+                    }
+                    batchUndoPatch = BatchUndoPatch(
+                        patientId = patientId,
+                        scopeTag = group.groupId,
+                        previousContents = mapOf(targetBlock.id to previousContent)
+                    )
+                    PatientNotesStore.updateBlock(
+                        context = app,
+                        patientId = patientId,
+                        blockId = targetBlock.id,
+                        content = generated
+                    )
+                    onToast("已自动生成「${group.title}」，请核对临床事实后再发送", true)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        aiBatchErrorScope = scope
+                        aiBatchErrorMessage = err.message ?: "生成失败"
                     }
                 }
             } finally {

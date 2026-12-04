@@ -801,6 +801,8 @@ fun AiSettingsScreen(
     var dxBasisPrompt by remember { mutableStateOf(config.dxBasisPrompt) }
     var ddxPrompt by remember { mutableStateOf(config.ddxPrompt) }
     var courseAnalysisPlanPrompt by remember { mutableStateOf(config.courseAnalysisPlanPrompt) }
+    var assessCommPrompt by remember { mutableStateOf(config.assessCommPrompt) }
+    var dischargeCoursePrompt by remember { mutableStateOf(config.dischargeCoursePrompt) }
     var expandedSceneId by remember(initialExpandedSceneId) { mutableStateOf(initialExpandedSceneId) }
     var modelSearch by remember { mutableStateOf("") }
     var showAllModels by remember { mutableStateOf(false) }
@@ -837,6 +839,8 @@ fun AiSettingsScreen(
         dxBasisPrompt = dxBasisPrompt.trim(),
         ddxPrompt = ddxPrompt.trim(),
         courseAnalysisPlanPrompt = courseAnalysisPlanPrompt.trim(),
+        assessCommPrompt = assessCommPrompt.trim(),
+        dischargeCoursePrompt = dischargeCoursePrompt.trim(),
         temperature = config.temperature,
         cachedModels = availableModels.ifEmpty { config.cachedModels }
     )
@@ -1215,10 +1219,10 @@ fun AiSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 5. 全部 7 处 AI 场景的专属提示词、输入上下文与输出规则（完全透明，点开即可查看/修改/恢复推荐/清空）
+                // 5. 全部 9 处 AI 场景的专属提示词、输入上下文与输出规则（完全透明，点开即可查看/修改/恢复推荐/清空）
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "5. 各场景 AI 提示词与规则（共 7 项，点开查看详情与编辑）",
+                        text = "5. 各场景 AI 提示词与规则（共 9 项，点开查看详情与编辑）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary
                     )
@@ -1311,6 +1315,30 @@ fun AiSettingsScreen(
                     expanded = expandedSceneId == "course_analysis_plan",
                     onToggle = { expandedSceneId = if (expandedSceneId == "course_analysis_plan") null else "course_analysis_plan" },
                     onValueChange = { courseAnalysisPlanPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "⑧ 评估与医患沟通 · 依病历自动生成",
+                    triggerLocation = "「入院评估 / 出院评估」卡片及编辑页点「AI 生成」，或新建「入院首次谈话 / 出院前沟通」开启自动生成开关（或编辑页手动点 AI）",
+                    autoInputs = "科室与病种 + 当前记录名称与标准话术结构；入院类（入院评估/入院谈话）自动带入「首次病程（无首程回退入院记录）」；出院类（出院评估/出院沟通）自动汇总「出院记录 + 全部病程时间轴 + 入院基线」；医生补录草稿一并融合 + 本场景规则。",
+                    outputTarget = "纯文本正文（四维评估或规范沟通告知正文，未提供的时间/关系/费用/带药规格保留占位符），直接回填该分块，支持一键「撤销还原」。",
+                    value = assessCommPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
+                    expanded = expandedSceneId == "assess_comm",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "assess_comm") null else "assess_comm" },
+                    onValueChange = { assessCommPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "⑨ 出院记录 · 汇总全病程生成「诊疗经过」",
+                    triggerLocation = "「出院」栏目 →「出院 · 诊疗经过」编辑页点「AI 汇总病程生成」",
+                    autoInputs = "科室与病种 + 患者入院记录基线 + 住院期间全部按日期病程时间轴（首程、历次主治/主任查房与日常病程）+ 已录入的其他出院分块 + 医生补充要点（如有）+ 本场景规则。",
+                    outputTarget = "纯文本正文（按【实验室及器械检查】→【诊疗经过】规范提炼住院全过程，严禁编造数据），直接回填「出院 · 诊疗经过」，支持一键「撤销还原」。",
+                    value = dischargeCoursePrompt,
+                    defaultValue = AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
+                    expanded = expandedSceneId == "discharge_course",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "discharge_course") null else "discharge_course" },
+                    onValueChange = { dischargeCoursePrompt = it }
                 )
             }
 
@@ -1780,7 +1808,15 @@ fun AddCourseNoteSheet(
     disease: DiseaseNode,
     stage: RecordStage = RecordStage.COURSE,
     suggestedPreset: ClinicalTemplateCatalog.CourseTypePreset,
-    onConfirm: (courseDate: String, courseTitle: String, templates: List<BlockTemplateNode>, customTitles: List<String>) -> Unit,
+    initialAutoAiComm: Boolean = true,
+    onAutoAiCommPrefChange: (Boolean) -> Unit = {},
+    onConfirm: (
+        courseDate: String,
+        courseTitle: String,
+        templates: List<BlockTemplateNode>,
+        customTitles: List<String>,
+        autoAiGenerate: Boolean
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1794,6 +1830,9 @@ fun AddCourseNoteSheet(
     var selectedPreset by remember(stage, suggestedPreset.id) { mutableStateOf(suggestedPreset) }
     var courseDate by remember { mutableStateOf(PatientNotesStore.currentCourseDateTimeString()) }
     var courseTitle by remember(stage, suggestedPreset.id) { mutableStateOf(suggestedPreset.title) }
+    var autoAiComm by remember(stage) { mutableStateOf(initialAutoAiComm) }
+    val supportsAutoAiComm = stage == RecordStage.COMMUNICATION &&
+        (selectedPreset.templateKind == "comm_1" || selectedPreset.templateKind == "comm_4")
 
     val templateBlocks = remember(disease, stage, selectedPreset) {
         ClinicalTemplateCatalog.blocksForDatedPreset(disease, stage, selectedPreset)
@@ -2026,15 +2065,69 @@ fun AddCourseNoteSheet(
                     }
                 }
 
+                if (supportsAutoAiComm) {
+                    val isDischargeCommPreset = selectedPreset.templateKind == "comm_4"
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = ExpressiveAccents.Indigo.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.25f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = ExpressiveAccents.Indigo,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "创建后自动用 AI 结合病历生成",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = if (isDischargeCommPreset) {
+                                        "依据出院记录与全病程生成个性化出院前沟通；关闭或未配 AI 时保留标准预设底稿"
+                                    } else {
+                                        "依据首程/入院记录生成个性化入院首次谈话；关闭或未配 AI 时保留标准预设底稿"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = autoAiComm,
+                                onCheckedChange = {
+                                    autoAiComm = it
+                                    onAutoAiCommPrefChange(it)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 val chosenTemplates = templateBlocks.filter { it.id in checkedIds }
                 val totalSelected = chosenTemplates.size + customTitles.size + if (customDraft.trim().isNotEmpty()) 1 else 0
+                val triggerAutoAi = supportsAutoAiComm && autoAiComm
                 OrionActionButton(
-                    text = if (totalSelected == 0) "创建本次${noun}（1 块）" else "创建本次${noun}（$totalSelected 块）",
-                    icon = Icons.Rounded.Add,
+                    text = when {
+                        triggerAutoAi -> "创建并 AI 自动生成沟通"
+                        totalSelected == 0 -> "创建本次${noun}（1 块）"
+                        else -> "创建本次${noun}（$totalSelected 块）"
+                    },
+                    icon = if (triggerAutoAi) Icons.Rounded.AutoAwesome else Icons.Rounded.Add,
                     enabled = courseTitle.trim().isNotEmpty(),
                     onClick = {
                         val finalCustom = (customTitles + customDraft.trim()).filter { it.isNotEmpty() }
-                        onConfirm(courseDate.trim(), courseTitle.trim(), chosenTemplates, finalCustom)
+                        onConfirm(courseDate.trim(), courseTitle.trim(), chosenTemplates, finalCustom, triggerAutoAi)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -103,6 +103,8 @@ fun ExpandedBlockEditorScreen(
     hasPrelimDxContext: Boolean = false,
     hasFirstCourseContext: Boolean = false,
     hasSameGroupContext: Boolean = false,
+    hasAllCoursesContext: Boolean = false,
+    hasDischargeRecordContext: Boolean = false,
     quickImportLabel: String? = null,
     quickImportText: String = "",
     onQuickImportMissing: (() -> Unit)? = null,
@@ -145,13 +147,16 @@ fun ExpandedBlockEditorScreen(
         block.title,
         block.stage,
         block.sectionKey,
+        block.courseTitle,
         block.aiSceneMode,
         block.aiContextFlags,
         tfv.text.isBlank(),
         hasAdmissionContext,
         hasPrelimDxContext,
         hasFirstCourseContext,
-        hasSameGroupContext
+        hasSameGroupContext,
+        hasAllCoursesContext,
+        hasDischargeRecordContext
     ) {
         AiPolishClient.resolveBlockAiPlan(
             blockTitle = block.title,
@@ -160,10 +165,13 @@ fun ExpandedBlockEditorScreen(
             aiSceneMode = block.aiSceneMode,
             aiContextFlags = block.aiContextFlags,
             draftText = tfv.text,
+            courseTitle = block.courseTitle,
             hasAdmission = hasAdmissionContext,
             hasPrelimDx = hasPrelimDxContext,
             hasFirstCourse = hasFirstCourseContext,
-            hasSameGroupFindings = hasSameGroupContext
+            hasSameGroupFindings = hasSameGroupContext,
+            hasAllCourses = hasAllCoursesContext,
+            hasDischargeRecord = hasDischargeRecordContext
         )
     }
 
@@ -197,6 +205,12 @@ fun ExpandedBlockEditorScreen(
             "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
         resolvedPlan.sceneId == AiSceneModes.FIRST_COURSE ->
             "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
+        resolvedPlan.sceneId == AiSceneModes.ASSESS_COMM ->
+            "可直接点下方「$aiActionLabel」结合病历自动生成，也可先补充要点或修改预设话术后再润色…"
+        resolvedPlan.sceneId == AiSceneModes.DISCHARGE_COURSE ->
+            "可直接点下方「$aiActionLabel」自动汇总入院与住院全部病程时间轴生成规范诊疗经过，也可先补充关键检查或手术要点…"
+        block.sectionKey == SectionKeys.DISCHARGE_ADMIT && quickImportLabel != null ->
+            "可点上方「$quickImportLabel」直接引用首次病程「病例特点」，再核对入院/出院日期与诊断即可…"
         resolvedPlan.isCustomBound && resolvedPlan.allowEmptyDraft ->
             "本模板已配置自动带入前文上下文，可直接点「$aiActionLabel」生成，也可先补充要点后再由 AI 整理…"
         block.templateHint.isNotBlank() ->

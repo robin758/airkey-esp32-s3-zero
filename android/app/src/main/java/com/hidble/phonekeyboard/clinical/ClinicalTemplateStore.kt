@@ -511,10 +511,56 @@ object ClinicalTemplateStore {
                             afterWardRound
                         }
 
+                        // 4. 医患沟通记录无损升级：将未手改的旧版「提示语」块升级为可直接编辑发电脑的标准预设话术底稿 + 细化入院/出院沟通语义键
+                        val afterComm = if (afterDaily.stage == RecordStage.COMMUNICATION && afterDaily.title.contains("沟通")) {
+                            val freshComm = ClinicalTemplateCatalog.buildCommunicationCategory(dis.id).blocks
+                            val upgradedCommBlocks = afterDaily.blocks.map { blk ->
+                                val legacyHint = !blk.prefillContent && (
+                                    blk.promptText.startsWith("每次必写：") ||
+                                        blk.promptText.startsWith("提示：实际时间与")
+                                    )
+                                val matchedFresh = when {
+                                    blk.id.endsWith("_comm_1") || blk.title.contains("入院首次") -> freshComm.getOrNull(0)
+                                    blk.id.endsWith("_comm_2") || blk.title.contains("结果回报") -> freshComm.getOrNull(1)
+                                    blk.id.endsWith("_comm_3") || blk.title.contains("病情变化") -> freshComm.getOrNull(2)
+                                    blk.id.endsWith("_comm_4") || blk.title.contains("出院前") -> freshComm.getOrNull(3)
+                                    else -> null
+                                }
+                                if (matchedFresh != null && legacyHint) {
+                                    matchedFresh.copy(id = blk.id, title = blk.title)
+                                } else if (matchedFresh != null && blk.sectionKey == SectionKeys.COMM && matchedFresh.sectionKey != SectionKeys.COMM) {
+                                    blk.copy(sectionKey = matchedFresh.sectionKey)
+                                } else {
+                                    blk
+                                }
+                            }
+                            if (upgradedCommBlocks == afterDaily.blocks) afterDaily else afterDaily.copy(blocks = upgradedCommBlocks)
+                        } else {
+                            afterDaily
+                        }
+
+                        // 5. 出院记录无损升级：将未手改的旧版「出院 · 出院情况与医嘱」纯提示语升级为预设可编辑底稿（保留用户自改内容）
+                        val afterDischarge = if (afterComm.stage == RecordStage.DISCHARGE && afterComm.title.contains("出院记录")) {
+                            val freshOrders = ClinicalTemplateCatalog.buildDischargeOrdersBlock(dis.id)
+                            val upgradedDisBlocks = afterComm.blocks.map { blk ->
+                                val isLegacyOrders = (blk.sectionKey == SectionKeys.DISCHARGE_ORDERS || blk.title.contains("出院情况与医嘱")) &&
+                                    !blk.prefillContent &&
+                                    blk.promptText.startsWith("提示：\n出院情况")
+                                if (isLegacyOrders) {
+                                    freshOrders.copy(id = blk.id, title = blk.title)
+                                } else {
+                                    blk
+                                }
+                            }
+                            if (upgradedDisBlocks == afterComm.blocks) afterComm else afterComm.copy(blocks = upgradedDisBlocks)
+                        } else {
+                            afterComm
+                        }
+
                         // 块级 id 去重防护，避免异常数据导致 LazyColumn 重复 Key 闪退
                         val seenBlkIds = HashSet<String>()
-                        val uniqueBlocks = afterDaily.blocks.filter { seenBlkIds.add(it.id) }
-                        if (uniqueBlocks.size == afterDaily.blocks.size) afterDaily else afterDaily.copy(blocks = uniqueBlocks)
+                        val uniqueBlocks = afterDischarge.blocks.filter { seenBlkIds.add(it.id) }
+                        if (uniqueBlocks.size == afterDischarge.blocks.size) afterDischarge else afterDischarge.copy(blocks = uniqueBlocks)
                     }
 
                     // 去重：清除因旧版迁移 Bug 反复生成的同 id 或重复「出院评估」分类（按出现顺序保留第一份）
