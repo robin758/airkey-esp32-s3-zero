@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-04｜评估/沟通/出院全闭环 AI 生成、默认开启沟通自动生成开关与预设话术/医嘱底稿（Commits `e0295c7` + `832afea` / `lite24-clinical`）
+
+- **评估与医患沟通一键 AI 闭环 + 9 场景透明 AI 配置**（`ClinicalModels.kt` / `AiPolishStore.kt` / `AiPolishClient.kt` / `LiteWorkspaceViewModel.kt` / `BlockWorkspaceScreen.kt` / `ClinicalTemplateSheets.kt` / `ClinicalQualityGuard.kt`）：
+  - **入院评估**：折叠卡片顶部与编辑页均新增「依据首次病程 AI 生成」入口（无首程自动回退入院记录），支持防覆盖确认与一键撤销；
+  - **出院评估**：自动按优先级汇总「出院记录 + 住院全部病程时间轴 + 入院基线」生成四维出院评估；
+  - **入院首次谈话 / 出院前沟通**：在「+ 添加沟通」抽屉内置默认开启且持久记忆的「创建后自动用 AI 结合病历生成」开关（未配 AI 或无前文时静默保留预设话术底稿），卡片顶部与编辑页同样支持手动一键生成与撤销；
+  - **其他医患沟通（结果回报 / 病情变化 / 操作手术等）**：全部从原纯提示语升级为可直接编辑发进 HIS 的标准预设话术底稿（`prefillContent = true`），老用户未改动旧模板启动自动无损升级；
+  - **「AI 配置」扩展至全部 9 项透明场景**：新增 **⑧ 评估与医患沟通 · 依病历自动生成** 与 **⑨ 出院记录 · 汇总全病程生成「诊疗经过」**，编辑器顶部规则条实时显示命中的规则与上下文字段并支持一键直达。
+- **出院记录全面减负**（`ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt` / `PatientNotesStore.kt` / `BlockEditorScreen.kt` / `LiteKeyboardActivity.kt`）：
+  - **「出院 · 入院时情况」**：套用出院模板时自动预填首次病程「病例特点」，编辑页顶部保留「从首程导入病例特点」一键重同步按钮（防误覆盖）；
+  - **「出院 · 诊疗经过」**：接入场景 ⑨，一键汇总入院基线与住院全部病程时间轴生成规范诊疗经过；
+  - **「出院 · 出院情况与医嘱」**：区分全科通用与心内专病升级为可直接微调发电脑的预设标准底稿（`prefillContent = true`），自动无损升级未改动旧模板。
+- **云端构建与校验（Run `47296949083`，3m50s，绿色通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite24-clinical.apk`（**6.0 MB**，SHA-256 `3d145e09aec150045251fe7a225c59a1720f02c9b59a18fe10fdedbe0a5d6cc3`），拉回本地 `dist/carekey-lite-clinical-apk/` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测验收）。
+
+---
+
 ## 2026-12-04｜模板块可选 AI 角色与上下文绑定、编辑器 AI 规则直达提示条、评估/沟通/其他按日期多条记录（Commits `2c75a65` + `4668862` / `lite23-clinical`）
 
 - **模板块可选 AI 角色与自动上下文绑定（默认保持自动，不增加日常操作负担）**（`ClinicalModels.kt` / `ClinicalTemplateStore.kt` / `PatientNotesStore.kt` / `ClinicalTemplateSheets.kt`）：
