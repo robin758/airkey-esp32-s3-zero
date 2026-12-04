@@ -31,28 +31,31 @@ def encode_payload(raw: bytes) -> tuple[str, str]:
 
 def build_win_bootstrap(raw: bytes) -> str:
     sha256, wrapped = encode_payload(raw)
-    ps_cmd = (
-        "$t=(Get-Content -LiteralPath $env:SRC -Raw);"
-        "$m='---CAREKEY_'+'B64---';"
-        "$b=($t -split $m,2)[1] -replace '\\s','';"
-        "$gz=[Convert]::FromBase64String($b);"
-        "$ms=New-Object IO.MemoryStream(,$gz);"
-        "$ds=New-Object IO.Compression.GZipStream($ms,[IO.Compression.CompressionMode]::Decompress);"
-        "$os=New-Object IO.MemoryStream;"
-        "$ds.CopyTo($os);"
-        "$raw=$os.ToArray();"
-        "$sha=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($raw)) -replace '-','').ToLower();"
-        "if($sha -ne $env:WANT_SHA){Write-Host '[FAIL] Checksum mismatch. Retry at slower speed.' -ForegroundColor Red; exit 1};"
-        "[IO.File]::WriteAllBytes($env:OUT,$raw);"
-        "Write-Host ('[OK] Restored: '+$env:OUT) -ForegroundColor Green"
-    )
+    # 拆为每行 <= 78 字符的短 PowerShell 语句，避免低速键盘离线部署时单行触发 25s 超时
     lines = [
         "@echo off",
         "setlocal",
         'set "SRC=%~f0"',
         'set "OUT=%~dp0CareKey_Clipboard_Win.bat"',
         f'set "WANT_SHA={sha256}"',
-        f'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "{ps_cmd}"',
+        'set "P=$ErrorActionPreference=\'Stop\';try{"',
+        'set "P=%P%$t=Get-Content -LiteralPath $env:SRC -Raw;"',
+        'set "P=%P%$m=\'---CAREKEY_\'+\'B64---\';"',
+        'set "P=%P%$b=($t -split $m,2)[1] -replace \'\\s\',\'\';"',
+        'set "P=%P%$gz=[Convert]::FromBase64String($b);"',
+        'set "P=%P%$ms=New-Object IO.MemoryStream(,$gz);"',
+        'set "P=%P%$cm=[IO.Compression.CompressionMode]::Decompress;"',
+        'set "P=%P%$ds=New-Object IO.Compression.GZipStream($ms,$cm);"',
+        'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);"',
+        'set "P=%P%$raw=$os.ToArray();"',
+        'set "P=%P%$h=[Security.Cryptography.SHA256]::Create();"',
+        'set "P=%P%$s=([BitConverter]::ToString($h.ComputeHash($raw)));"',
+        'set "P=%P%$sha=($s -replace \'-\',\'\').ToLower();"',
+        'set "P=%P%if($sha -ne $env:WANT_SHA){throw \'SHA mismatch\'};"',
+        'set "P=%P%[IO.File]::WriteAllBytes($env:OUT,$raw);"',
+        'set "P=%P%Write-Host (\'[OK] Restored: \'+$env:OUT);"',
+        'set "P=%P%}catch{Write-Host (\'[FAIL] \'+$_.Exception.Message);exit 1}"',
+        'powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "%P%"',
         "if errorlevel 1 (pause & exit /b 1)",
         'if /i "%~1"=="--extract-only" exit /b 0',
         'call "%OUT%"',
@@ -75,16 +78,21 @@ def build_mac_bootstrap(raw: bytes) -> str:
         'OUT="$DIR/CareKey_Clipboard_Mac.command"',
         f'WANT_SHA="{sha256}"',
         'MARK="---CAREKEY_""B64---"',
-        "DECODE_CMD='base64 -D'",
-        "if ! echo '' | base64 -D >/dev/null 2>&1; then DECODE_CMD='base64 -d'; fi",
-        'awk -v m="$MARK" \'f{print} $0==m{f=1}\' "$0" | tr -d \' \\r\\n\\t\' | eval "$DECODE_CMD" | gunzip > "$OUT.tmp"',
+        'B64_FLAG="-D"',
+        'if ! echo "" | base64 -D >/dev/null 2>&1; then B64_FLAG="-d"; fi',
+        'trap \'rm -f "$OUT.tmp"\' EXIT',
+        'if ! awk -v m="$MARK" \'{sub(/\\r$/,"")} f{print} $0==m{f=1}\' "$0" \\',
+        '  | tr -d \' \\r\\n\\t\' | base64 "$B64_FLAG" | gunzip > "$OUT.tmp"; then',
+        '  echo "[FAIL] Decode error. Check quotes/speed and retry."',
+        "  exit 1",
+        "fi",
         'GOT_SHA="$(shasum -a 256 "$OUT.tmp" | awk \'{print $1}\')"',
         'if [ "$GOT_SHA" != "$WANT_SHA" ]; then',
-        '  rm -f "$OUT.tmp"',
         '  echo "[FAIL] Checksum mismatch. Retry at slower speed."',
         "  exit 1",
         "fi",
         'mv "$OUT.tmp" "$OUT"',
+        'trap - EXIT',
         'chmod +x "$OUT"',
         'echo "[OK] Restored: $OUT"',
         'if [ "${1:-}" = "--extract-only" ]; then exit 0; fi',
@@ -109,7 +117,7 @@ def main() -> None:
     win_txt = build_win_bootstrap(win_raw)
     mac_txt = build_mac_bootstrap(mac_raw)
 
-    win_out.write_text(win_txt, encoding="ascii", newline="\n")
+    win_out.write_text(win_txt, encoding="ascii", newline="\r\n")
     mac_out.write_text(mac_txt, encoding="ascii", newline="\n")
 
     print(f"[GEN OK] {win_out.name}: {len(win_txt)} ASCII chars ({len(win_txt.splitlines())} lines)")

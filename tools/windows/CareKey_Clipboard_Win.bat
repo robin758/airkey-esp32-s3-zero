@@ -8,7 +8,7 @@ if /i "%~1"=="--ping" goto :run_fg
 if /i "%~1"=="--self-test" goto :run_fg
 
 :: 默认双击静默启动托盘（仅注册 Ctrl+Alt+C 一键复制并发送到手机）
-start "" /b powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
+start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
 exit /b 0
 
 :run_fg
@@ -23,8 +23,14 @@ $modeArg = $env:CAREKEY_ARG1
 if ([string]::IsNullOrEmpty($modeArg)) { $modeArg = "--tray" }
 
 if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
-    Write-Host "[ERROR] 当前 PowerShell 处于 $($ExecutionContext.SessionState.LanguageMode) 受限模式，无法调用系统 hid.dll。" -ForegroundColor Red
-    Write-Host "请改用 tools/web/clipboard-debug.html（Chrome/Edge WebHID）或联系管理员放行。" -ForegroundColor Yellow
+    $msg = "当前 PowerShell 处于 $($ExecutionContext.SessionState.LanguageMode) 受限模式，无法调用系统 hid.dll。请改用 tools/web/clipboard-debug.html（Chrome/Edge WebHID）或联系管理员放行。"
+    Write-Host "[ERROR] $msg" -ForegroundColor Red
+    if ($modeArg -eq "--tray") {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+            [System.Windows.Forms.MessageBox]::Show($msg, "CareKey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        } catch {}
+    }
     exit 2
 }
 
@@ -174,24 +180,44 @@ namespace CareKeyClipboard
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool WriteFile(
-            SafeFileHandle hFile, byte[] lpBuffer, uint nNumberOfBytesToWrite,
-            out uint lpNumberOfBytesWritten, ref NativeOverlapped lpOverlapped);
+            SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToWrite,
+            out uint lpNumberOfBytesWritten, IntPtr lpOverlapped);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool ReadFile(
-            SafeFileHandle hFile, byte[] lpBuffer, uint nNumberOfBytesToRead,
-            out uint lpNumberOfBytesRead, ref NativeOverlapped lpOverlapped);
+            SafeFileHandle hFile, IntPtr lpBuffer, uint nNumberOfBytesToRead,
+            out uint lpNumberOfBytesRead, IntPtr lpOverlapped);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GetOverlappedResult(
-            SafeFileHandle hFile, ref NativeOverlapped lpOverlapped,
+            SafeFileHandle hFile, IntPtr lpOverlapped,
             out uint lpNumberOfBytesTransferred, bool bWait);
 
         [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool CancelIoEx(SafeFileHandle hFile, ref NativeOverlapped lpOverlapped);
+        private static extern bool CancelIoEx(SafeFileHandle hFile, IntPtr lpOverlapped);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+        public static string ReadClipboardTextSafe()
+        {
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    if (Clipboard.ContainsText())
+                    {
+                        return Clipboard.GetText();
+                    }
+                    return "";
+                }
+                catch
+                {
+                    Thread.Sleep(30);
+                }
+            }
+            return "";
+        }
 
         public static ushort Crc16Ccitt(byte[] data)
         {
@@ -260,6 +286,8 @@ namespace CareKeyClipboard
                         }
                         string path = Marshal.PtrToStringAuto(IntPtr.Add(detailBuf, 4));
                         if (string.IsNullOrEmpty(path)) continue;
+                        string vidPidFilter = string.Format("vid_{0:x4}&pid_{1:x4}", vid, pid);
+                        if (path.IndexOf(vidPidFilter, StringComparison.OrdinalIgnoreCase) < 0) continue;
 
                         SafeFileHandle handle = CreateFile(
                             path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -317,71 +345,116 @@ namespace CareKeyClipboard
             return null;
         }
 
+        private static IntPtr AllocOverlapped(IntPtr eventHandle)
+        {
+            int size = Marshal.SizeOf(typeof(NativeOverlapped));
+            IntPtr ptr = Marshal.AllocHGlobal(size);
+            for (int i = 0; i < size; i++)
+            {
+                Marshal.WriteByte(ptr, i, 0);
+            }
+            NativeOverlapped ov = new NativeOverlapped();
+            ov.EventHandle = eventHandle;
+            Marshal.StructureToPtr(ov, ptr, false);
+            return ptr;
+        }
+
         private static bool WriteFrame(SafeFileHandle handle, int outReportLen, byte[] frame64, int timeoutMs)
         {
             byte[] buf = new byte[outReportLen];
             buf[0] = 0x00;
             Buffer.BlockCopy(frame64, 0, buf, 1, Math.Min(FRAME_SIZE, outReportLen - 1));
 
-            using (ManualResetEvent evt = new ManualResetEvent(false))
+            GCHandle pin = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            IntPtr ovPtr = IntPtr.Zero;
+            try
             {
-                NativeOverlapped ov = new NativeOverlapped();
-                ov.EventHandle = evt.SafeWaitHandle.DangerousGetHandle();
-                uint written;
-                bool ok = WriteFile(handle, buf, (uint)buf.Length, out written, ref ov);
-                if (!ok)
+                using (ManualResetEvent evt = new ManualResetEvent(false))
                 {
-                    int err = Marshal.GetLastWin32Error();
-                    if (err != ERROR_IO_PENDING) return false;
-                    uint wait = WaitForSingleObject(ov.EventHandle, (uint)timeoutMs);
-                    if (wait != WAIT_OBJECT_0)
+                    IntPtr evtHandle = evt.SafeWaitHandle.DangerousGetHandle();
+                    ovPtr = AllocOverlapped(evtHandle);
+                    uint written;
+                    bool ok = WriteFile(handle, pin.AddrOfPinnedObject(), (uint)buf.Length, out written, ovPtr);
+                    if (!ok)
                     {
-                        CancelIoEx(handle, ref ov);
-                        return false;
+                        int err = Marshal.GetLastWin32Error();
+                        if (err != ERROR_IO_PENDING) return false;
+                        uint wait = WaitForSingleObject(evtHandle, (uint)timeoutMs);
+                        if (wait != WAIT_OBJECT_0)
+                        {
+                            CancelIoEx(handle, ovPtr);
+                            uint ignored;
+                            GetOverlappedResult(handle, ovPtr, out ignored, true);
+                            return false;
+                        }
+                        if (!GetOverlappedResult(handle, ovPtr, out written, false)) return false;
                     }
-                    if (!GetOverlappedResult(handle, ref ov, out written, false)) return false;
+                    return written > 0;
                 }
-                return written > 0;
+            }
+            finally
+            {
+                if (ovPtr != IntPtr.Zero) Marshal.FreeHGlobal(ovPtr);
+                if (pin.IsAllocated) pin.Free();
             }
         }
 
         private static byte[] ReadResponse(SafeFileHandle handle, int inReportLen, int timeoutMs, byte expectedMsgId)
         {
             Stopwatch sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < timeoutMs)
+            byte[] buf = new byte[inReportLen];
+            GCHandle pin = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            try
             {
-                int remain = timeoutMs - (int)sw.ElapsedMilliseconds;
-                if (remain <= 0) break;
-
-                byte[] buf = new byte[inReportLen];
-                using (ManualResetEvent evt = new ManualResetEvent(false))
+                while (sw.ElapsedMilliseconds < timeoutMs)
                 {
-                    NativeOverlapped ov = new NativeOverlapped();
-                    ov.EventHandle = evt.SafeWaitHandle.DangerousGetHandle();
-                    uint read;
-                    bool ok = ReadFile(handle, buf, (uint)buf.Length, out read, ref ov);
-                    if (!ok)
+                    int remain = timeoutMs - (int)sw.ElapsedMilliseconds;
+                    if (remain <= 0) break;
+
+                    Array.Clear(buf, 0, buf.Length);
+                    IntPtr ovPtr = IntPtr.Zero;
+                    try
                     {
-                        int err = Marshal.GetLastWin32Error();
-                        if (err != ERROR_IO_PENDING) return null;
-                        uint wait = WaitForSingleObject(ov.EventHandle, (uint)remain);
-                        if (wait != WAIT_OBJECT_0)
+                        using (ManualResetEvent evt = new ManualResetEvent(false))
                         {
-                            CancelIoEx(handle, ref ov);
-                            return null;
+                            IntPtr evtHandle = evt.SafeWaitHandle.DangerousGetHandle();
+                            ovPtr = AllocOverlapped(evtHandle);
+                            uint read;
+                            bool ok = ReadFile(handle, pin.AddrOfPinnedObject(), (uint)buf.Length, out read, ovPtr);
+                            if (!ok)
+                            {
+                                int err = Marshal.GetLastWin32Error();
+                                if (err != ERROR_IO_PENDING) return null;
+                                uint wait = WaitForSingleObject(evtHandle, (uint)remain);
+                                if (wait != WAIT_OBJECT_0)
+                                {
+                                    CancelIoEx(handle, ovPtr);
+                                    uint ignored;
+                                    GetOverlappedResult(handle, ovPtr, out ignored, true);
+                                    return null;
+                                }
+                                if (!GetOverlappedResult(handle, ovPtr, out read, false)) return null;
+                            }
+                            if (read >= FRAME_SIZE + 1 && buf[1] == MAGIC_RSP)
+                            {
+                                byte[] frame = new byte[FRAME_SIZE];
+                                Buffer.BlockCopy(buf, 1, frame, 0, FRAME_SIZE);
+                                if (expectedMsgId == 0 || frame[2] == expectedMsgId)
+                                {
+                                    return frame;
+                                }
+                            }
                         }
-                        if (!GetOverlappedResult(handle, ref ov, out read, false)) return null;
                     }
-                    if (read >= FRAME_SIZE + 1 && buf[1] == MAGIC_RSP)
+                    finally
                     {
-                        byte[] frame = new byte[FRAME_SIZE];
-                        Buffer.BlockCopy(buf, 1, frame, 0, FRAME_SIZE);
-                        if (expectedMsgId == 0 || frame[2] == expectedMsgId)
-                        {
-                            return frame;
-                        }
+                        if (ovPtr != IntPtr.Zero) Marshal.FreeHGlobal(ovPtr);
                     }
                 }
+            }
+            finally
+            {
+                if (pin.IsAllocated) pin.Free();
             }
             return null;
         }
@@ -471,6 +544,22 @@ namespace CareKeyClipboard
         }
 
         public static SendResult SendText(string text, ushort vid, ushort pid)
+        {
+            SendResult last = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                last = SendTextOnce(text, vid, pid);
+                if (last.Success) return last;
+                bool retryable = (last.StatusCode == RSP_ERR_CRC ||
+                                  last.StatusCode == RSP_ERR_SEQ ||
+                                  last.StatusCode == RSP_ERR_BUSY);
+                if (!retryable || attempt == 1) return last;
+                Thread.Sleep(220);
+            }
+            return last;
+        }
+
+        private static SendResult SendTextOnce(string text, ushort vid, ushort pid)
         {
             Stopwatch sw = Stopwatch.StartNew();
             if (string.IsNullOrEmpty(text))
@@ -571,7 +660,8 @@ namespace CareKeyClipboard
                     return new SendResult { Success = false, ElapsedMs = sw.ElapsedMilliseconds, Message = "发送 END 帧失败" };
                 }
 
-                byte[] finalRsp = ReadResponse(handle, inLen, 10000, msgId);
+                int finalTimeoutMs = Math.Min(35000, Math.Max(10000, 10000 + utf8.Length));
+                byte[] finalRsp = ReadResponse(handle, inLen, finalTimeoutMs, msgId);
                 if (finalRsp == null)
                 {
                     return new SendResult { Success = false, ElapsedMs = sw.ElapsedMilliseconds, Message = "等待手机接收确认超时" };
@@ -630,6 +720,9 @@ namespace CareKeyClipboard
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyIcon(IntPtr hIcon);
+
         public TrayHostForm(ushort vid, ushort pid)
         {
             _vid = vid;
@@ -681,7 +774,18 @@ namespace CareKeyClipboard
                     g.FillRectangle(key, 11, 5, 2, 2);
                     g.FillRectangle(key, 4, 9, 8, 2);
                 }
-                return Icon.FromHandle(bmp.GetHicon());
+                IntPtr hIcon = bmp.GetHicon();
+                try
+                {
+                    using (Icon raw = Icon.FromHandle(hIcon))
+                    {
+                        return (Icon)raw.Clone();
+                    }
+                }
+                finally
+                {
+                    DestroyIcon(hIcon);
+                }
             }
         }
 
@@ -712,24 +816,18 @@ namespace CareKeyClipboard
             base.WndProc(ref m);
         }
 
-        private string ReadClipboardTextSafe()
+        private void SafeBeginInvoke(Action action)
         {
-            for (int i = 0; i < 6; i++)
+            try
             {
-                try
+                if (!this.IsDisposed && this.IsHandleCreated)
                 {
-                    if (Clipboard.ContainsText())
-                    {
-                        return Clipboard.GetText();
-                    }
-                    return "";
-                }
-                catch
-                {
-                    Thread.Sleep(30);
+                    this.BeginInvoke(action);
                 }
             }
-            return "";
+            catch
+            {
+            }
         }
 
         private void TriggerCopyAndSend()
@@ -774,10 +872,13 @@ namespace CareKeyClipboard
                     Thread.Sleep(20);
 
                     string text = "";
-                    this.Invoke(new Action(delegate { text = ReadClipboardTextSafe(); }));
+                    if (!this.IsDisposed && this.IsHandleCreated)
+                    {
+                        this.Invoke(new Action(delegate { text = NativeHid.ReadClipboardTextSafe(); }));
+                    }
 
                     SendResult res = NativeHid.SendText(text, _vid, _pid);
-                    this.BeginInvoke(new Action(delegate
+                    SafeBeginInvoke(new Action(delegate
                     {
                         string title = res.Success ? "CareKey 已复制到手机" : "CareKey 发送失败";
                         ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
@@ -785,7 +886,7 @@ namespace CareKeyClipboard
                 }
                 catch (Exception ex)
                 {
-                    this.BeginInvoke(new Action(delegate
+                    SafeBeginInvoke(new Action(delegate
                     {
                         ShowBalloon("CareKey 异常", ex.Message, ToolTipIcon.Error);
                     }));
@@ -804,16 +905,23 @@ namespace CareKeyClipboard
                 ShowBalloon("正在发送中", "请等待上一条剪贴板传输完成。", ToolTipIcon.Warning);
                 return;
             }
-            string text = ReadClipboardTextSafe();
+            string text = NativeHid.ReadClipboardTextSafe();
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
                     SendResult res = NativeHid.SendText(text, _vid, _pid);
-                    this.BeginInvoke(new Action(delegate
+                    SafeBeginInvoke(new Action(delegate
                     {
                         string title = res.Success ? ("CareKey 发送成功 (" + source + ")") : "CareKey 发送失败";
                         ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    SafeBeginInvoke(new Action(delegate
+                    {
+                        ShowBalloon("CareKey 异常", ex.Message, ToolTipIcon.Error);
                     }));
                 }
                 finally
@@ -825,13 +933,32 @@ namespace CareKeyClipboard
 
         private void TriggerPing()
         {
+            if (Interlocked.CompareExchange(ref _sendingFlag, 1, 0) != 0)
+            {
+                ShowBalloon("正在忙碌", "请等待当前发送或检测完成。", ToolTipIcon.Warning);
+                return;
+            }
             ThreadPool.QueueUserWorkItem(delegate
             {
-                SendResult res = NativeHid.Ping(_vid, _pid);
-                this.BeginInvoke(new Action(delegate
+                try
                 {
-                    ShowBalloon("CareKey 设备检测", res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
-                }));
+                    SendResult res = NativeHid.Ping(_vid, _pid);
+                    SafeBeginInvoke(new Action(delegate
+                    {
+                        ShowBalloon("CareKey 设备检测", res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    SafeBeginInvoke(new Action(delegate
+                    {
+                        ShowBalloon("CareKey 检测异常", ex.Message, ToolTipIcon.Error);
+                    }));
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _sendingFlag, 0);
+                }
             });
         }
 
@@ -846,7 +973,19 @@ namespace CareKeyClipboard
 }
 '@
 
-Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
+try {
+    Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
+} catch {
+    $errMsg = "CareKey 助手初始化失败：" + $_.Exception.Message
+    Write-Host "[ERROR] $errMsg" -ForegroundColor Red
+    if ($modeArg -eq "--tray") {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+            [System.Windows.Forms.MessageBox]::Show($errMsg, "CareKey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        } catch {}
+    }
+    exit 2
+}
 
 if ($modeArg -eq "--self-test") {
     $crc = [CareKeyClipboard.NativeHid]::Crc16Ccitt([System.Text.Encoding]::ASCII.GetBytes("123456789"))
@@ -869,11 +1008,7 @@ if ($modeArg -eq "--ping") {
 }
 
 if ($modeArg -eq "--once") {
-    Add-Type -AssemblyName System.Windows.Forms
-    $text = ""
-    if ([System.Windows.Forms.Clipboard]::ContainsText()) {
-        $text = [System.Windows.Forms.Clipboard]::GetText()
-    }
+    $text = [CareKeyClipboard.NativeHid]::ReadClipboardTextSafe()
     $res = [CareKeyClipboard.NativeHid]::SendText($text, [CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
     if ($res.Success) {
         Write-Host "[OK] $($res.Message)" -ForegroundColor Green

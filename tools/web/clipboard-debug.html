@@ -176,6 +176,8 @@
     let device = null;
     let msgSeq = 0;
     let pendingWaiter = null;
+    let busy = false;
+    const DEFAULT_META_HTML = '请先刷入 <code>bidirectional_hid</code> 固件并插好 USB-C，再点击「连接 ESP32 Raw HID」。';
 
     const $ = (id) => document.getElementById(id);
     const logBox = $("logBox");
@@ -250,16 +252,37 @@
       }
     }
 
+    function clearPendingWaiter(rejectReason = null) {
+      const w = pendingWaiter;
+      pendingWaiter = null;
+      if (w) {
+        clearTimeout(w.timer);
+        if (rejectReason) w.reject(new Error(rejectReason));
+      }
+    }
+
     function waitResponse(expectedMsgId, timeoutMs) {
+      clearPendingWaiter("被新的请求取消");
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pendingWaiter = null;
+        const waiter = {
+          expectedMsgId,
+          timer: null,
+          resolve: (rsp) => {
+            clearTimeout(waiter.timer);
+            if (pendingWaiter === waiter) pendingWaiter = null;
+            resolve(rsp);
+          },
+          reject: (err) => {
+            clearTimeout(waiter.timer);
+            if (pendingWaiter === waiter) pendingWaiter = null;
+            reject(err);
+          },
+        };
+        waiter.timer = setTimeout(() => {
+          if (pendingWaiter === waiter) pendingWaiter = null;
           reject(new Error("等待设备回执超时"));
         }, timeoutMs);
-        pendingWaiter = {
-          expectedMsgId,
-          resolve: (rsp) => { clearTimeout(timer); pendingWaiter = null; resolve(rsp); },
-        };
+        pendingWaiter = waiter;
       });
     }
 
@@ -276,10 +299,11 @@
 
     function updateButtons() {
       const connected = Boolean(device && device.opened);
-      $("btnPing").disabled = !connected;
+      $("btnConnect").disabled = busy;
+      $("btnPing").disabled = !connected || busy;
       $("btnDisconnect").disabled = !connected;
-      $("btnSendText").disabled = !connected;
-      $("btnSendClip").disabled = !connected;
+      $("btnSendText").disabled = !connected || busy;
+      $("btnSendClip").disabled = !connected || busy;
     }
 
     function updateCounter() {
@@ -296,8 +320,9 @@
         });
         if (!list.length) return;
         if (device && device.opened) await doDisconnect();
-        device = list[0];
-        await device.open();
+        const selected = list[0];
+        await selected.open();
+        device = selected;
         device.addEventListener("inputreport", onInputReport);
         setStatus("ok", "USB 已连接");
         $("deviceMeta").textContent = `已连接：${device.productName || "CareKey Dual HID"} (VID=0x${device.vendorId.toString(16)}, PID=0x${device.productId.toString(16)})`;
@@ -305,28 +330,40 @@
         updateButtons();
         await doPing();
       } catch (err) {
+        device = null;
+        updateButtons();
         log(`连接失败: ${err.message}`);
       }
     }
 
     async function doDisconnect() {
+      clearPendingWaiter("设备已断开");
       if (!device) return;
       try {
         device.removeEventListener("inputreport", onInputReport);
         if (device.opened) await device.close();
       } catch (_) {}
       device = null;
+      busy = false;
       setStatus("", "未连接");
+      $("deviceMeta").innerHTML = DEFAULT_META_HTML;
       updateButtons();
       log("已断开 WebHID 设备");
     }
 
     async function doPing() {
-      if (!device || !device.opened) return;
+      if (!device || !device.opened || busy) return;
+      busy = true;
+      updateButtons();
       try {
         const msgId = nextMsgId();
         const waiter = waitResponse(msgId, 2000);
-        await device.sendReport(0, buildFrame(CMD_PING, msgId));
+        try {
+          await device.sendReport(0, buildFrame(CMD_PING, msgId));
+        } catch (sendErr) {
+          clearPendingWaiter();
+          throw sendErr;
+        }
         const rsp = await waiter;
         const ble = Boolean(rsp.flags & 0x01);
         const sub = Boolean(rsp.flags & 0x02);
@@ -343,21 +380,32 @@
       } catch (err) {
         setStatus("warn", "PING 失败");
         log(`PING 错误: ${err.message}`);
+      } finally {
+        busy = false;
+        updateButtons();
       }
     }
 
     async function sendText(text) {
       if (!device || !device.opened) { log("请先连接设备"); return; }
+      if (busy) { log("当前正在传输中，请稍候"); return; }
       if (!text) { log("发送取消：文本为空"); return; }
       const utf8 = new TextEncoder().encode(text);
       if (utf8.length > MAX_BYTES) { log(`发送失败：${utf8.length} 字节超过 32 KB 上限`); return; }
 
+      busy = true;
+      updateButtons();
       const t0 = performance.now();
       const msgId = nextMsgId();
       const crc = crc16Ccitt(utf8);
       try {
         const startWait = waitResponse(msgId, 2000);
-        await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+        try {
+          await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+        } catch (sendErr) {
+          clearPendingWaiter();
+          throw sendErr;
+        }
         const startRsp = await startWait;
         if (startRsp.status !== RSP_ACK_OK) {
           log(`START 被拒: ${describeErr(startRsp)}`);
@@ -371,8 +419,14 @@
           seq++;
         }
 
-        const endWait = waitResponse(msgId, 10000);
-        await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
+        const finalTimeout = Math.min(35000, Math.max(10000, 10000 + utf8.length));
+        const endWait = waitResponse(msgId, finalTimeout);
+        try {
+          await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
+        } catch (sendErr) {
+          clearPendingWaiter();
+          throw sendErr;
+        }
         const finalRsp = await endWait;
         const ms = Math.round(performance.now() - t0);
         if (finalRsp.status === RSP_OK_SENT) {
@@ -382,6 +436,9 @@
         }
       } catch (err) {
         log(`发送异常: ${err.message}`);
+      } finally {
+        busy = false;
+        updateButtons();
       }
     }
 
@@ -394,8 +451,11 @@
 
     navigator.hid?.addEventListener("disconnect", (e) => {
       if (device && e.device === device) {
+        clearPendingWaiter("USB 设备已拔出");
         device = null;
+        busy = false;
         setStatus("", "USB 已拔出");
+        $("deviceMeta").innerHTML = DEFAULT_META_HTML;
         updateButtons();
         log("检测到 USB 设备拔出");
       }

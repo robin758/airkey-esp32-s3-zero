@@ -22,11 +22,19 @@ HEX_MACOS=1
 USE_N8R8=0
 BIDIR_HID=0
 
+require_arg() {
+  if [[ $# -lt 2 || -z "$2" ]]; then
+    echo "错误：参数 $1 缺少值" >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --serial)          SERIAL_NUMBER="$2"; shift 2 ;;
-    --name)            DEVICE_NAME="$2"; shift 2 ;;
+    --serial)          require_arg "$@"; SERIAL_NUMBER="$2"; shift 2 ;;
+    --name)            require_arg "$@"; DEVICE_NAME="$2"; shift 2 ;;
     --rgb-order)
+      require_arg "$@"
       if [[ "$2" == "grb" || "$2" == "GRB" ]]; then
         RGB_ORDER_RGB=0
       else
@@ -78,7 +86,7 @@ if [[ "$BIDIR_HID" -eq 1 ]]; then
   USB_PRODUCT="CareKey Dual HID"
 fi
 
-BUILD_PROFILE_DIR="$BUILD_DIR/$PROFILE_NAME"
+BUILD_PROFILE_DIR="$BUILD_DIR/${BIN_SUFFIX}-${PROFILE_NAME}"
 mkdir -p "$BUILD_PROFILE_DIR" "$OUT_DIR"
 
 echo "==> 开始编译 ESP32-S3-Zero 固件 (profile=$PROFILE_NAME, serial=$SERIAL_NUMBER, rgb_order=$RGB_ORDER_RGB, ascii_alt=$ASCII_ALT, board=$BIN_SUFFIX)"
@@ -95,12 +103,20 @@ idf.py -C "$FIRMWARE_DIR" -B "$BUILD_PROFILE_DIR" \
   "-DENABLE_BIDIRECTIONAL_HID=$BIDIR_HID" \
   build
 
-OUT_BIN="$OUT_DIR/ESP32-S3-Zero-${BIN_SUFFIX}-${PROFILE_NAME}-merged.bin"
+OUT_NAME="ESP32-S3-Zero-${BIN_SUFFIX}-${PROFILE_NAME}-merged.bin"
+OUT_BIN="$OUT_DIR/$OUT_NAME"
 echo "==> 合并完整烧录镜像到 $OUT_BIN"
 (
   cd "$BUILD_PROFILE_DIR"
   esptool.py --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
 )
 
-shasum -a 256 "$OUT_BIN" | tee "$OUT_DIR/SHA256SUMS-${PROFILE_NAME}.txt"
+(
+  cd "$OUT_DIR"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$OUT_NAME" | tee "SHA256SUMS-${BIN_SUFFIX}-${PROFILE_NAME}.txt"
+  else
+    shasum -a 256 "$OUT_NAME" | tee "SHA256SUMS-${BIN_SUFFIX}-${PROFILE_NAME}.txt"
+  fi
+)
 echo "==> 构建完成：$OUT_BIN"

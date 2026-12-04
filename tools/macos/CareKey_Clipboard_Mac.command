@@ -10,11 +10,15 @@ set -euo pipefail
 #   2. 在 Finder 直接双击本文件：自动检测板子状态并打开简洁测试菜单。
 
 PY_BIN=""
-for cand in "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
-  if [[ -n "$cand" && -x "$cand" ]]; then
-    PY_BIN="$cand"
-    break
+for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" /usr/bin/python3; do
+  if [[ -z "$cand" || ! -x "$cand" ]]; then
+    continue
   fi
+  if [[ "$cand" == "/usr/bin/python3" ]] && ! xcode-select -p >/dev/null 2>&1; then
+    continue
+  fi
+  PY_BIN="$cand"
+  break
 done
 
 if [[ -z "$PY_BIN" ]]; then
@@ -158,6 +162,9 @@ class _MacIOKit:
 
         self.cf.CFRelease.argtypes = [ctypes.c_void_p]
         self.cf.CFRelease.restype = None
+
+        self.cf.CFRetain.argtypes = [ctypes.c_void_p]
+        self.cf.CFRetain.restype = ctypes.c_void_p
 
         self.cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
         self.cf.CFStringCreateWithCString.restype = ctypes.c_void_p
@@ -311,7 +318,7 @@ class CareKeyMacHid:
                 raise RuntimeError("未匹配到 CareKey Raw HID 设备")
             arr = (ctypes.c_void_p * count)()
             api.cf.CFSetGetValues(dev_set, arr)
-            self.device = arr[0]
+            self.device = api.cf.CFRetain(arr[0])
         finally:
             api.cf.CFRelease(dev_set)
         run_loop = api.cf.CFRunLoopGetCurrent()
@@ -322,9 +329,19 @@ class CareKeyMacHid:
         api = self.api
         if self.device:
             try:
+                api.iokit.IOHIDDeviceRegisterInputReportCallback(
+                    self.device, self._in_buf, 0, IOHIDReportCallback(0), None
+                )
+            except Exception:
+                pass
+            try:
                 api.iokit.IOHIDDeviceUnscheduleFromRunLoop(
                     self.device, api.cf.CFRunLoopGetCurrent(), self.api.kCFRunLoopDefaultMode
                 )
+            except Exception:
+                pass
+            try:
+                api.cf.CFRelease(self.device)
             except Exception:
                 pass
             self.device = None
@@ -375,12 +392,22 @@ class CareKeyMacHid:
         return False, "USB Raw HID 正常，但手机尚未连接蓝牙"
 
     def send_text(self, text: str) -> tuple[bool, str]:
+        last_res = (False, "发送失败")
+        for attempt in range(2):
+            ok, msg, retryable = self._send_text_once(text)
+            if ok or not retryable or attempt == 1:
+                return ok, msg
+            last_res = (ok, msg)
+            time.sleep(0.22)
+        return last_res
+
+    def _send_text_once(self, text: str) -> tuple[bool, str, bool]:
         t0 = time.monotonic()
         if not text:
-            return False, "剪贴板为空（无文本内容）"
+            return False, "剪贴板为空（无文本内容）", False
         utf8 = text.encode("utf-8")
         if len(utf8) > MAX_BYTES:
-            return False, f"文本过长（{len(utf8)} 字节），超过 32 KB 上限"
+            return False, f"文本过长（{len(utf8)} 字节），超过 32 KB 上限", False
 
         self._rx_queue.clear()
         msg_id = self._next_msg_id()
@@ -389,9 +416,10 @@ class CareKeyMacHid:
         self.write_frame(build_frame(CMD_START, msg_id, arg16=len(utf8)))
         start_rsp = self.read_response(msg_id, timeout_sec=2.0)
         if not start_rsp:
-            return False, "设备未响应 START 帧"
+            return False, "设备未响应 START 帧", False
         if start_rsp["status"] != RSP_ACK_OK:
-            return False, describe_error(start_rsp["status"], start_rsp["info"])
+            st = start_rsp["status"]
+            return False, describe_error(st, start_rsp["info"]), st in (RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY)
 
         seq = 0
         offset = 0
@@ -402,27 +430,41 @@ class CareKeyMacHid:
             seq += 1
 
         self.write_frame(build_frame(CMD_END, msg_id, arg16=crc))
-        final_rsp = self.read_response(msg_id, timeout_sec=10.0)
+        final_timeout = min(35.0, max(10.0, 10.0 + len(utf8) / 1000.0))
+        final_rsp = self.read_response(msg_id, timeout_sec=final_timeout)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         if not final_rsp:
-            return False, "等待手机接收确认超时"
+            return False, "等待手机接收确认超时", False
         if final_rsp["status"] == RSP_OK_SENT:
-            return True, f"已发往手机：{len(text)} 字（{len(utf8)} B，耗时 {elapsed_ms} ms）"
-        return False, describe_error(final_rsp["status"], final_rsp["info"])
+            return True, f"已发往手机：{len(text)} 字（{len(utf8)} B，耗时 {elapsed_ms} ms）", False
+        st = final_rsp["status"]
+        return False, describe_error(st, final_rsp["info"]), st in (RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY)
 
 
 def read_clipboard() -> str:
-    res = subprocess.run(["pbpaste"], capture_output=True, check=False)
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    env["LANG"] = "en_US.UTF-8"
+    env["LC_CTYPE"] = "UTF-8"
+    res = subprocess.run(["pbpaste", "-Prefer", "txt"], capture_output=True, check=False, env=env)
     return res.stdout.decode("utf-8", errors="replace")
 
 
-def simulate_cmd_c():
-    subprocess.run(
+def simulate_cmd_c(notify_on: bool = False) -> bool:
+    res = subprocess.run(
         ["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'],
         capture_output=True,
         check=False,
     )
+    if res.returncode != 0:
+        err = res.stderr.decode("utf-8", errors="replace").strip()
+        if "1002" in err or "assistive" in err.lower() or "not allowed" in err.lower():
+            print("[WARN] 模拟 Cmd+C 需要辅助功能权限；建议将快捷指令输入设为「快捷指令输入」免权限传文本。", file=sys.stderr)
+            if notify_on:
+                notify("CareKey 提示", "模拟复制缺少辅助功能权限，改发已有剪贴板（建议快捷指令设为接收文本）", True)
+        return False
     time.sleep(0.18)
+    return True
 
 
 def notify(title: str, message: str, enabled: bool = True):
@@ -553,7 +595,7 @@ def main() -> int:
     if args.send:
         return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
     if args.copy_and_send:
-        simulate_cmd_c()
+        simulate_cmd_c(notify_on)
         return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
 
     # 无参数调用：
@@ -563,7 +605,7 @@ def main() -> int:
         piped = sys.stdin.read()
         if piped and piped.strip():
             return send_clipboard_text(piped, args.vid, args.pid, notify_on)
-        simulate_cmd_c()
+        simulate_cmd_c(notify_on)
         return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
 
     return interactive_menu(args.vid, args.pid, notify_on)

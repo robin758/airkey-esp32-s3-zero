@@ -199,6 +199,7 @@ static void init_device_name(void)
 #define KEY_KP_ADD 0x57
 #define KEY_KP_0 0x62
 #define KEY_NUMLOCK 0x53
+#define REPORT_ID_KEYBOARD 1u
 
 typedef enum {
     UNI_MODE_DECIMAL = 0,
@@ -214,7 +215,6 @@ static volatile bool s_clip_notify_en = false;
 static volatile bool s_clip_indicate_en = false;
 #endif
 static volatile uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-static struct ble_gap_event_listener s_gap_listener;
 
 static void notify_status(const char *msg);
 static void start_advertising(void);
@@ -432,7 +432,7 @@ static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_
 
         xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
         if (tud_hid_n_ready(0)) {
-            bool ok = tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, modifier, keycode);
+            bool ok = tud_hid_keyboard_report(REPORT_ID_KEYBOARD, modifier, keycode);
             if (ok) {
                 if (is_release) {
                     s_key_down = false;
@@ -566,7 +566,7 @@ static void usb_keepalive_task(void *arg)
                 bool idle_stuck = (!s_typing_active && held >= pdMS_TO_TICKS(STUCK_KEY_IDLE_MS));
                 bool active_stuck = (held >= pdMS_TO_TICKS(STUCK_KEY_ACTIVE_MS));
                 if ((idle_stuck || active_stuck) && tud_hid_n_ready(0)) {
-                    if (tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, NULL)) {
+                    if (tud_hid_keyboard_report(REPORT_ID_KEYBOARD, 0, NULL)) {
                         s_key_down = false;
                         s_key_down_since = 0;
                         ESP_LOGW(TAG, "watchdog released stuck key (held=%lu ms, typing=%d)",
@@ -576,7 +576,7 @@ static void usb_keepalive_task(void *arg)
             } else if (!s_typing_active &&
                        (now - last_keepalive) >= pdMS_TO_TICKS(USB_KEEPALIVE_INTERVAL_MS)) {
                 if (tud_hid_n_ready(0)) {
-                    tud_hid_keyboard_report(HID_ITF_PROTOCOL_KEYBOARD, 0, NULL);
+                    tud_hid_keyboard_report(REPORT_ID_KEYBOARD, 0, NULL);
                     last_keepalive = now;
                 }
             }
@@ -1046,9 +1046,33 @@ static void type_macos_hex(uint32_t codepoint)
     }
 }
 
+static uint32_t gbk_clinical_fallback_cp(uint32_t cp)
+{
+    /* 医院 GBK (CP936) 码表缺失的高频临床上下标与项目符号，安全降级为等效可显示字符防 HIS 乱码 */
+    switch (cp) {
+        case 0x2080u: return '0'; /* ₀ */
+        case 0x2081u: return '1'; /* ₁ */
+        case 0x2082u: return '2'; /* ₂ (如 SpO₂ / CO₂ / O₂) */
+        case 0x2083u: return '3'; /* ₃ */
+        case 0x2084u: return '4'; /* ₄ */
+        case 0x00B9u: return '1'; /* ¹ */
+        case 0x00B2u: return '2'; /* ² (如 kg/m²) */
+        case 0x00B3u: return '3'; /* ³ (如 cm³) */
+        case 0x2022u: return 0x00B7u; /* • -> · (GBK 0xA1A4) */
+        case 0x00A0u: return ' '; /* NBSP -> 普通空格 */
+        default: return 0;
+    }
+}
+
 static void type_codepoint(uint32_t cp)
 {
     if (cp == 0 || s_stop_requested) return;
+    if (s_unicode_mode == UNI_MODE_GBK && cp >= 0x80 && gbk_from_unicode(cp) == 0xFFFFu) {
+        uint32_t fb = gbk_clinical_fallback_cp(cp);
+        if (fb != 0) {
+            cp = fb;
+        }
+    }
     if (cp < 0x80) {
         if (s_unicode_mode == UNI_MODE_GBK && s_ascii_alt_in_gbk &&
             cp >= 0x21 && cp <= 0x7E) {
@@ -1152,9 +1176,10 @@ static void handle_command(char *line)
         buf[sizeof(buf) - 1] = 0;
         uint8_t mod = 0;
         char *last = NULL;
-        char *tok = strtok(buf, "+");
+        char *saveptr = NULL;
+        char *tok = strtok_r(buf, "+", &saveptr);
         while (tok) {
-            char *nxt = strtok(NULL, "+");
+            char *nxt = strtok_r(NULL, "+", &saveptr);
             if (nxt == NULL) { last = tok; break; }
             mod |= modifiers_from_string(tok);
             tok = nxt;
@@ -1256,10 +1281,12 @@ static void data_task(void *arg)
 {
     static char line[MAX_CMD_LINE];
     size_t len = 0;
+    bool discard_until_eol = false;
     ESP_LOGI(TAG, "data task started, ring buffer %u bytes", (unsigned)s_rb_cap);
     while (1) {
         if (s_stop_requested) {
             len = 0;                 /* 清掉可能残留的半条未完成命令 */
+            discard_until_eol = false;
             rb_clear();
             s_typing_active = false;
             s_stop_requested = false;
@@ -1273,10 +1300,11 @@ static void data_task(void *arg)
         if (!rb_pop(&ch)) {
             /* 蓝牙断开且环形缓冲已读空时，丢弃末尾未以换行结束的断包残片，防止污染下次重连 */
             if (s_ble_disconnected) {
-                if (len > 0) {
+                if (len > 0 || discard_until_eol) {
                     ESP_LOGW(TAG, "BLE disconnect cleanup: discarded incomplete fragment (%u bytes)",
                              (unsigned)len);
                     len = 0;
+                    discard_until_eol = false;
                 }
                 if (s_key_down) {
                     hid_send_report_ex(0, NULL, 500u);
@@ -1287,17 +1315,24 @@ static void data_task(void *arg)
             continue;
         }
         if (ch == '\n' || ch == '\r') {
-            if (len > 0) {
+            if (discard_until_eol) {
+                discard_until_eol = false;
+                len = 0;
+            } else if (len > 0) {
                 line[len] = 0;
                 handle_command(line);
                 len = 0;
             }
             continue;
         }
+        if (discard_until_eol) {
+            continue;
+        }
         if (len < sizeof(line) - 1) {
             line[len++] = (char)ch;
         } else {
             len = 0;
+            discard_until_eol = true;
             notify_status("ERR:TEXT_TOO_LARGE");
         }
     }
@@ -1306,15 +1341,15 @@ static void data_task(void *arg)
 /* ---------- BLE GATT ---------- */
 static bool contains_stop_command(const uint8_t *data, size_t len)
 {
-    for (size_t i = 0; i + 4 <= len; i++) {
-        if (data[i] != 'S' || data[i + 1] != 'T' ||
-            data[i + 2] != 'O' || data[i + 3] != 'P') {
-            continue;
-        }
-        bool starts_token = i == 0 || data[i - 1] == '\n' || data[i - 1] == '\r';
-        bool ends_token = i + 4 == len ||
-            data[i + 4] == '\n' || data[i + 4] == '\r';
-        if (starts_token && ends_token) return true;
+    /* 仅把独立的急停命令包（"STOP" / "\nSTOP\n" / "STOP\n" 等）识别为插队急停，避免正文中偶发 "STOP" 落在包边界误触发 */
+    size_t s = 0;
+    size_t e = len;
+    while (s < e && (data[s] == '\n' || data[s] == '\r')) s++;
+    while (e > s && (data[e - 1] == '\n' || data[e - 1] == '\r')) e--;
+    if (e - s == 4 &&
+        data[s] == 'S' && data[s + 1] == 'T' &&
+        data[s + 2] == 'O' && data[s + 3] == 'P') {
+        return true;
     }
     return false;
 }
@@ -1325,14 +1360,14 @@ static int gatt_cmd_access(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
     if (len == 0) return 0;
-    uint8_t tmp[512];
+    uint8_t tmp[520];
     uint16_t to_copy = len > sizeof(tmp) ? sizeof(tmp) : len;
     uint16_t copied = 0;
     int rc = ble_hs_mbuf_to_flat(ctxt->om, tmp, to_copy, &copied);
     if (rc != 0) return BLE_ATT_ERR_UNLIKELY;
     s_conn_handle = conn_handle;
     mark_activity();
-    if (contains_stop_command(tmp, copied)) {
+    if (len == copied && contains_stop_command(tmp, copied)) {
         trigger_emergency_stop("BLE STOP");
         return 0;
     }
@@ -2106,7 +2141,7 @@ void app_main(void)
     if (rc != 0) { ESP_LOGE(TAG, "gatts_count_cfg: %d", rc); }
     rc = ble_gatts_add_svcs(s_svcs);
     if (rc != 0) { ESP_LOGE(TAG, "gatts_add_svcs: %d", rc); }
-    ble_gap_event_listener_register(&s_gap_listener, gap_event_cb, NULL);
+    /* 注意：gap_event_cb 已通过 ble_gap_adv_start() 注册为连接 GAP 回调，切勿再重复注册 ble_gap_event_listener_register，避免所有 GAP 事件（含 NOTIFY_TX Indication 确认）被触发两次 */
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.reset_cb = on_reset;
     nimble_port_freertos_init(host_task);
