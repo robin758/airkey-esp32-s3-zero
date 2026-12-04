@@ -20,6 +20,19 @@ object ClinicalTemplateCatalog {
     const val DISEASE_SYNCOPE_ID = "disease_syncope"
     const val DISEASE_ATHERO_ID = "disease_athero"
 
+    /** 仅以下内置心血管内科特定病种采用心内专科提示词；其余（含通用模板及任意新建科室/病种）一律采用全科通用提示词，杜绝心内模板泄漏 */
+    private val CARDIO_SPECIFIC_DISEASE_IDS: Set<String> = setOf(
+        DISEASE_ACS_ID,
+        DISEASE_HF_ID,
+        DISEASE_HTN_ID,
+        DISEASE_PSVT_ID,
+        DISEASE_AF_ID,
+        DISEASE_SYNCOPE_ID,
+        DISEASE_ATHERO_ID
+    )
+
+    private fun isGeneralLikeDisease(diseaseId: String): Boolean = diseaseId !in CARDIO_SPECIFIC_DISEASE_IDS
+
     fun buildGeneralDepartment(): DepartmentNode = DepartmentNode(
         id = DEPT_GENERAL_ID,
         name = "通用科室",
@@ -128,7 +141,18 @@ object ClinicalTemplateCatalog {
     }
 
     fun buildDailyCourseCategory(d: String): DocCategoryNode {
-        val isGen = d == DISEASE_GENERAL_ID
+        val isGen = isGeneralLikeDisease(d)
+        val defaultSubj = if (isGen) {
+            """
+患者今日一般情况尚可，精神、饮食、睡眠及大小便基本如常，无明显发热、胸闷、气促及新发疼痛不适。
+查体：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，神志清楚，查体合作，双肺呼吸音清，未闻及明显干湿性啰音，心率 ___次/分，心律齐，各瓣膜听诊区未闻及明显病理性杂音，腹平软无压痛，双下肢无明显水肿。
+            """.trimIndent()
+        } else {
+            """
+患者今日一般情况尚可，无明显胸痛、胸闷、心悸、气促及头晕黑矇，饮食、睡眠、尿量及大便基本如常。
+查体：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（未吸氧），颈静脉无怒张，双肺呼吸音清，双肺底未闻及明显湿啰音，心率 ___次/分，心律齐，各瓣膜听诊区未闻及明显病理性杂音，腹平软，双下肢无明显水肿。
+            """.trimIndent()
+        }
         return DocCategoryNode(
             id = "${d}_daily",
             title = "日常病程记录",
@@ -136,22 +160,28 @@ object ClinicalTemplateCatalog {
             stage = RecordStage.COURSE,
             blocks = listOf(
                 BlockTemplateNode(
-                    "${d}_daily_subj",
-                    "日常 · 症状体征与新辅检",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_SUBJ,
-                    if (isGen) {
-                        "提示（全科通用）：\n1. 今日主诉症状及较前演变（疼痛/发热/咳嗽/气促/恶心呕吐/饮食睡眠大小便等）；\n2. 当日生命体征及重点阳性/阴性查体（含术后切口、引流管或专科体征变化）；\n3. 新回报的关键检验/影像/病理结果（写全日期与计量单位）。"
-                    } else {
-                        "提示：记录患者今日主诉症状及较前变化（胸痛/气促/头晕/尿量/睡眠饮食等）、生命体征与重点阳性/阴性查体，以及新回报的关键检验/影像结果（写全日期与单位）。"
-                    }
+                    id = "${d}_daily_subj",
+                    title = "症状与体征",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_SUBJ,
+                    promptText = defaultSubj,
+                    prefillContent = true
                 ),
                 BlockTemplateNode(
-                    "${d}_daily_plan",
-                    "日常 · 病情分析与处理",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_PLAN,
-                    "提示：结合今日症状演变与新回报检查结果分析当前疗效与诊断判断；写明继续或调整治疗的具体药物/剂量/频次及依据、待回报告追踪、复查计划与下一步观察重点。"
+                    id = "${d}_daily_labs",
+                    title = "辅助检查",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_LABS,
+                    promptText = "此处默认留空，可直接粘贴当日新回报检验、影像或心电图结果（注明检查日期与计量单位）。",
+                    prefillContent = false
+                ),
+                BlockTemplateNode(
+                    id = "${d}_daily_plan",
+                    title = "病情分析与诊疗计划",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_PLAN,
+                    promptText = "提示：可简要填入今日病情变化要点、新医嘱或调药意图，点击下方「AI 生成分析/计划」即可结合首程基线与今日症状体征、新辅检生成规范正文。",
+                    prefillContent = false
                 )
             )
         )
@@ -160,7 +190,7 @@ object ClinicalTemplateCatalog {
     /* ==================== 1. 入院记录（9 个独立板块，既往/个人/婚育/家族严格拆分） ==================== */
 
     private fun buildAdmissionCategory(d: String): DocCategoryNode {
-        val isGen = d == DISEASE_GENERAL_ID
+        val isGen = isGeneralLikeDisease(d)
         val ccPrompt = when (d) {
             DISEASE_ACS_ID -> "写法：主要症状或体征＋持续时间；加重者注明加重时间（一般20字以内）。\n参考示例：胸痛2小时；反复胸闷3月，加重2小时。"
             DISEASE_HF_ID -> "写法：总病程＋加重时间（一般20字以内）。\n参考示例：反复活动后气促3年，加重3天。"
@@ -308,6 +338,40 @@ object ClinicalTemplateCatalog {
 
     /* ==================== 2. 首次病程记录（8h 内 · 质控重点） ==================== */
 
+    /** 首次病程「诊疗计划」默认可改写正文模板（预填正文，医生直接微调即可发送） */
+    fun buildFirstCoursePlanBlock(d: String): BlockTemplateNode {
+        val planDefault = when (d) {
+            DISEASE_ACS_ID -> """
+1. 护理监护与饮食：一级护理，心电、血压及血氧饱和度监测，卧床休息，低盐低脂饮食（未吸氧SpO₂正常暂不常规吸氧）；
+2. 完善检查与会诊：完善血常规、肝肾功能、电解质、凝血功能、心肌损伤标志物动态复查、12导联心电图及心脏超声，评估缺血/出血风险，必要时请介入团队评估冠脉造影时机；
+3. 治疗方案：排查主动脉夹层、活动性出血及过敏史后，予规范抗血小板、抗凝、调脂稳斑及抗心肌缺血治疗，密切监测血压与心率；
+4. 观察复查与病情告知：严密观察胸痛再发、血压、心率、尿量及出血征象，再发胸痛即刻复查心电图；向患者及家属交代病情风险及后续诊疗方案。
+            """.trimIndent()
+
+            DISEASE_HF_ID -> """
+1. 护理监护与饮食：一级护理，心电及血氧监测，半坐位休息，低盐限液饮食，准确记录24小时出入量并监测晨起体重；
+2. 完善检查查诱因：完善血常规、肝肾功能、电解质、NT-proBNP、心肌损伤标志物、感染指标、12导联心电图、胸片及心脏超声，排查感染、缺血、心律失常等诱因；
+3. 治疗方案：予静脉利尿减轻容量负荷及对症支持治疗，密切监测尿量、血钾及肾功能变化，病情稳定后启动或滴定心衰规范用药；
+4. 观察复查与病情告知：严密观察气促、肺部啰音、水肿、血压及尿量变化，向患者及家属交代危重风险及配合事项。
+            """.trimIndent()
+
+            else -> """
+1. 护理与监测：二级护理，清淡易消化饮食，密切监测生命体征及主要症状体征变化；
+2. 完善检查：完善血常规、肝肾功能、电解质、凝血功能、心电图及相关影像学检查，进一步明确病因及评估病情，必要时请相关科室会诊；
+3. 治疗方案：予对症支持及针对病因规范治疗，密切观察药物疗效及潜在不良反应；
+4. 观察与病情告知：动态观察病情演变及检查回报结果，向患者及家属交代目前诊断、检查计划、治疗方案及潜在风险。
+            """.trimIndent()
+        }
+        return BlockTemplateNode(
+            id = "${d}_fc_plan",
+            title = "诊疗计划",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.PLAN,
+            promptText = planDefault,
+            prefillContent = true
+        )
+    }
+
     private fun buildFirstCourseCategory(d: String): DocCategoryNode {
         val dxBasisPrompt = when (d) {
             DISEASE_ACS_ID -> """
@@ -414,12 +478,6 @@ object ClinicalTemplateCatalog {
             else -> "固定结构：疾病名称＋支持／不支持证据＋下一步排查或观察措施（列出 3–5 个核心鉴别诊断）。"
         }
 
-        val planPrompt = when (d) {
-            DISEASE_ACS_ID -> "1. 护理监护饮食（一级护理、心电监护、卧床、低盐饮食；未吸氧SpO₂正常暂不常规吸氧）；\n2. 检查与会诊（血常规、肾功电解质、凝血、动态心电图及肌钙蛋白、心超；评估缺血/出血风险，联系介入定造影时机）；\n3. 治疗方案（排夹层/出血/过敏/肾功后：阿司匹林、肠外抗凝、强化降脂；P2Y12时机结合造影计划；抗缺血结合血压）；\n4. 观察复查与病情告知（血压/心率/尿量/出血，再发胸痛即查ECG，交代造影风险）。"
-            DISEASE_HF_ID -> "1. 一级护理、心电监护、半坐位、低盐饮食，记24h出入量与晨起体重；\n2. 完善血常规、肝肾功电解质、NT-proBNP、肌钙蛋白、感染指标、ECG、胸片及心超查诱因；\n3. 静脉利尿减负荷，监测尿量/血钾/肾功，稳定后启动或滴定心衰规范用药；\n4. 观察气促/啰音/水肿/血压/尿量，交代危重风险。"
-            else -> "按顺序写明：1. 护理、监护、饮食及活动安排 → 2. 检查目的与会诊 → 3. 治疗方案及选择依据 → 4. 观察指标、复查时间与病情告知。"
-        }
-
         return DocCategoryNode(
             id = "${d}_first_course",
             title = "首次病程记录",
@@ -431,7 +489,7 @@ object ClinicalTemplateCatalog {
                     "病例特点",
                     RecordStage.COURSE,
                     SectionKeys.CASE_SUMMARY,
-                    if (d == DISEASE_GENERAL_ID) {
+                    if (isGeneralLikeDisease(d)) {
                         "提示（全科通用，支持一键依据入院记录 AI 生成）：\n1. 患者性别、年龄及主诉；\n2. 本次起病诱因、症状演变及院前诊治疗效（无鉴别意义的阴性项可省略）；\n3. 相关既往史、危险因素、长期用药及过敏史；\n4. 入院生命体征与重点阳性/具鉴别意义阴性体征；\n5. 已回报的关键实验室及影像检查日期与结果。"
                     } else {
                         "提示：患者概况及主诉 → 本次起病、演变及院前诊治疗效（无意义阴性项可省略） → 相关既往史、危险因素、用药和过敏史 → 生命体征与心肺/颈静脉/水肿重点查体 → 辅助检查日期与关键结果。（支持一键依据入院记录 AI 生成）"
@@ -440,15 +498,26 @@ object ClinicalTemplateCatalog {
                 buildFirstCoursePrelimDxBlock(d),
                 BlockTemplateNode("${d}_fc_dx", "诊断依据", RecordStage.COURSE, SectionKeys.DX_BASIS, dxBasisPrompt),
                 BlockTemplateNode("${d}_fc_ddx", "鉴别诊断", RecordStage.COURSE, SectionKeys.DDX, ddxPrompt),
-                BlockTemplateNode("${d}_fc_plan", "诊疗计划", RecordStage.COURSE, SectionKeys.PLAN, planPrompt)
+                buildFirstCoursePlanBlock(d)
             )
         )
     }
 
     /* ==================== 3. 主治 / 主任查房记录（48h / 72h） ==================== */
 
-    private fun buildWardRoundCategory(d: String, diseaseName: String): DocCategoryNode {
-        val isGen = d == DISEASE_GENERAL_ID
+    fun buildWardRoundCategory(d: String, diseaseName: String): DocCategoryNode {
+        val isGen = isGeneralLikeDisease(d)
+        val defaultRoundSubj = if (isGen) {
+            """
+今日【医师姓名】【主治/主任医师】查房，患者诉目前一般情况尚可，精神、饮食、睡眠及大小便基本如常，无明显发热、胸闷、气促及新发疼痛不适。
+查体：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，神志清楚，自主体位，查体合作；口唇无发绀，双肺呼吸音清，未闻及明显干湿性啰音；心率 ___次/分，心律齐，各瓣膜听诊区未闻及明显病理性杂音；腹平软，无压痛及反跳痛；双下肢无明显水肿。
+            """.trimIndent()
+        } else {
+            """
+今日【医师姓名】【主治/主任医师】查房，患者诉目前一般情况尚可，无明显胸痛、胸闷、心悸、气促、黑矇及出血表现，饮食、睡眠、大小便基本如常。
+查体：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（未吸氧）。神志清楚，颈静脉无充盈怒张，双肺呼吸音清，双肺底未闻及明显湿啰音；心率 ___次/分，心律齐，各瓣膜听诊区未闻及明显病理性杂音；腹平软，双下肢无明显凹陷性水肿。
+            """.trimIndent()
+        }
         return DocCategoryNode(
             id = "${d}_ward_round",
             title = "主治 / 主任查房记录",
@@ -456,36 +525,44 @@ object ClinicalTemplateCatalog {
             stage = RecordStage.COURSE,
             blocks = listOf(
                 BlockTemplateNode(
-                    "${d}_wr_subj",
-                    "查房 · 症状、查体与新辅检",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_SUBJ,
-                    if (isGen) {
-                        "提示（全科通用）：\n1. 【医师姓名】【主治/主任医师】查房，患者诉今日症状及较入院变化（饮食、睡眠、大小便及不适缓解情况）；\n2. 当日生命体征及重点系统查体（含专科阳性体征、伤口或管路情况），注明较前变化；\n3. 新增检验/影像/病理结果、时间及动态演变；\n4. 病史特点概括及本次追问补充的关键病史。"
-                    } else {
-                        "提示：\n1. 【医师姓名】【主治/主任医师】查房，患者诉今日症状及较前变化（胸痛/气促/出血/睡眠等）。\n2. 当日生命体征与心肺查体（心率/心律/杂音/啰音/颈静脉/水肿），注明较入院变化。\n3. 新增辅助检查结果、时间及动态变化。\n4. 病史特点概括及本次追问补充信息。"
-                    }
+                    id = "${d}_wr_subj",
+                    title = "症状与查体",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_SUBJ,
+                    promptText = defaultRoundSubj,
+                    prefillContent = true
                 ),
                 BlockTemplateNode(
-                    "${d}_wr_analysis",
-                    "查房 · 病情分析与诊断依据",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_ANALYSIS,
-                    "提示（${diseaseName}方向）：\n主要问题＋新增证据临床意义＋治疗反应＋当前风险判断 → 列明目前诊断及逐条诊断依据（诊断有变更须写明原因，严禁整段照抄首程）。"
+                    id = "${d}_wr_labs",
+                    title = "辅助检查",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_LABS,
+                    promptText = "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果（注明检查日期与计量单位）。",
+                    prefillContent = false
                 ),
                 BlockTemplateNode(
-                    "${d}_wr_ddx",
-                    "查房 · 鉴别诊断（递进更新）",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_DDX,
-                    "重点提示：须结合新增检查与治疗反应更新各鉴别诊断的支持/排除程度，缩小范围或提出未解决问题的下一步排查，严禁机械照搬首程鉴别诊断。"
+                    id = "${d}_wr_analysis",
+                    title = "病情分析与诊断依据",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_ANALYSIS,
+                    promptText = "提示（${diseaseName}方向）：\n可点「从首程导入」沿用首程诊断与诊断依据后微调；也可录入今日变化要点后点「AI 生成分析/计划」，自动结合首程基线与今日症状查体、新辅检生成查房分析与诊断依据。",
+                    prefillContent = false
                 ),
                 BlockTemplateNode(
-                    "${d}_wr_plan",
-                    "查房 · 诊疗计划",
-                    RecordStage.COURSE,
-                    SectionKeys.ROUND_PLAN,
-                    "提示：具体措施及理由（继续/调整治疗）→ 今日核查及待回结果 → 拟行操作/手术/会诊沟通与应急处理预案 → 明确下次复评时间。"
+                    id = "${d}_wr_ddx",
+                    title = "鉴别诊断",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_DDX,
+                    promptText = "提示：可先点「从首程导入」沿用首程鉴别诊断，再结合新增检验/影像结果与治疗反应递进修改。",
+                    prefillContent = false
+                ),
+                BlockTemplateNode(
+                    id = "${d}_wr_plan",
+                    title = "诊疗计划",
+                    stage = RecordStage.COURSE,
+                    sectionKey = SectionKeys.ROUND_PLAN,
+                    promptText = "提示：可简要录入今日上级医师指示、新医嘱或复查安排，点「AI 生成计划」自动结合首程与今日症状查体、新辅检生成规范查房诊疗计划。",
+                    prefillContent = false
                 )
             )
         )
@@ -519,7 +596,7 @@ object ClinicalTemplateCatalog {
                 "${d}_dis_assess_body",
                 "出院评估（四维）",
                 RecordStage.ASSESSMENT,
-                SectionKeys.ADMISSION_ASSESS,
+                SectionKeys.DISCHARGE_ASSESS,
                 "提示（${diseaseName}方向，与入院评估前后呼应）：\n一、诊断评估：出院最终诊断；入院与出院诊断是否符合（如有修正写明依据）。\n二、疗效评估：症状体征改善情况、关键检验/影像前后对比及住院总体转归（治愈/好转/未愈）。\n三、出院状态与预后评估：生命体征平稳、切口/管路/达出院标准情况；近远期预后判断及复发/并发症风险。\n四、延续随访评估：出院带药核对、居家监测与康复指导、门诊复诊时间及患方宣教落实情况。"
             )
         )
@@ -528,7 +605,7 @@ object ClinicalTemplateCatalog {
     /* ==================== 5. 医患沟通记录（4 场景） ==================== */
 
     private fun buildCommunicationCategory(d: String): DocCategoryNode {
-        val isGen = d == DISEASE_GENERAL_ID
+        val isGen = isGeneralLikeDisease(d)
         return DocCategoryNode(
             id = "${d}_comm",
             title = "医患沟通记录",

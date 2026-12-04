@@ -1,0 +1,752 @@
+package com.hidble.phonekeyboard
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.ViewModel
+import com.hidble.phonekeyboard.clinical.AdmissionTargetBlock
+import com.hidble.phonekeyboard.clinical.AiPolishClient
+import com.hidble.phonekeyboard.clinical.AiPolishConfig
+import com.hidble.phonekeyboard.clinical.AiPolishStore
+import com.hidble.phonekeyboard.clinical.BlockTemplateNode
+import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
+import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
+import com.hidble.phonekeyboard.clinical.CourseTargetBlock
+import com.hidble.phonekeyboard.clinical.DepartmentNode
+import com.hidble.phonekeyboard.clinical.DiseaseNode
+import com.hidble.phonekeyboard.clinical.DocCategoryNode
+import com.hidble.phonekeyboard.clinical.RecordStage
+import com.hidble.phonekeyboard.clinical.SectionKeys
+import com.hidble.phonekeyboard.ui.expressive.LiteTabs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+data class BatchAiScope(
+    val patientId: String,
+    val scopeTag: String
+)
+
+sealed class BlockTitleMode {
+    data class Add(
+        val patientId: String,
+        val defaultStage: RecordStage,
+        val courseGroupId: String = "",
+        val courseDate: String = "",
+        val courseTitle: String = ""
+    ) : BlockTitleMode()
+
+    data class Rename(
+        val patientId: String,
+        val blockId: String,
+        val currentTitle: String,
+        val currentStage: RecordStage
+    ) : BlockTitleMode()
+}
+
+sealed class PatientMetaMode {
+    data class Create(val switchToInputAfter: Boolean) : PatientMetaMode()
+    data class Edit(val patient: PatientRecord) : PatientMetaMode()
+}
+
+sealed class DangerAction {
+    data class DeleteBlock(val patientId: String, val block: PatientBlock) : DangerAction()
+    data class DeleteCourseGroup(val patientId: String, val group: CourseNoteGroup) : DangerAction()
+    data class DeletePatient(val patient: PatientRecord) : DangerAction()
+    data object ClearAllPatients : DangerAction()
+    data class DeleteDepartment(val dept: DepartmentNode) : DangerAction()
+    data class DeleteDisease(val dept: DepartmentNode, val disease: DiseaseNode) : DangerAction()
+    data class DeleteDocCategory(
+        val dept: DepartmentNode,
+        val disease: DiseaseNode,
+        val category: DocCategoryNode
+    ) : DangerAction()
+}
+
+enum class TemplatePickerMode { APPLY, MANAGE }
+
+sealed class PendingAiFillConfirm {
+    data class AdmissionParse(
+        val patientId: String,
+        val deptDiseaseLabel: String,
+        val rawCapture: String,
+        val templates: List<BlockTemplateNode>,
+        val filledCount: Int
+    ) : PendingAiFillConfirm()
+
+    data class FirstCourseGenerate(
+        val patientId: String,
+        val deptDiseaseLabel: String,
+        val group: CourseNoteGroup,
+        val admissionSummary: String,
+        val filledCount: Int
+    ) : PendingAiFillConfirm()
+}
+
+sealed class TemplateSubSheet {
+    data class EditDepartment(val dept: DepartmentNode?) : TemplateSubSheet()
+    data class EditDisease(val dept: DepartmentNode, val disease: DiseaseNode?) : TemplateSubSheet()
+    data class EditCategory(
+        val dept: DepartmentNode,
+        val disease: DiseaseNode,
+        val editingCategory: DocCategoryNode?
+    ) : TemplateSubSheet()
+
+    data class EditBlock(
+        val dept: DepartmentNode,
+        val disease: DiseaseNode,
+        val category: DocCategoryNode,
+        val block: BlockTemplateNode?
+    ) : TemplateSubSheet()
+}
+
+/**
+ * CareKey Lite 工作台状态与 AI 协程管理 ViewModel：
+ * - 跨越配置重建保留草稿输入、SAF 待导出载荷、导航状态与进行中的输出/AI 会话；
+ * - 严格按 (patientId, scopeTag) 隔离批量 AI 状态与报错，防止跨患者/跨病程误显；
+ * - 自动在手动编辑/删块/删患者时失效对应撤销快照，并用增量 BatchUndoPatch 保护后续编辑。
+ */
+class LiteWorkspaceViewModel : ViewModel() {
+
+    private val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val outputController = OutputSessionController(vmScope)
+
+    // SAF 待导出载荷（放进 ViewModel 避免 Activity 重建导致导出内容丢失）
+    var pendingExportTemplatesJson: String? = null
+    var pendingExportMarkdown: String? = null
+    var pendingExportLog: String? = null
+
+    // 主界面导航与极简草稿
+    var selectedTab by mutableIntStateOf(LiteTabs.INPUT)
+    var textValue by mutableStateOf(TextFieldValue(""))
+    var lastSeenClipId by mutableLongStateOf(0L)
+
+    // 全屏二级界面状态
+    var selectedWorkspaceStage by mutableStateOf<RecordStage?>(null)
+    var expandedCourseGroupId by mutableStateOf<String?>(null)
+    var courseSortAscending by mutableStateOf(true)
+    var inspectingPatientId by mutableStateOf<String?>(null)
+    var expandedBlockTarget by mutableStateOf<Pair<String, String>?>(null)
+    var showMinimalFullscreenEditor by mutableStateOf(false)
+    var showRuntimeLogScreen by mutableStateOf(false)
+    var showAiSettingsScreen by mutableStateOf(false)
+
+    // 弹窗 / 底部抽屉状态
+    var showQuickModeSheet by mutableStateOf(false)
+    var showOfflineDeploySheet by mutableStateOf(false)
+    var showAddCourseSheet by mutableStateOf(false)
+    var editingCourseGroup by mutableStateOf<Pair<String, CourseNoteGroup>?>(null)
+    var templatePickerMode by mutableStateOf<TemplatePickerMode?>(null)
+    var pickerDeptId by mutableStateOf("")
+    var pickerDiseaseId by mutableStateOf("")
+    var pickerCategoryId by mutableStateOf("")
+    var pickerPreferredStage by mutableStateOf<RecordStage?>(null)
+    var templateSubSheet by mutableStateOf<TemplateSubSheet?>(null)
+    var inspectingClipItem by mutableStateOf<ReceivedClipboardItem?>(null)
+    var showClearInboxConfirm by mutableStateOf(false)
+    var phraseEditorIndex by mutableStateOf<Int?>(null) // null=关闭, -1=新增, >=0=编辑
+    var showPatientSwitcher by mutableStateOf(false)
+    var blockTitleSheetMode by mutableStateOf<BlockTitleMode?>(null)
+    var patientMetaSheetMode by mutableStateOf<PatientMetaMode?>(null)
+    var pendingDangerAction by mutableStateOf<DangerAction?>(null)
+    var pendingAiFillConfirm by mutableStateOf<PendingAiFillConfirm?>(null)
+    var showStopOutputBackDialog by mutableStateOf(false)
+
+    // AI 单块/极简润色状态（按目标作用域隔离）
+    var aiPolishing by mutableStateOf(false)
+        private set
+    var aiPolishErrorScope by mutableStateOf<String?>(null)
+        private set
+    var aiPolishErrorMessage by mutableStateOf<String?>(null)
+        private set
+    var preAiBackup by mutableStateOf<Pair<Pair<String, String>, String>?>(null)
+    var preQuickAiBackup by mutableStateOf<String?>(null)
+
+    // 批量 AI（入院拆块 / 首程生成）状态（严格绑定 patientId + scopeTag）
+    var aiBatchBusyScope by mutableStateOf<BatchAiScope?>(null)
+        private set
+    var aiBatchErrorScope by mutableStateOf<BatchAiScope?>(null)
+        private set
+    var aiBatchErrorMessage by mutableStateOf<String?>(null)
+        private set
+    var batchUndoPatch by mutableStateOf<BatchUndoPatch?>(null)
+        private set
+
+    // AI 设置页状态
+    var aiTestingConnection by mutableStateOf(false)
+        private set
+    var aiTestStatus by mutableStateOf<Pair<Boolean, String>?>(null)
+    var aiFetchingModels by mutableStateOf(false)
+        private set
+    var aiModelsFetchStatus by mutableStateOf<Pair<Boolean, String>?>(null)
+    var aiFetchedModels by mutableStateOf<List<String>>(emptyList())
+
+    private var aiPolishJob: Job? = null
+    private var aiBatchJob: Job? = null
+    private var aiTestJob: Job? = null
+    private var aiFetchModelsJob: Job? = null
+
+    fun quickAiError(): String? = if (aiPolishErrorScope == "quick") aiPolishErrorMessage else null
+
+    fun blockAiError(patientId: String, blockId: String): String? =
+        if (aiPolishErrorScope == "$patientId:$blockId") aiPolishErrorMessage else null
+
+    fun dismissAiPolishError() {
+        aiPolishErrorScope = null
+        aiPolishErrorMessage = null
+    }
+
+    fun dismissBatchAiError() {
+        aiBatchErrorScope = null
+        aiBatchErrorMessage = null
+    }
+
+    fun openAiSettings(cachedModels: List<String>) {
+        aiTestStatus = null
+        aiModelsFetchStatus = null
+        aiFetchedModels = cachedModels
+        showAiSettingsScreen = true
+    }
+
+    fun closeAiSettings() {
+        aiTestJob?.cancel()
+        aiFetchModelsJob?.cancel()
+        aiTestingConnection = false
+        aiFetchingModels = false
+        showAiSettingsScreen = false
+    }
+
+    fun openTemplatePicker(
+        mode: TemplatePickerMode,
+        seedDeptId: String? = null,
+        seedDiseaseId: String? = null,
+        preferredStage: RecordStage? = null
+    ) {
+        val dept = ClinicalTemplateStore.findDepartment(seedDeptId)
+        val dis = ClinicalTemplateStore.findDisease(dept.id, seedDiseaseId)
+        pickerDeptId = dept.id
+        pickerDiseaseId = dis.id
+        pickerPreferredStage = preferredStage
+        pickerCategoryId = preferredStage?.let { st ->
+            dis.categories.firstOrNull { it.stage == st }?.id
+        } ?: dis.categories.firstOrNull()?.id.orEmpty()
+        templatePickerMode = mode
+    }
+
+    fun sanitizePickerSelection(departments: List<DepartmentNode>) {
+        val dept = departments.firstOrNull { it.id == pickerDeptId } ?: departments.firstOrNull()
+        val dis = dept?.diseases?.firstOrNull { it.id == pickerDiseaseId }
+            ?: dept?.diseases?.firstOrNull { it.isGeneral }
+            ?: dept?.diseases?.firstOrNull()
+        val cat = dis?.categories?.firstOrNull { it.id == pickerCategoryId }
+            ?: dis?.categories?.firstOrNull()
+        pickerDeptId = dept?.id.orEmpty()
+        pickerDiseaseId = dis?.id.orEmpty()
+        pickerCategoryId = cat?.id.orEmpty()
+    }
+
+    fun onManualQuickTextChange(next: TextFieldValue) {
+        if (next.text != textValue.text) {
+            preQuickAiBackup = null
+        }
+        textValue = next
+    }
+
+    fun onManualBlockContentEdited(patientId: String, blockId: String) {
+        if (preAiBackup?.first == (patientId to blockId)) {
+            preAiBackup = null
+        }
+        val patch = batchUndoPatch
+        if (patch != null && patch.patientId == patientId &&
+            (blockId in patch.previousContents || blockId in patch.addedBlockIds)
+        ) {
+            batchUndoPatch = null
+        }
+    }
+
+    fun onBlocksRemoved(patientId: String, removedBlockIds: Set<String>) {
+        if (expandedBlockTarget?.first == patientId && expandedBlockTarget?.second in removedBlockIds) {
+            expandedBlockTarget = null
+        }
+        if (preAiBackup?.first?.first == patientId && preAiBackup?.first?.second in removedBlockIds) {
+            preAiBackup = null
+        }
+        val patch = batchUndoPatch
+        if (patch != null && patch.patientId == patientId &&
+            (removedBlockIds.any { it in patch.previousContents || it in patch.addedBlockIds })
+        ) {
+            batchUndoPatch = null
+        }
+    }
+
+    fun onPatientRemoved(patientId: String) {
+        if (inspectingPatientId == patientId) inspectingPatientId = null
+        if (expandedBlockTarget?.first == patientId) expandedBlockTarget = null
+        if (preAiBackup?.first?.first == patientId) preAiBackup = null
+        if (batchUndoPatch?.patientId == patientId) batchUndoPatch = null
+        if (aiBatchErrorScope?.patientId == patientId) dismissBatchAiError()
+        if (aiBatchBusyScope?.patientId == patientId) cancelBatchAi()
+    }
+
+    fun onAllPatientsCleared() {
+        inspectingPatientId = null
+        expandedBlockTarget = null
+        selectedWorkspaceStage = null
+        expandedCourseGroupId = null
+        preAiBackup = null
+        batchUndoPatch = null
+        dismissBatchAiError()
+        cancelBatchAi()
+    }
+
+    fun startQuickAiPolish(
+        context: Context,
+        rawText: String,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (aiPolishing) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            openAiSettings(cfg.cachedModels)
+            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            return
+        }
+        if (rawText.isBlank()) {
+            onToast("输入框为空，请先输入或粘贴需要润色的文字", false)
+            return
+        }
+        dismissAiPolishError()
+        aiPolishing = true
+        val backup = rawText
+        aiPolishJob?.cancel()
+        aiPolishJob = vmScope.launch {
+            try {
+                val result = AiPolishClient.polishQuickText(cfg, rawText)
+                result.onSuccess { polished ->
+                    preQuickAiBackup = backup
+                    textValue = TextFieldValue(polished, TextRange(polished.length))
+                    onToast("AI 润色完成，可核对后发送到电脑", false)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        aiPolishErrorScope = "quick"
+                        aiPolishErrorMessage = err.message ?: "AI 润色失败"
+                    }
+                }
+            } finally {
+                aiPolishing = false
+            }
+        }
+    }
+
+    fun undoQuickAiPolish(onToast: (String, Boolean) -> Unit) {
+        val old = preQuickAiBackup ?: return
+        textValue = TextFieldValue(old, TextRange(old.length))
+        preQuickAiBackup = null
+        onToast("已恢复 AI 润色前内容", false)
+    }
+
+    fun startAiPolishForBlock(
+        context: Context,
+        patientId: String,
+        blockId: String,
+        deptDiseaseLabel: String,
+        blockTitle: String,
+        templateHint: String,
+        qcItems: List<String>,
+        rawDraft: String,
+        sectionKey: String = SectionKeys.FREE,
+        admissionContext: String = "",
+        prelimDxContext: String = "",
+        firstCourseContext: String = "",
+        currentCourseFindings: String = "",
+        courseTitle: String = "",
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (aiPolishing) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            openAiSettings(cfg.cachedModels)
+            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            return
+        }
+        val isDxBasis = sectionKey == SectionKeys.DX_BASIS ||
+            (sectionKey != SectionKeys.ROUND_ANALYSIS && blockTitle.contains("诊断依据") && !blockTitle.contains("病情分析"))
+        val isCourseAnalysisOrPlan = sectionKey == SectionKeys.ROUND_ANALYSIS || sectionKey == SectionKeys.ROUND_PLAN
+        val isDdx = sectionKey == SectionKeys.DDX || sectionKey == SectionKeys.ROUND_DDX || blockTitle.contains("鉴别诊断")
+        val isFromAdmissionCapable = sectionKey in setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX)
+
+        if (rawDraft.isBlank()) {
+            val missingTip = when {
+                isDxBasis && prelimDxContext.isBlank() && admissionContext.isBlank() ->
+                    "请先填写「初步诊断」或完善入院记录后再生成诊断依据"
+                isCourseAnalysisOrPlan && currentCourseFindings.isBlank() && firstCourseContext.isBlank() && admissionContext.isBlank() ->
+                    "请先录入当日症状查体/辅助检查、新医嘱要点或完善首次病程后再点击 AI"
+                isDdx && admissionContext.isBlank() && firstCourseContext.isBlank() ->
+                    "请先完善入院记录或在正文框输入拟鉴别疾病后再点击 AI"
+                !isDxBasis && !isCourseAnalysisOrPlan && !isDdx && !(isFromAdmissionCapable && admissionContext.isNotBlank()) ->
+                    if (isFromAdmissionCapable) "请先完善入院记录或在此语音输入内容后再点击 AI"
+                    else "请先在下方正文框语音输入或填入内容后再 AI 润色"
+                else -> null
+            }
+            if (missingTip != null) {
+                onToast(missingTip, false)
+                return
+            }
+        }
+        val scopeKey = "$patientId:$blockId"
+        dismissAiPolishError()
+        aiPolishing = true
+        val backupBeforePolish = rawDraft
+        aiPolishJob?.cancel()
+        aiPolishJob = vmScope.launch {
+            try {
+                val result = AiPolishClient.polishClinicalBlock(
+                    config = cfg,
+                    deptDiseaseLabel = deptDiseaseLabel,
+                    blockTitle = blockTitle,
+                    templateHint = templateHint,
+                    qcItems = qcItems,
+                    rawDraft = rawDraft,
+                    sectionKey = sectionKey,
+                    admissionContext = admissionContext,
+                    prelimDxContext = prelimDxContext,
+                    firstCourseContext = firstCourseContext,
+                    currentCourseFindings = currentCourseFindings,
+                    courseTitle = courseTitle
+                )
+                result.onSuccess { polished ->
+                    val stillExists = PatientNotesStore.state.value.patients
+                        .firstOrNull { it.id == patientId }
+                        ?.blocks?.any { it.id == blockId } == true
+                    if (!stillExists) {
+                        onToast("目标信息块已不存在，已跳过回填", false)
+                        return@onSuccess
+                    }
+                    preAiBackup = (patientId to blockId) to backupBeforePolish
+                    PatientNotesStore.updateBlock(
+                        context = app,
+                        patientId = patientId,
+                        blockId = blockId,
+                        content = polished
+                    )
+                    onToast("AI 处理完成，请核对临床事实后再发送", false)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        aiPolishErrorScope = scopeKey
+                        aiPolishErrorMessage = err.message ?: "AI 处理失败"
+                    }
+                }
+            } finally {
+                aiPolishing = false
+            }
+        }
+    }
+
+    fun requestAdmissionAiParse(
+        context: Context,
+        patient: PatientRecord,
+        deptDiseaseLabel: String,
+        disease: DiseaseNode,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (aiBatchBusyScope != null) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            openAiSettings(cfg.cachedModels)
+            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            return
+        }
+        val raw = patient.admissionRawCapture.trim()
+        if (raw.isEmpty()) {
+            onToast("请先在上方统一语音采集框录入或粘贴病史内容", false)
+            return
+        }
+        val templates = ClinicalTemplateCatalog.admissionBlocksForDisease(disease)
+        val existingFilled = patient.blocks.count { it.stage == RecordStage.ADMISSION && it.content.isNotBlank() }
+        if (existingFilled > 0) {
+            pendingAiFillConfirm = PendingAiFillConfirm.AdmissionParse(
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                rawCapture = raw,
+                templates = templates,
+                filledCount = existingFilled
+            )
+        } else {
+            executeAdmissionAiParse(app, patient.id, deptDiseaseLabel, raw, templates, overwriteExisting = true, onToast = onToast)
+        }
+    }
+
+    fun executeAdmissionAiParse(
+        context: Context,
+        patientId: String,
+        deptDiseaseLabel: String,
+        rawCapture: String,
+        templates: List<BlockTemplateNode>,
+        overwriteExisting: Boolean,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        val scope = BatchAiScope(patientId = patientId, scopeTag = "admission")
+        dismissBatchAiError()
+        aiBatchBusyScope = scope
+        aiBatchJob?.cancel()
+        val targets = templates.map { tpl ->
+            AdmissionTargetBlock(
+                sectionKey = tpl.sectionKey.ifBlank { tpl.title },
+                title = tpl.title,
+                templateHint = tpl.promptText,
+                isTemplateStandardized = tpl.sectionKey in ClinicalTemplateCatalog.STANDARDIZED_ADMISSION_KEYS
+            )
+        }
+        aiBatchJob = vmScope.launch {
+            try {
+                val res = AiPolishClient.parseAdmissionCapture(
+                    config = cfg,
+                    deptDiseaseLabel = deptDiseaseLabel,
+                    rawCapture = rawCapture,
+                    targets = targets
+                )
+                res.onSuccess { parsedMap ->
+                    if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
+                        onToast("原患者档案已删除，已取消回填", false)
+                        return@onSuccess
+                    }
+                    val (patch, updated) = PatientNotesStore.applyParsedAdmissionBlocks(
+                        context = app,
+                        patientId = patientId,
+                        templates = templates,
+                        parsedByKeyOrTitle = parsedMap,
+                        overwriteExisting = overwriteExisting
+                    )
+                    batchUndoPatch = patch
+                    onToast("已自动拆解填入 $updated 个入院分块，请逐块核对后发送", true)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        aiBatchErrorScope = scope
+                        aiBatchErrorMessage = err.message ?: "入院病史拆解失败"
+                    }
+                }
+            } finally {
+                if (aiBatchBusyScope == scope) {
+                    aiBatchBusyScope = null
+                }
+            }
+        }
+    }
+
+    fun requestFirstCourseAiGenerate(
+        context: Context,
+        patient: PatientRecord,
+        deptDiseaseLabel: String,
+        group: CourseNoteGroup,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (aiBatchBusyScope != null) return
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        if (!cfg.isConfigured) {
+            openAiSettings(cfg.cachedModels)
+            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            return
+        }
+        val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
+        if (admSummary.isBlank()) {
+            onToast("请先在「入院」栏目完善入院记录（或入院统一采集框）后再生成首程", true)
+            return
+        }
+        val targetKeys = setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX, SectionKeys.DX_BASIS)
+        val existingFilled = group.blocks.count { b ->
+            val matches = b.sectionKey in targetKeys ||
+                b.title.contains("病例特点") ||
+                b.title == "初步诊断" ||
+                b.title.contains("诊断依据")
+            matches && b.content.isNotBlank()
+        }
+        if (existingFilled > 0) {
+            pendingAiFillConfirm = PendingAiFillConfirm.FirstCourseGenerate(
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                admissionSummary = admSummary,
+                filledCount = existingFilled
+            )
+        } else {
+            executeFirstCourseAiGenerate(app, patient.id, deptDiseaseLabel, group, admSummary, overwriteExisting = true, onToast = onToast)
+        }
+    }
+
+    fun executeFirstCourseAiGenerate(
+        context: Context,
+        patientId: String,
+        deptDiseaseLabel: String,
+        group: CourseNoteGroup,
+        admissionSummary: String,
+        overwriteExisting: Boolean,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val app = context.applicationContext
+        val cfg = AiPolishStore.current(app)
+        val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
+        dismissBatchAiError()
+        aiBatchBusyScope = scope
+        aiBatchJob?.cancel()
+        val summaryHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.CASE_SUMMARY }?.templateHint.orEmpty()
+        val prelimHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.PRELIM_DX }?.templateHint.orEmpty()
+        val dxHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.DX_BASIS }?.templateHint.orEmpty()
+        val targets = listOf(
+            CourseTargetBlock(SectionKeys.CASE_SUMMARY, "病例特点", summaryHint),
+            CourseTargetBlock(SectionKeys.PRELIM_DX, "初步诊断", prelimHint),
+            CourseTargetBlock(SectionKeys.DX_BASIS, "诊断依据", dxHint)
+        )
+        val fixedPrelimDx = PatientNotesStore.state.value.patients
+            .firstOrNull { it.id == patientId }
+            ?.let { PatientNotesStore.findAdmissionPrelimDx(it) }
+            .orEmpty()
+        aiBatchJob = vmScope.launch {
+            try {
+                val res = AiPolishClient.generateFirstCourseFromAdmission(
+                    config = cfg,
+                    deptDiseaseLabel = deptDiseaseLabel,
+                    admissionSummary = admissionSummary,
+                    targets = targets,
+                    fixedPrelimDx = fixedPrelimDx
+                )
+                res.onSuccess { generatedMap ->
+                    if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
+                        onToast("原患者档案已删除，已取消回填", false)
+                        return@onSuccess
+                    }
+                    val (patch, updated) = PatientNotesStore.applyGeneratedFirstCourseBlocks(
+                        context = app,
+                        patientId = patientId,
+                        courseGroupId = group.groupId,
+                        generatedByKeyOrTitle = generatedMap,
+                        overwriteExisting = overwriteExisting
+                    )
+                    batchUndoPatch = patch
+                    val syncTip = if (fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
+                    onToast("已依据入院记录生成 $updated 项首程核心块$syncTip", true)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        aiBatchErrorScope = scope
+                        aiBatchErrorMessage = err.message ?: "首程核心块生成失败"
+                    }
+                }
+            } finally {
+                if (aiBatchBusyScope == scope) {
+                    aiBatchBusyScope = null
+                }
+            }
+        }
+    }
+
+    fun cancelBatchAi() {
+        aiBatchJob?.cancel()
+        aiBatchJob = null
+        aiBatchBusyScope = null
+    }
+
+    fun undoBatchAi(context: Context, onToast: (String, Boolean) -> Unit) {
+        val patch = batchUndoPatch ?: return
+        PatientNotesStore.applyBatchUndoPatch(context.applicationContext, patch)
+        batchUndoPatch = null
+        onToast("已增量撤销本次 AI 写入，其余手动修改已保留", false)
+    }
+
+    fun cancelAiPolish() {
+        aiPolishJob?.cancel()
+        aiPolishJob = null
+        aiPolishing = false
+    }
+
+    fun undoAiPolish(context: Context, onToast: (String, Boolean) -> Unit) {
+        val backup = preAiBackup ?: return
+        val (target, oldText) = backup
+        PatientNotesStore.updateBlock(
+            context = context.applicationContext,
+            patientId = target.first,
+            blockId = target.second,
+            content = oldText
+        )
+        preAiBackup = null
+        onToast("已恢复 AI 润色前原稿", false)
+    }
+
+    fun testAiConnection(
+        draftConfig: AiPolishConfig,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        aiTestJob?.cancel()
+        aiTestingConnection = true
+        aiTestStatus = null
+        aiTestJob = vmScope.launch {
+            try {
+                val result = AiPolishClient.testConnection(draftConfig)
+                result.onSuccess { msg ->
+                    aiTestStatus = true to msg
+                    onToast(msg, false)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        val msg = err.message ?: "连接测试失败"
+                        aiTestStatus = false to msg
+                        onToast(msg, false)
+                    }
+                }
+            } finally {
+                aiTestingConnection = false
+            }
+        }
+    }
+
+    fun fetchAiModels(
+        context: Context,
+        baseUrl: String,
+        apiKey: String,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val app = context.applicationContext
+        aiFetchModelsJob?.cancel()
+        aiFetchingModels = true
+        aiModelsFetchStatus = null
+        aiFetchModelsJob = vmScope.launch {
+            try {
+                val result = AiPolishClient.fetchModels(baseUrl, apiKey)
+                result.onSuccess { models ->
+                    aiFetchedModels = models
+                    AiPolishStore.updateCachedModels(app, models)
+                    val msg = "已获取 ${models.size} 个可用模型，点击上方芯片即可选用"
+                    aiModelsFetchStatus = true to msg
+                    onToast(msg, false)
+                }.onFailure { err ->
+                    if (err !is CancellationException) {
+                        val msg = err.message ?: "获取模型列表失败"
+                        aiModelsFetchStatus = false to msg
+                        onToast(msg, false)
+                    }
+                }
+            } finally {
+                aiFetchingModels = false
+            }
+        }
+    }
+
+    override fun onCleared() {
+        outputController.cancelAll()
+        vmScope.cancel()
+        super.onCleared()
+    }
+}

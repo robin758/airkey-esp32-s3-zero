@@ -80,14 +80,18 @@ class HidDeviceManager(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
 
-    private var hidDevice: BluetoothHidDevice? = null
-    private var registered = false
-    private var hostDevice: BluetoothDevice? = null
+    @Volatile private var hidDevice: BluetoothHidDevice? = null
+    @Volatile private var registered = false
+    @Volatile private var hostDevice: BluetoothDevice? = null
     /** 最近一次成功连接过的主机（掉线后保留，用于自动重连） */
-    private var lastHost: BluetoothDevice? = null
-    private var reconnectAttempts = 0
-    private var connectRetry = 0
+    @Volatile private var lastHost: BluetoothDevice? = null
+    @Volatile private var userDisconnected = false
+    @Volatile private var reconnectAttempts = 0
+    @Volatile private var connectRetry = 0
     private val prefs = context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
+    private var pendingRegisterRunnable: Runnable? = null
+    private var pendingConnectRunnable: Runnable? = null
+    private var pendingReconnectRunnable: Runnable? = null
 
     var onAppStatusChanged: ((Boolean) -> Unit)? = null
     var onConnectionStateChanged: ((BluetoothDevice?, Int) -> Unit)? = null
@@ -106,13 +110,12 @@ class HidDeviceManager(private val context: Context) {
             if (profile == BluetoothProfile.HID_DEVICE) {
                 val wasRegistered = registered
                 hidDevice = null
+                registered = false
+                hostDevice = null
                 Log.d(TAG, "HID_DEVICE service disconnected")
-                if (wasRegistered) {
+                if (wasRegistered && !userDisconnected) {
                     // 蓝牙 HID 服务重启后自动恢复注册，避免连接悄悄丢失
-                    mainHandler.postDelayed({
-                        init()
-                        if (!registered) register()
-                    }, 800)
+                    scheduleRegisterRetry(800L)
                 }
             }
         }
@@ -121,6 +124,9 @@ class HidDeviceManager(private val context: Context) {
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
             this@HidDeviceManager.registered = registered
+            if (!registered) {
+                hostDevice = null
+            }
             mainHandler.post { onAppStatusChanged?.invoke(registered) }
         }
 
@@ -128,6 +134,7 @@ class HidDeviceManager(private val context: Context) {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 hostDevice = device
                 lastHost = device
+                userDisconnected = false
                 prefs.edit()
                     .putString("last_hid_host_address", device?.address)
                     .putString("last_hid_host_name", runCatching { device?.name }.getOrNull())
@@ -141,7 +148,9 @@ class HidDeviceManager(private val context: Context) {
                 }
             } else if (state == BluetoothProfile.STATE_DISCONNECTED && device == hostDevice) {
                 hostDevice = null
-                maybeReconnect()
+                if (!userDisconnected) {
+                    maybeReconnect()
+                }
             }
             mainHandler.post { onConnectionStateChanged?.invoke(device, state) }
         }
@@ -149,7 +158,13 @@ class HidDeviceManager(private val context: Context) {
         override fun onGetReport(device: BluetoothDevice?, type: Byte, id: Byte, bufferSize: Int) {
             // 主机查询当前报告（键盘无状态），回一个空报告即可
             val size = bufferSize.coerceIn(0, 8)
-            hidDevice?.replyReport(device, type, id, ByteArray(size))
+            try {
+                hidDevice?.replyReport(device, type, id, ByteArray(size))
+            } catch (e: SecurityException) {
+                Log.w(TAG, "replyReport permission denied: ${e.message}")
+            } catch (e: Exception) {
+                Log.e(TAG, "replyReport error", e)
+            }
         }
 
         override fun onSetReport(device: BluetoothDevice?, type: Byte, id: Byte, data: ByteArray?) {
@@ -161,7 +176,14 @@ class HidDeviceManager(private val context: Context) {
 
         override fun onSetProtocol(device: BluetoothDevice?, protocol: Byte) { }
         override fun onInterruptData(device: BluetoothDevice?, reportId: Byte, data: ByteArray?) { }
-        override fun onVirtualCableUnplug(device: BluetoothDevice?) { }
+        override fun onVirtualCableUnplug(device: BluetoothDevice?) {
+            if (device == null || device == hostDevice) {
+                hostDevice = null
+                mainHandler.post {
+                    onConnectionStateChanged?.invoke(device, BluetoothProfile.STATE_DISCONNECTED)
+                }
+            }
+        }
     }
 
     /** 初始化：获取 HID_DEVICE profile（蓝牙开启后再调用更可靠） */
@@ -177,15 +199,34 @@ class HidDeviceManager(private val context: Context) {
 
     fun isBluetoothOn(): Boolean = bluetoothAdapter != null && bluetoothAdapter.isEnabled
 
-    fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hidDevice != null
-
     fun isRegistered(): Boolean = registered
 
     fun isConnected(): Boolean = hostDevice != null && registered
 
-    fun connectedDeviceName(): String? = hostDevice?.name
+    fun connectedDeviceName(): String? = try {
+        hostDevice?.name
+    } catch (_: SecurityException) {
+        null
+    }
 
-    private var registerRetry = 0
+    @Volatile private var registerRetry = 0
+
+    private fun scheduleRegisterRetry(delayMs: Long) {
+        pendingRegisterRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            init()
+            if (!registered) register()
+        }
+        pendingRegisterRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun scheduleConnectRetry(device: BluetoothDevice, delayMs: Long) {
+        pendingConnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable { connect(device) }
+        pendingConnectRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
 
     /** 注册 HID 键盘服务（手机开始以键盘身份出现） */
     @SuppressLint("MissingPermission")
@@ -194,6 +235,7 @@ class HidDeviceManager(private val context: Context) {
             onError?.invoke("需要 Android 9 及以上系统")
             return
         }
+        userDisconnected = false
         if (registered) return
         if (hidDevice == null) {
             // 蓝牙可能刚开启，profile 尚未连上：重新获取并稍后重试
@@ -203,8 +245,7 @@ class HidDeviceManager(private val context: Context) {
                 return
             }
             registerRetry++
-            init()
-            mainHandler.postDelayed({ register() }, 600)
+            scheduleRegisterRetry(600L)
             return
         }
         val hid = hidDevice ?: return
@@ -213,7 +254,7 @@ class HidDeviceManager(private val context: Context) {
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 KEYBOARD_NAME,
                 "Android 手机模拟蓝牙键盘",
-                "Codex",
+                "CareKey",
                 BluetoothHidDevice.SUBCLASS1_KEYBOARD,
                 REPORT_DESCRIPTOR
             )
@@ -227,6 +268,8 @@ class HidDeviceManager(private val context: Context) {
     }
 
     fun unregister() {
+        userDisconnected = true
+        cancelPendingRetries()
         try {
             hidDevice?.unregisterApp()
         } catch (e: Exception) {
@@ -236,6 +279,7 @@ class HidDeviceManager(private val context: Context) {
 
     /** 主动连接一个已配对主机；键盘未注册会自动先注册，服务未就绪会自动重试 */
     fun connect(device: BluetoothDevice) {
+        userDisconnected = false
         lastHost = device
         if (hidDevice == null) {
             if (connectRetry >= CONNECT_MAX_RETRY) {
@@ -245,7 +289,7 @@ class HidDeviceManager(private val context: Context) {
             }
             connectRetry++
             init()
-            mainHandler.postDelayed({ connect(device) }, 500)
+            scheduleConnectRetry(device, 500L)
             return
         }
         if (!registered) {
@@ -256,7 +300,7 @@ class HidDeviceManager(private val context: Context) {
             }
             connectRetry++
             register()
-            mainHandler.postDelayed({ connect(device) }, 600)
+            scheduleConnectRetry(device, 600L)
             return
         }
         connectRetry = 0
@@ -270,6 +314,7 @@ class HidDeviceManager(private val context: Context) {
 
     /** 回到前台或手动触发时：已注册但未连接且知道上次主机，尝试恢复连接 */
     fun reconnectIfNeeded() {
+        if (userDisconnected) return
         val target = lastHost
         if (registered && !isConnected() && target != null) {
             connect(target)
@@ -278,24 +323,40 @@ class HidDeviceManager(private val context: Context) {
 
     /** 掉线后自动重连（最多 MAX_RECONNECT_ATTEMPTS 次，间隔 2 秒） */
     private fun maybeReconnect() {
-        if (!registered || lastHost == null) return
+        if (userDisconnected || !registered || lastHost == null) return
         if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return
         reconnectAttempts++
         val target = lastHost
-        mainHandler.postDelayed({
-            if (registered && !isConnected() && target != null) {
+        pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!userDisconnected && registered && !isConnected() && target != null) {
                 connect(target)
             }
-        }, RECONNECT_DELAY_MS)
+        }
+        pendingReconnectRunnable = r
+        mainHandler.postDelayed(r, RECONNECT_DELAY_MS)
     }
 
     fun disconnect() {
+        userDisconnected = true
+        lastHost = null
+        cancelPendingRetries()
         val device = hostDevice
+        hostDevice = null
         try {
             if (device != null) hidDevice?.disconnect(device)
         } catch (e: Exception) {
             Log.e(TAG, "disconnect error", e)
         }
+    }
+
+    private fun cancelPendingRetries() {
+        pendingRegisterRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingConnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingReconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingRegisterRunnable = null
+        pendingConnectRunnable = null
+        pendingReconnectRunnable = null
     }
 
     /** 发送 8 字节键盘报告 */
@@ -322,14 +383,4 @@ class HidDeviceManager(private val context: Context) {
     }
 
     fun lastHostAddress(): String? = prefs.getString("last_hid_host_address", null)
-
-    fun cleanup() {
-        try {
-            unregister()
-            hidDevice?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it) }
-        } catch (e: Exception) {
-            Log.e(TAG, "cleanup error", e)
-        }
-        executor.shutdown()
-    }
 }

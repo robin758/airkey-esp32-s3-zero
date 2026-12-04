@@ -82,7 +82,7 @@ fun RuntimeLogScreen(
 
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val timeFmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
     var filter by remember { mutableIntStateOf(FILTER_ALL) }
 
     val errCount = remember(entries) { entries.count { it.level == LogLevel.ERROR || it.level == LogLevel.WARN } }

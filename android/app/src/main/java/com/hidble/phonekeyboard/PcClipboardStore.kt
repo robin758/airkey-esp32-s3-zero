@@ -17,10 +17,13 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 data class ReceivedClipboardItem(
     val id: Long,
@@ -32,15 +35,17 @@ data class ReceivedClipboardItem(
 /**
  * 全局「电脑 -> 手机」剪贴板接收与状态中心。
  *
- * 与 Activity 生命周期解耦，避免切后台或切换页面时漏收 BLE 0x1237 分片：
- *  - App 在前台：自动写入系统剪贴板 + Toast 提示 + 实时刷新界面卡片
- *  - App 在后台：发送带「一键复制」动作的系统通知（点按回前台自动写入系统剪贴板）
+ * 加固项：
+ *  - BLE 0x1237 重组严格校验 totalChunks 上限（<= min(totalLen, 2048)）与累计字节上限（<= 32KB）防内存耗尽；
+ *  - 剪贴板历史迁出 hidble_prefs.xml 到独立 AtomicFile JSON，后台单线程异步落盘不阻塞主线程；
+ *  - 后台通知 Intent 仅传 item.id（不再跨进程传完整病历正文）并设置 VISIBILITY_PRIVATE 防锁屏泄露。
  */
 object PcClipboardStore {
 
     private const val TAG = "PcClipboardStore"
     private const val PREFS_NAME = "hidble_prefs"
-    private const val KEY_HISTORY = "pc_clipboard_history"
+    private const val LEGACY_KEY_HISTORY = "pc_clipboard_history"
+    private const val HISTORY_FILE_NAME = "carekey_clipboard_history_v1.json"
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
@@ -51,6 +56,7 @@ object PcClipboardStore {
     private const val KEY_MINIMAL_MODE = "lite_minimal_mode"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
+    private const val MAX_CLIP_CHUNKS = 2048
 
     const val THEME_LIGHT = 0
     const val THEME_DARK = 1
@@ -65,14 +71,19 @@ object PcClipboardStore {
 
     const val NOTIFICATION_CHANNEL_ID = "carekey_pc_clipboard"
     private const val NOTIFICATION_ID = 4201
+    const val EXTRA_COPY_CLIPBOARD_ID = "extra_copy_clipboard_id"
     const val EXTRA_COPY_CLIPBOARD_TEXT = "extra_copy_clipboard_text"
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "carekey-clip-io").apply { isDaemon = true }
+    }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val lock = Any()
 
     private var initialized = false
     private val history = ArrayList<ReceivedClipboardItem>()
+    private var lastGeneratedId = 0L
 
     // 当前正在重组的 BLE 0x1237 消息状态
     private var activeMsgId: Int = -1
@@ -81,6 +92,7 @@ object PcClipboardStore {
     private var expectedTotalChunks: Int = 0
     private var receivedChunks: Array<ByteArray?>? = null
     private var receivedChunkCount: Int = 0
+    private var receivedByteCount: Int = 0
     private var lastAssemblerError: String? = null
 
     fun initialize(context: Context) {
@@ -104,6 +116,10 @@ object PcClipboardStore {
     fun latest(): ReceivedClipboardItem? = synchronized(lock) { history.firstOrNull() }
 
     fun allItems(): List<ReceivedClipboardItem> = synchronized(lock) { history.toList() }
+
+    fun findById(id: Long): ReceivedClipboardItem? = synchronized(lock) {
+        history.firstOrNull { it.id == id }
+    }
 
     fun lastError(): String? = synchronized(lock) { lastAssemblerError }
 
@@ -224,10 +240,11 @@ object PcClipboardStore {
 
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
-        synchronized(lock) {
+        val snapshot = synchronized(lock) {
             history.removeAll { it.id == id }
-            saveHistoryLocked(appContext)
+            history.toList()
         }
+        persistHistoryAsync(appContext, snapshot)
         notifyListeners()
     }
 
@@ -235,19 +252,14 @@ object PcClipboardStore {
         val appContext = context.applicationContext
         synchronized(lock) {
             history.clear()
-            saveHistoryLocked(appContext)
         }
+        persistHistoryAsync(appContext, emptyList())
         notifyListeners()
     }
 
     fun resetAssembler() {
         synchronized(lock) {
-            activeMsgId = -1
-            expectedTotalLen = 0
-            expectedCrc16 = 0
-            expectedTotalChunks = 0
-            receivedChunks = null
-            receivedChunkCount = 0
+            resetAssemblerLocked()
         }
     }
 
@@ -275,6 +287,7 @@ object PcClipboardStore {
 
         val pktType = packet[0].toInt() and 0xFF
         var completedItem: ReceivedClipboardItem? = null
+        var snapshotToPersist: List<ReceivedClipboardItem>? = null
 
         synchronized(lock) {
             when (pktType) {
@@ -287,7 +300,8 @@ object PcClipboardStore {
                     val totalLen = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
                     val crc16 = (packet[4].toInt() and 0xFF) or ((packet[5].toInt() and 0xFF) shl 8)
                     val totalChunks = (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
-                    if (totalLen <= 0 || totalLen > MAX_CLIP_BYTES || totalChunks <= 0) {
+                    val maxAllowedChunks = minOf(totalLen, MAX_CLIP_CHUNKS)
+                    if (totalLen <= 0 || totalLen > MAX_CLIP_BYTES || totalChunks <= 0 || totalChunks > maxAllowedChunks) {
                         lastAssemblerError = "收到非法剪贴板头 (len=$totalLen, chunks=$totalChunks)"
                         Log.w(TAG, lastAssemblerError!!)
                         LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
@@ -300,6 +314,7 @@ object PcClipboardStore {
                     expectedTotalChunks = totalChunks
                     receivedChunks = arrayOfNulls(totalChunks)
                     receivedChunkCount = 0
+                    receivedByteCount = 0
                     lastAssemblerError = null
                     Log.d(TAG, "Clipboard RX start: msg=$msgId len=$totalLen chunks=$totalChunks crc=0x${crc16.toString(16)}")
                 }
@@ -313,9 +328,18 @@ object PcClipboardStore {
                         Log.w(TAG, "Ignoring unexpected DATA packet msg=$msgId seq=$seq active=$activeMsgId")
                         return
                     }
+                    val payloadLen = packet.size - 4
                     if (chunks[seq] == null) {
+                        if (receivedByteCount + payloadLen > MAX_CLIP_BYTES || receivedByteCount + payloadLen > expectedTotalLen) {
+                            lastAssemblerError = "剪贴板接收超出声明长度 (${receivedByteCount + payloadLen}/$expectedTotalLen)"
+                            Log.e(TAG, lastAssemblerError!!)
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
+                            resetAssemblerLocked()
+                            return
+                        }
                         chunks[seq] = packet.copyOfRange(4, packet.size)
                         receivedChunkCount++
+                        receivedByteCount += payloadLen
                     }
                     if (receivedChunkCount == expectedTotalChunks) {
                         val out = ByteArrayOutputStream(expectedTotalLen)
@@ -332,8 +356,10 @@ object PcClipboardStore {
                         } else {
                             val decoded = String(fullBytes, Charsets.UTF_8)
                             val now = System.currentTimeMillis()
+                            val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
+                            lastGeneratedId = uniqueId
                             val item = ReceivedClipboardItem(
-                                id = now,
+                                id = uniqueId,
                                 text = decoded,
                                 timestampMs = now,
                                 byteCount = fullBytes.size
@@ -342,7 +368,7 @@ object PcClipboardStore {
                             while (history.size > MAX_HISTORY) {
                                 history.removeAt(history.lastIndex)
                             }
-                            saveHistoryLocked(appContext)
+                            snapshotToPersist = history.toList()
                             lastAssemblerError = null
                             resetAssemblerLocked()
                             completedItem = item
@@ -362,6 +388,7 @@ object PcClipboardStore {
             Unit
         }
 
+        snapshotToPersist?.let { persistHistoryAsync(appContext, it) }
         val item = completedItem ?: return
         notifyListeners()
 
@@ -407,9 +434,10 @@ object PcClipboardStore {
 
         ensureNotificationChannel(context)
 
+        // 仅传 item.id，避免将敏感剪贴板正文放进跨进程 PendingIntent Extra
         val copyIntent = Intent(context, LiteKeyboardActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_COPY_CLIPBOARD_TEXT, item.text)
+            putExtra(EXTRA_COPY_CLIPBOARD_ID, item.id)
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, NOTIFICATION_ID, copyIntent, pendingFlags)
@@ -421,12 +449,21 @@ object PcClipboardStore {
             singleLinePreview
         }
 
+        val publicNotif = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notif_carekey)
+            .setContentTitle("收到电脑剪贴板")
+            .setContentText("已接收 ${item.text.length} 字，解锁后点击一键复制")
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+
         val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_carekey)
             .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
             .setContentText(preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotif)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(0, "一键复制", pendingIntent)
@@ -460,21 +497,35 @@ object PcClipboardStore {
         expectedTotalChunks = 0
         receivedChunks = null
         receivedChunkCount = 0
+        receivedByteCount = 0
     }
 
     private fun loadHistoryLocked(context: Context) {
         history.clear()
-        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_HISTORY, "[]") ?: "[]"
+        val file = File(context.filesDir, HISTORY_FILE_NAME)
+        val raw: String? = if (file.exists()) {
+            runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
+        } else {
+            // 一次性从旧版 hidble_prefs 迁移出剪贴板历史，避免阻塞主题/设置读取
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val legacy = prefs.getString(LEGACY_KEY_HISTORY, null)
+            if (!legacy.isNullOrBlank()) {
+                prefs.edit().remove(LEGACY_KEY_HISTORY).apply()
+            }
+            legacy
+        }
+        if (raw.isNullOrBlank()) return
         runCatching {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val text = obj.optString("text", "")
                 if (text.isEmpty()) continue
+                val id = obj.optLong("id", i.toLong())
+                if (id > lastGeneratedId) lastGeneratedId = id
                 history.add(
                     ReceivedClipboardItem(
-                        id = obj.optLong("id", i.toLong()),
+                        id = id,
                         text = text,
                         timestampMs = obj.optLong("ts", 0L),
                         byteCount = obj.optInt("bytes", text.toByteArray(Charsets.UTF_8).size)
@@ -482,24 +533,40 @@ object PcClipboardStore {
                 )
             }
         }
+        if (!file.exists() && history.isNotEmpty()) {
+            persistHistoryAsync(context, history.toList())
+        }
     }
 
-    private fun saveHistoryLocked(context: Context) {
-        val arr = JSONArray()
-        history.take(MAX_HISTORY).forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("text", item.text)
-                    put("ts", item.timestampMs)
-                    put("bytes", item.byteCount)
+    private fun persistHistoryAsync(context: Context, items: List<ReceivedClipboardItem>) {
+        val appContext = context.applicationContext
+        val snapshot = items.take(MAX_HISTORY)
+        ioExecutor.execute {
+            runCatching {
+                val arr = JSONArray()
+                snapshot.forEach { item ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("id", item.id)
+                            put("text", item.text)
+                            put("ts", item.timestampMs)
+                            put("bytes", item.byteCount)
+                        }
+                    )
                 }
-            )
+                val atomic = AtomicFile(File(appContext.filesDir, HISTORY_FILE_NAME))
+                val out = atomic.startWrite()
+                try {
+                    out.write(arr.toString().toByteArray(Charsets.UTF_8))
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
+            }.onFailure {
+                Log.e(TAG, "Failed to persist clipboard history", it)
+            }
         }
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_HISTORY, arr.toString())
-            .apply()
     }
 
     private fun notifyListeners() {

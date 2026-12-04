@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -58,6 +59,8 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -93,7 +96,13 @@ fun ExpandedBlockEditorScreen(
     patientTitle: String,
     deptDiseaseLabel: String,
     block: PatientBlock,
+    isCardiology: Boolean = false,
     hasAdmissionContext: Boolean = false,
+    hasPrelimDxContext: Boolean = false,
+    hasCourseAiContext: Boolean = false,
+    quickImportLabel: String? = null,
+    quickImportText: String = "",
+    onQuickImportMissing: (() -> Unit)? = null,
     unicodeMode: Int,
     macHexEnabled: Boolean,
     phrases: List<String>,
@@ -129,19 +138,32 @@ fun ExpandedBlockEditorScreen(
         }
     }
 
-    val isDdx = block.sectionKey == SectionKeys.DDX || block.title.contains("鉴别诊断")
+    val isDdx = block.sectionKey == SectionKeys.DDX || block.sectionKey == SectionKeys.ROUND_DDX || block.title.contains("鉴别诊断")
+    val isDxBasis = block.sectionKey == SectionKeys.DX_BASIS ||
+        (block.sectionKey != SectionKeys.ROUND_ANALYSIS && block.title.contains("诊断依据") && !block.title.contains("病情分析"))
+    val isCourseAnalysisOrPlan = block.sectionKey == SectionKeys.ROUND_ANALYSIS || block.sectionKey == SectionKeys.ROUND_PLAN
     val isFromAdmissionCapable = block.sectionKey in setOf(
         SectionKeys.CASE_SUMMARY,
-        SectionKeys.PRELIM_DX,
-        SectionKeys.DX_BASIS
+        SectionKeys.PRELIM_DX
     )
     val aiActionLabel = when {
+        isDxBasis -> if (hasPrelimDxContext) "AI 依诊断生成" else "AI 生成依据"
+        isCourseAnalysisOrPlan -> if (block.sectionKey == SectionKeys.ROUND_PLAN && !block.title.contains("分析")) {
+            "AI 生成计划"
+        } else {
+            "AI 生成分析/计划"
+        }
         isDdx && tfv.text.isNotBlank() -> "AI 润色鉴别"
         isDdx && hasAdmissionContext -> "AI 生成鉴别"
         isFromAdmissionCapable && tfv.text.isBlank() && hasAdmissionContext -> "AI 依入院生成"
         else -> "AI 润色"
     }
     val smartPlaceholder = when {
+        isDxBasis -> "修改或确认「初步诊断」后，点下方「$aiActionLabel」即可依据当前最新初步诊断与入院采集信息逐条生成诊断依据…"
+        isCourseAnalysisOrPlan && hasCourseAiContext -> "可在此填入今日新变化、新医嘱要点，点下方「$aiActionLabel」即可自动结合首程基线与本次已录症状查体、辅助检查生成正文…"
+        isCourseAnalysisOrPlan -> "在此输入今日病情变化与新医嘱要点，点下方「$aiActionLabel」即可结合首程生成规范的病情分析或诊疗计划…"
+        block.sectionKey == SectionKeys.ROUND_LABS -> "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果…"
+        isDdx && quickImportLabel != null -> "可点上方「$quickImportLabel」直接沿用首程鉴别后修改，或输入拟鉴别病名点「$aiActionLabel」…"
         isDdx -> "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
         isFromAdmissionCapable && hasAdmissionContext -> "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
         block.templateHint.isNotBlank() -> "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「AI 润色」规范整理，再一键发送到电脑。"
@@ -149,6 +171,7 @@ fun ExpandedBlockEditorScreen(
     }
 
     ImmersiveTextEditorCore(
+        editorKey = block.id,
         title = block.title,
         subtitlePrefix = "$patientTitle · $deptDiseaseLabel",
         placeholder = smartPlaceholder,
@@ -156,11 +179,19 @@ fun ExpandedBlockEditorScreen(
         aiActionLabel = aiActionLabel,
         textValue = tfv,
         onTextValueChange = { next ->
+            val textChanged = next.text != tfv.text
             tfv = next
-            onUpdateContent(next.text)
+            if (textChanged) {
+                onUpdateContent(next.text)
+            }
         },
         templateHint = block.templateHint,
         sectionKey = block.sectionKey,
+        isCardiology = isCardiology,
+        allowDestructiveLongPressPaste = false,
+        quickImportLabel = quickImportLabel,
+        quickImportText = quickImportText,
+        onQuickImportMissing = onQuickImportMissing,
         unicodeMode = unicodeMode,
         macHexEnabled = macHexEnabled,
         phrases = phrases,
@@ -220,6 +251,7 @@ fun MinimalImmersiveEditorScreen(
     onClose: () -> Unit
 ) {
     ImmersiveTextEditorCore(
+        editorKey = "minimal_immersive",
         title = "沉浸输入",
         subtitlePrefix = "极简模式",
         placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n支持「AI 润色」整理，长按「粘贴」可直接粘贴并发送。",
@@ -229,6 +261,11 @@ fun MinimalImmersiveEditorScreen(
         onTextValueChange = onTextChange,
         templateHint = "",
         sectionKey = SectionKeys.FREE,
+        isCardiology = false,
+        allowDestructiveLongPressPaste = true,
+        quickImportLabel = null,
+        quickImportText = "",
+        onQuickImportMissing = null,
         unicodeMode = unicodeMode,
         macHexEnabled = macHexEnabled,
         phrases = phrases,
@@ -259,6 +296,7 @@ fun MinimalImmersiveEditorScreen(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ImmersiveTextEditorCore(
+    editorKey: String,
     title: String,
     subtitlePrefix: String,
     placeholder: String,
@@ -268,6 +306,11 @@ private fun ImmersiveTextEditorCore(
     onTextValueChange: (TextFieldValue) -> Unit,
     templateHint: String,
     sectionKey: String,
+    isCardiology: Boolean,
+    allowDestructiveLongPressPaste: Boolean,
+    quickImportLabel: String?,
+    quickImportText: String,
+    onQuickImportMissing: (() -> Unit)?,
     unicodeMode: Int,
     macHexEnabled: Boolean,
     phrases: List<String>,
@@ -301,13 +344,38 @@ private fun ImmersiveTextEditorCore(
     val imeVisible = WindowInsets.isImeVisible
     val editorLocked = outputProgress.active || aiPolishing
 
-    val qcChecklist = remember(sectionKey) {
-        ClinicalQualityGuard.checklistFor(sectionKey)
+    val qcChecklist = remember(sectionKey, isCardiology) {
+        ClinicalQualityGuard.checklistFor(sectionKey, isCardiology)
     }
-    var qcExpanded by remember(sectionKey) { mutableStateOf(false) }
+    var qcExpanded by remember(editorKey, sectionKey) { mutableStateOf(false) }
 
-    var hintExpanded by remember(title, templateHint) {
+    var hintExpanded by remember(editorKey, templateHint) {
         mutableStateOf(templateHint.isNotBlank() && textValue.text.isBlank())
+    }
+    var pendingLongPressPasteClip by remember(editorKey) { mutableStateOf<String?>(null) }
+    var pendingQuickImportText by remember(editorKey) { mutableStateOf<String?>(null) }
+
+    fun handleLongPressPaste() {
+        val clip = onReadClipboard()
+        if (clip.isBlank()) return
+        if (allowDestructiveLongPressPaste || textValue.text.isBlank()) {
+            onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+            onSendText(clip)
+        } else {
+            pendingLongPressPasteClip = clip
+        }
+    }
+
+    fun handleQuickImport() {
+        if (quickImportText.isBlank()) {
+            onQuickImportMissing?.invoke()
+            return
+        }
+        if (textValue.text.isBlank()) {
+            onTextValueChange(TextFieldValue(quickImportText, TextRange(quickImportText.length)))
+        } else {
+            pendingQuickImportText = quickImportText
+        }
     }
 
     fun insertAtCursor(snippet: String) {
@@ -590,6 +658,60 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
+                // 2.22 联动导入快捷条（如首程初步诊断同步入院、主治/主任查房从首程一键导入诊断依据或鉴别诊断）
+                if (!quickImportLabel.isNullOrBlank()) {
+                    val hasSource = quickImportText.isNotBlank()
+                    Surface(
+                        onClick = {
+                            if (!editorLocked) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                handleQuickImport()
+                            }
+                        },
+                        enabled = !editorLocked,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (hasSource) ExpressiveAccents.Teal.copy(alpha = 0.14f) else cs.surfaceContainerHigh,
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasSource) ExpressiveAccents.Teal.copy(alpha = 0.3f) else cs.outlineVariant.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPasteGo,
+                                contentDescription = quickImportLabel,
+                                tint = if (hasSource) ExpressiveAccents.Teal else cs.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(7.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = quickImportLabel,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (hasSource) ExpressiveAccents.Teal else cs.onSurfaceVariant
+                                )
+                                Text(
+                                    text = if (hasSource) {
+                                        "一键带入已有正文（${quickImportText.length} 字），可直接在此基础上修改"
+                                    } else {
+                                        "尚未在入院/首次病程中录入对应内容，录入后即可一键导入"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 2.25 AI 润色进度 / 撤销还原 / 错误反馈条
                 if (aiPolishing) {
                     Surface(
@@ -645,26 +767,25 @@ private fun ImmersiveTextEditorCore(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(Modifier.width(6.dp))
-                            if (!aiConfigured) {
-                                Text(
-                                    text = "去配置",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.primary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            onDismissAiError()
-                                            onOpenAiSettings()
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
-                            }
+                            Text(
+                                text = "去配置",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onDismissAiError()
+                                        onOpenAiSettings()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.Clear,
                                 contentDescription = "关闭提示",
                                 tint = cs.onErrorContainer,
                                 modifier = Modifier
-                                    .size(18.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .size(20.dp)
                                     .clip(CircleShape)
                                     .clickable { onDismissAiError() }
                             )
@@ -783,11 +904,7 @@ private fun ImmersiveTextEditorCore(
                         },
                         onLongPressPasteAndSend = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val clip = onReadClipboard()
-                            if (clip.isNotBlank()) {
-                                onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
-                                onSendText(clip)
-                            }
+                            handleLongPressPaste()
                         }
                     )
                     if (textValue.text.isNotBlank() && !aiPolishing) {
@@ -874,11 +991,7 @@ private fun ImmersiveTextEditorCore(
                         },
                         onLongPressPasteAndSend = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val clip = onReadClipboard()
-                            if (clip.isNotBlank()) {
-                                onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
-                                onSendText(clip)
-                            }
+                            handleLongPressPaste()
                         }
                     )
                     if (textValue.text.isNotBlank() && !aiPolishing) {
@@ -1003,6 +1116,72 @@ private fun ImmersiveTextEditorCore(
                 }
             }
         }
+    }
+
+    pendingQuickImportText?.let { importContent ->
+        AlertDialog(
+            onDismissRequest = { pendingQuickImportText = null },
+            title = { Text(quickImportLabel ?: "导入内容") },
+            text = {
+                Text("当前信息块已有 ${textValue.text.length} 字，为防误覆盖请选择导入方式：")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingQuickImportText = null
+                    val merged = "${textValue.text.trimEnd()}\n\n$importContent"
+                    onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
+                }) {
+                    Text("追加到末尾", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingQuickImportText = null }) {
+                        Text("取消")
+                    }
+                    TextButton(onClick = {
+                        pendingQuickImportText = null
+                        onTextValueChange(TextFieldValue(importContent, TextRange(importContent.length)))
+                    }) {
+                        Text("覆盖当前正文", color = cs.error, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
+    }
+
+    pendingLongPressPasteClip?.let { clip ->
+        AlertDialog(
+            onDismissRequest = { pendingLongPressPasteClip = null },
+            title = { Text("当前信息块已有正文") },
+            text = {
+                Text("检测到当前已录入 ${textValue.text.length} 字，为防误清空病历草稿，请选择长按粘贴后的操作：")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingLongPressPasteClip = null
+                    val merged = "${textValue.text.trimEnd()}\n$clip"
+                    onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
+                    onSendText(clip)
+                }) {
+                    Text("追加并发送粘贴内容", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { pendingLongPressPasteClip = null }) {
+                        Text("取消")
+                    }
+                    TextButton(onClick = {
+                        pendingLongPressPasteClip = null
+                        onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+                        onSendText(clip)
+                    }) {
+                        Text("覆盖并发送", color = cs.error, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
     }
 }
 

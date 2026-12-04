@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -61,6 +61,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -73,8 +74,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.CourseNoteGroup
@@ -84,12 +87,8 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.ReceivedClipboardItem
-import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val blockPaletteAccents = listOf(
     ExpressiveAccents.Ocean,
@@ -127,7 +126,8 @@ fun BlockWorkspaceScreen(
     statusBanner: StatusBannerState,
     aiConfigured: Boolean,
     aiBatchBusyTag: String?,
-    aiBatchError: String?,
+    aiBatchErrorTag: String?,
+    aiBatchErrorMessage: String?,
     canUndoBatchTag: String?,
     latestClip: ReceivedClipboardItem?,
     totalClipCount: Int,
@@ -160,7 +160,7 @@ fun BlockWorkspaceScreen(
     onRenameBlock: (PatientBlock) -> Unit,
     onPasteToBlock: (PatientBlock) -> Unit,
     onSendSingleBlock: (PatientBlock) -> Unit,
-    onMoveBlock: (PatientBlock, Int) -> Unit,
+    onMoveBlock: (PatientBlock, Int, List<String>) -> Unit,
     onDeleteBlock: (PatientBlock) -> Unit,
     onSendBatchBlocks: (RecordStage?) -> Unit,
     onTogglePause: () -> Unit,
@@ -177,6 +177,7 @@ fun BlockWorkspaceScreen(
         if (selectedStage == null) all
         else all.filter { it.stage == selectedStage }
     }
+    val visibleBlockIds = remember(visibleBlocks) { visibleBlocks.map { it.id } }
     val courseGroups = remember(patient?.blocks, courseSortAscending) {
         patient?.let { PatientNotesStore.extractCourseGroups(it, ascending = courseSortAscending) }.orEmpty()
     }
@@ -189,17 +190,11 @@ fun BlockWorkspaceScreen(
         cs = cs
     )
 
-    val modeShort = when (unicodeMode) {
-        TypingEngine.MODE_GBK -> "GBK"
-        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六" else "Win十六"
-        TypingEngine.MODE_DECIMAL -> "十进制"
-        else -> "Alt+X"
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -210,48 +205,14 @@ fun BlockWorkspaceScreen(
     ) {
         // 1. 顶部双药丸栏：左双链路状态，右模式/速度速切
         item(key = "top_bar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                DualLinkStatusPill(
-                    display = dualLink,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenConnection()
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenQuickModeSheet()
-                    },
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.primaryContainer,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "快速切换模式与速度",
-                            tint = cs.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "$modeShort·${speedLevel}档",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = cs.onPrimaryContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+            TopDualLinkBar(
+                dualLink = dualLink,
+                unicodeMode = unicodeMode,
+                speedLevel = speedLevel,
+                macHexEnabled = macHexEnabled,
+                onOpenConnection = onOpenConnection,
+                onOpenQuickModeSheet = onOpenQuickModeSheet
+            )
         }
 
         if (patient == null) {
@@ -498,7 +459,7 @@ fun BlockWorkspaceScreen(
                         aiConfigured = aiConfigured,
                         parsing = aiBatchBusyTag == "admission",
                         otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != "admission",
-                        errorText = if (aiBatchBusyTag == null) aiBatchError else null,
+                        errorText = if (aiBatchBusyTag == null && aiBatchErrorTag == "admission") aiBatchErrorMessage else null,
                         canUndo = canUndoBatchTag == "admission",
                         onCaptureChange = onUpdateAdmissionCapture,
                         onPaste = onPasteAdmissionCapture,
@@ -634,14 +595,13 @@ fun BlockWorkspaceScreen(
                         val accent = blockPaletteAccents[groupIdx % blockPaletteAccents.size]
                         CourseNoteGroupCard(
                             group = group,
-                            patientBlocks = patient.blocks,
                             expanded = expandedCourseGroupId == group.groupId,
                             accent = accent,
                             sendingBusy = outputProgress.active,
                             aiConfigured = aiConfigured,
                             aiGeneratingThis = aiBatchBusyTag == group.groupId,
                             otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != group.groupId,
-                            aiErrorText = if (expandedCourseGroupId == group.groupId && aiBatchBusyTag == null) aiBatchError else null,
+                            aiErrorText = if (aiBatchBusyTag == null && aiBatchErrorTag == group.groupId) aiBatchErrorMessage else null,
                             canUndoThis = canUndoBatchTag == group.groupId,
                             onTriggerFirstCourseAi = { onTriggerFirstCourseAiGenerate(group) },
                             onCancelBatchAi = onCancelBatchAi,
@@ -721,21 +681,20 @@ fun BlockWorkspaceScreen(
             } else {
                 itemsIndexed(visibleBlocks, key = { _, b -> b.id }) { index, block ->
                     val accent = blockPaletteAccents[index % blockPaletteAccents.size]
-                    val fullIdx = patient.blocks.indexOfFirst { it.id == block.id }
                     PatientBlockCard(
                         block = block,
                         index = index,
                         showStageTag = selectedStage == null,
-                        canMoveUp = fullIdx > 0,
-                        canMoveDown = fullIdx in 0 until patient.blocks.lastIndex,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < visibleBlocks.lastIndex,
                         accent = accent,
                         sendingBusy = outputProgress.active,
                         onExpand = { onExpandBlock(block) },
                         onRename = { onRenameBlock(block) },
                         onPaste = { onPasteToBlock(block) },
                         onSendSingle = { onSendSingleBlock(block) },
-                        onMoveUp = { onMoveBlock(block, -1) },
-                        onMoveDown = { onMoveBlock(block, 1) },
+                        onMoveUp = { onMoveBlock(block, -1, visibleBlockIds) },
+                        onMoveDown = { onMoveBlock(block, 1, visibleBlockIds) },
                         onDelete = { onDeleteBlock(block) }
                     )
                 }
@@ -794,16 +753,17 @@ fun BlockWorkspaceScreen(
 
         // 7. 电脑剪贴板速览卡（点「存为新块」直接导入到当前患者）
         item(key = "latest_clip") {
-            BlockWorkspaceClipMiniCard(
+            SharedClipboardMiniCard(
                 boardState = boardState,
                 receiveEnabled = receiveEnabled,
                 autoCopyEnabled = autoCopyEnabled,
                 latest = latestClip,
                 totalCount = totalClipCount,
                 errorText = clipError,
+                secondaryActionLabel = "存为新块",
                 onCardClick = onOpenInbox,
                 onCopy = onCopyLatestClip,
-                onImportAsBlock = onImportLatestClipAsBlock
+                onSecondaryAction = onImportLatestClipAsBlock
             )
         }
     }
@@ -822,7 +782,10 @@ private fun StageFilterPill(
         color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
         modifier = Modifier
             .clip(CircleShape)
-            .clickable {
+            .selectable(
+                selected = selected,
+                role = Role.Tab
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
@@ -907,6 +870,23 @@ private fun AdmissionUnifiedCaptureCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (!expanded && !parsing && canUndo) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "整批撤销",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = cs.primary,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(cs.primaryContainer.copy(alpha = 0.7f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onUndo()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "收起" else "展开",
@@ -915,7 +895,7 @@ private fun AdmissionUnifiedCaptureCard(
                 )
             }
 
-            AnimatedVisibility(visible = expanded || parsing || canUndo) {
+            AnimatedVisibility(visible = expanded || parsing) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -989,12 +969,25 @@ private fun AdmissionUnifiedCaptureCard(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "去配置",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.primary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onDismissError()
+                                            onOpenAiSettings()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
                                 Icon(
                                     imageVector = Icons.Rounded.Clear,
                                     contentDescription = "关闭错误",
                                     tint = cs.onErrorContainer,
                                     modifier = Modifier
-                                        .size(18.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(20.dp)
                                         .clip(CircleShape)
                                         .clickable { onDismissError() }
                                 )
@@ -1091,7 +1084,6 @@ private fun AdmissionUnifiedCaptureCard(
 @Composable
 private fun CourseNoteGroupCard(
     group: CourseNoteGroup,
-    patientBlocks: List<PatientBlock>,
     expanded: Boolean,
     accent: Color,
     sendingBusy: Boolean,
@@ -1114,12 +1106,13 @@ private fun CourseNoteGroupCard(
     onRenameBlock: (PatientBlock) -> Unit,
     onPasteToBlock: (PatientBlock) -> Unit,
     onSendSingleBlock: (PatientBlock) -> Unit,
-    onMoveBlock: (PatientBlock, Int) -> Unit,
+    onMoveBlock: (PatientBlock, Int, List<String>) -> Unit,
     onDeleteBlock: (PatientBlock) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val (badgeBg, badgeFg) = expressiveTonalPair(accent)
+    val groupBlockIds = remember(group.blocks) { group.blocks.map { it.id } }
 
     val dateParts = group.dateText.trim().split(' ')
     val mdPart = dateParts.getOrNull(0)?.let { d ->
@@ -1198,7 +1191,7 @@ private fun CourseNoteGroupCard(
                 val canSendGroup = !sendingBusy && group.filledCount > 0
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(if (canSendGroup) cs.primaryContainer else cs.surfaceContainerHigh)
                         .clickable(enabled = canSendGroup) {
@@ -1211,7 +1204,7 @@ private fun CourseNoteGroupCard(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
                         contentDescription = "发送整次病程到电脑",
                         tint = if (canSendGroup) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
                 Spacer(Modifier.width(4.dp))
@@ -1264,7 +1257,7 @@ private fun CourseNoteGroupCard(
                                             color = ExpressiveAccents.Indigo
                                         )
                                         Text(
-                                            text = "自动填入「病例特点 / 初步诊断 / 诊断依据」，诊疗计划留空",
+                                            text = "对齐入院初步诊断，生成「病例特点 / 诊断依据」（改完诊断后可在诊断依据内单独重生成）",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = cs.onSurfaceVariant
                                         )
@@ -1310,11 +1303,27 @@ private fun CourseNoteGroupCard(
                                 if (aiErrorText != null) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = "去配置",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = cs.primary,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    onDismissBatchAiError()
+                                                    onOpenAiSettings()
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
                                         Icon(
                                             imageVector = Icons.Rounded.Clear,
                                             contentDescription = "关闭",
                                             tint = cs.error,
-                                            modifier = Modifier.size(16.dp).clickable { onDismissBatchAiError() }
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onDismissBatchAiError() }
                                         )
                                     }
                                 } else if (canUndoThis) {
@@ -1334,21 +1343,20 @@ private fun CourseNoteGroupCard(
 
                     group.blocks.forEachIndexed { subIdx, block ->
                         val subAccent = blockPaletteAccents[subIdx % blockPaletteAccents.size]
-                        val fullIdx = patientBlocks.indexOfFirst { it.id == block.id }
                         PatientBlockCard(
                             block = block,
                             index = subIdx,
                             showStageTag = false,
-                            canMoveUp = fullIdx > 0,
-                            canMoveDown = fullIdx in 0 until patientBlocks.lastIndex,
+                            canMoveUp = subIdx > 0,
+                            canMoveDown = subIdx < group.blocks.lastIndex,
                             accent = subAccent,
                             sendingBusy = sendingBusy,
                             onExpand = { onExpandBlock(block) },
                             onRename = { onRenameBlock(block) },
                             onPaste = { onPasteToBlock(block) },
                             onSendSingle = { onSendSingleBlock(block) },
-                            onMoveUp = { onMoveBlock(block, -1) },
-                            onMoveDown = { onMoveBlock(block, 1) },
+                            onMoveUp = { onMoveBlock(block, -1, groupBlockIds) },
+                            onMoveDown = { onMoveBlock(block, 1, groupBlockIds) },
                             onDelete = { onDeleteBlock(block) }
                         )
                     }
@@ -1625,17 +1633,18 @@ private fun BlockIconTiny(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     desc: String,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 32.dp,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(size)
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(15.dp))
+        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -1731,135 +1740,6 @@ fun ActiveSendingProgressCard(
                     ),
                     modifier = Modifier.weight(1f)
                 )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun BlockWorkspaceClipMiniCard(
-    boardState: BoardLinkSnapshot,
-    receiveEnabled: Boolean,
-    autoCopyEnabled: Boolean,
-    latest: ReceivedClipboardItem?,
-    totalCount: Int,
-    errorText: String?,
-    onCardClick: () -> Unit,
-    onCopy: () -> Unit,
-    onImportAsBlock: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val (badgeText, badgeColor) = when {
-        boardState.clipboardSubscribed -> (if (autoCopyEnabled) "自动复制" else "双向就绪") to ExpressiveAccents.Safe
-        boardState.connected && !receiveEnabled -> "已关接收" to ExpressiveAccents.Caution
-        boardState.connected -> "单向固件" to cs.onSurfaceVariant
-        else -> (if (receiveEnabled) "待连接" else "已关闭") to cs.onSurfaceVariant
-    }
-
-    Surface(
-        onClick = onCardClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OrionTonalIcon(
-                    icon = Icons.Rounded.ContentCopy,
-                    accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
-                    shape = MaterialShapes.Cookie6Sided.toShape(),
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    val timeLabel = latest?.timestampMs?.takeIf { it > 0L }?.let {
-                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
-                    }
-                    Text(
-                        text = if (timeLabel != null) "来自电脑 · $timeLabel" else "来自电脑剪贴板",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurface
-                    )
-                    Text(
-                        text = errorText ?: if (latest != null) {
-                            "${latest.text.length} 字 · 共 $totalCount 条历史"
-                        } else {
-                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）即传至此"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (errorText != null) cs.error else cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (latest != null) {
-                Text(
-                    text = latest.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cs.surfaceContainerLowest)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = onCopy,
-                        shape = CircleShape,
-                        color = cs.primaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("复制", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
-                        }
-                    }
-                    Surface(
-                        onClick = onImportAsBlock,
-                        shape = CircleShape,
-                        color = cs.secondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("存为新块", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
-                        }
-                    }
-                }
             }
         }
     }

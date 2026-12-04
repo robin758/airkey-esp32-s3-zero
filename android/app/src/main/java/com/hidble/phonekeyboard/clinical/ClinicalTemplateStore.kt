@@ -2,6 +2,7 @@ package com.hidble.phonekeyboard.clinical
 
 import android.content.Context
 import android.util.Log
+import androidx.core.util.AtomicFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,16 +36,24 @@ object ClinicalTemplateStore {
     private var initialized = false
     private val _departments = MutableStateFlow<List<DepartmentNode>>(emptyList())
     val departments: StateFlow<List<DepartmentNode>> = _departments.asStateFlow()
+    private val _loadError = MutableStateFlow<String?>(null)
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
     fun initialize(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
             if (initialized) return
             initialized = true
+            val file = File(app.filesDir, FILE_NAME)
             val loaded = loadFromDiskLocked(app)
-            val list = if (loaded.isEmpty()) {
+            val list = if (loaded == null) {
+                // 文件存在但解析损坏：已保留 .corrupt.<ts>.bak 备份，内存中用默认模板兜底但不立即覆写损坏原文件
+                ClinicalTemplateCatalog.buildDefaultDepartments()
+            } else if (loaded.isEmpty()) {
                 val defaults = ClinicalTemplateCatalog.buildDefaultDepartments()
-                saveToDiskLocked(app, defaults)
+                if (!file.exists()) {
+                    saveToDiskLocked(app, defaults)
+                }
                 defaults
             } else {
                 val migrated = migrateToSixStages(loaded)
@@ -239,6 +248,37 @@ object ClinicalTemplateStore {
         }
     }
 
+    fun renameDocCategory(
+        context: Context,
+        deptId: String,
+        diseaseId: String,
+        categoryId: String,
+        newTitle: String,
+        newDeadlineHint: String? = null
+    ) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        updateTree(context) { list ->
+            list.map { dept ->
+                if (dept.id != deptId) dept
+                else dept.copy(
+                    diseases = dept.diseases.map { dis ->
+                        if (dis.id != diseaseId) dis
+                        else dis.copy(
+                            categories = dis.categories.map { cat ->
+                                if (cat.id != categoryId) cat
+                                else cat.copy(
+                                    title = clean,
+                                    deadlineHint = newDeadlineHint?.trim() ?: cat.deadlineHint
+                                )
+                            }
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     fun deleteDocCategory(context: Context, deptId: String, diseaseId: String, categoryId: String) {
         updateTree(context) { list ->
             list.map { dept ->
@@ -348,14 +388,15 @@ object ClinicalTemplateStore {
     }
 
     fun suggestedExportFileName(): String {
-        val date = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+        val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         return "CareKey_模板库_$date.json"
     }
 
     /**
      * 向下兼容无损升级：
      *  1. 确保首位存在「通用科室」（不覆盖用户已自建的其他科室与病种）；
-     *  2. 将旧版 3 阶段模板自动对齐到 6 栏目（入院/病程/评估/沟通/出院/其他），并补齐「其他文书」分类。
+     *  2. 将旧版 3 阶段模板自动对齐到 6 栏目（入院/病程/评估/沟通/出院/其他），严格区分「出院评估(评估)」与「出院记录(出院)」；
+     *  3. 自动清洗早期版本误迁移造成的重复「出院评估」节点并升级其 sectionKey 为 DISCHARGE_ASSESS。
      */
     private fun migrateToSixStages(list: List<DepartmentNode>): List<DepartmentNode> {
         val withGeneral = if (list.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
@@ -367,53 +408,129 @@ object ClinicalTemplateStore {
             dept.copy(
                 diseases = dept.diseases.map { dis ->
                     val upgradedCats = dis.categories.map { cat ->
+                        val isAssess = cat.title.contains("评估")
+                        val isComm = cat.title.contains("沟通")
                         val targetStage = when {
-                            cat.title.contains("评估") && cat.stage == RecordStage.ADMISSION -> RecordStage.ASSESSMENT
-                            cat.title.contains("沟通") && cat.stage != RecordStage.COMMUNICATION -> RecordStage.COMMUNICATION
-                            cat.title.contains("出院") && cat.stage != RecordStage.DISCHARGE -> RecordStage.DISCHARGE
+                            isAssess && (cat.stage == RecordStage.ADMISSION || (cat.title.contains("出院评估") && cat.stage == RecordStage.DISCHARGE)) ->
+                                RecordStage.ASSESSMENT
+                            isComm && cat.stage != RecordStage.COMMUNICATION ->
+                                RecordStage.COMMUNICATION
+                            cat.title.contains("出院") && !isAssess && !isComm && cat.stage != RecordStage.DISCHARGE ->
+                                RecordStage.DISCHARGE
                             else -> cat.stage
                         }
-                        val stageFixed = if (targetStage != cat.stage) {
-                            cat.copy(
-                                stage = targetStage,
-                                blocks = cat.blocks.map { it.copy(stage = targetStage) }
-                            )
+                        val fixedBlocks = cat.blocks.map { blk ->
+                            val fixedKey = if (cat.title.contains("出院评估") && blk.sectionKey == SectionKeys.ADMISSION_ASSESS) {
+                                SectionKeys.DISCHARGE_ASSESS
+                            } else {
+                                blk.sectionKey
+                            }
+                            if (targetStage != blk.stage || fixedKey != blk.sectionKey) {
+                                blk.copy(stage = targetStage, sectionKey = fixedKey)
+                            } else {
+                                blk
+                            }
+                        }
+                        val stageFixed = if (targetStage != cat.stage || fixedBlocks != cat.blocks) {
+                            cat.copy(stage = targetStage, blocks = fixedBlocks)
                         } else {
                             cat
                         }
-                        // 无损将旧版首次病程的「初步诊断与诊断依据」拆为独立的「初步诊断」+「诊断依据」（共 5 块）
-                        if (stageFixed.stage == RecordStage.COURSE &&
-                            stageFixed.title.contains("首次病程") &&
-                            stageFixed.blocks.none { it.sectionKey == SectionKeys.PRELIM_DX }
-                        ) {
+                        // 1. 首次病程无损升级：补齐独立「初步诊断」，并将旧版纯提示「诊疗计划」升级为默认预填正文模板（用户已手改过则保留）
+                        val afterFirstCourse = if (stageFixed.stage == RecordStage.COURSE && stageFixed.title.contains("首次病程")) {
                             val nextBlocks = stageFixed.blocks.toMutableList()
-                            val dxIdx = nextBlocks.indexOfFirst {
-                                it.sectionKey == SectionKeys.DX_BASIS || it.title.contains("诊断依据")
-                            }
-                            if (dxIdx >= 0) {
-                                val oldDx = nextBlocks[dxIdx]
-                                if (oldDx.title == "初步诊断与诊断依据") {
-                                    nextBlocks[dxIdx] = oldDx.copy(title = "诊断依据")
+                            if (nextBlocks.none { it.sectionKey == SectionKeys.PRELIM_DX }) {
+                                val dxIdx = nextBlocks.indexOfFirst {
+                                    it.sectionKey == SectionKeys.DX_BASIS || it.title.contains("诊断依据")
                                 }
-                                nextBlocks.add(dxIdx, ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
-                            } else {
-                                nextBlocks.add(ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
+                                if (dxIdx >= 0) {
+                                    val oldDx = nextBlocks[dxIdx]
+                                    if (oldDx.title == "初步诊断与诊断依据") {
+                                        nextBlocks[dxIdx] = oldDx.copy(title = "诊断依据")
+                                    }
+                                    nextBlocks.add(dxIdx, ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
+                                } else {
+                                    nextBlocks.add(ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
+                                }
+                            }
+                            val planIdx = nextBlocks.indexOfFirst { it.sectionKey == SectionKeys.PLAN || it.title == "诊疗计划" }
+                            if (planIdx >= 0) {
+                                val curPlan = nextBlocks[planIdx]
+                                val isLegacyHintOnly = !curPlan.prefillContent && (
+                                    curPlan.promptText.startsWith("按顺序写明：") ||
+                                        curPlan.promptText.startsWith("1. 护理监护饮食（") ||
+                                        curPlan.promptText.startsWith("1. 一级护理、心电监护、半坐位")
+                                    )
+                                if (isLegacyHintOnly) {
+                                    nextBlocks[planIdx] = ClinicalTemplateCatalog.buildFirstCoursePlanBlock(dis.id).copy(id = curPlan.id)
+                                }
                             }
                             stageFixed.copy(blocks = nextBlocks)
                         } else {
                             stageFixed
                         }
+
+                        // 2. 主治/主任查房记录无损升级：拆出独立空白「辅助检查」并为「症状与查体」提供默认预填底稿（保留用户自定义块）
+                        val afterWardRound = if (afterFirstCourse.stage == RecordStage.COURSE &&
+                            afterFirstCourse.title.contains("查房") &&
+                            afterFirstCourse.blocks.none { it.sectionKey == SectionKeys.ROUND_LABS } &&
+                            afterFirstCourse.blocks.any { it.title == "查房 · 症状、查体与新辅检" }
+                        ) {
+                            val fresh = ClinicalTemplateCatalog.buildWardRoundCategory(dis.id, dis.name)
+                            val legacyBuiltInTitles = setOf(
+                                "查房 · 症状、查体与新辅检",
+                                "查房 · 病情分析与诊断依据",
+                                "查房 · 鉴别诊断（递进更新）",
+                                "查房 · 诊疗计划"
+                            )
+                            val userExtraBlocks = afterFirstCourse.blocks.filterNot { it.title in legacyBuiltInTitles }
+                            afterFirstCourse.copy(blocks = fresh.blocks + userExtraBlocks)
+                        } else {
+                            afterFirstCourse
+                        }
+
+                        // 3. 日常病程记录无损升级：拆为「症状与体征(预填底稿) + 辅助检查(留空) + 病情分析与诊疗计划」（保留用户自定义块）
+                        val afterDaily = if (afterWardRound.stage == RecordStage.COURSE &&
+                            afterWardRound.title.contains("日常") &&
+                            afterWardRound.blocks.none { it.sectionKey == SectionKeys.ROUND_LABS } &&
+                            afterWardRound.blocks.any { it.title == "日常 · 症状体征与新辅检" }
+                        ) {
+                            val fresh = ClinicalTemplateCatalog.buildDailyCourseCategory(dis.id)
+                            val legacyBuiltInTitles = setOf("日常 · 症状体征与新辅检", "日常 · 病情分析与处理")
+                            val userExtraBlocks = afterWardRound.blocks.filterNot { it.title in legacyBuiltInTitles }
+                            afterWardRound.copy(blocks = fresh.blocks + userExtraBlocks)
+                        } else {
+                            afterWardRound
+                        }
+
+                        // 块级 id 去重防护，避免异常数据导致 LazyColumn 重复 Key 闪退
+                        val seenBlkIds = HashSet<String>()
+                        val uniqueBlocks = afterDaily.blocks.filter { seenBlkIds.add(it.id) }
+                        if (uniqueBlocks.size == afterDaily.blocks.size) afterDaily else afterDaily.copy(blocks = uniqueBlocks)
                     }
-                    val hasDaily = upgradedCats.any { it.stage == RecordStage.COURSE && it.title.contains("日常") }
+
+                    // 去重：清除因旧版迁移 Bug 反复生成的同 id 或重复「出院评估」分类（按出现顺序保留第一份）
+                    val seenCatIds = HashSet<String>()
+                    var seenDischargeAssess = false
+                    val dedupedCats = upgradedCats.filter { cat ->
+                        val isDisAssess = cat.stage == RecordStage.ASSESSMENT && cat.title.contains("出院评估")
+                        if (isDisAssess) {
+                            if (seenDischargeAssess) return@filter false
+                            seenDischargeAssess = true
+                        }
+                        seenCatIds.add(cat.id)
+                    }
+
+                    val hasDaily = dedupedCats.any { it.stage == RecordStage.COURSE && it.title.contains("日常") }
                     val withDaily = if (hasDaily) {
-                        upgradedCats
+                        dedupedCats
                     } else {
-                        val lastCourseIdx = upgradedCats.indexOfLast { it.stage == RecordStage.COURSE }
+                        val lastCourseIdx = dedupedCats.indexOfLast { it.stage == RecordStage.COURSE }
                         val dailyCat = ClinicalTemplateCatalog.buildDailyCourseCategory(dis.id)
                         if (lastCourseIdx >= 0) {
-                            upgradedCats.toMutableList().apply { add(lastCourseIdx + 1, dailyCat) }
+                            dedupedCats.toMutableList().apply { add(lastCourseIdx + 1, dailyCat) }
                         } else {
-                            upgradedCats + dailyCat
+                            dedupedCats + dailyCat
                         }
                     }
                     val hasDisAssess = withDaily.any { it.stage == RecordStage.ASSESSMENT && it.title.contains("出院评估") }
@@ -548,8 +665,10 @@ object ClinicalTemplateStore {
     }
 
     private fun parseDepartments(raw: String): List<DepartmentNode> = runCatching {
-        val root = JSONArray(raw)
-        buildList {
+        parseDepartmentsArray(JSONArray(raw))
+    }.getOrDefault(emptyList())
+
+    private fun parseDepartmentsArray(root: JSONArray): List<DepartmentNode> = buildList {
             for (i in 0 until root.length()) {
                 val dObj = root.optJSONObject(i) ?: continue
                 val dId = dObj.optString("id").ifBlank { "dept_$i" }
@@ -596,27 +715,41 @@ object ClinicalTemplateStore {
                 }
             }
         }
-    }.getOrDefault(emptyList())
 
-    private fun loadFromDiskLocked(context: Context): List<DepartmentNode> {
+    /** 返回 null 表示磁盘文件存在但 JSON 损坏（已备份 .corrupt.<ts>.bak） */
+    private fun loadFromDiskLocked(context: Context): List<DepartmentNode>? {
         val file = File(context.filesDir, FILE_NAME)
         if (!file.exists()) return emptyList()
-        return runCatching {
-            parseDepartments(file.readText(Charsets.UTF_8))
-        }.onFailure {
-            Log.e(TAG, "Failed to load template tree", it)
-        }.getOrDefault(emptyList())
+        return try {
+            val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            val parsed = parseDepartmentsStrict(raw)
+            _loadError.value = null
+            parsed
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load template tree, backing up corrupt file", e)
+            val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
+            runCatching { file.copyTo(backup, overwrite = true) }
+            _loadError.value = "模板库文件读取异常，已自动备份原文件至 ${backup.name}"
+            null
+        }
+    }
+
+    private fun parseDepartmentsStrict(raw: String): List<DepartmentNode> {
+        val root = JSONArray(raw)
+        return parseDepartmentsArray(root)
     }
 
     private fun saveToDiskLocked(context: Context, list: List<DepartmentNode>) {
         runCatching {
-            val target = File(context.filesDir, FILE_NAME)
-            val tmp = File(context.filesDir, "$FILE_NAME.tmp")
-            val payload = serializeDepartments(list).toString()
-            tmp.writeText(payload, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(payload, Charsets.UTF_8)
-                tmp.delete()
+            val atomic = AtomicFile(File(context.filesDir, FILE_NAME))
+            val payload = serializeDepartments(list).toString().toByteArray(Charsets.UTF_8)
+            val out = atomic.startWrite()
+            try {
+                out.write(payload)
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
             }
         }.onFailure {
             Log.e(TAG, "Failed to save template tree", it)

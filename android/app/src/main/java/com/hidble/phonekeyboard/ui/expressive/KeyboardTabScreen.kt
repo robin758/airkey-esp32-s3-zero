@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -39,46 +38,32 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class OutputProgressState(
     val active: Boolean = false,
@@ -149,6 +134,7 @@ fun KeyboardTabScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
+    val inputLocked = outputProgress.active || aiPolishing
 
     val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
@@ -157,13 +143,6 @@ fun KeyboardTabScreen(
         silentReconnecting = silentReconnecting,
         cs = cs
     )
-
-    val modeShort = when (unicodeMode) {
-        TypingEngine.MODE_GBK -> "GBK"
-        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六" else "Win十六"
-        TypingEngine.MODE_DECIMAL -> "十进制"
-        else -> "Alt+X"
-    }
 
     Column(
         modifier = Modifier
@@ -180,48 +159,14 @@ fun KeyboardTabScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. 顶部双药丸栏：左侧双段双链路（手机↔硬件 ｜ 硬件↔电脑），右侧速切模式/速度胶囊
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DualLinkStatusPill(
-                display = dualLink,
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenConnection()
-                },
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onOpenQuickModeSheet()
-                },
-                shape = RoundedCornerShape(22.dp),
-                color = cs.primaryContainer,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = "快速切换模式与速度",
-                        tint = cs.onPrimaryContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "$modeShort·${speedLevel}档",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = cs.onPrimaryContainer,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+        TopDualLinkBar(
+            dualLink = dualLink,
+            unicodeMode = unicodeMode,
+            speedLevel = speedLevel,
+            macHexEnabled = macHexEnabled,
+            onOpenConnection = onOpenConnection,
+            onOpenQuickModeSheet = onOpenQuickModeSheet
+        )
 
         // 2. 核心输入工作卡（28dp 大圆角，Orion 柔和 Surface 层级）
         Surface(
@@ -264,7 +209,7 @@ fun KeyboardTabScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cs.primaryContainer)
-                            .clickable {
+                            .clickable(enabled = !aiPolishing) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenFullscreenEditor()
                             }
@@ -291,7 +236,7 @@ fun KeyboardTabScreen(
                             .clip(CircleShape)
                             .background(cs.secondaryContainer)
                             .combinedClickable(
-                                enabled = !outputProgress.active,
+                                enabled = !inputLocked,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onPasteTap()
@@ -317,11 +262,11 @@ fun KeyboardTabScreen(
                             color = cs.onSecondaryContainer
                         )
                     }
-                    if (textValue.text.isNotEmpty() && !outputProgress.active) {
+                    if (textValue.text.isNotEmpty() && !inputLocked) {
                         Spacer(Modifier.width(6.dp))
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHighest)
                                 .clickable {
@@ -390,11 +335,27 @@ fun KeyboardTabScreen(
                         ) {
                             Text(aiError, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer, modifier = Modifier.weight(1f))
                             Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "去配置",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onDismissAiError()
+                                        onOpenAiSettings()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
                             Icon(
                                 imageVector = Icons.Rounded.Clear,
                                 contentDescription = "关闭",
                                 tint = cs.onErrorContainer,
-                                modifier = Modifier.size(18.dp).clickable { onDismissAiError() }
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onDismissAiError() }
                             )
                         }
                     }
@@ -461,25 +422,25 @@ fun KeyboardTabScreen(
                     QuickKeyChip(
                         label = "回车",
                         icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                        enabled = !outputProgress.active
+                        enabled = !inputLocked
                     ) { onSendQuickKey("ENTER", "回车") }
 
                     QuickKeyChip(
                         label = "退格",
                         icon = Icons.AutoMirrored.Rounded.Backspace,
-                        enabled = !outputProgress.active
+                        enabled = !inputLocked
                     ) { onSendQuickKey("BACKSPACE", "退格") }
 
                     QuickKeyChip(
                         label = "Tab",
                         icon = Icons.AutoMirrored.Rounded.KeyboardTab,
-                        enabled = !outputProgress.active
+                        enabled = !inputLocked
                     ) { onSendQuickKey("TAB", "Tab") }
 
                     QuickKeyChip(
                         label = if (isMacShortcut) "⌘Z 撤销" else "撤销",
                         icon = Icons.AutoMirrored.Rounded.Undo,
-                        enabled = !outputProgress.active
+                        enabled = !inputLocked
                     ) {
                         onSendQuickMod(
                             if (isMacShortcut) "GUI+z" else "CTRL+z",
@@ -490,7 +451,7 @@ fun KeyboardTabScreen(
                     QuickKeyChip(
                         label = if (isMacShortcut) "⌘A 全选" else "全选",
                         icon = Icons.Rounded.SelectAll,
-                        enabled = !outputProgress.active
+                        enabled = !inputLocked
                     ) {
                         onSendQuickMod(
                             if (isMacShortcut) "GUI+a" else "CTRL+a",
@@ -514,7 +475,7 @@ fun KeyboardTabScreen(
                                 .clip(CircleShape)
                                 .background(cs.surfaceContainerHigh)
                                 .combinedClickable(
-                                    enabled = !outputProgress.active,
+                                    enabled = !inputLocked,
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onInsertPhrase(phrase)
@@ -537,7 +498,7 @@ fun KeyboardTabScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(cs.primaryContainer.copy(alpha = 0.65f))
-                            .clickable(enabled = !outputProgress.active) {
+                            .clickable(enabled = !inputLocked) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onAddPhrase()
                             }
@@ -596,94 +557,11 @@ fun KeyboardTabScreen(
                     )
                 }
             } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = cs.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.3f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val titleText = when {
-                                outputProgress.countdownSec > 0 ->
-                                    "请将电脑光标点入空白记事本… ${outputProgress.countdownSec}s"
-                                outputProgress.paused ->
-                                    "已暂停 · ${outputProgress.sent} / ${outputProgress.total} ${outputProgress.unitLabel}"
-                                else ->
-                                    "${outputProgress.taskTitle} · ${outputProgress.sent} / ${outputProgress.total} ${outputProgress.unitLabel}"
-                            }
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            val pct = if (outputProgress.total > 0) {
-                                (outputProgress.sent * 100) / outputProgress.total
-                            } else 0
-                            Text(
-                                text = if (outputProgress.countdownSec > 0) "准备中" else "$pct%",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = cs.primary
-                            )
-                        }
-
-                        if (outputProgress.countdownSec > 0) {
-                            LinearWavyProgressIndicator(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = cs.primary,
-                                trackColor = cs.surfaceContainerHighest
-                            )
-                        } else {
-                            val fraction = if (outputProgress.total > 0) {
-                                (outputProgress.sent.toFloat() / outputProgress.total.toFloat()).coerceIn(0f, 1f)
-                            } else 0f
-                            LinearWavyProgressIndicator(
-                                progress = { fraction },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = if (outputProgress.paused) ExpressiveAccents.Caution else cs.primary,
-                                trackColor = cs.surfaceContainerHighest
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OrionActionButton(
-                                text = if (outputProgress.paused) "继续" else "暂停",
-                                icon = if (outputProgress.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                tonal = true,
-                                onClick = onTogglePause,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OrionActionButton(
-                                text = "急停",
-                                icon = Icons.Rounded.Stop,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onEmergencyStop()
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = cs.error,
-                                    contentColor = cs.onError
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
+                ActiveSendingProgressCard(
+                    outputProgress = outputProgress,
+                    onTogglePause = onTogglePause,
+                    onEmergencyStop = onEmergencyStop
+                )
             }
         }
 
@@ -703,16 +581,17 @@ fun KeyboardTabScreen(
         )
 
         // 5. 电脑剪贴板速览卡片（点击跳转收件箱 Tab）
-        LatestClipboardMiniCard(
+        SharedClipboardMiniCard(
             boardState = boardState,
             receiveEnabled = receiveEnabled,
             autoCopyEnabled = autoCopyEnabled,
             latest = latestClip,
             totalCount = totalClipCount,
             errorText = clipError,
+            secondaryActionLabel = "填入输入",
             onCardClick = onOpenInbox,
             onCopy = onCopyLatestClip,
-            onFill = onFillLatestClip
+            onSecondaryAction = onFillLatestClip
         )
     }
 }
@@ -751,138 +630,6 @@ private fun QuickKeyChip(
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
                 color = cs.onSurface
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun LatestClipboardMiniCard(
-    boardState: BoardLinkSnapshot,
-    receiveEnabled: Boolean,
-    autoCopyEnabled: Boolean,
-    latest: ReceivedClipboardItem?,
-    totalCount: Int,
-    errorText: String?,
-    onCardClick: () -> Unit,
-    onCopy: () -> Unit,
-    onFill: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val (badgeText, badgeColor) = when {
-        boardState.clipboardSubscribed -> (if (autoCopyEnabled) "自动复制" else "双向就绪") to ExpressiveAccents.Safe
-        boardState.connected && !receiveEnabled -> "已关接收" to ExpressiveAccents.Caution
-        boardState.connected -> "单向固件" to cs.onSurfaceVariant
-        else -> (if (receiveEnabled) "待连接" else "已关闭") to cs.onSurfaceVariant
-    }
-
-    Surface(
-        onClick = onCardClick,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OrionTonalIcon(
-                    icon = Icons.Rounded.ContentCopy,
-                    accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
-                    shape = MaterialShapes.Cookie6Sided.toShape(),
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    val timeLabel = latest?.timestampMs?.takeIf { it > 0L }?.let {
-                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(it))
-                    }
-                    Text(
-                        text = if (timeLabel != null) "来自电脑 · $timeLabel" else "来自电脑剪贴板",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurface
-                    )
-                    Text(
-                        text = errorText ?: if (latest != null) {
-                            "${latest.text.length} 字 · 共 $totalCount 条历史"
-                        } else {
-                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）即传至此"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (errorText != null) cs.error else cs.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = badgeColor.copy(alpha = 0.14f)
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            if (latest != null) {
-                Text(
-                    text = latest.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cs.surfaceContainerLowest)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = onCopy,
-                        shape = CircleShape,
-                        color = cs.primaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("复制", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
-                        }
-                    }
-                    Surface(
-                        onClick = onFill,
-                        shape = CircleShape,
-                        color = cs.secondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Rounded.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text("填入输入", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
-                        }
-                    }
-                }
-            }
         }
     }
 }

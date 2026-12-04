@@ -24,7 +24,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
 - `tools/` — Windows 唯一单文件 `CareKey_Clipboard_Win.bat`、macOS 唯一单文件 `CareKey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的零联网权限 Android 客户端源码（支持 **4 Tab 临床自由分块与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，默认海洋青浅色 + 5 档明暗/6 套调色板/Material You、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、一键粘贴与快捷微键、波浪进度条、`ASCII_ALT`/`MAC_HEX`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Android 客户端源码（支持 **4 Tab 临床分块工作台与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，内置三层可编辑临床模板树、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、小批次提速发送、快捷微键、`ASCII_ALT`/`MAC_HEX`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
 - `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC/离线引导脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 及原版参考脚本
 
@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite14-orion.apk`（约 5.4 MB，零联网/零存储权限，Orion 风格 Material 3 Expressive UI，支持顶部双段链路状态、300 条环形运行日志复制/导出、临床自由分块与 Obsidian `.md` 导出、极简模式持久化开关与沉浸放大输入、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
+   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite22-clinical.apk`（约 6.0 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、按日期折叠病程与查房/日常病程默认底稿、入院语音采集拆块、首次病程与查房一键导入/7 场景透明 AI 配置、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -73,6 +73,5 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 - [x] 完成需求整理、硬件兼容性核查、双 App 协议核查与代码审计文档
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
-- [x] 完成双向剪贴板回传全栈开发与 CareKey Lite 3.1 Orion 风格重构：`bidirectional_hid` 固件（`0x303A:0x4012` + BLE `0x1237` + `STATUS:USB` + 2 分钟自动息灯 + NVS 断电记忆）、Windows/macOS 唯一单文件零依赖脚本（`Ctrl+Alt+C` / `Control+Option+C` 一键复制并发送）、WebHID 调试页与零联网权限 Compose M3E Android App（含自由分块录入、患者归档复盘与 Obsidian `.md` 导出、极简模式开关、USB 未挂载发字拦截、方案 A 自适应图标、双链路指示、`ASCII_ALT`/`MAC_HEX`/`DEBUG` 与离线 PC 脚本一键键入部署）
-- [x] 完成 GitHub Actions 三条工作流云端构建与自动校验（双 Profile 固件、双向 APK、Win/macOS 脚本与离线引导脚本还原字节一致自检全绿）
-- [ ] 待完成 ESP32-S3-Zero 真机烧录、单向打字与 Windows/macOS 双向剪贴板端到端实测验收
+- [x] 完成双向剪贴板回传全栈开发、CareKey Lite Clinical（三层临床模板树 + 按日期病程 + 透明可配 AI 助手）及全栈 P0/P1/P2 深度审计加固（固件 GAP/GBK/缓冲、Win Overlapped I/O 与 macOS IOKit、Android Keystore 加密与 GATT 队列/ViewModel 拆分/小批次发送）
+- [ ] 待推送触发 GitHub Actions 复验最新固件、APK 与 Windows 脚本自检，并完成 ESP32-S3-Zero 真机烧录与端到端实测验收

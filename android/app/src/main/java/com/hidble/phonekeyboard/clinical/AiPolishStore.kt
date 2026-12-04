@@ -1,10 +1,19 @@
 package com.hidble.phonekeyboard.clinical
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 data class AiProviderPreset(
     val id: String,
@@ -47,7 +56,9 @@ data class AiPolishConfig(
     val blockPolishPrompt: String = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
     val admissionSplitPrompt: String = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
     val firstCoursePrompt: String = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+    val dxBasisPrompt: String = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
     val ddxPrompt: String = AiPolishStore.DEFAULT_DDX_PROMPT,
+    val courseAnalysisPlanPrompt: String = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
     val temperature: Float = 0.2f,
     val cachedModels: List<String> = emptyList()
 ) {
@@ -58,11 +69,15 @@ data class AiPolishConfig(
 /**
  * AI 配置本机持久层（仅存本机私有目录，绝不写入日志或导出文件）。
  * - 全局系统提示词默认留空，由医生按需选用预设或自行编写；
- * - App 内全部 5 个 AI 场景的提示词与规则均独立持久化、在「AI 配置」页透明展示并支持自由编辑/恢复推荐/清空。
+ * - App 内全部 7 个 AI 场景的提示词与规则均独立持久化、在「AI 配置」页透明展示并支持自由编辑/恢复推荐/清空。
  */
 object AiPolishStore {
 
+    private const val TAG = "AiPolishStore"
     private const val PREFS_NAME = "carekey_ai_polish_prefs"
+    private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+    private const val KEYSTORE_ALIAS = "carekey_ai_api_key_aes_v1"
+    private const val ENC_PREFIX = "enc_v1:"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model"
@@ -72,7 +87,9 @@ object AiPolishStore {
     private const val KEY_BLOCK_POLISH_PROMPT = "block_polish_prompt"
     private const val KEY_ADMISSION_SPLIT_PROMPT = "admission_split_prompt"
     private const val KEY_FIRST_COURSE_PROMPT = "first_course_prompt"
+    private const val KEY_DX_BASIS_PROMPT = "dx_basis_prompt"
     private const val KEY_DDX_PROMPT = "ddx_prompt"
+    private const val KEY_COURSE_ANALYSIS_PLAN_PROMPT = "course_analysis_plan_prompt"
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_CACHED_MODELS = "cached_models"
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
@@ -96,20 +113,33 @@ object AiPolishStore {
 
     val DEFAULT_FIRST_COURSE_PROMPT: String = """
 1. 病例特点：高度浓缩提炼入院记录，依次涵盖患者概况与主诉、起病及演变、相关既往史/危险因素、重点阳性及具鉴别意义的阴性体征、关键辅助检查结果；严禁编造入院记录未提及的检查数值或体征。
-2. 初步诊断：按主要诊断在前、并发症及伴随病在后的顺序列出，未完全确诊者可写“××待查”。
-3. 诊断依据：按①②③逐条结合具体病史、查体发现与辅助检查证据支撑初步诊断，严禁写“现病史+既往史+查体+辅检”这类空洞套话。
+2. 初步诊断：若入院记录已明确初步诊断，须与入院记录完全一致；若入院记录未写，再按主要诊断在前、并发症及伴随病在后的顺序列出，未完全确诊者可写“××待查”。
+3. 诊断依据：严格围绕上述初步诊断，按①②③逐条结合具体病史、查体发现与辅助检查证据支撑每个主要诊断，严禁写“现病史+既往史+查体+辅检”这类空洞套话。
+    """.trimIndent()
+
+    val DEFAULT_DX_BASIS_PROMPT: String = """
+请严格以医生当前确认的【初步诊断】为唯一诊断清单，结合【患者入院记录/入院采集信息】，逐条生成规范的「诊断依据」：
+1. 按①②③分别对应每一条主要诊断及重要伴随诊断，写全具体病史证据、阳性及具鉴别意义的阴性体征、以及已回报辅助检查数值与单位；
+2. 严禁简写为“现病史+既往史+查体+辅检”或“见现病史”（丙级病历红线）；
+3. 若医生在原入院基础上修改或增添了初步诊断，必须完整覆盖最新全部诊断；尚缺乏直接检查证据者应如实写明现有临床线索及拟完善检查，严禁编造未提及的数值或体征；
+4. 直接输出可录入医院 HIS 的纯文本正文，不要 Markdown 井号（#）或星号（**）。
     """.trimIndent()
 
     val DEFAULT_DDX_PROMPT: String =
         "请结合上述患者入院信息与医学临床知识，围绕医生口述的疾病（若未指定具体病名则结合入院记录列出最需鉴别的 3–5 种常见疾病），逐一展开规范的「鉴别诊断」（说明疾病名称、支持依据、不支持/排除要点及必要时的进一步排查检查）；格式自然清晰，直接输出纯文本正文（勿用 Markdown 井号或星号）。"
 
+    val DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT: String = """
+请结合【患者首次病程/入院基线资料】、【本次病程已录入的当日症状查体与新回报辅助检查】以及【医生录入的当日变化或新医嘱要点】，针对当前病历模块生成规范中文正文：
+1. 若当前模块为「病情分析与诊断依据」：围绕今日新增症状演变、查体变化及新辅助检查结果分析临床意义，评估当前疗效与风险，明确维持或修正诊断的依据（严禁整段机械照搬首程）；
+2. 若当前模块为「诊疗计划」或「病情分析与诊疗计划」：结合最新病情变化与医生给出的新医嘱/调药意图，分点清晰写明当前病情判断、继续或调整治疗的具体措施及理由、待回报告追踪、复查安排及观察沟通重点；
+3. 严禁编造未提供的检查数值、药物剂量或未下达的操作医嘱；
+4. 直接输出纯文本正文，不要 Markdown 井号（#）、星号（**）或多余解释。
+    """.trimIndent()
+
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
 
     val PRESETS: List<AiProviderPreset> = listOf(
-        AiProviderPreset("deepseek_chat", "DeepSeek 对话", "https://api.deepseek.com", "deepseek-chat"),
-        AiProviderPreset("deepseek_reasoner", "DeepSeek 推理", "https://api.deepseek.com", "deepseek-reasoner"),
-        AiProviderPreset("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
-        AiProviderPreset("dashscope", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus")
+        AiProviderPreset("deepseek", "DeepSeek", "https://api.deepseek.com", "deepseek-chat")
     )
 
     val PROMPT_PRESETS: List<AiPromptPreset> = listOf(
@@ -179,9 +209,19 @@ object AiPolishStore {
             fun readScenePrompt(key: String, defaultValue: String): String =
                 if (prefs.contains(key)) prefs.getString(key, "").orEmpty() else defaultValue
 
+            val rawSavedKey = prefs.getString(KEY_API_KEY, "").orEmpty()
+            val decodedKey = decryptApiKey(rawSavedKey)
+            // 自动将旧版明文 API Key 无感升级为 Android Keystore AES-GCM 密文存储
+            if (rawSavedKey.isNotEmpty() && !rawSavedKey.startsWith(ENC_PREFIX) && decodedKey.isNotEmpty()) {
+                val encrypted = encryptApiKey(decodedKey)
+                if (encrypted.startsWith(ENC_PREFIX)) {
+                    prefs.edit().putString(KEY_API_KEY, encrypted).apply()
+                }
+            }
+
             _config.value = AiPolishConfig(
                 baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty().ifBlank { DEFAULT_BASE_URL },
-                apiKey = prefs.getString(KEY_API_KEY, "").orEmpty(),
+                apiKey = decodedKey,
                 model = prefs.getString(KEY_MODEL, DEFAULT_MODEL).orEmpty().ifBlank { DEFAULT_MODEL },
                 thinkingEffort = ThinkingEffort.fromId(prefs.getString(KEY_THINKING_EFFORT, ThinkingEffort.DEFAULT.id)),
                 systemPrompt = savedPrompt,
@@ -189,7 +229,9 @@ object AiPolishStore {
                 blockPolishPrompt = readScenePrompt(KEY_BLOCK_POLISH_PROMPT, DEFAULT_BLOCK_POLISH_PROMPT),
                 admissionSplitPrompt = readScenePrompt(KEY_ADMISSION_SPLIT_PROMPT, DEFAULT_ADMISSION_SPLIT_PROMPT),
                 firstCoursePrompt = readScenePrompt(KEY_FIRST_COURSE_PROMPT, DEFAULT_FIRST_COURSE_PROMPT),
+                dxBasisPrompt = readScenePrompt(KEY_DX_BASIS_PROMPT, DEFAULT_DX_BASIS_PROMPT),
                 ddxPrompt = readScenePrompt(KEY_DDX_PROMPT, DEFAULT_DDX_PROMPT),
+                courseAnalysisPlanPrompt = readScenePrompt(KEY_COURSE_ANALYSIS_PLAN_PROMPT, DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT),
                 temperature = prefs.getFloat(KEY_TEMPERATURE, 0.2f).coerceIn(0f, 1f),
                 cachedModels = models
             )
@@ -213,7 +255,9 @@ object AiPolishStore {
             blockPolishPrompt = next.blockPolishPrompt.trim(),
             admissionSplitPrompt = next.admissionSplitPrompt.trim(),
             firstCoursePrompt = next.firstCoursePrompt.trim(),
+            dxBasisPrompt = next.dxBasisPrompt.trim(),
             ddxPrompt = next.ddxPrompt.trim(),
+            courseAnalysisPlanPrompt = next.courseAnalysisPlanPrompt.trim(),
             temperature = next.temperature.coerceIn(0f, 1f),
             cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
@@ -223,7 +267,7 @@ object AiPolishStore {
             app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_BASE_URL, clean.baseUrl)
-                .putString(KEY_API_KEY, clean.apiKey)
+                .putString(KEY_API_KEY, encryptApiKey(clean.apiKey))
                 .putString(KEY_MODEL, clean.model)
                 .putString(KEY_THINKING_EFFORT, clean.thinkingEffort.id)
                 .putString(KEY_SYSTEM_PROMPT, clean.systemPrompt)
@@ -231,7 +275,9 @@ object AiPolishStore {
                 .putString(KEY_BLOCK_POLISH_PROMPT, clean.blockPolishPrompt)
                 .putString(KEY_ADMISSION_SPLIT_PROMPT, clean.admissionSplitPrompt)
                 .putString(KEY_FIRST_COURSE_PROMPT, clean.firstCoursePrompt)
+                .putString(KEY_DX_BASIS_PROMPT, clean.dxBasisPrompt)
                 .putString(KEY_DDX_PROMPT, clean.ddxPrompt)
+                .putString(KEY_COURSE_ANALYSIS_PLAN_PROMPT, clean.courseAnalysisPlanPrompt)
                 .putFloat(KEY_TEMPERATURE, clean.temperature)
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
@@ -254,5 +300,55 @@ object AiPolishStore {
                 .apply()
             _config.value = _config.value.copy(cachedModels = cleanModels)
         }
+    }
+
+    private fun getOrCreateKeystoreSecret(): SecretKey? = runCatching {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
+        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+        val spec = KeyGenParameterSpec.Builder(
+            KEYSTORE_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        keyGen.init(spec)
+        keyGen.generateKey()
+    }.onFailure {
+        Log.w(TAG, "AndroidKeyStore unavailable, falling back gracefully", it)
+    }.getOrNull()
+
+    private fun encryptApiKey(plain: String): String {
+        if (plain.isEmpty()) return ""
+        val key = getOrCreateKeystoreSecret() ?: return plain
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val ctB64 = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            "$ENC_PREFIX$ivB64:$ctB64"
+        }.onFailure {
+            Log.w(TAG, "Encrypt API key failed, preserving input", it)
+        }.getOrDefault(plain)
+    }
+
+    private fun decryptApiKey(stored: String): String {
+        if (stored.isEmpty()) return ""
+        if (!stored.startsWith(ENC_PREFIX)) return stored
+        val body = stored.removePrefix(ENC_PREFIX)
+        val sep = body.indexOf(':')
+        if (sep <= 0) return ""
+        val key = getOrCreateKeystoreSecret() ?: return ""
+        return runCatching {
+            val iv = Base64.decode(body.substring(0, sep), Base64.NO_WRAP)
+            val ct = Base64.decode(body.substring(sep + 1), Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.onFailure {
+            Log.w(TAG, "Decrypt API key failed", it)
+        }.getOrDefault("")
     }
 }

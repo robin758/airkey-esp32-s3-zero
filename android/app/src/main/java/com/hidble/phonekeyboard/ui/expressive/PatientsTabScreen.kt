@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -24,8 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -66,6 +69,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,15 +104,25 @@ private val patientAvatarAccents = listOf(
     ExpressiveAccents.Orange
 )
 
+private fun resolveEffectiveDept(
+    departments: List<DepartmentNode>,
+    deptId: String
+): DepartmentNode? = departments.firstOrNull { it.id == deptId } ?: departments.firstOrNull()
+
+private fun resolveEffectiveDisease(
+    dept: DepartmentNode?,
+    diseaseId: String
+): DiseaseNode? = dept?.diseases?.firstOrNull { it.id == diseaseId }
+    ?: dept?.diseases?.firstOrNull { it.isGeneral }
+    ?: dept?.diseases?.firstOrNull()
+
 private fun resolveDeptAndDisease(
     departments: List<DepartmentNode>,
     deptId: String,
     diseaseId: String
 ): Pair<String, String> {
-    val dept = departments.firstOrNull { it.id == deptId } ?: departments.firstOrNull()
-    val dis = dept?.diseases?.firstOrNull { it.id == diseaseId }
-        ?: dept?.diseases?.firstOrNull { it.isGeneral }
-        ?: dept?.diseases?.firstOrNull()
+    val dept = resolveEffectiveDept(departments, deptId)
+    val dis = resolveEffectiveDisease(dept, diseaseId)
     return (dept?.name ?: "默认科室") to (dis?.name ?: "通用模板")
 }
 
@@ -132,10 +147,20 @@ fun PatientsTabScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
     var query by remember { mutableStateOf("") }
     var selectedDeptFilter by remember { mutableStateOf<String?>(null) }
     var selectedDiseaseFilter by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(departments, selectedDeptFilter, selectedDiseaseFilter) {
+        val currentDept = selectedDeptFilter?.let { id -> departments.firstOrNull { it.id == id } }
+        if (selectedDeptFilter != null && currentDept == null) {
+            selectedDeptFilter = null
+            selectedDiseaseFilter = null
+        } else if (selectedDiseaseFilter != null && currentDept?.diseases?.none { it.id == selectedDiseaseFilter } == true) {
+            selectedDiseaseFilter = null
+        }
+    }
 
     // 与模板库一致的两级联动筛选：先点选具体科室，下方才展开该科室下的疾病统计筛选；「全部」时不平铺满屏病种
     val activeFilterDept = remember(departments, selectedDeptFilter) {
@@ -143,8 +168,19 @@ fun PatientsTabScreen(
     }
 
     val filtered = remember(patients, departments, query, selectedDeptFilter, selectedDiseaseFilter) {
-        val byDept = if (selectedDeptFilter == null) patients else patients.filter { it.departmentId == selectedDeptFilter }
-        val byDis = if (selectedDiseaseFilter == null) byDept else byDept.filter { it.diseaseId == selectedDiseaseFilter }
+        val byDept = if (selectedDeptFilter == null) {
+            patients
+        } else {
+            patients.filter { resolveEffectiveDept(departments, it.departmentId)?.id == selectedDeptFilter }
+        }
+        val byDis = if (selectedDiseaseFilter == null) {
+            byDept
+        } else {
+            byDept.filter { p ->
+                val effDept = resolveEffectiveDept(departments, p.departmentId)
+                resolveEffectiveDisease(effDept, p.diseaseId)?.id == selectedDiseaseFilter
+            }
+        }
         val q = query.trim()
         if (q.isEmpty()) byDis
         else byDis.filter { p ->
@@ -164,7 +200,8 @@ fun PatientsTabScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .imePadding(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
@@ -298,7 +335,7 @@ fun PatientsTabScreen(
                             selectedDiseaseFilter = null
                         }
                         departments.forEach { dept ->
-                            val cnt = patients.count { it.departmentId == dept.id }
+                            val cnt = patients.count { resolveEffectiveDept(departments, it.departmentId)?.id == dept.id }
                             FilterPillChip(
                                 label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
                                 selected = selectedDeptFilter == dept.id
@@ -315,14 +352,18 @@ fun PatientsTabScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            val deptTotal = patients.count { it.departmentId == activeFilterDept.id }
+                            val deptTotal = patients.count {
+                                resolveEffectiveDept(departments, it.departmentId)?.id == activeFilterDept.id
+                            }
                             FilterPillChip(
                                 label = "全部病种 ($deptTotal)",
                                 selected = selectedDiseaseFilter == null
                             ) { selectedDiseaseFilter = null }
                             activeFilterDept.diseases.forEach { dis ->
-                                val cnt = patients.count {
-                                    it.departmentId == activeFilterDept.id && it.diseaseId == dis.id
+                                val cnt = patients.count { p ->
+                                    val effDept = resolveEffectiveDept(departments, p.departmentId)
+                                    effDept?.id == activeFilterDept.id &&
+                                        resolveEffectiveDisease(effDept, p.diseaseId)?.id == dis.id
                                 }
                                 FilterPillChip(
                                     label = if (cnt > 0) "${dis.name} ($cnt)" else dis.name,
@@ -455,20 +496,20 @@ fun PatientsTabScreen(
                                 contentDescription = "修改患者信息",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable { onEditPatientMeta(patient) }
-                                    .padding(5.dp)
+                                    .padding(7.dp)
                             )
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "删除患者",
                                 tint = cs.error.copy(alpha = 0.78f),
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable { onDeletePatient(patient) }
-                                    .padding(5.dp)
+                                    .padding(7.dp)
                             )
                         }
 
@@ -482,12 +523,15 @@ fun PatientsTabScreen(
                             )
                         }
 
-                        // 仅展示清爽的病历大分类进度胶囊（如 入院 4/9、病程 3次），不再堆叠满屏小块文字
-                        val courseCount = PatientNotesStore.extractCourseGroups(patient).size
-                        val stageStats = RecordStage.entries.mapNotNull { st ->
-                            val inStage = patient.blocks.filter { it.stage == st }
-                            if (inStage.isEmpty()) null
-                            else Triple(st, inStage.count { it.content.isNotBlank() }, inStage.size)
+                        // 仅展示清爽的病历大分类进度胶囊（如 入院 4/9、病程 3次），缓存统计避免重组反复分配
+                        val (courseCount, stageStats) = remember(patient.blocks) {
+                            val cCount = PatientNotesStore.extractCourseGroups(patient).size
+                            val stats = RecordStage.entries.mapNotNull { st ->
+                                val inStage = patient.blocks.filter { it.stage == st }
+                                if (inStage.isEmpty()) null
+                                else Triple(st, inStage.count { it.content.isNotBlank() }, inStage.size)
+                            }
+                            cCount to stats
                         }
                         if (stageStats.isNotEmpty()) {
                             FlowRow(
@@ -553,7 +597,10 @@ private fun FilterPillChip(
         color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
         modifier = Modifier
             .clip(CircleShape)
-            .clickable {
+            .selectable(
+                selected = selected,
+                role = Role.Tab
+            ) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
@@ -636,7 +683,7 @@ fun PatientDetailScreen(
 
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
     val (deptName, disName) = remember(departments, patient.departmentId, patient.diseaseId) {
         resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
     }
@@ -1244,6 +1291,7 @@ fun PatientMetaSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1397,7 +1445,6 @@ fun QuickPatientSwitcherSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1414,13 +1461,14 @@ fun QuickPatientSwitcherSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 420.dp)
                         .clip(RoundedCornerShape(24.dp)),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    patients.forEach { p ->
+                    items(patients, key = { it.id }) { p ->
                         val active = p.id == activePatientId
                         val (deptName, disName) = resolveDeptAndDisease(departments, p.departmentId, p.diseaseId)
                         Row(
@@ -1464,10 +1512,10 @@ fun QuickPatientSwitcherSheet(
                                 contentDescription = "编辑患者信息",
                                 tint = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable { onEditPatient(p) }
-                                    .padding(5.dp)
+                                    .padding(7.dp)
                             )
                             if (active) {
                                 Spacer(Modifier.width(4.dp))

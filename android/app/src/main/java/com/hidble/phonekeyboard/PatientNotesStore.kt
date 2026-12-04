@@ -2,6 +2,7 @@ package com.hidble.phonekeyboard
 
 import android.content.Context
 import android.util.Log
+import androidx.core.util.AtomicFile
 import com.hidble.phonekeyboard.clinical.BlockTemplateNode
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
@@ -18,6 +19,18 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/** 批量 AI 写回的增量撤销补丁：只回滚本次实际修改/新增的分块，绝不抹除后续手改的其他分块或新增病程 */
+data class BatchUndoPatch(
+    val patientId: String,
+    val scopeTag: String,
+    val previousContents: Map<String, String>,
+    val previousTitles: Map<String, String> = emptyMap(),
+    val addedBlockIds: Set<String> = emptySet()
+)
 
 data class PatientBlock(
     val id: String,
@@ -89,6 +102,7 @@ object PatientNotesStore {
     private const val FILE_NAME = "carekey_patients_v1.json"
     private const val PREFS_NAME = "hidble_prefs"
     private const val KEY_ACTIVE_PATIENT_ID = "active_patient_id"
+    private const val DEBOUNCE_SAVE_MS = 350L
 
     val SUGGESTED_BLOCK_TITLES: List<String> = listOf(
         "主诉",
@@ -119,12 +133,21 @@ object PatientNotesStore {
     )
 
     private val lock = Any()
+    private val ioScheduler = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "carekey-patients-io").apply { isDaemon = true }
+    }
+    private var pendingSaveFuture: ScheduledFuture<*>? = null
+    @Volatile private var pendingDirtySnapshot: List<PatientRecord>? = null
+    @Volatile private var lastAppContext: Context? = null
     private var initialized = false
     private val _state = MutableStateFlow(PatientWorkspaceState())
     val state: StateFlow<PatientWorkspaceState> = _state.asStateFlow()
+    private val _loadError = MutableStateFlow<String?>(null)
+    val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
     fun initialize(context: Context) {
         val app = context.applicationContext
+        lastAppContext = app
         ClinicalTemplateStore.initialize(app)
         synchronized(lock) {
             if (initialized) return
@@ -135,6 +158,55 @@ object PatientNotesStore {
             val activeId = loaded.firstOrNull { it.id == savedActive }?.id ?: loaded.firstOrNull()?.id.orEmpty()
             prefs.edit().putString(KEY_ACTIVE_PATIENT_ID, activeId).apply()
             _state.value = PatientWorkspaceState(patients = loaded, activePatientId = activeId)
+        }
+    }
+
+    /** 立即把防抖队列中待写盘的数据同步落盘（在退出编辑器或 Activity onPause 时调用） */
+    fun flushSync(context: Context? = null) {
+        val app = context?.applicationContext ?: lastAppContext ?: return
+        val snapshotToWrite: List<PatientRecord>?
+        synchronized(lock) {
+            pendingSaveFuture?.cancel(false)
+            pendingSaveFuture = null
+            snapshotToWrite = pendingDirtySnapshot
+            pendingDirtySnapshot = null
+        }
+        if (snapshotToWrite != null) {
+            saveToDiskAtomic(app, snapshotToWrite)
+        }
+    }
+
+    private fun scheduleDebouncedSaveLocked(app: Context, list: List<PatientRecord>) {
+        lastAppContext = app
+        pendingDirtySnapshot = list
+        pendingSaveFuture?.cancel(false)
+        pendingSaveFuture = ioScheduler.schedule({
+            val toWrite = synchronized(lock) {
+                val snap = pendingDirtySnapshot
+                pendingDirtySnapshot = null
+                pendingSaveFuture = null
+                snap
+            }
+            if (toWrite != null) {
+                saveToDiskAtomic(app, toWrite)
+            }
+        }, DEBOUNCE_SAVE_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun saveImmediateAsyncLocked(app: Context, list: List<PatientRecord>) {
+        lastAppContext = app
+        pendingSaveFuture?.cancel(false)
+        pendingSaveFuture = null
+        pendingDirtySnapshot = list
+        ioScheduler.execute {
+            val toWrite = synchronized(lock) {
+                val snap = pendingDirtySnapshot
+                pendingDirtySnapshot = null
+                snap
+            }
+            if (toWrite != null) {
+                saveToDiskAtomic(app, toWrite)
+            }
         }
     }
 
@@ -372,18 +444,18 @@ object PatientNotesStore {
         }
     }
 
-    /** 生成标准可排序的病程日期时间字符串（yyyy-MM-dd HH:mm） */
+    /** 生成标准可排序的病程日期时间字符串（yyyy-MM-dd HH:mm，固定 Locale.US 防非拉丁数字破坏排序） */
     fun currentCourseDateTimeString(daysOffset: Int = 0): String {
         val cal = Calendar.getInstance()
         if (daysOffset != 0) cal.add(Calendar.DAY_OF_YEAR, daysOffset)
-        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(cal.time)
+        return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(cal.time)
     }
 
     /** 提取某患者全部按日期分组排序的病程记录（自动兼容旧版未分组的病程块） */
     fun extractCourseGroups(patient: PatientRecord, ascending: Boolean = true): List<CourseNoteGroup> {
         val courseBlocks = patient.blocks.filter { it.stage == RecordStage.COURSE }
         if (courseBlocks.isEmpty()) return emptyList()
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val grouped = linkedMapOf<String, MutableList<PatientBlock>>()
         courseBlocks.forEach { b ->
             val key = b.courseGroupId.ifBlank { "legacy_${b.docCategoryTitle.ifBlank { "病程记录" }}" }
@@ -410,17 +482,19 @@ object PatientNotesStore {
         }
     }
 
-    /** 更新某患者的「入院病史统一语音采集框」草稿内容 */
+    /** 更新某患者的「入院病史统一语音采集框」草稿内容（350ms IO 防抖落盘，不阻塞主线程） */
     fun updateAdmissionRawCapture(context: Context, patientId: String, rawText: String) {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
+            val target = _state.value.patients.firstOrNull { it.id == patientId } ?: return
+            if (target.admissionRawCapture == rawText) return
             val now = System.currentTimeMillis()
             val nextList = _state.value.patients.map { p ->
                 if (p.id == patientId) p.copy(admissionRawCapture = rawText, updatedAtMs = now) else p
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
+            scheduleDebouncedSaveLocked(app, nextList)
         }
     }
 
@@ -441,10 +515,111 @@ object PatientNotesStore {
         return parts.joinToString("\n\n")
     }
 
+    /** 读取入院记录中已确认的「初步诊断」正文（用于与首次病程保持一致） */
+    fun findAdmissionPrelimDx(patient: PatientRecord): String =
+        patient.blocks.firstOrNull { b ->
+            b.stage == RecordStage.ADMISSION &&
+                b.content.isNotBlank() &&
+                (b.sectionKey == SectionKeys.PRELIM_DX || b.title == "初步诊断" || b.title.contains("初步诊断"))
+        }?.content?.trim().orEmpty()
+
+    /** 查找患者的首次病程分组（按日期正序取最早的首次病程卡片） */
+    fun findFirstCourseGroup(patient: PatientRecord): CourseNoteGroup? {
+        val groups = extractCourseGroups(patient, ascending = true)
+        return groups.firstOrNull { g ->
+            g.title.contains("首次病程") ||
+                g.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
+        }
+    }
+
+    /**
+     * 获取当前应作为锚点的「初步诊断」：
+     * 优先取指定病程组（或首次病程）中医生已确认/修改的「初步诊断」，若为空则回退读取入院记录「初步诊断」。
+     */
+    fun findFirstCoursePrelimDx(patient: PatientRecord, preferGroupId: String = ""): String {
+        val groups = extractCourseGroups(patient, ascending = true)
+        val preferred = if (preferGroupId.isNotBlank()) {
+            groups.firstOrNull { it.groupId == preferGroupId }
+        } else null
+        val candidateGroups = listOfNotNull(preferred, findFirstCourseGroup(patient)).distinctBy { it.groupId }
+        for (grp in candidateGroups) {
+            val hit = grp.blocks.firstOrNull { b ->
+                b.content.isNotBlank() &&
+                    (b.sectionKey == SectionKeys.PRELIM_DX || b.title == "初步诊断")
+            }?.content?.trim().orEmpty()
+            if (hit.isNotEmpty()) return hit
+        }
+        return findAdmissionPrelimDx(patient)
+    }
+
+    /** 汇总首次病程的「初步诊断 + 诊断依据」，供主治/主任查房「病情分析与诊断依据」一键导入后微调 */
+    fun buildFirstCourseAnalysisImportText(patient: PatientRecord): String {
+        val first = findFirstCourseGroup(patient)
+        val prelimDx = findFirstCoursePrelimDx(patient)
+        val dxBasis = first?.blocks?.firstOrNull { b ->
+            b.content.isNotBlank() &&
+                (b.sectionKey == SectionKeys.DX_BASIS || b.title.contains("诊断依据"))
+        }?.content?.trim().orEmpty()
+        val parts = mutableListOf<String>()
+        if (prelimDx.isNotEmpty()) {
+            parts += "初步诊断：\n$prelimDx"
+        }
+        if (dxBasis.isNotEmpty()) {
+            parts += "诊断依据：\n$dxBasis"
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    /** 读取首次病程「鉴别诊断」正文，供主治/主任查房「鉴别诊断」一键导入后递进修改 */
+    fun findFirstCourseDdxImportText(patient: PatientRecord): String {
+        val first = findFirstCourseGroup(patient) ?: return ""
+        return first.blocks.firstOrNull { b ->
+            b.content.isNotBlank() &&
+                (b.sectionKey == SectionKeys.DDX || b.title.contains("鉴别诊断"))
+        }?.content?.trim().orEmpty()
+    }
+
+    /** 汇总患者「首次病程记录」核心基线资料（无首程时回退入院记录），供查房与日常病程 AI 参考 */
+    fun buildFirstCourseContextSummary(patient: PatientRecord): String {
+        val first = findFirstCourseGroup(patient)
+        val parts = mutableListOf<String>()
+        if (patient.note.isNotBlank()) {
+            parts += "【患者备注/概况】\n${patient.note.trim()}"
+        }
+        if (first != null) {
+            val filled = first.blocks.filter { it.content.isNotBlank() }
+            if (filled.isNotEmpty()) {
+                filled.forEach { b ->
+                    parts += "【首次病程 · ${b.title}】\n${b.content.trim()}"
+                }
+                return parts.joinToString("\n\n")
+            }
+        }
+        return buildAdmissionContextSummary(patient)
+    }
+
+    /** 提取当前单次查房/日常病程中已录入的同组其他模块（当日症状、查体与新回报辅助检查），供分析/诊疗计划 AI 结合参考 */
+    fun buildCurrentCourseFindingsSummary(
+        patient: PatientRecord,
+        courseGroupId: String,
+        excludeBlockId: String = ""
+    ): String {
+        if (courseGroupId.isBlank()) return ""
+        val group = extractCourseGroups(patient, ascending = true)
+            .firstOrNull { it.groupId == courseGroupId } ?: return ""
+        val parts = mutableListOf<String>()
+        group.blocks.forEach { b ->
+            if (b.id != excludeBlockId && b.content.isNotBlank()) {
+                parts += "【本次${group.title} · ${b.title}】\n${b.content.trim()}"
+            }
+        }
+        return parts.joinToString("\n\n")
+    }
+
     /**
      * 将 AI 从入院统一语音采集框拆解出的结果批量填入入院各独立分块：
      * - 若患者尚未创建对应入院模板块，自动补建；
-     * - 返回 (修改前 blocks 快照, 实际更新的块数)，供 UI 提供整批一键撤销。
+     * - 返回 (增量撤销补丁 BatchUndoPatch, 实际更新的块数)，撤回时绝不抹掉后续手改的其他块或新病程。
      */
     fun applyParsedAdmissionBlocks(
         context: Context,
@@ -452,13 +627,14 @@ object PatientNotesStore {
         templates: List<BlockTemplateNode>,
         parsedByKeyOrTitle: Map<String, String>,
         overwriteExisting: Boolean
-    ): Pair<List<PatientBlock>, Int> {
+    ): Pair<BatchUndoPatch?, Int> {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
-            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return emptyList<PatientBlock>() to 0
-            val backup = patient.blocks
+            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return null to 0
             val mutableBlocks = patient.blocks.toMutableList()
+            val prevContents = linkedMapOf<String, String>()
+            val addedIds = linkedSetOf<String>()
             val now = System.currentTimeMillis()
             var updatedCount = 0
 
@@ -474,6 +650,7 @@ object PatientNotesStore {
                     val cur = mutableBlocks[existingIdx]
                     val nextHint = cur.templateHint.ifBlank { tpl.promptText }
                     if (parsedText.isNotEmpty() && (overwriteExisting || cur.content.isBlank())) {
+                        prevContents[cur.id] = cur.content
                         mutableBlocks[existingIdx] = cur.copy(
                             content = parsedText,
                             templateHint = nextHint,
@@ -484,9 +661,11 @@ object PatientNotesStore {
                         mutableBlocks[existingIdx] = cur.copy(templateHint = nextHint)
                     }
                 } else {
+                    val newId = UUID.randomUUID().toString()
+                    addedIds += newId
                     mutableBlocks.add(
                         PatientBlock(
-                            id = UUID.randomUUID().toString(),
+                            id = newId,
                             title = tpl.title,
                             content = parsedText,
                             templateHint = tpl.promptText,
@@ -503,9 +682,17 @@ object PatientNotesStore {
             val nextList = _state.value.patients.map { p ->
                 if (p.id == patientId) p.copy(blocks = mutableBlocks, updatedAtMs = now) else p
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
-            return backup to updatedCount
+            saveImmediateAsyncLocked(app, nextList)
+            val patch = if (prevContents.isNotEmpty() || addedIds.isNotEmpty()) {
+                BatchUndoPatch(
+                    patientId = patientId,
+                    scopeTag = "admission",
+                    previousContents = prevContents,
+                    addedBlockIds = addedIds
+                )
+            } else null
+            return patch to updatedCount
         }
     }
 
@@ -513,7 +700,7 @@ object PatientNotesStore {
      * 将 AI 依据入院记录生成的「病例特点 / 初步诊断 / 诊断依据」写入指定首次病程卡片：
      * - 自动兼容旧版 4 块首次病程（缺独立「初步诊断」块时自动在「诊断依据」前插入并规范标题）；
      * - 绝不改动「诊疗计划」与「鉴别诊断」；
-     * - 返回 (修改前 blocks 快照, 实际更新块数) 供整批一键撤销。
+     * - 返回 (增量撤销补丁 BatchUndoPatch, 实际更新块数)。
      */
     fun applyGeneratedFirstCourseBlocks(
         context: Context,
@@ -521,13 +708,15 @@ object PatientNotesStore {
         courseGroupId: String,
         generatedByKeyOrTitle: Map<String, String>,
         overwriteExisting: Boolean
-    ): Pair<List<PatientBlock>, Int> {
+    ): Pair<BatchUndoPatch?, Int> {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
-            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return emptyList<PatientBlock>() to 0
-            val backup = patient.blocks
+            val patient = _state.value.patients.firstOrNull { it.id == patientId } ?: return null to 0
             val mutableBlocks = patient.blocks.toMutableList()
+            val prevContents = linkedMapOf<String, String>()
+            val prevTitles = linkedMapOf<String, String>()
+            val addedIds = linkedSetOf<String>()
             val now = System.currentTimeMillis()
             var updatedCount = 0
 
@@ -536,7 +725,7 @@ object PatientNotesStore {
                 return b.stage == RecordStage.COURSE && effectiveKey == courseGroupId
             }
 
-            val groupSample = mutableBlocks.firstOrNull { belongsToGroup(it) } ?: return backup to 0
+            val groupSample = mutableBlocks.firstOrNull { belongsToGroup(it) } ?: return null to 0
             val prelimText = (generatedByKeyOrTitle[SectionKeys.PRELIM_DX] ?: generatedByKeyOrTitle["初步诊断"]).orEmpty().trim()
             if (prelimText.isNotEmpty() &&
                 mutableBlocks.none { belongsToGroup(it) && (it.sectionKey == SectionKeys.PRELIM_DX || it.title == "初步诊断") }
@@ -544,8 +733,10 @@ object PatientNotesStore {
                 val dxIdx = mutableBlocks.indexOfFirst {
                     belongsToGroup(it) && (it.sectionKey == SectionKeys.DX_BASIS || it.title.contains("诊断依据"))
                 }
+                val newPrelimId = UUID.randomUUID().toString()
+                addedIds += newPrelimId
                 val newPrelim = PatientBlock(
-                    id = UUID.randomUUID().toString(),
+                    id = newPrelimId,
                     title = "初步诊断",
                     content = prelimText,
                     templateHint = ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(patient.diseaseId).promptText,
@@ -560,6 +751,7 @@ object PatientNotesStore {
                 if (dxIdx >= 0) {
                     val oldDx = mutableBlocks[dxIdx]
                     if (oldDx.title == "初步诊断与诊断依据") {
+                        prevTitles[oldDx.id] = oldDx.title
                         mutableBlocks[dxIdx] = oldDx.copy(title = "诊断依据")
                     }
                     mutableBlocks.add(dxIdx, newPrelim)
@@ -582,8 +774,10 @@ object PatientNotesStore {
                 } ?: continue
                 val text = (generatedByKeyOrTitle[key] ?: generatedByKeyOrTitle[b.title]).orEmpty().trim()
                 if (text.isNotEmpty() && (overwriteExisting || b.content.isBlank())) {
-                    // 防止刚新插的 prelim 重复计数
                     if (b.content != text) {
+                        if (b.id !in addedIds && b.id !in prevContents) {
+                            prevContents[b.id] = b.content
+                        }
                         mutableBlocks[i] = b.copy(content = text, updatedAtMs = now)
                         updatedCount++
                     }
@@ -593,23 +787,48 @@ object PatientNotesStore {
             val nextList = _state.value.patients.map { p ->
                 if (p.id == patientId) p.copy(blocks = mutableBlocks, updatedAtMs = now) else p
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
-            return backup to updatedCount
+            saveImmediateAsyncLocked(app, nextList)
+            val patch = if (prevContents.isNotEmpty() || addedIds.isNotEmpty() || prevTitles.isNotEmpty()) {
+                BatchUndoPatch(
+                    patientId = patientId,
+                    scopeTag = courseGroupId,
+                    previousContents = prevContents,
+                    previousTitles = prevTitles,
+                    addedBlockIds = addedIds
+                )
+            } else null
+            return patch to updatedCount
         }
     }
 
-    /** 整批撤销还原患者全部信息块到操作前快照 */
-    fun restorePatientBlocks(context: Context, patientId: String, backupBlocks: List<PatientBlock>) {
+    /** 增量撤销批量 AI 写入：仅还原本次修改过的分块正文与标题、移除本次新创建的分块，完整保留医生后续编辑/新增的所有病历 */
+    fun applyBatchUndoPatch(context: Context, patch: BatchUndoPatch) {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val now = System.currentTimeMillis()
             val nextList = _state.value.patients.map { p ->
-                if (p.id == patientId) p.copy(blocks = backupBlocks, updatedAtMs = now) else p
+                if (p.id != patch.patientId) p
+                else {
+                    val restored = p.blocks
+                        .filterNot { it.id in patch.addedBlockIds }
+                        .map { b ->
+                            val oldContent = patch.previousContents[b.id]
+                            val oldTitle = patch.previousTitles[b.id]
+                            if (oldContent != null || oldTitle != null) {
+                                b.copy(
+                                    title = oldTitle ?: b.title,
+                                    content = oldContent ?: b.content,
+                                    updatedAtMs = now
+                                )
+                            } else b
+                        }
+                    p.copy(blocks = restored, updatedAtMs = now)
+                }
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
+            saveImmediateAsyncLocked(app, nextList)
         }
     }
 
@@ -630,11 +849,18 @@ object PatientNotesStore {
             val cleanDate = courseDate.trim().ifEmpty { currentCourseDateTimeString() }
             val cleanTitle = courseTitle.trim().ifEmpty { "病程记录" }
             val cleanCustom = customTitles.map { it.trim() }.filter { it.isNotEmpty() }
+            val existingPatient = _state.value.patients.firstOrNull { it.id == patientId }
+            val admissionPrelimDx = existingPatient?.let { findAdmissionPrelimDx(it) }.orEmpty()
             val templateCreated = templates.map { tpl ->
+                val initialContent = when {
+                    tpl.sectionKey == SectionKeys.PRELIM_DX && admissionPrelimDx.isNotBlank() -> admissionPrelimDx
+                    tpl.prefillContent -> tpl.promptText
+                    else -> ""
+                }
                 PatientBlock(
                     id = UUID.randomUUID().toString(),
                     title = tpl.title,
-                    content = if (tpl.prefillContent) tpl.promptText else "",
+                    content = initialContent,
                     templateHint = tpl.promptText,
                     stage = RecordStage.COURSE,
                     docCategoryTitle = cleanTitle,
@@ -771,6 +997,14 @@ object PatientNotesStore {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
+            val currentPatient = _state.value.patients.firstOrNull { it.id == patientId } ?: return
+            val existing = currentPatient.blocks.firstOrNull { it.id == blockId } ?: return
+            val resolvedTitle = title?.trim()?.ifEmpty { existing.title } ?: existing.title
+            val resolvedContent = content ?: existing.content
+            val resolvedStage = stage ?: existing.stage
+            if (resolvedTitle == existing.title && resolvedContent == existing.content && resolvedStage == existing.stage) {
+                return
+            }
             val now = System.currentTimeMillis()
             val nextList = _state.value.patients.map { p ->
                 if (p.id != patientId) {
@@ -779,17 +1013,21 @@ object PatientNotesStore {
                     val nextBlocks = p.blocks.map { b ->
                         if (b.id != blockId) b
                         else b.copy(
-                            title = title?.trim()?.ifEmpty { b.title } ?: b.title,
-                            content = content ?: b.content,
-                            stage = stage ?: b.stage,
+                            title = resolvedTitle,
+                            content = resolvedContent,
+                            stage = resolvedStage,
                             updatedAtMs = now
                         )
                     }
                     p.copy(blocks = nextBlocks, updatedAtMs = now)
                 }
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
+            if (title != null || stage != null) {
+                saveImmediateAsyncLocked(app, nextList)
+            } else {
+                scheduleDebouncedSaveLocked(app, nextList)
+            }
         }
     }
 
@@ -802,12 +1040,22 @@ object PatientNotesStore {
                 if (p.id != patientId) p
                 else p.copy(blocks = p.blocks.filterNot { it.id == blockId }, updatedAtMs = now)
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
+            saveImmediateAsyncLocked(app, nextList)
         }
     }
 
-    fun moveBlock(context: Context, patientId: String, blockId: String, delta: Int) {
+    /**
+     * 移动分块顺序：若提供 visibleBlockIds（例如当前筛选阶段或某次病程的可见列表），
+     * 则与该可见列表中的相邻分块精准交换位置，彻底解决筛选视图内点击上移/下移无响应的问题。
+     */
+    fun moveBlock(
+        context: Context,
+        patientId: String,
+        blockId: String,
+        delta: Int,
+        visibleBlockIds: List<String>? = null
+    ) {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
@@ -816,14 +1064,25 @@ object PatientNotesStore {
                 if (p.id != patientId) return@map p
                 val list = p.blocks.toMutableList()
                 val idx = list.indexOfFirst { it.id == blockId }
-                val target = idx + delta
-                if (idx !in list.indices || target !in list.indices) return@map p
+                if (idx !in list.indices) return@map p
+                val targetIdx = if (!visibleBlockIds.isNullOrEmpty()) {
+                    val visIdx = visibleBlockIds.indexOf(blockId)
+                    val visTarget = visIdx + delta
+                    if (visIdx !in visibleBlockIds.indices || visTarget !in visibleBlockIds.indices) {
+                        return@map p
+                    }
+                    val neighborId = visibleBlockIds[visTarget]
+                    list.indexOfFirst { it.id == neighborId }
+                } else {
+                    idx + delta
+                }
+                if (targetIdx !in list.indices || targetIdx == idx) return@map p
                 val item = list.removeAt(idx)
-                list.add(target, item)
+                list.add(targetIdx, item)
                 p.copy(blocks = list, updatedAtMs = now)
             }
-            saveToDiskLocked(app, nextList)
             _state.value = _state.value.copy(patients = nextList)
+            saveImmediateAsyncLocked(app, nextList)
         }
     }
 
@@ -851,12 +1110,14 @@ object PatientNotesStore {
      * 自动按文书大类分组，仅输出已填写的非空正文（自动跳过空白块与参考提示）。
      */
     fun exportPatientToMarkdown(patient: PatientRecord): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val created = fmt.format(Date(patient.createdAtMs))
         val updated = fmt.format(Date(patient.updatedAtMs))
         val dept = ClinicalTemplateStore.findDepartment(patient.departmentId)
         val disease = ClinicalTemplateStore.findDisease(dept.id, patient.diseaseId)
         val nonEmptyBlocks = patient.blocks.filter { it.content.isNotBlank() }
+        val safeDeptTag = sanitizeObsidianTagSegment(dept.name)
+        val safeDisTag = sanitizeObsidianTagSegment(disease.name)
 
         return buildString {
             appendLine("---")
@@ -870,19 +1131,20 @@ object PatientNotesStore {
             if (patient.note.isNotBlank()) {
                 appendLine("note: \"${escapeYaml(patient.note)}\"")
             }
-            appendLine("created: $created")
-            appendLine("updated: $updated")
+            appendLine("created: \"$created\"")
+            appendLine("updated: \"$updated\"")
             appendLine("tags:")
             appendLine("  - CareKey")
-            appendLine("  - ${dept.name}/${disease.name.replace(" ", "")}")
+            appendLine("  - \"$safeDeptTag/$safeDisTag\"")
             appendLine("---")
             appendLine()
             appendLine("# ${patient.displayTitle}")
             appendLine()
+            val cleanNote = singleLineMeta(patient.note)
             val metaLine = buildList {
                 add("**科室**：${dept.name}")
                 add("**疾病谱**：${disease.name}")
-                if (patient.note.isNotBlank()) add("**备注**：${patient.note}")
+                if (cleanNote.isNotBlank()) add("**备注**：$cleanNote")
                 add("**更新时间**：$updated")
             }.joinToString(" ｜ ")
             appendLine("> $metaLine")
@@ -898,12 +1160,12 @@ object PatientNotesStore {
 
     /** 导出全部患者为单份干净标准 Markdown 汇总文件 */
     fun exportAllPatientsToMarkdown(patients: List<PatientRecord>): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val exportedAt = fmt.format(Date())
         return buildString {
             appendLine("---")
             appendLine("title: \"CareKey 病例汇总\"")
-            appendLine("exported: $exportedAt")
+            appendLine("exported: \"$exportedAt\"")
             appendLine("patient_count: ${patients.size}")
             appendLine("tags:")
             appendLine("  - CareKey")
@@ -917,6 +1179,7 @@ object PatientNotesStore {
                 val dept = ClinicalTemplateStore.findDepartment(p.departmentId)
                 val dis = ClinicalTemplateStore.findDisease(dept.id, p.diseaseId)
                 val nonEmpty = p.blocks.filter { it.content.isNotBlank() }
+                val cleanNote = singleLineMeta(p.note)
                 appendLine()
                 appendLine("---")
                 appendLine()
@@ -924,7 +1187,7 @@ object PatientNotesStore {
                 appendLine()
                 val meta = buildList {
                     add("${dept.name} · ${dis.name}")
-                    if (p.note.isNotBlank()) add(p.note)
+                    if (cleanNote.isNotBlank()) add(cleanNote)
                     add("更新于 ${fmt.format(Date(p.updatedAtMs))}")
                 }.joinToString(" ｜ ")
                 appendLine("> $meta")
@@ -984,7 +1247,7 @@ object PatientNotesStore {
     }
 
     fun suggestedMarkdownFileName(patient: PatientRecord?): String {
-        val dateStr = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+        val dateStr = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         if (patient == null) return "CareKey_全部病例_$dateStr.md"
         val dis = ClinicalTemplateStore.findDisease(patient.departmentId, patient.diseaseId)
         val raw = "${patient.displayTitle}_${dis.name}"
@@ -997,7 +1260,16 @@ object PatientNotesStore {
     }
 
     private fun escapeYaml(raw: String): String =
-        raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ")
+        raw.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", " ")
+            .replace("\n", " ")
+
+    private fun singleLineMeta(raw: String): String =
+        raw.replace('\r', ' ').replace('\n', ' ').trim()
+
+    private fun sanitizeObsidianTagSegment(raw: String): String =
+        raw.replace(Regex("[\\s/\\\\:#\"']+"), "_").trim('_').ifEmpty { "通用" }
 
     private fun nextPatientAutoCode(existing: List<PatientRecord>): String {
         val letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -1005,7 +1277,9 @@ object PatientNotesStore {
             val candidate = "患者 $ch"
             if (existing.none { it.code == candidate }) return candidate
         }
-        return "患者 ${existing.size + 1}"
+        var n = existing.size + 1
+        while (existing.any { it.code == "患者 $n" }) n++
+        return "患者 $n"
     }
 
     private fun nextPatientAutoBed(existing: List<PatientRecord>): String {
@@ -1013,7 +1287,9 @@ object PatientNotesStore {
             val candidate = String.format(Locale.US, "%02d床", n)
             if (existing.none { it.bedNumber == candidate }) return candidate
         }
-        return "${existing.size + 1}床"
+        var n = 100
+        while (existing.any { it.bedNumber == "${n}床" }) n++
+        return "${n}床"
     }
 
     private fun createEmptyPatient(
@@ -1057,11 +1333,13 @@ object PatientNotesStore {
     private fun loadFromDiskLocked(context: Context): List<PatientRecord> {
         val file = File(context.filesDir, FILE_NAME)
         if (!file.exists()) return emptyList()
-        return runCatching {
-            val root = JSONArray(file.readText(Charsets.UTF_8))
-            buildList {
+        return try {
+            val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            val root = JSONArray(raw)
+            val parsed = buildList {
                 for (i in 0 until root.length()) {
                     val obj = root.optJSONObject(i) ?: continue
+                    val schema = obj.optInt("schema", 1)
                     val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
                     val code = obj.optString("code").ifBlank {
                         obj.optString("name").ifBlank { "患者 ${i + 1}" }
@@ -1085,16 +1363,23 @@ object PatientNotesStore {
                             val bTitle = b.optString("title").ifBlank { "信息块" }
                             val bContent = b.optString("content", "")
                             // 升级清理旧版自动生成的空「随记」占位块（若用户已写过内容则完整保留）
-                            if (bTitle == "随记" && bContent.isBlank() && obj.optInt("schema", 1) < 3) {
+                            if (bTitle == "随记" && bContent.isBlank() && schema < 3) {
                                 continue
                             }
                             val rawStage = b.optString("stage")
-                            val bSectionKey = b.optString("sectionKey", "")
+                            val rawSectionKey = b.optString("sectionKey", "")
                             val bCatTitle = b.optString("docCategoryTitle", "")
+                            val bSectionKey = if ((bTitle.contains("出院评估") || bCatTitle.contains("出院评估")) &&
+                                rawSectionKey == SectionKeys.ADMISSION_ASSESS
+                            ) {
+                                SectionKeys.DISCHARGE_ASSESS
+                            } else {
+                                rawSectionKey
+                            }
                             val migratedStage = when {
                                 rawStage == "comm_discharge" && (bTitle.contains("沟通") || bCatTitle.contains("沟通") || bSectionKey == SectionKeys.COMM) ->
                                     RecordStage.COMMUNICATION
-                                rawStage == "admission" && (bTitle.contains("评估") || bCatTitle.contains("评估") || bSectionKey == SectionKeys.ADMISSION_ASSESS) ->
+                                schema < 5 && rawStage == "admission" && (bTitle.contains("评估") || bCatTitle.contains("评估") || bSectionKey == SectionKeys.ADMISSION_ASSESS) ->
                                     RecordStage.ASSESSMENT
                                 else -> RecordStage.fromId(rawStage)
                             }
@@ -1131,12 +1416,22 @@ object PatientNotesStore {
                     )
                 }
             }
-        }.onFailure {
-            Log.e(TAG, "Failed to load patient records", it)
-        }.getOrDefault(emptyList())
+            _loadError.value = null
+            parsed
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load patient records, preserving backup", e)
+            val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
+            runCatching { file.copyTo(backup, overwrite = true) }
+            _loadError.value = "患者档案文件损坏，已自动备份至 ${backup.name}"
+            emptyList()
+        }
     }
 
     private fun saveToDiskLocked(context: Context, list: List<PatientRecord>) {
+        saveImmediateAsyncLocked(context, list)
+    }
+
+    private fun saveToDiskAtomic(context: Context, list: List<PatientRecord>) {
         runCatching {
             val arr = JSONArray()
             list.forEach { p ->
@@ -1177,12 +1472,15 @@ object PatientNotesStore {
                     }
                 )
             }
-            val target = File(context.filesDir, FILE_NAME)
-            val tmp = File(context.filesDir, "$FILE_NAME.tmp")
-            tmp.writeText(arr.toString(), Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(arr.toString(), Charsets.UTF_8)
-                tmp.delete()
+            val atomic = AtomicFile(File(context.filesDir, FILE_NAME))
+            val bytes = arr.toString().toByteArray(Charsets.UTF_8)
+            val out = atomic.startWrite()
+            try {
+                out.write(bytes)
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
             }
         }.onFailure {
             Log.e(TAG, "Failed to save patient records", it)

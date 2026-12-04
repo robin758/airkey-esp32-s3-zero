@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,13 +53,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
@@ -107,7 +111,14 @@ fun SettingsTabScreen(
     onSelectPalette: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val appVersionLabel = remember(context) {
+        val raw = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) "v4.0" else "v${raw.substringBefore('-')}"
+    }
 
     Column(
         modifier = Modifier
@@ -147,7 +158,7 @@ fun SettingsTabScreen(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = "v3.5",
+                    text = appVersionLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -530,7 +541,10 @@ fun SettingsTabScreen(
                                 .weight(1f)
                                 .clip(CircleShape)
                                 .background(bg)
-                                .clickable {
+                                .selectable(
+                                    selected = active,
+                                    role = Role.Tab
+                                ) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectThemeMode(mode)
                                 }

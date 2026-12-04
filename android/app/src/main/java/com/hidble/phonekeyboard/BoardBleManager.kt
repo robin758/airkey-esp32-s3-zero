@@ -14,8 +14,12 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
+import android.os.SystemClock
 import android.util.Log
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
@@ -23,10 +27,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 data class BoardLinkSnapshot(
     val connected: Boolean = false,
+    val connecting: Boolean = false,
     val address: String? = null,
     val deviceName: String? = null,
     val usbMounted: Boolean? = null,
@@ -35,14 +42,19 @@ data class BoardLinkSnapshot(
 )
 
 /**
- * 外接键盘板（ESP32-S3）BLE 客户端。
+ * 外接键盘板（ESP32-S3-Zero）BLE 客户端。
  *
- * 板子对外提供与 Pico 方案一致的协议：
+ * 协议：
  *   Service  00001234-0000-1000-8000-00805f9b34fb
  *   写特征   00001235-...（App -> 板子，命令以 \n 结束）
- *   通知特征 00001236-...（板子 -> App，OK / ERR:xxx / STATUS:READY）
+ *   通知特征 00001236-...（板子 -> App，OK / OK:STOPPED / ERR:xxx / STATUS:READY / STATUS:USB=0|1 / DBG:...）
+ *   剪贴板   00001237-...（板子 -> App，双向剪贴板回传 Indicate/Notify）
  *
- * 板子内部有 512KB PSRAM 缓冲，App 可以高速整段发送文本，由板子按速度控速输出成 HID 键盘报文。
+ * 加固项：
+ *   - 统一 gattOpQueue 串行化特征值写入与 CCCD 描述符写入，消除 Android BluetoothGatt 并发碰撞；
+ *   - 多监听 CopyOnWriteArraySet，避免连接页 onDestroy 抹除主界面回调；
+ *   - STATUS:USB / 0x1237 开关仅刷新 StateFlow，不再误触连接成功回调造成配置命令串包；
+ *   - sendTextAwait 逐条拆分并严格串行等待对应 ACK；按 Unicode 码点切分 UTF-8 避免劈断代理对。
  */
 @SuppressLint("MissingPermission")
 class BoardBleManager(private val context: Context) {
@@ -57,6 +69,7 @@ class BoardBleManager(private val context: Context) {
         @JvmField val NOTIFY_CHAR_UUID: UUID = UUID.fromString("00001236-0000-1000-8000-00805f9b34fb")
         @JvmField val CLIPBOARD_CHAR_UUID: UUID = UUID.fromString("00001237-0000-1000-8000-00805f9b34fb")
         private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        private val SERVICE_PARCEL_UUID = ParcelUuid(SERVICE_UUID)
 
         private const val SUB_STEP_NONE = 0
         private const val SUB_STEP_STATUS = 1
@@ -64,45 +77,113 @@ class BoardBleManager(private val context: Context) {
         private const val SUB_STEP_CLIPBOARD_TOGGLE_ON = 3
         private const val SUB_STEP_CLIPBOARD_TOGGLE_OFF = 4
 
-        /** 板子默认广播名（可同时用服务 UUID 匹配） */
+        /** 板子默认广播名 */
         const val BOARD_NAME_HINT = "ESP32蓝牙键盘终端-0001"
+    }
+
+    private sealed class GattOp {
+        class WriteChar(
+            val targetGatt: BluetoothGatt,
+            val characteristic: BluetoothGattCharacteristic,
+            val payload: ByteArray,
+            val cmdId: Long
+        ) : GattOp()
+
+        class WriteDesc(
+            val targetGatt: BluetoothGatt,
+            val descriptor: BluetoothGattDescriptor,
+            val value: ByteArray,
+            val step: Int
+        ) : GattOp()
     }
 
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
     private val bluetoothAdapter = bluetoothManager.adapter
     private val handler = Handler(Looper.getMainLooper())
+    private val gattLock = Any()
+    private val commandMutex = Mutex()
+    private val cmdSeq = AtomicLong(1L)
 
-    private var gatt: BluetoothGatt? = null
-    private var cmdCharacteristic: BluetoothGattCharacteristic? = null
-    private var notifyCharacteristic: BluetoothGattCharacteristic? = null
-    private var clipboardCharacteristic: BluetoothGattCharacteristic? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var cmdCharacteristic: BluetoothGattCharacteristic? = null
+    @Volatile private var notifyCharacteristic: BluetoothGattCharacteristic? = null
+    @Volatile private var clipboardCharacteristic: BluetoothGattCharacteristic? = null
 
-    private var scanning = false
-    private var ready = false
-    private var clipboardSubscribed = false
-    private var usbMounted: Boolean? = null
+    @Volatile private var scanning = false
+    @Volatile private var ready = false
+    @Volatile private var connecting = false
+    @Volatile private var clipboardSubscribed = false
+    @Volatile private var usbMounted: Boolean? = null
+    @Volatile private var connectedAddress: String? = null
+    @Volatile private var connectedDeviceName: String? = null
+    @Volatile private var pendingAddress: String? = null
+    @Volatile private var mtu = 20
+
+    // 以下状态均在 gattLock 下读写
     private var pendingSubscribeStep = SUB_STEP_NONE
-    private var connectedAddress: String? = null
-    private var connectedDeviceName: String? = null
-    private var pendingAddress: String? = null
+    private var gattOpBusy = false
+    private var activeOp: GattOp? = null
+    private val gattOpQueue = ArrayDeque<GattOp>()
     private var pendingCommandAck: CompletableDeferred<String>? = null
-    private var mtu = 20
-    private var writing = false
-    private val writeQueue = ArrayDeque<ByteArray>()
+    private var pendingConnectResult: CompletableDeferred<Boolean>? = null
 
     private val _state = MutableStateFlow(BoardLinkSnapshot())
     val state: StateFlow<BoardLinkSnapshot> = _state.asStateFlow()
 
-    var onConnectionStateChanged: ((Boolean) -> Unit)? = null
+    private val connectionListeners = CopyOnWriteArraySet<(Boolean) -> Unit>()
+    private val dataListeners = CopyOnWriteArraySet<(String) -> Unit>()
+    private val errorListeners = CopyOnWriteArraySet<(String) -> Unit>()
+
     var onScanStateChanged: ((Boolean) -> Unit)? = null
-    var onDeviceFound: ((BluetoothDevice, Int, String?) -> Unit)? = null
-    var onDataReceived: ((String) -> Unit)? = null
+    var onDeviceFound: ((BluetoothDevice, Int, String?, Boolean) -> Unit)? = null
     var onClipboardPacketReceived: ((ByteArray) -> Unit)? = null
-    var onError: ((String) -> Unit)? = null
+
+    fun addConnectionListener(listener: (Boolean) -> Unit) {
+        connectionListeners.add(listener)
+    }
+
+    fun removeConnectionListener(listener: (Boolean) -> Unit) {
+        connectionListeners.remove(listener)
+    }
+
+    fun addDataListener(listener: (String) -> Unit) {
+        dataListeners.add(listener)
+    }
+
+    fun removeDataListener(listener: (String) -> Unit) {
+        dataListeners.remove(listener)
+    }
+
+    fun addErrorListener(listener: (String) -> Unit) {
+        errorListeners.add(listener)
+    }
+
+    fun removeErrorListener(listener: (String) -> Unit) {
+        errorListeners.remove(listener)
+    }
+
+    private fun dispatchConnectionChanged(connected: Boolean) {
+        handler.post {
+            connectionListeners.forEach { l -> runCatching { l(connected) } }
+        }
+    }
+
+    private fun dispatchError(message: String) {
+        handler.post {
+            errorListeners.forEach { l -> runCatching { l(message) } }
+        }
+    }
+
+    private fun dispatchData(data: String) {
+        handler.post {
+            dataListeners.forEach { l -> runCatching { l(data) } }
+        }
+    }
 
     private fun publishState() {
         _state.value = BoardLinkSnapshot(
             connected = ready,
+            connecting = connecting && !ready,
             address = connectedAddress,
             deviceName = connectedDeviceName,
             usbMounted = if (ready) usbMounted else null,
@@ -111,8 +192,11 @@ class BoardBleManager(private val context: Context) {
         )
     }
 
+    private val scanTimeoutRunnable = Runnable { stopScan() }
+
     private val connectionTimeout = Runnable {
-        if (!ready && gatt != null) {
+        val timedOut = synchronized(gattLock) { !ready && gatt != null }
+        if (timedOut) {
             failConnection("连接 ${pendingAddress ?: "外接板"} 超时，请确认板子已运行桥接固件")
         }
     }
@@ -120,7 +204,10 @@ class BoardBleManager(private val context: Context) {
     fun isBleAvailable(): Boolean = bluetoothAdapter != null && bluetoothAdapter.isEnabled
 
     fun startScan() {
-        if (!isBleAvailable()) { onError?.invoke("蓝牙不可用或未开启"); return }
+        if (!isBleAvailable()) {
+            dispatchError("蓝牙不可用或未开启")
+            return
+        }
         if (scanning) return
         scanning = true
         val settings = ScanSettings.Builder()
@@ -132,27 +219,29 @@ class BoardBleManager(private val context: Context) {
             if (scanner == null) {
                 scanning = false
                 onScanStateChanged?.invoke(false)
-                onError?.invoke("BLE 扫描器不可用，请重新开启蓝牙")
+                dispatchError("BLE 扫描器不可用，请重新开启蓝牙")
                 return
             }
             scanner.startScan(null, settings, scanCallback)
             onScanStateChanged?.invoke(true)
         } catch (e: SecurityException) {
-            onError?.invoke("蓝牙权限被拒绝: ${e.message}")
+            dispatchError("蓝牙权限被拒绝: ${e.message}")
             scanning = false
             onScanStateChanged?.invoke(false)
             return
         } catch (e: Exception) {
-            onError?.invoke("启动 BLE 扫描失败: ${e.message}")
+            dispatchError("启动 BLE 扫描失败: ${e.message}")
             scanning = false
             onScanStateChanged?.invoke(false)
             return
         }
-        handler.postDelayed({ stopScan() }, SCAN_TIMEOUT_MS)
+        handler.removeCallbacks(scanTimeoutRunnable)
+        handler.postDelayed(scanTimeoutRunnable, SCAN_TIMEOUT_MS)
         Log.d(TAG, "BLE scan started")
     }
 
     fun stopScan() {
+        handler.removeCallbacks(scanTimeoutRunnable)
         if (!scanning) return
         scanning = false
         try {
@@ -167,9 +256,13 @@ class BoardBleManager(private val context: Context) {
     fun connect(device: BluetoothDevice) {
         stopScan()
         closeCurrentGatt()
-        ready = false
-        mtu = 20
-        pendingAddress = device.address
+        synchronized(gattLock) {
+            ready = false
+            connecting = true
+            mtu = 20
+            pendingAddress = device.address
+        }
+        publishState()
         val displayLabel = try {
             device.name?.takeIf { it.isNotBlank() }
         } catch (_: SecurityException) {
@@ -177,55 +270,55 @@ class BoardBleManager(private val context: Context) {
         } ?: device.address
         LogStore.startNewSession("连接开发板 $displayLabel (${device.address})")
         try {
-            gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
-            if (gatt == null) {
+            val created = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (created == null) {
                 failConnection("系统无法创建 BLE 连接")
                 return
             }
+            synchronized(gattLock) { gatt = created }
             handler.removeCallbacks(connectionTimeout)
             handler.postDelayed(connectionTimeout, CONNECTION_TIMEOUT_MS)
             Log.d(TAG, "Connecting to ${device.address}")
         } catch (e: SecurityException) {
-            pendingAddress = null
+            synchronized(gattLock) {
+                connecting = false
+                pendingAddress = null
+                completeConnectWaiterLocked(false)
+            }
+            publishState()
             LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "蓝牙权限被拒绝：${e.message}")
-            onError?.invoke("蓝牙权限被拒绝: ${e.message}")
+            dispatchError("蓝牙权限被拒绝: ${e.message}")
         } catch (e: Exception) {
             failConnection("发起连接失败: ${e.message}")
         }
     }
 
     fun disconnect() {
-        val hadActive = ready || pendingAddress != null || gatt != null
         handler.removeCallbacks(connectionTimeout)
-        writeQueue.clear()
-        writing = false
-        ready = false
-        clipboardSubscribed = false
-        usbMounted = null
-        pendingSubscribeStep = SUB_STEP_NONE
+        val oldGatt: BluetoothGatt?
+        val hadActive: Boolean
+        synchronized(gattLock) {
+            hadActive = ready || connecting || pendingAddress != null || gatt != null
+            oldGatt = gatt
+            resetConnectionFieldsLocked("Board disconnected")
+            completeConnectWaiterLocked(false)
+        }
         PcClipboardStore.resetAssembler()
-        pendingAddress = null
-        connectedAddress = null
-        connectedDeviceName = null
-        pendingCommandAck?.cancel(CancellationException("Board disconnected"))
-        pendingCommandAck = null
         try {
-            gatt?.disconnect()
-            gatt?.close()
+            oldGatt?.disconnect()
+            oldGatt?.close()
         } catch (e: Exception) {
             Log.e(TAG, "disconnect error", e)
         }
-        gatt = null
-        cmdCharacteristic = null
-        notifyCharacteristic = null
-        clipboardCharacteristic = null
         publishState()
         if (hadActive) {
             LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "已主动断开与开发板的蓝牙连接")
+            dispatchConnectionChanged(false)
         }
     }
 
     fun isConnected(): Boolean = ready
+    fun isConnecting(): Boolean = connecting && !ready
     fun isClipboardBridgeReady(): Boolean = ready && clipboardSubscribed
     fun hasClipboardCharacteristic(): Boolean = ready && clipboardCharacteristic != null
     fun isUsbMounted(): Boolean? = if (ready) usbMounted else null
@@ -233,112 +326,201 @@ class BoardBleManager(private val context: Context) {
     fun currentDeviceName(): String? = connectedDeviceName
 
     /**
-     * 运行时同步开启/关闭 BLE 0x1237 订阅（不中断键盘连接）。
-     * 关闭后写入 CCCD = DISABLE_NOTIFICATION_VALUE，ESP32 会立刻感知并向 PC 回报未订阅状态。
+     * 运行时同步开启/关闭 BLE 0x1237 订阅（不中断键盘连接，通过统一 gattOpQueue 串行排队避免与打字碰撞）。
      */
-    @Synchronized
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean {
-        val currentGatt = gatt ?: return false
-        val clip = clipboardCharacteristic ?: return false
-        if (!ready) return false
-        if (enabled && clipboardSubscribed) return true
-        if (!enabled && !clipboardSubscribed) return true
+        synchronized(gattLock) {
+            val currentGatt = gatt ?: return false
+            val clip = clipboardCharacteristic ?: return false
+            if (!ready) return false
+            if (enabled && clipboardSubscribed) return true
+            if (!enabled && !clipboardSubscribed) return true
 
-        val descriptor = clip.getDescriptor(CCCD_UUID) ?: return false
-        if (enabled) {
-            if (!currentGatt.setCharacteristicNotification(clip, true)) return false
-            val props = clip.properties
-            val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+            val descriptor = clip.getDescriptor(CCCD_UUID) ?: return false
+            if (enabled) {
+                if (!currentGatt.setCharacteristicNotification(clip, true)) return false
+                val props = clip.properties
+                val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
+                    BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                } else {
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                }
+                enqueueGattOpLocked(
+                    GattOp.WriteDesc(currentGatt, descriptor, cccdValue, SUB_STEP_CLIPBOARD_TOGGLE_ON)
+                )
+                return true
             } else {
-                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                PcClipboardStore.resetAssembler()
+                currentGatt.setCharacteristicNotification(clip, false)
+                enqueueGattOpLocked(
+                    GattOp.WriteDesc(
+                        currentGatt,
+                        descriptor,
+                        BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE,
+                        SUB_STEP_CLIPBOARD_TOGGLE_OFF
+                    )
+                )
+                return true
             }
-            pendingSubscribeStep = SUB_STEP_CLIPBOARD_TOGGLE_ON
-            val ok = writeCccdDescriptor(currentGatt, descriptor, cccdValue)
-            if (!ok) pendingSubscribeStep = SUB_STEP_NONE
-            return ok
-        } else {
-            PcClipboardStore.resetAssembler()
-            currentGatt.setCharacteristicNotification(clip, false)
-            pendingSubscribeStep = SUB_STEP_CLIPBOARD_TOGGLE_OFF
-            val ok = writeCccdDescriptor(currentGatt, descriptor, BluetoothGattDescriptor.DISABLE_NOTIFICATION_VALUE)
-            if (!ok) {
-                pendingSubscribeStep = SUB_STEP_NONE
-                clipboardSubscribed = false
-                publishState()
-                handler.post { onConnectionStateChanged?.invoke(true) }
-            }
-            return ok
         }
     }
 
-    /** 发送一条协议命令（自动按 MTU 分包，行尾补 \n） */
-    @Synchronized
-    fun sendCommand(command: String) {
-        val characteristic = cmdCharacteristic
-        if (characteristic == null) { onError?.invoke("外接键盘板未连接"); return }
-        val payload = (command + "\n").toByteArray(Charsets.UTF_8)
-        val chunkSize = (mtu - 3).coerceIn(20, 244)
-        var offset = 0
-        while (offset < payload.size) {
-            val end = minOf(offset + chunkSize, payload.size)
-            writeQueue.addLast(payload.copyOfRange(offset, end))
-            offset = end
+    /** 发送一条协议命令（自动按 MTU 分包，行尾补 \n）。返回是否成功入队。 */
+    fun sendCommand(command: String): Boolean {
+        synchronized(gattLock) {
+            val currentGatt = gatt
+            val characteristic = cmdCharacteristic
+            if (currentGatt == null || characteristic == null || !ready) {
+                dispatchError("外接键盘板未连接")
+                return false
+            }
+            val payload = (command + "\n").toByteArray(Charsets.UTF_8)
+            val chunkSize = (mtu - 3).coerceIn(20, 244)
+            val id = cmdSeq.getAndIncrement()
+            var offset = 0
+            while (offset < payload.size) {
+                val end = minOf(offset + chunkSize, payload.size)
+                gattOpQueue.addLast(
+                    GattOp.WriteChar(currentGatt, characteristic, payload.copyOfRange(offset, end), id)
+                )
+                offset = end
+            }
+            pumpNextGattOpLocked()
+            return true
         }
-        writeNext(characteristic)
     }
 
     /**
-     * STOP 必须插队：清除尚未发出的 TEXT，并先用换行结束当前分片，
-     * 让板子能够立即识别 STOP 而不是排在全部文字后面。
+     * STOP 必须插队：清除尚未发出的 TEXT，并先用换行结束当前分片，让板子立即识别 STOP。
      */
-    @Synchronized
     fun stopOutput(): Boolean {
-        val characteristic = cmdCharacteristic ?: run {
-            onError?.invoke("外接键盘板未连接")
-            return false
+        synchronized(gattLock) {
+            val currentGatt = gatt
+            val characteristic = cmdCharacteristic
+            if (currentGatt == null || characteristic == null) {
+                dispatchError("外接键盘板未连接")
+                return false
+            }
+            pendingCommandAck?.cancel(CancellationException("Board output stopped"))
+            pendingCommandAck = null
+            // 只移除排队中的字符写入，保留可能存在的 CCCD 切换操作
+            val retainedDescs = gattOpQueue.filterIsInstance<GattOp.WriteDesc>()
+            gattOpQueue.clear()
+            val payload = "\nSTOP\n".toByteArray(Charsets.UTF_8)
+            val id = cmdSeq.getAndIncrement()
+            gattOpQueue.addLast(GattOp.WriteChar(currentGatt, characteristic, payload, id))
+            retainedDescs.forEach { gattOpQueue.addLast(it) }
+            pumpNextGattOpLocked()
         }
-        pendingCommandAck?.cancel(CancellationException("Board output stopped"))
-        pendingCommandAck = null
-        writeQueue.clear()
-        val payload = "\nSTOP\n".toByteArray(Charsets.UTF_8)
-        val chunkSize = (mtu - 3).coerceIn(20, 244)
-        var offset = 0
-        while (offset < payload.size) {
-            val end = minOf(offset + chunkSize, payload.size)
-            writeQueue.addLast(payload.copyOfRange(offset, end))
-            offset = end
-        }
-        writeNext(characteristic)
         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "已向开发板下发急停指令 (STOP)")
         return true
     }
 
-    @Synchronized
-    private fun writeNext(characteristic: BluetoothGattCharacteristic) {
-        if (writing || writeQueue.isEmpty()) return
-        val chunk = writeQueue.removeFirst()
-        writing = true
-        try {
-            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            @Suppress("DEPRECATION")
-            characteristic.value = chunk
-            val ok = gatt?.writeCharacteristic(characteristic) == true
-            if (!ok) { writing = false; onError?.invoke("发送命令失败") }
-        } catch (e: Exception) {
-            writing = false
-            onError?.invoke("发送命令出错: ${e.message}")
+    /** 必须在 gattLock 内调用 */
+    private fun enqueueGattOpLocked(op: GattOp) {
+        gattOpQueue.addLast(op)
+        pumpNextGattOpLocked()
+    }
+
+    /** 必须在 gattLock 内调用 */
+    private fun pumpNextGattOpLocked() {
+        while (!gattOpBusy && gattOpQueue.isNotEmpty()) {
+            val op = gattOpQueue.removeFirst()
+            when (op) {
+                is GattOp.WriteChar -> {
+                    if (op.targetGatt !== gatt || !ready) continue
+                    gattOpBusy = true
+                    activeOp = op
+                    val dispatched = writeCharacteristicCompat(op.targetGatt, op.characteristic, op.payload)
+                    if (!dispatched) {
+                        gattOpBusy = false
+                        activeOp = null
+                        dropRemainingChunksOfCommandLocked(op.cmdId)
+                        pendingCommandAck?.completeExceptionally(IllegalStateException("BLE 写入命令失败"))
+                        pendingCommandAck = null
+                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 调用返回失败")
+                        dispatchError("发送命令失败")
+                        continue
+                    }
+                    return
+                }
+                is GattOp.WriteDesc -> {
+                    if (op.targetGatt !== gatt) continue
+                    gattOpBusy = true
+                    activeOp = op
+                    pendingSubscribeStep = op.step
+                    val dispatched = writeCccdDescriptor(op.targetGatt, op.descriptor, op.value)
+                    if (!dispatched) {
+                        gattOpBusy = false
+                        activeOp = null
+                        val failedStep = pendingSubscribeStep
+                        pendingSubscribeStep = SUB_STEP_NONE
+                        handleDescriptorDispatchFailureLocked(op.targetGatt, failedStep)
+                        continue
+                    }
+                    return
+                }
+            }
         }
     }
 
-    private fun writeNextIfReady() {
-        cmdCharacteristic?.let { writeNext(it) }
+    /** 写失败时移除同一条命令的后续分片，避免残缺半截帧污染协议 */
+    private fun dropRemainingChunksOfCommandLocked(cmdId: Long) {
+        if (gattOpQueue.isEmpty()) return
+        val kept = gattOpQueue.filterNot { it is GattOp.WriteChar && it.cmdId == cmdId }
+        gattOpQueue.clear()
+        kept.forEach { gattOpQueue.addLast(it) }
     }
 
-    private fun markReady(connectedGatt: BluetoothGatt) {
+    private fun handleDescriptorDispatchFailureLocked(targetGatt: BluetoothGatt, step: Int) {
+        when (step) {
+            SUB_STEP_STATUS -> {
+                handler.post { failConnection("无法订阅板子状态通知") }
+            }
+            SUB_STEP_CLIPBOARD -> {
+                clipboardSubscribed = false
+                Log.w(TAG, "writeDescriptor(0x1237) failed, degrading to 1-way mode")
+                markReadyLocked(targetGatt)
+            }
+            SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
+                clipboardSubscribed = false
+                publishState()
+            }
+            else -> Unit
+        }
+    }
+
+    private fun writeCharacteristicCompat(
+        targetGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        chunk: ByteArray
+    ): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                targetGatt.writeCharacteristic(
+                    characteristic,
+                    chunk,
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                ) == BluetoothStatusCodes.SUCCESS
+            } else {
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                @Suppress("DEPRECATION")
+                characteristic.value = chunk
+                @Suppress("DEPRECATION")
+                targetGatt.writeCharacteristic(characteristic)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "writeCharacteristic error", e)
+            false
+        }
+    }
+
+    /** 必须在 gattLock 内调用 */
+    private fun markReadyLocked(connectedGatt: BluetoothGatt) {
         if (connectedGatt !== gatt) return
         handler.removeCallbacks(connectionTimeout)
         ready = true
+        connecting = false
         connectedAddress = connectedGatt.device.address
         connectedDeviceName = try {
             connectedGatt.device.name?.takeIf { it.isNotBlank() } ?: BOARD_NAME_HINT
@@ -346,39 +528,34 @@ class BoardBleManager(private val context: Context) {
             BOARD_NAME_HINT
         }
         pendingAddress = null
-        context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .putString("board_address", connectedAddress)
-            .apply()
+        val addr = connectedAddress
+        if (!addr.isNullOrBlank()) {
+            context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
+                .edit()
+                .putString("board_address", addr)
+                .apply()
+            TerminalRegistry.saveAddressString(context, TerminalRegistry.byId(TerminalRegistry.ESP32_S3), addr)
+        }
+        completeConnectWaiterLocked(true)
         publishState()
         LogStore.append(
             LogChannel.PHONE_BOARD,
             LogLevel.OK,
             "蓝牙链路就绪：$connectedDeviceName (MTU=$mtu，0x1237=${if (clipboardSubscribed) "双向已订阅" else "单向/未订阅"})"
         )
-        handler.post { onConnectionStateChanged?.invoke(true) }
+        dispatchConnectionChanged(true)
     }
 
     private fun failConnection(message: String) {
         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "连接失败：$message")
         handler.removeCallbacks(connectionTimeout)
-        ready = false
-        clipboardSubscribed = false
-        usbMounted = null
-        pendingSubscribeStep = SUB_STEP_NONE
+        val failedGatt: BluetoothGatt?
+        synchronized(gattLock) {
+            failedGatt = gatt
+            resetConnectionFieldsLocked("Board connection failed: $message")
+            completeConnectWaiterLocked(false)
+        }
         PcClipboardStore.resetAssembler()
-        connectedAddress = null
-        connectedDeviceName = null
-        pendingAddress = null
-        pendingCommandAck?.cancel(CancellationException("Board connection failed"))
-        pendingCommandAck = null
-        writeQueue.clear()
-        writing = false
-        cmdCharacteristic = null
-        notifyCharacteristic = null
-        clipboardCharacteristic = null
-        val failedGatt = gatt
-        gatt = null
         try {
             failedGatt?.disconnect()
             failedGatt?.close()
@@ -386,142 +563,237 @@ class BoardBleManager(private val context: Context) {
             Log.e(TAG, "close failed GATT", e)
         }
         publishState()
-        handler.post {
-            onError?.invoke(message)
-            onConnectionStateChanged?.invoke(false)
-        }
+        dispatchError(message)
+        dispatchConnectionChanged(false)
     }
 
     private fun closeCurrentGatt() {
         handler.removeCallbacks(connectionTimeout)
+        val oldGatt: BluetoothGatt?
+        synchronized(gattLock) {
+            oldGatt = gatt
+            resetConnectionFieldsLocked("Board connection closed")
+            completeConnectWaiterLocked(false)
+        }
+        PcClipboardStore.resetAssembler()
         try {
-            gatt?.disconnect()
-            gatt?.close()
+            oldGatt?.disconnect()
+            oldGatt?.close()
         } catch (e: Exception) {
             Log.e(TAG, "close previous GATT failed", e)
         }
+        publishState()
+    }
+
+    /** 必须在 gattLock 内调用：完整清空 GATT 状态、写队列与挂起 ACK，杜绝重连卡死 */
+    private fun resetConnectionFieldsLocked(cancelReason: String) {
         gatt = null
         cmdCharacteristic = null
         notifyCharacteristic = null
         clipboardCharacteristic = null
         ready = false
+        connecting = false
         clipboardSubscribed = false
         usbMounted = null
         pendingSubscribeStep = SUB_STEP_NONE
-        PcClipboardStore.resetAssembler()
+        gattOpBusy = false
+        activeOp = null
+        gattOpQueue.clear()
         connectedAddress = null
         connectedDeviceName = null
-        pendingCommandAck?.cancel(CancellationException("Board connection closed"))
+        pendingAddress = null
+        pendingCommandAck?.cancel(CancellationException(cancelReason))
         pendingCommandAck = null
-        publishState()
     }
 
-    /**
-     * 发送文本（协议用 \n 作为命令结束符，所以文本里的换行必须拆开处理）：
-     *  - 按行拆分：每行发一条 TEXT；行与行之间发 KEY:ENTER
-     *  - 每行再按 UTF-8 字节数切块（中文 1 字 = 3 字节），避免超过固件 1200 字节的行缓冲
-     */
-    fun sendText(text: String) {
-        val maxBytes = 800   // 单条 TEXT 的 UTF-8 字节上限（留足前缀/结尾余量）
+    /** 必须在 gattLock 内调用 */
+    private fun completeConnectWaiterLocked(ok: Boolean) {
+        pendingConnectResult?.complete(ok)
+        pendingConnectResult = null
+    }
+
+    /** 将一段文本拆为多条不超过 800 UTF-8 字节的固件命令（TEXT:... / KEY:ENTER） */
+    private fun splitTextToCommands(text: String): List<String> {
+        val maxBytes = 800
         val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
         val lines = normalized.split('\n')
+        val commands = mutableListOf<String>()
         for ((idx, line) in lines.withIndex()) {
             var remaining = line
             while (remaining.isNotEmpty()) {
                 val chunk = takeUtf8Bytes(remaining, maxBytes)
                 if (chunk.isEmpty()) break
-                sendCommand("TEXT:$chunk")
+                commands += "TEXT:$chunk"
                 remaining = remaining.substring(chunk.length)
             }
             if (idx != lines.lastIndex) {
-                sendCommand("KEY:ENTER")   // 原来的换行
+                commands += "KEY:ENTER"
             }
+        }
+        return commands
+    }
+
+    /** 批量异步发送文本（不等待 ACK） */
+    fun sendText(text: String) {
+        for (cmd in splitTextToCommands(text)) {
+            if (!sendCommand(cmd)) break
         }
     }
 
+    /** 串行发送单条命令并等待固件返回对应应答（OK / ERR:... / DBG:...） */
     suspend fun sendCommandAwait(command: String, timeoutMs: Long = 15_000): String =
-        awaitCommandAck(timeoutMs) { sendCommand(command) }
+        commandMutex.withLock {
+            awaitSingleCommandAck(command, timeoutMs)
+        }
 
+    /** 串行拆分发送文本，逐条等待固件对应 ACK，消除多行/长块 ACK 错位 */
     suspend fun sendTextAwait(text: String, timeoutMs: Long = 15_000): String =
-        awaitCommandAck(timeoutMs) { sendText(text) }
+        commandMutex.withLock {
+            val cmds = splitTextToCommands(text)
+            if (cmds.isEmpty()) return@withLock "OK"
+            var lastResp = "OK"
+            for (cmd in cmds) {
+                lastResp = awaitSingleCommandAck(cmd, timeoutMs)
+                if (lastResp.startsWith("ERR")) return@withLock lastResp
+            }
+            lastResp
+        }
 
-    private suspend fun awaitCommandAck(
-        timeoutMs: Long,
-        sendAction: () -> Unit
-    ): String {
+    private suspend fun awaitSingleCommandAck(command: String, timeoutMs: Long): String {
         val ack = CompletableDeferred<String>()
-        synchronized(this) {
+        val dispatched: Boolean
+        synchronized(gattLock) {
+            if (!ready || cmdCharacteristic == null || gatt == null) {
+                error("外接键盘板未连接")
+            }
             pendingCommandAck?.cancel(CancellationException("Superseded"))
             pendingCommandAck = ack
+            dispatched = enqueueSingleCommandLocked(command)
+            if (!dispatched) {
+                pendingCommandAck = null
+            }
         }
+        if (!dispatched) error("发送命令失败：开发板未就绪")
         return try {
-            sendAction()
             withTimeout(timeoutMs) { ack.await() }
         } catch (e: TimeoutCancellationException) {
             LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "等待开发板指令响应超时 (${timeoutMs}ms)")
             throw e
         } finally {
-            synchronized(this) {
+            synchronized(gattLock) {
                 if (pendingCommandAck === ack) pendingCommandAck = null
             }
         }
     }
 
-    /** 取前若干个字符，使其 UTF-8 字节数不超过 maxBytes（不拆开一个字符） */
-    private fun takeUtf8Bytes(s: String, maxBytes: Int): String {
-        var bytes = 0
-        val sb = StringBuilder()
-        for (ch in s) {
-            val b = ch.toString().toByteArray(Charsets.UTF_8).size
-            if (bytes + b > maxBytes) break
-            sb.append(ch)
-            bytes += b
+    /** 必须在 gattLock 内调用 */
+    private fun enqueueSingleCommandLocked(command: String): Boolean {
+        val currentGatt = gatt ?: return false
+        val characteristic = cmdCharacteristic ?: return false
+        if (!ready) return false
+        val payload = (command + "\n").toByteArray(Charsets.UTF_8)
+        val chunkSize = (mtu - 3).coerceIn(20, 244)
+        val id = cmdSeq.getAndIncrement()
+        var offset = 0
+        while (offset < payload.size) {
+            val end = minOf(offset + chunkSize, payload.size)
+            gattOpQueue.addLast(
+                GattOp.WriteChar(currentGatt, characteristic, payload.copyOfRange(offset, end), id)
+            )
+            offset = end
         }
-        return sb.toString()
+        pumpNextGattOpLocked()
+        return true
     }
 
-    fun setSpeed(level: Int) = sendCommand("SPEED:$level")
-    fun setUnicodeMode(mode: Int) = sendCommand("UMOD:$mode")
-    fun setAsciiAltInGbk(enabled: Boolean) = sendCommand("ASCII_ALT:${if (enabled) 1 else 0}")
-    fun setMacHexMode(enabled: Boolean) = sendCommand("MAC_HEX:${if (enabled) 1 else 0}")
-    fun sendKey(key: String) = sendCommand("KEY:$key")
-    fun sendMod(combo: String) = sendCommand("MOD:$combo")
+    /** 按完整 Unicode 码点切分 UTF-8 字节块，绝不劈断 Emoji 等代理对 */
+    private fun takeUtf8Bytes(s: String, maxBytes: Int): String {
+        var bytes = 0
+        var offset = 0
+        val len = s.length
+        while (offset < len) {
+            val cp = Character.codePointAt(s, offset)
+            val charCount = Character.charCount(cp)
+            val cpBytes = when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (bytes + cpBytes > maxBytes) break
+            bytes += cpBytes
+            offset += charCount
+        }
+        return if (offset == 0 && len > 0) {
+            s.substring(0, Character.charCount(Character.codePointAt(s, 0)))
+        } else {
+            s.substring(0, offset)
+        }
+    }
 
-    /** 手机系统蓝牙里已配对的“外接键盘板”设备（扫不到广播时的兜底：直接连） */
+    /** 发起重连并等待真正就绪或失败（使用单调时钟，失败立即返回不空等） */
+    suspend fun connectAndWait(device: BluetoothDevice, timeoutMs: Long = 6000): Boolean {
+        if (ready) return true
+        val waiter = CompletableDeferred<Boolean>()
+        synchronized(gattLock) {
+            pendingConnectResult?.complete(false)
+            pendingConnectResult = waiter
+        }
+        connect(device)
+        return try {
+            withTimeout(timeoutMs) { waiter.await() }
+        } catch (_: TimeoutCancellationException) {
+            false
+        } catch (_: CancellationException) {
+            false
+        } finally {
+            synchronized(gattLock) {
+                if (pendingConnectResult === waiter) pendingConnectResult = null
+            }
+        }
+    }
+
+    fun setSpeed(level: Int) { sendCommand("SPEED:$level") }
+    fun setUnicodeMode(mode: Int) { sendCommand("UMOD:$mode") }
+    fun setAsciiAltInGbk(enabled: Boolean) { sendCommand("ASCII_ALT:${if (enabled) 1 else 0}") }
+    fun setMacHexMode(enabled: Boolean) { sendCommand("MAC_HEX:${if (enabled) 1 else 0}") }
+    fun sendKey(key: String) { sendCommand("KEY:$key") }
+    fun sendMod(combo: String) { sendCommand("MOD:$combo") }
+
+    /** 手机系统蓝牙里已配对的外接键盘板（扫不到广播时的兜底） */
     fun bondedBoardDevices(): List<BluetoothDevice> {
         return try {
             bluetoothAdapter?.bondedDevices.orEmpty().filter { d ->
                 val n = try { d.name } catch (_: SecurityException) { null } ?: ""
-                n.contains("ESP32", true) || n.contains("Keyboard", true)
+                n.contains("ESP32", true) || n.contains("CareKey", true) || n.contains("Keyboard", true)
             }
-        } catch (e: SecurityException) { emptyList() }
+        } catch (_: SecurityException) { emptyList() }
     }
 
-    /** 上次成功连接过的板子地址（保存在 hidble_prefs.board_address） */
+    /** 上次成功连接过的板子地址 */
     fun lastBoardAddress(): String? =
         context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE).getString("board_address", null)
-
-    fun cleanup() { stopScan(); disconnect() }
 
     private val scanCallback = object : android.bluetooth.le.ScanCallback() {
         override fun onScanResult(callbackType: Int, result: android.bluetooth.le.ScanResult) {
             val device = result.device
-            val name = result.scanRecord?.deviceName
+            val record = result.scanRecord
+            val name = record?.deviceName
                 ?: try { device.name } catch (_: SecurityException) { null }
-            handler.post { onDeviceFound?.invoke(device, result.rssi, name) }
+            val hasBridgeService = record?.serviceUuids?.any { it == SERVICE_PARCEL_UUID } == true
+            handler.post { onDeviceFound?.invoke(device, result.rssi, name, hasBridgeService) }
         }
 
         override fun onBatchScanResults(results: MutableList<android.bluetooth.le.ScanResult>) {
-            results.forEach { onScanResult(android.bluetooth.le.ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
+            results.forEach { onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, it) }
         }
 
         override fun onScanFailed(errorCode: Int) {
             scanning = false
+            handler.removeCallbacks(scanTimeoutRunnable)
             LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 扫描失败 (errorCode=$errorCode)")
-            handler.post {
-                onScanStateChanged?.invoke(false)
-                onError?.invoke("扫描失败，错误码: $errorCode")
-            }
+            handler.post { onScanStateChanged?.invoke(false) }
+            dispatchError("扫描失败，错误码: $errorCode")
         }
     }
 
@@ -531,8 +803,9 @@ class BoardBleManager(private val context: Context) {
             status: Int,
             newState: Int
         ) {
-            if (callbackGatt !== gatt) {
-                callbackGatt.close()
+            val isCurrent = synchronized(gattLock) { callbackGatt === gatt }
+            if (!isCurrent) {
+                runCatching { callbackGatt.close() }
                 return
             }
             if (status != BluetoothGatt.GATT_SUCCESS &&
@@ -547,176 +820,201 @@ class BoardBleManager(private val context: Context) {
                 if (!callbackGatt.requestMtu(247)) callbackGatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.removeCallbacks(connectionTimeout)
-                ready = false
-                clipboardSubscribed = false
-                usbMounted = null
-                pendingSubscribeStep = SUB_STEP_NONE
+                synchronized(gattLock) {
+                    if (callbackGatt !== gatt) {
+                        runCatching { callbackGatt.close() }
+                        return
+                    }
+                    resetConnectionFieldsLocked("Board disconnected (status=$status)")
+                    completeConnectWaiterLocked(false)
+                }
                 PcClipboardStore.resetAssembler()
-                connectedAddress = null
-                connectedDeviceName = null
-                pendingAddress = null
-                pendingCommandAck?.cancel(CancellationException("Board disconnected"))
-                pendingCommandAck = null
-                writeQueue.clear()
-                writing = false
-                this@BoardBleManager.gatt = null
-                cmdCharacteristic = null
-                notifyCharacteristic = null
-                clipboardCharacteristic = null
-                callbackGatt.close()
+                runCatching { callbackGatt.close() }
                 publishState()
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "BLE 连接已断开 (status=0)")
                 } else {
                     LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 异常断开 (GATT status=$status)")
+                    dispatchError("BLE 已断开，状态码 $status")
                 }
-                handler.post {
-                    if (status != BluetoothGatt.GATT_SUCCESS) {
-                        onError?.invoke("BLE 已断开，状态码 $status")
-                    }
-                    onConnectionStateChanged?.invoke(false)
-                }
+                dispatchConnectionChanged(false)
             }
         }
 
-        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+        override fun onMtuChanged(callbackGatt: BluetoothGatt, mtu: Int, status: Int) {
+            val isCurrent = synchronized(gattLock) { callbackGatt === gatt }
+            if (!isCurrent) return
             this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 20
             LogStore.append(
                 LogChannel.PHONE_BOARD,
                 if (status == BluetoothGatt.GATT_SUCCESS) LogLevel.INFO else LogLevel.WARN,
                 "MTU 协商结果：mtu=${this@BoardBleManager.mtu} (status=$status)，开始发现 GATT 服务"
             )
-            gatt.discoverServices()
+            callbackGatt.discoverServices()
         }
 
-        override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
-            if (gatt !== this@BoardBleManager.gatt) return
+        override fun onServicesDiscovered(callbackGatt: BluetoothGatt, status: Int) {
+            val isCurrent = synchronized(gattLock) { callbackGatt === gatt }
+            if (!isCurrent) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 failConnection("板子服务发现失败: $status")
                 return
             }
-            val service = gatt.getService(SERVICE_UUID)
+            val service = callbackGatt.getService(SERVICE_UUID)
             if (service == null) {
                 failConnection("未找到 ESP32-S3 桥接服务 1234，请确认烧录的是 Bridge 固件")
                 return
             }
-            cmdCharacteristic = service.getCharacteristic(CMD_CHAR_UUID)
-            notifyCharacteristic = service.getCharacteristic(NOTIFY_CHAR_UUID)
-            clipboardCharacteristic = service.getCharacteristic(CLIPBOARD_CHAR_UUID)
-            clipboardSubscribed = false
-            pendingSubscribeStep = SUB_STEP_NONE
+            val cmd = service.getCharacteristic(CMD_CHAR_UUID)
+            val notify = service.getCharacteristic(NOTIFY_CHAR_UUID)
+            val clip = service.getCharacteristic(CLIPBOARD_CHAR_UUID)
+            synchronized(gattLock) {
+                cmdCharacteristic = cmd
+                notifyCharacteristic = notify
+                clipboardCharacteristic = clip
+                clipboardSubscribed = false
+                pendingSubscribeStep = SUB_STEP_NONE
+            }
             LogStore.append(
                 LogChannel.PHONE_BOARD,
                 LogLevel.INFO,
-                "发现桥接服务 0x1234（0x1237=${if (clipboardCharacteristic != null) "存在·双向固件" else "无·纯单向固件"}）"
+                "发现桥接服务 0x1234（0x1237=${if (clip != null) "存在·双向固件" else "无·纯单向固件"}）"
             )
 
-            if (cmdCharacteristic == null) {
+            if (cmd == null) {
                 failConnection("未找到 ESP32-S3 写入特征 1235")
                 return
             }
-            val notify = notifyCharacteristic
             if (notify == null) {
-                subscribeClipboardIfPresent(gatt)
+                synchronized(gattLock) { subscribeClipboardIfPresentLocked(callbackGatt) }
                 return
             }
-            if (!gatt.setCharacteristicNotification(notify, true)) {
+            if (!callbackGatt.setCharacteristicNotification(notify, true)) {
                 failConnection("无法启用板子状态通知")
                 return
             }
             val descriptor = notify.getDescriptor(CCCD_UUID)
             if (descriptor == null) {
-                subscribeClipboardIfPresent(gatt)
+                synchronized(gattLock) { subscribeClipboardIfPresentLocked(callbackGatt) }
             } else {
-                pendingSubscribeStep = SUB_STEP_STATUS
-                if (!writeCccdDescriptor(gatt, descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)) {
-                    pendingSubscribeStep = SUB_STEP_NONE
-                    failConnection("无法订阅板子状态通知")
+                synchronized(gattLock) {
+                    enqueueGattOpLocked(
+                        GattOp.WriteDesc(
+                            callbackGatt,
+                            descriptor,
+                            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
+                            SUB_STEP_STATUS
+                        )
+                    )
                 }
             }
         }
 
         override fun onCharacteristicChanged(
-            gatt: BluetoothGatt,
+            callbackGatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (gatt !== this@BoardBleManager.gatt) return
+            if (callbackGatt !== gatt) return
             handleCharacteristicChanged(characteristic.uuid, value)
         }
 
         @Deprecated("Deprecated in Java")
-        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+        override fun onCharacteristicChanged(callbackGatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
-            if (gatt !== this@BoardBleManager.gatt) return
+            if (callbackGatt !== gatt) return
             @Suppress("DEPRECATION")
             val raw = characteristic.value ?: return
             handleCharacteristicChanged(characteristic.uuid, raw)
         }
 
         @Deprecated("Deprecated in Java")
-        override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
-            writing = false
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 失败 (GATT status=$status)")
-                handler.post { onError?.invoke("特征值写入失败: $status") }
+        override fun onCharacteristicWrite(
+            callbackGatt: BluetoothGatt,
+            characteristic: BluetoothGattCharacteristic,
+            status: Int
+        ) {
+            var writeErr = false
+            synchronized(gattLock) {
+                if (callbackGatt !== gatt) return
+                val finished = activeOp as? GattOp.WriteChar
+                gattOpBusy = false
+                activeOp = null
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    writeErr = true
+                    if (finished != null) {
+                        dropRemainingChunksOfCommandLocked(finished.cmdId)
+                    }
+                    pendingCommandAck?.completeExceptionally(IllegalStateException("特征值写入失败 (GATT status=$status)"))
+                    pendingCommandAck = null
+                }
+                pumpNextGattOpLocked()
             }
-            writeNextIfReady()
+            if (writeErr) {
+                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 失败 (GATT status=$status)")
+                dispatchError("特征值写入失败: $status")
+            }
         }
 
-        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
-            if (gatt !== this@BoardBleManager.gatt) return
-            when (pendingSubscribeStep) {
-                SUB_STEP_STATUS -> {
-                    pendingSubscribeStep = SUB_STEP_NONE
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1236 状态回报通道订阅成功")
-                        subscribeClipboardIfPresent(gatt)
-                    } else {
-                        failConnection("启用板子状态通知失败: $status")
+        override fun onDescriptorWrite(
+            callbackGatt: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            var failMsg: String? = null
+            synchronized(gattLock) {
+                if (callbackGatt !== gatt) return
+                val step = pendingSubscribeStep
+                pendingSubscribeStep = SUB_STEP_NONE
+                gattOpBusy = false
+                activeOp = null
+
+                when (step) {
+                    SUB_STEP_STATUS -> {
+                        if (status == BluetoothGatt.GATT_SUCCESS) {
+                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1236 状态回报通道订阅成功")
+                            subscribeClipboardIfPresentLocked(callbackGatt)
+                        } else {
+                            failMsg = "启用板子状态通知失败: $status"
+                        }
                     }
-                }
-                SUB_STEP_CLIPBOARD -> {
-                    pendingSubscribeStep = SUB_STEP_NONE
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        clipboardSubscribed = true
-                        Log.i(TAG, "Subscribed bidirectional clipboard char 0x1237")
-                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1237 双向剪贴板通道订阅成功")
-                    } else {
+                    SUB_STEP_CLIPBOARD -> {
+                        if (status == BluetoothGatt.GATT_SUCCESS) {
+                            clipboardSubscribed = true
+                            Log.i(TAG, "Subscribed bidirectional clipboard char 0x1237")
+                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1237 双向剪贴板通道订阅成功")
+                        } else {
+                            clipboardSubscribed = false
+                            Log.w(TAG, "Failed to subscribe clipboard char 0x1237 (status=$status), continuing in 1-way keyboard mode")
+                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "0x1237 订阅失败 (status=$status)，降级为单向键盘模式")
+                        }
+                        markReadyLocked(callbackGatt)
+                    }
+                    SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
+                        clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
+                        Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
+                        LogStore.append(
+                            LogChannel.PHONE_BOARD,
+                            if (clipboardSubscribed) LogLevel.OK else LogLevel.ERROR,
+                            "动态开启 0x1237 订阅：${if (clipboardSubscribed) "成功" else "失败 (status=$status)"}"
+                        )
+                        publishState()
+                    }
+                    SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
                         clipboardSubscribed = false
-                        Log.w(TAG, "Failed to subscribe clipboard char 0x1237 (status=$status), continuing in 1-way keyboard mode")
-                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "0x1237 订阅失败 (status=$status)，降级为单向键盘模式")
+                        Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
+                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "动态退订 0x1237（已切为纯单向，status=$status）")
+                        publishState()
                     }
-                    markReady(gatt)
-                }
-                SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
-                    pendingSubscribeStep = SUB_STEP_NONE
-                    clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
-                    Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
-                    LogStore.append(
-                        LogChannel.PHONE_BOARD,
-                        if (clipboardSubscribed) LogLevel.OK else LogLevel.ERROR,
-                        "动态开启 0x1237 订阅：${if (clipboardSubscribed) "成功" else "失败 (status=$status)"}"
-                    )
-                    publishState()
-                    handler.post { onConnectionStateChanged?.invoke(true) }
-                }
-                SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
-                    pendingSubscribeStep = SUB_STEP_NONE
-                    clipboardSubscribed = false
-                    Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
-                    LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "动态退订 0x1237（已切为纯单向，status=$status）")
-                    publishState()
-                    handler.post { onConnectionStateChanged?.invoke(true) }
-                }
-                else -> {
-                    if (status == BluetoothGatt.GATT_SUCCESS) {
-                        markReady(gatt)
-                    } else {
-                        failConnection("启用板子状态通知失败: $status")
+                    else -> {
+                        if (status == BluetoothGatt.GATT_SUCCESS && !ready) {
+                            markReadyLocked(callbackGatt)
+                        }
                     }
                 }
+                pumpNextGattOpLocked()
             }
+            failMsg?.let { failConnection(it) }
         }
     }
 
@@ -732,7 +1030,6 @@ class BoardBleManager(private val context: Context) {
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
                         }
-                        handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("STATUS:USB=0") -> {
                         val changed = usbMounted != false
@@ -741,7 +1038,6 @@ class BoardBleManager(private val context: Context) {
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
                         }
-                        handler.post { onConnectionStateChanged?.invoke(true) }
                     }
                     data.startsWith("DBG:") -> {
                         if (data.contains("mount=1")) usbMounted = true
@@ -757,14 +1053,14 @@ class BoardBleManager(private val context: Context) {
                         LogStore.append(ch, LogLevel.ERROR, "固件返回错误：$data")
                     }
                 }
-                handler.post { onDataReceived?.invoke(data) }
+                dispatchData(data)
                 if (data == "OK:STOPPED") {
-                    synchronized(this@BoardBleManager) {
+                    synchronized(gattLock) {
                         pendingCommandAck?.cancel(CancellationException("Board output stopped"))
                         pendingCommandAck = null
                     }
                 } else if (!data.startsWith("STATUS")) {
-                    synchronized(this@BoardBleManager) {
+                    synchronized(gattLock) {
                         pendingCommandAck?.also { ack ->
                             pendingCommandAck = null
                             ack.complete(data)
@@ -779,22 +1075,23 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    private fun subscribeClipboardIfPresent(gatt: BluetoothGatt) {
+    /** 必须在 gattLock 内调用 */
+    private fun subscribeClipboardIfPresentLocked(targetGatt: BluetoothGatt) {
         val clip = clipboardCharacteristic
         if (clip == null || !PcClipboardStore.isReceiveEnabled(context)) {
             clipboardSubscribed = false
-            markReady(gatt)
+            markReadyLocked(targetGatt)
             return
         }
-        if (!gatt.setCharacteristicNotification(clip, true)) {
+        if (!targetGatt.setCharacteristicNotification(clip, true)) {
             Log.w(TAG, "setCharacteristicNotification(0x1237) failed, degrading to 1-way mode")
-            markReady(gatt)
+            markReadyLocked(targetGatt)
             return
         }
         val descriptor = clip.getDescriptor(CCCD_UUID)
         if (descriptor == null) {
             Log.w(TAG, "0x1237 CCCD descriptor missing, degrading to 1-way mode")
-            markReady(gatt)
+            markReadyLocked(targetGatt)
             return
         }
         val props = clip.properties
@@ -803,26 +1100,26 @@ class BoardBleManager(private val context: Context) {
         } else {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         }
-        pendingSubscribeStep = SUB_STEP_CLIPBOARD
-        if (!writeCccdDescriptor(gatt, descriptor, cccdValue)) {
-            pendingSubscribeStep = SUB_STEP_NONE
-            Log.w(TAG, "writeDescriptor(0x1237) failed, degrading to 1-way mode")
-            markReady(gatt)
-        }
+        enqueueGattOpLocked(GattOp.WriteDesc(targetGatt, descriptor, cccdValue, SUB_STEP_CLIPBOARD))
     }
 
     private fun writeCccdDescriptor(
-        gatt: BluetoothGatt,
+        targetGatt: BluetoothGatt,
         descriptor: BluetoothGattDescriptor,
         value: ByteArray
     ): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            descriptor.value = value
-            @Suppress("DEPRECATION")
-            gatt.writeDescriptor(descriptor)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                targetGatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                descriptor.value = value
+                @Suppress("DEPRECATION")
+                targetGatt.writeDescriptor(descriptor)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "writeDescriptor error", e)
+            false
         }
     }
 }
@@ -846,6 +1143,7 @@ object BoardLink {
     fun stateFlow(context: Context): StateFlow<BoardLinkSnapshot> = get(context).state
 
     fun isConnected(): Boolean = manager?.isConnected() == true
+    fun isConnecting(): Boolean = manager?.isConnecting() == true
     fun isClipboardBridgeReady(): Boolean = manager?.isClipboardBridgeReady() == true
     fun hasClipboardCharacteristic(): Boolean = manager?.hasClipboardCharacteristic() == true
     fun isBoardUsbMounted(): Boolean? = manager?.isUsbMounted()
@@ -854,50 +1152,46 @@ object BoardLink {
     fun connectedAddress(): String? = manager?.currentAddress()
     fun connectedName(): String? = manager?.currentDeviceName()
 
-    fun lastAddress(context: Context): String? = manager?.lastBoardAddress() ?: get(context).lastBoardAddress()
-
-    /** 已知的板子地址：优先上次连接保存的，其次手机系统蓝牙里已配对的板子 */
-    fun knownBoardAddress(context: Context): String? {
-        val m = get(context)
-        m.lastBoardAddress()?.let { return it }
-        return m.bondedBoardDevices().firstOrNull()?.address
-    }
-
-    /** 主界面发送前调用：若当前没连上，但之前连过板子，就自动按地址重连并等待就绪 */
+    /** 主界面冷启动静默重连（单调时钟 + 失败即刻返回） */
     suspend fun reconnectAndWait(context: Context, timeoutMs: Long = 6000): Boolean {
         val m = get(context)
         if (m.isConnected()) return true
-        val addr = m.lastBoardAddress() ?: m.bondedBoardDevices().firstOrNull()?.address ?: return false
+        val addr = LiteConnectionMemory.load(context)
+            ?.takeIf { it.kind == LiteConnectionMemory.KIND_BOARD }
+            ?.address
+            ?: m.lastBoardAddress()
+            ?: m.bondedBoardDevices().firstOrNull()?.address
+            ?: return false
         return try {
-            val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter ?: return false
+            val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+                ?: return false
             val device = adapter.getRemoteDevice(addr)
-            m.connect(device)
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            val ok = m.connectAndWait(device, timeoutMs)
+            if (ok) return true
+            while (SystemClock.elapsedRealtime() < deadline) {
                 if (m.isConnected()) return true
-                delay(250)
+                if (!m.isConnecting()) return false
+                delay(150)
             }
-            false
-        } catch (e: Exception) {
+            m.isConnected()
+        } catch (_: Exception) {
             false
         }
     }
-    fun sendText(text: String): Boolean {
-        val m = manager ?: return false
-        if (!m.isConnected()) return false
-        m.sendText(text)
-        return true
-    }
-    suspend fun sendTextAwait(text: String): String {
+
+    suspend fun sendTextAwait(text: String, timeoutMs: Long = 15_000): String {
         val m = manager ?: error("外接键盘板未连接")
         if (!m.isConnected()) error("外接键盘板未连接")
-        return m.sendTextAwait(text)
+        return m.sendTextAwait(text, timeoutMs)
     }
-    suspend fun sendCommandAwait(command: String): String {
+
+    suspend fun sendCommandAwait(command: String, timeoutMs: Long = 15_000): String {
         val m = manager ?: error("外接键盘板未连接")
         if (!m.isConnected()) error("外接键盘板未连接")
-        return m.sendCommandAwait(command)
+        return m.sendCommandAwait(command, timeoutMs)
     }
+
     fun stopOutput(): Boolean = manager?.stopOutput() == true
     fun setSpeed(level: Int) { manager?.takeIf { it.isConnected() }?.setSpeed(level) }
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }

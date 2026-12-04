@@ -1,7 +1,5 @@
 package com.hidble.phonekeyboard.ui.expressive
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -26,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,11 +47,15 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -65,7 +68,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,7 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -101,6 +107,7 @@ import com.hidble.phonekeyboard.clinical.ThinkingEffort
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 /**
  * 全屏丝滑「三层可编辑临床模板库与管理页」：
@@ -130,6 +137,7 @@ fun TemplateLibraryScreen(
     onRequestRenameDisease: (DepartmentNode, DiseaseNode) -> Unit,
     onRequestDeleteDisease: (DepartmentNode, DiseaseNode) -> Unit,
     onRequestCreateDocCategory: (DepartmentNode, DiseaseNode) -> Unit,
+    onRequestRenameDocCategory: (DepartmentNode, DiseaseNode, DocCategoryNode) -> Unit,
     onRequestDeleteDocCategory: (DepartmentNode, DiseaseNode, DocCategoryNode) -> Unit,
     onRequestAddBlockTemplate: (DepartmentNode, DiseaseNode, DocCategoryNode) -> Unit,
     onRequestEditBlockTemplate: (DepartmentNode, DiseaseNode, DocCategoryNode, BlockTemplateNode) -> Unit,
@@ -368,10 +376,14 @@ fun TemplateLibraryScreen(
                                 SectionActionHeader(
                                     title = "3. 病历文书分类",
                                     addLabel = "分类",
-                                    canRename = false,
+                                    canRename = currentCategory != null,
                                     canDelete = currentCategory != null && currentDisease.categories.size > 1,
                                     onAdd = { onRequestCreateDocCategory(currentDept, currentDisease) },
-                                    onRename = {},
+                                    onRename = {
+                                        if (currentCategory != null) {
+                                            onRequestRenameDocCategory(currentDept, currentDisease, currentCategory)
+                                        }
+                                    },
                                     onDelete = {
                                         if (currentCategory != null) {
                                             onRequestDeleteDocCategory(currentDept, currentDisease, currentCategory)
@@ -383,7 +395,10 @@ fun TemplateLibraryScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    items(currentDisease.categories, key = { it.id }) { cat ->
+                                    itemsIndexed(
+                                        items = currentDisease.categories,
+                                        key = { idx, cat -> "${cat.id}_$idx" }
+                                    ) { _, cat ->
                                         val active = cat.id == currentCategory?.id
                                         Surface(
                                             onClick = {
@@ -492,7 +507,10 @@ fun TemplateLibraryScreen(
                                     }
                                 }
                             } else {
-                                items(currentCategory.blocks, key = { it.id }) { block ->
+                                itemsIndexed(
+                                    items = currentCategory.blocks,
+                                    key = { idx, blk -> "${blk.id}_$idx" }
+                                ) { _, block ->
                                     val checked = block.id in checkedIds
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
@@ -570,7 +588,7 @@ fun TemplateLibraryScreen(
                                             Spacer(Modifier.width(6.dp))
                                             Box(
                                                 modifier = Modifier
-                                                    .size(30.dp)
+                                                    .size(36.dp)
                                                     .clip(CircleShape)
                                                     .background(cs.surfaceContainerLowest)
                                                     .clickable {
@@ -582,7 +600,7 @@ fun TemplateLibraryScreen(
                                                     imageVector = Icons.Rounded.Edit,
                                                     contentDescription = "编辑模板内容",
                                                     tint = cs.primary,
-                                                    modifier = Modifier.size(15.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
@@ -758,8 +776,12 @@ fun AiSettingsScreen(
     var blockPolishPrompt by remember { mutableStateOf(config.blockPolishPrompt) }
     var admissionSplitPrompt by remember { mutableStateOf(config.admissionSplitPrompt) }
     var firstCoursePrompt by remember { mutableStateOf(config.firstCoursePrompt) }
+    var dxBasisPrompt by remember { mutableStateOf(config.dxBasisPrompt) }
     var ddxPrompt by remember { mutableStateOf(config.ddxPrompt) }
+    var courseAnalysisPlanPrompt by remember { mutableStateOf(config.courseAnalysisPlanPrompt) }
     var expandedSceneId by remember { mutableStateOf<String?>(null) }
+    var modelSearch by remember { mutableStateOf("") }
+    var showAllModels by remember { mutableStateOf(false) }
 
     // 合并动态拉取模型与常用推荐模型，方便直接点选
     val selectableModels = remember(availableModels, baseUrl) {
@@ -782,7 +804,9 @@ fun AiSettingsScreen(
         blockPolishPrompt = blockPolishPrompt.trim(),
         admissionSplitPrompt = admissionSplitPrompt.trim(),
         firstCoursePrompt = firstCoursePrompt.trim(),
+        dxBasisPrompt = dxBasisPrompt.trim(),
         ddxPrompt = ddxPrompt.trim(),
+        courseAnalysisPlanPrompt = courseAnalysisPlanPrompt.trim(),
         temperature = config.temperature,
         cachedModels = availableModels.ifEmpty { config.cachedModels }
     )
@@ -968,29 +992,78 @@ fun AiSettingsScreen(
                 }
 
                 if (selectableModels.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        selectableModels.take(24).forEach { m ->
-                            val active = model.trim() == m
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    model = m
-                                },
-                                shape = CircleShape,
-                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                            ) {
-                                Text(
-                                    text = m,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
+                    if (selectableModels.size > 12) {
+                        OutlinedTextField(
+                            value = modelSearch,
+                            onValueChange = { modelSearch = it },
+                            placeholder = { Text("筛选模型名称（共 ${selectableModels.size} 个）") },
+                            singleLine = true,
+                            trailingIcon = if (modelSearch.isNotEmpty()) {
+                                {
+                                    TextButton(onClick = { modelSearch = "" }) {
+                                        Text("清除", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            } else null,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    val filteredModels = remember(selectableModels, modelSearch) {
+                        val q = modelSearch.trim()
+                        if (q.isEmpty()) selectableModels
+                        else selectableModels.filter { it.contains(q, ignoreCase = true) }
+                    }
+                    val displayModels = if (showAllModels || modelSearch.isNotBlank()) {
+                        filteredModels
+                    } else {
+                        filteredModels.take(24)
+                    }
+                    if (filteredModels.isEmpty()) {
+                        Text(
+                            text = "未匹配到包含「${modelSearch.trim()}」的模型，可直接手填下方输入框",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            displayModels.forEach { m ->
+                                val active = model.trim() == m
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        model = m
+                                    },
+                                    shape = CircleShape,
+                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                    border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                ) {
+                                    Text(
+                                        text = m,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            if (modelSearch.isBlank() && filteredModels.size > 24) {
+                                Surface(
+                                    onClick = { showAllModels = !showAllModels },
+                                    shape = CircleShape,
+                                    color = cs.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = if (showAllModels) "收起列表" else "展开全部 (${filteredModels.size})",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = cs.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1112,15 +1185,15 @@ fun AiSettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 5. 全部 5 处 AI 场景的专属提示词与规则（完全透明，点开即可查看/修改/恢复推荐/清空）
+                // 5. 全部 7 处 AI 场景的专属提示词、输入上下文与输出规则（完全透明，点开即可查看/修改/恢复推荐/清空）
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "5. 各场景 AI 提示词与规则（点开查看/编辑）",
+                        text = "5. 各场景 AI 提示词与规则（共 7 项，点开查看详情与编辑）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary
                     )
                     Text(
-                        text = "App 中所有用到 AI 的地方都在下方列出；可自由改写，改完点底部「保存配置」生效",
+                        text = "实际请求顺序：System（上方全局基础提示词，留空不发）→ User（临床上下文 + 下方对应场景规则 + 程序输出格式要求）。修改后点底部「保存配置」生效。",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant
                     )
@@ -1128,7 +1201,9 @@ fun AiSettingsScreen(
 
                 ScenePromptAccordionCard(
                     title = "① 快速输入模式 · AI 润色",
-                    contextSummary = "传入：上方规则 + 您在极简模式输入框里的文字；结果直接回填到输入框（支持撤销）。",
+                    triggerLocation = "极简模式主输入框 / 沉浸放大页点「AI 润色」",
+                    autoInputs = "仅传入您在输入框中的当前文本 + 本场景规则（不附带患者病历上下文）。",
+                    outputTarget = "纯文本正文，直接回填输入框，支持一键「撤销还原」。",
                     value = quickPolishPrompt,
                     defaultValue = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
                     expanded = expandedSceneId == "quick",
@@ -1137,8 +1212,10 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "② 单块病历编辑 · AI 润色（含诊疗计划）",
-                    contextSummary = "传入：当前科室病种 + 分块标题 + 上方参考模板 + 质控要点 + 您的原始草稿 + 下方规则；结果回填当前分块正文（支持撤销）。",
+                    title = "② 单块病历编辑 · 通用 AI 润色",
+                    triggerLocation = "任意常规分块（如现病史、体格检查、入院评估、出院记录、首程诊疗计划等）编辑页点「AI 润色」",
+                    autoInputs = "科室与病种 + 当前模块名称 + 上方模板参考提示 + 该块临床质控要点 + 医生原始草稿 + 本场景规则。",
+                    outputTarget = "可直接发进 HIS 的纯文本正文，回填当前信息块，支持一键「撤销还原」。",
                     value = blockPolishPrompt,
                     defaultValue = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
                     expanded = expandedSceneId == "block",
@@ -1147,8 +1224,10 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "③ 入院大框 · AI 拆解填入各块",
-                    contextSummary = "传入：顶部大框语音原文 + 模板库当前入院各块名称与参考模板 + 下方拆解规则 + 程序自动附加的回填格式协议；一次性解析后按块填入下方入院分块（支持防覆盖选择与整批撤销）。",
+                    title = "③ 入院大框 · AI 拆解填入各分块",
+                    triggerLocation = "首页「入院」栏目顶部「入院病史统一语音采集」点「AI 拆解填入各块」",
+                    autoInputs = "科室与病种 + 大框语音原文 + 当前病种全部入院模板块名称、参考模板及【忠实提炼/模板特异性前置】标记 + 本场景规则。",
+                    outputTarget = "严格 JSON 对象（程序自动附带格式协议），按块批量填入下方入院各分块；已有正文时弹窗防覆盖，支持增量「整批撤销」。",
                     value = admissionSplitPrompt,
                     defaultValue = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
                     expanded = expandedSceneId == "admission",
@@ -1157,8 +1236,10 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "④ 首次病程 · 联动入院记录生成核心块",
-                    contextSummary = "传入：该患者已录入的入院记录（或入院采集大框）+ 首次病程目标块模板 + 下方生成规则 + 回填格式协议；自动填入「病例特点 / 初步诊断 / 诊断依据」，诊疗计划保持留空（支持整批撤销）。",
+                    title = "④ 首次病程 · 联动入院生成核心块",
+                    triggerLocation = "「病程」→「首次病程记录」折叠卡片顶部点「AI 生成」（以及空「病例特点/初步诊断」块内点「AI 依入院生成」）",
+                    autoInputs = "科室与病种 + 患者入院记录各已填块（或入院采集大框）+ 已确认的入院「初步诊断」（强制首程与入院诊断一致）+ 目标块模板要求 + 本场景规则。",
+                    outputTarget = "严格 JSON 对象，一次回填「病例特点 / 初步诊断 / 诊断依据」，不改动默认诊疗计划与鉴别诊断；支持防覆盖弹窗与增量「整批撤销」。",
                     value = firstCoursePrompt,
                     defaultValue = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
                     expanded = expandedSceneId == "first_course",
@@ -1167,13 +1248,39 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "⑤ 鉴别诊断 · AI 润色 / 展开鉴别",
-                    contextSummary = "传入：该患者入院记录 + 您在鉴别诊断框里语音口述的疾病名（留空时由 AI 依入院拟出常见鉴别）+ 下方规则；结果直接回填「鉴别诊断」块（支持撤销）。",
+                    title = "⑤ 首次病程 · 依初步诊断生成「诊断依据」",
+                    triggerLocation = "修改或增添「初步诊断」后，进入首次病程「诊断依据」编辑页点「AI 依诊断生成」",
+                    autoInputs = "科室与病种 + 当前最新的首程「初步诊断」（为空时回退入院初步诊断）+ 患者入院记录/采集信息 + 诊断依据模板参考与丙级病历质控红线 + 医生现有草稿（如有）+ 本场景规则。",
+                    outputTarget = "纯文本正文（按①②③逐条对应每一条最新初步诊断），直接回填「诊断依据」块，支持一键「撤销还原」。",
+                    value = dxBasisPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
+                    expanded = expandedSceneId == "dx_basis",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "dx_basis") null else "dx_basis" },
+                    onValueChange = { dxBasisPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "⑥ 鉴别诊断 · AI 润色 / 展开鉴别",
+                    triggerLocation = "首次病程或查房记录的「鉴别诊断」编辑页点「AI 润色鉴别 / AI 生成鉴别」",
+                    autoInputs = "科室与病种 + 当前初步诊断 + 患者入院信息（查房鉴别同步带入本次当日症状查体与新辅检）+ 质控要点 + 医生口述的拟鉴别病名（留空则由 AI 拟出常见鉴别）+ 本场景规则。",
+                    outputTarget = "纯文本正文，直接回填「鉴别诊断」块，支持一键「撤销还原」。",
                     value = ddxPrompt,
                     defaultValue = AiPolishStore.DEFAULT_DDX_PROMPT,
                     expanded = expandedSceneId == "ddx",
                     onToggle = { expandedSceneId = if (expandedSceneId == "ddx") null else "ddx" },
                     onValueChange = { ddxPrompt = it }
+                )
+
+                ScenePromptAccordionCard(
+                    title = "⑦ 查房与日常病程 · 病情分析 / 诊疗计划",
+                    triggerLocation = "主治/主任查房（含首次）的「病情分析与诊断依据」「诊疗计划」以及日常病程的「病情分析与诊疗计划」编辑页点「AI 生成分析/计划」",
+                    autoInputs = "科室与病种 + 当前病程名称 + 患者首次病程基线资料（无首程则回退入院记录）+ 本次病程已录入的当日症状查体与粘贴的新辅助检查 + 医生在当前框填写的新变化/新医嘱要点 + 模板参考/质控要点 + 本场景规则。",
+                    outputTarget = "纯文本正文，直接回填当前分析或诊疗计划分块，支持一键「撤销还原」。",
+                    value = courseAnalysisPlanPrompt,
+                    defaultValue = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
+                    expanded = expandedSceneId == "course_analysis_plan",
+                    onToggle = { expandedSceneId = if (expandedSceneId == "course_analysis_plan") null else "course_analysis_plan" },
+                    onValueChange = { courseAnalysisPlanPrompt = it }
                 )
             }
 
@@ -1248,11 +1355,13 @@ fun AiSettingsScreen(
     }
 }
 
-/** 折叠式分场景 AI 提示词与规则卡片（带自动上下文/填回说明、恢复推荐与清空） */
+/** 折叠式分场景 AI 提示词与规则卡片（完整暴露触发入口、自动上下文、回填规则与可编辑提示词） */
 @Composable
 private fun ScenePromptAccordionCard(
     title: String,
-    contextSummary: String,
+    triggerLocation: String,
+    autoInputs: String,
+    outputTarget: String,
     value: String,
     defaultValue: String,
     expanded: Boolean,
@@ -1296,11 +1405,11 @@ private fun ScenePromptAccordionCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = cs.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
                     Text(
                         text = statusBadge,
@@ -1330,19 +1439,34 @@ private fun ScenePromptAccordionCard(
                         shape = RoundedCornerShape(12.dp),
                         color = cs.secondaryContainer.copy(alpha = 0.45f)
                     ) {
-                        Text(
-                            text = contextSummary,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "触发位置：$triggerLocation",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = "自动传入上下文：$autoInputs",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            Text(
+                                text = "输出与回填：$outputTarget",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = value,
                         onValueChange = onValueChange,
+                        label = { Text("本场景专属提示词 / 规则（可自由改写）") },
                         placeholder = { Text("留空时不附带此场景专属规则；可自行输入或点下方恢复推荐…") },
                         minLines = 3,
-                        maxLines = 10,
+                        maxLines = 12,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1384,25 +1508,39 @@ private fun ScenePromptAccordionCard(
 /** 解析 yyyy-MM-dd HH:mm 到 Calendar，解析失败自动回退当前时间 */
 private fun parseCourseDateTimeToCalendar(raw: String): Calendar {
     val cal = Calendar.getInstance()
-    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
     val parsed = runCatching { fmt.parse(raw.trim()) }.getOrNull()
     if (parsed != null) cal.time = parsed
     return cal
 }
 
-/** 点选式病程日期时间选择器（日历弹窗 + 24小时时钟弹窗 + 今天/昨天/前天快选，无需手动打字） */
+/** 将本地日期转成 Material3 DatePicker 要求的 UTC 午夜毫秒，避免 UTC+8 时区偏移 1 天 */
+private fun localDateToUtcMidnightMillis(cal: Calendar): Long {
+    val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return utc.timeInMillis
+}
+
+/** 点选式病程日期时间选择器（纯 Compose Material 3 日历与时钟弹窗，100% 跟随当前 Orion 主题配色与明暗） */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CourseDateTimePickerRow(
     dateTimeText: String,
     onDateTimeChange: (String) -> Unit
 ) {
-    val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val cal = remember(dateTimeText) { parseCourseDateTimeToCalendar(dateTimeText) }
-    val fmtDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()) }
-    val fmtTime = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    val fmtFull = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+    val fmtDate = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US) }
+    val fmtTime = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val fmtFull = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var useTimeKeyboardInput by remember { mutableStateOf(false) }
 
     val displayDate = fmtDate.format(cal.time)
     val displayTime = fmtTime.format(cal.time)
@@ -1444,19 +1582,7 @@ private fun CourseDateTimePickerRow(
             Surface(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val cur = parseCourseDateTimeToCalendar(dateTimeText)
-                    DatePickerDialog(
-                        context,
-                        { _, year, month, dayOfMonth ->
-                            cur.set(Calendar.YEAR, year)
-                            cur.set(Calendar.MONTH, month)
-                            cur.set(Calendar.DAY_OF_MONTH, dayOfMonth)
-                            onDateTimeChange(fmtFull.format(cur.time))
-                        },
-                        cur.get(Calendar.YEAR),
-                        cur.get(Calendar.MONTH),
-                        cur.get(Calendar.DAY_OF_MONTH)
-                    ).show()
+                    showDatePicker = true
                 },
                 shape = RoundedCornerShape(16.dp),
                 color = cs.primaryContainer.copy(alpha = 0.6f),
@@ -1479,18 +1605,7 @@ private fun CourseDateTimePickerRow(
             Surface(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val cur = parseCourseDateTimeToCalendar(dateTimeText)
-                    TimePickerDialog(
-                        context,
-                        { _, hourOfDay, minute ->
-                            cur.set(Calendar.HOUR_OF_DAY, hourOfDay)
-                            cur.set(Calendar.MINUTE, minute)
-                            onDateTimeChange(fmtFull.format(cur.time))
-                        },
-                        cur.get(Calendar.HOUR_OF_DAY),
-                        cur.get(Calendar.MINUTE),
-                        true
-                    ).show()
+                    showTimePicker = true
                 },
                 shape = RoundedCornerShape(16.dp),
                 color = cs.secondaryContainer.copy(alpha = 0.65f),
@@ -1510,6 +1625,115 @@ private fun CourseDateTimePickerRow(
                 }
             }
         }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = localDateToUtcMidnightMillis(cal)
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            shape = RoundedCornerShape(28.dp),
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val pickedMs = datePickerState.selectedDateMillis
+                        if (pickedMs != null) {
+                            val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+                                timeInMillis = pickedMs
+                            }
+                            val next = parseCourseDateTimeToCalendar(dateTimeText).apply {
+                                set(Calendar.YEAR, utc.get(Calendar.YEAR))
+                                set(Calendar.MONTH, utc.get(Calendar.MONTH))
+                                set(Calendar.DAY_OF_MONTH, utc.get(Calendar.DAY_OF_MONTH))
+                            }
+                            onDateTimeChange(fmtFull.format(next.time))
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("确定", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("取消")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = cal.get(Calendar.HOUR_OF_DAY),
+            initialMinute = cal.get(Calendar.MINUTE),
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = cs.surfaceContainerHigh,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "选择病程时间（24小时制）",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = cs.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalIconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            useTimeKeyboardInput = !useTimeKeyboardInput
+                        },
+                        shapes = IconButtonDefaults.shapes(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (useTimeKeyboardInput) Icons.Rounded.Schedule else Icons.Rounded.Keyboard,
+                            contentDescription = if (useTimeKeyboardInput) "切换时钟表盘" else "切换键盘输入",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            text = {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (useTimeKeyboardInput) {
+                        TimeInput(state = timePickerState)
+                    } else {
+                        TimePicker(state = timePickerState)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val next = parseCourseDateTimeToCalendar(dateTimeText).apply {
+                            set(Calendar.HOUR_OF_DAY, timePickerState.hour)
+                            set(Calendar.MINUTE, timePickerState.minute)
+                        }
+                        onDateTimeChange(fmtFull.format(next.time))
+                        showTimePicker = false
+                    }
+                ) {
+                    Text("确定", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
@@ -1731,11 +1955,12 @@ fun AddCourseNoteSheet(
                                         contentDescription = "移除",
                                         tint = cs.onSecondaryContainer,
                                         modifier = Modifier
-                                            .size(15.dp)
+                                            .size(22.dp)
                                             .clip(CircleShape)
                                             .clickable {
                                                 customTitles = customTitles.filterIndexed { i, _ -> i != idx }
                                             }
+                                            .padding(3.dp)
                                     )
                                 }
                             }
@@ -1850,25 +2075,25 @@ private fun SectionActionHeader(
         if (canRename) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .background(cs.surfaceContainerHigh)
                     .clickable(onClick = onRename),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
             }
         }
         if (canDelete) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .background(cs.surfaceContainerHigh)
                     .clickable(onClick = onDelete),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
             }
         }
         SmallPillAction(label = addLabel, icon = Icons.Rounded.Add, onClick = onAdd)
@@ -1924,6 +2149,7 @@ fun DepartmentEditSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2035,6 +2261,8 @@ fun DiseaseEditSheet(
             targetDept.diseases.firstOrNull { it.isGeneral }?.let { targetDept.id to it.id }
         )
     }
+    var blueprintDeptId by remember(editingDisease?.id, targetDept.id) { mutableStateOf(targetDept.id) }
+    val blueprintDept = allDepartments.firstOrNull { it.id == blueprintDeptId } ?: targetDept
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2045,6 +2273,7 @@ fun DiseaseEditSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -2076,6 +2305,31 @@ fun DiseaseEditSheet(
                 )
                 if (editingDisease == null) {
                     Text("基于已有模板复制衍生（点选蓝本）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                    if (allDepartments.size > 1) {
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            items(allDepartments, key = { it.id }) { d ->
+                                val activeDept = d.id == blueprintDept.id
+                                Surface(
+                                    onClick = { blueprintDeptId = d.id },
+                                    shape = CircleShape,
+                                    color = if (activeDept) cs.secondaryContainer else cs.surfaceContainerHigh,
+                                    border = if (activeDept) BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f)) else null
+                                ) {
+                                    Text(
+                                        text = d.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (activeDept) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (activeDept) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -2096,13 +2350,11 @@ fun DiseaseEditSheet(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                             )
                         }
-                        allDepartments.forEach { d ->
-                            d.diseases
-                                .filterNot { d.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && it.isGeneral }
-                                .forEach { dis ->
-                                val pair = d.id to dis.id
+                        blueprintDept.diseases
+                            .filterNot { blueprintDept.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && it.isGeneral }
+                            .forEach { dis ->
+                                val pair = blueprintDept.id to dis.id
                                 val active = cloneSource == pair
-                                val label = if (allDepartments.size > 1) "${d.name} · ${dis.name}" else dis.name
                                 Surface(
                                     onClick = { cloneSource = pair },
                                     shape = CircleShape,
@@ -2110,7 +2362,7 @@ fun DiseaseEditSheet(
                                     border = if (active) BorderStroke(1.2.dp, cs.primary) else null
                                 ) {
                                     Text(
-                                        text = label,
+                                        text = dis.name,
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                         ),
@@ -2119,7 +2371,6 @@ fun DiseaseEditSheet(
                                     )
                                 }
                             }
-                        }
                     }
                 }
                 OrionActionButton(
@@ -2140,20 +2391,21 @@ fun DiseaseEditSheet(
     }
 }
 
-/** 在指定疾病谱下新增病历文书分类 */
+/** 在指定疾病谱下新增 / 重命名病历文书分类 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateDocCategorySheet(
     deptName: String,
     diseaseName: String,
+    editingCategory: DocCategoryNode? = null,
     onConfirm: (title: String, deadlineHint: String, stage: RecordStage) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("") }
-    var deadlineHint by remember { mutableStateOf("") }
-    var stage by remember { mutableStateOf(RecordStage.COURSE) }
+    var title by remember(editingCategory?.id) { mutableStateOf(editingCategory?.title.orEmpty()) }
+    var deadlineHint by remember(editingCategory?.id) { mutableStateOf(editingCategory?.deadlineHint.orEmpty()) }
+    var stage by remember(editingCategory?.id) { mutableStateOf(editingCategory?.stage ?: RecordStage.COURSE) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2164,12 +2416,13 @@ fun CreateDocCategorySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             OrionSheetHeader(
-                title = "新增病历文书分类",
+                title = if (editingCategory == null) "新增病历文书分类" else "重命名病历文书分类",
                 subtitle = "$deptName · $diseaseName",
                 icon = Icons.Rounded.EditNote,
                 accent = cs.primary
@@ -2198,33 +2451,35 @@ fun CreateDocCategorySheet(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("默认归属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RecordStage.entries.forEach { st ->
-                        val active = stage == st
-                        Surface(
-                            onClick = { stage = st },
-                            shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.dp, cs.primary) else null
-                        ) {
-                            Text(
-                                text = st.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
+                if (editingCategory == null) {
+                    Text("默认归属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RecordStage.entries.forEach { st ->
+                            val active = stage == st
+                            Surface(
+                                onClick = { stage = st },
+                                shape = CircleShape,
+                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                border = if (active) BorderStroke(1.dp, cs.primary) else null
+                            ) {
+                                Text(
+                                    text = st.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
                 OrionActionButton(
-                    text = "创建文书分类",
-                    icon = Icons.Rounded.Add,
+                    text = if (editingCategory == null) "创建文书分类" else "保存修改",
+                    icon = if (editingCategory == null) Icons.Rounded.Add else Icons.Rounded.Save,
                     enabled = title.trim().isNotEmpty(),
                     onClick = { onConfirm(title.trim(), deadlineHint.trim(), stage) },
                     modifier = Modifier.fillMaxWidth()
@@ -2261,6 +2516,7 @@ fun EditBlockTemplateSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .navigationBarsPadding()
                 .padding(bottom = 26.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

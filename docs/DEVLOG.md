@@ -5,6 +5,44 @@
 
 ---
 
+## 2026-12-04｜真机反馈临床工作流与 UI 精修 + 全栈 P0/P1/P2 审计加固（`lite22-clinical`）
+
+### 1. 真机使用反馈驱动的临床工作流与 UI 升级（Android）
+- **根治「评估 / 沟通 / 出院 / 其他」点击「套用模板」闪退**（`ClinicalTemplateStore.kt` / `ClinicalTemplateSheets.kt`）：
+  - 根因：旧版 `migrateToSixStages()` 将 `"出院评估"` 按 `contains("出院")` 误迁入 `DISCHARGE` 后又在 `ASSESSMENT` 重复补插同 ID `"${dis.id}_discharge_assess"`，点击后 4 个栏目自动滚动 `LazyRow(key = { it.id })` 时触发 Compose 重复 Key `IllegalArgumentException`；
+  - 修复：迁移时同时修正分类归属并按分类 ID / 分块 ID 双层去重；模板库 `LazyRow` 与 `LazyColumn` 升级为 `itemsIndexed` 组合键兜底防闪退。
+- **默认病程与首程模板升级 + 启动无损自动迁移**（`ClinicalModels.kt` / `ClinicalTemplateCatalog.kt` / `ClinicalTemplateStore.kt`）：
+  - 首次病程「诊疗计划」内置常规可编辑默认底稿（`prefillContent = true`，新建即带入常规护理/监测/完善检查/对症支持底稿，ACS/心衰保留专病底稿）；
+  - 上级医师查房（首次主治/首次主任/主治/主任查房）统一升级为 **5 块结构**：`症状与查体`（带通用/心内常规阴性默认底稿）→ `辅助检查`（`SectionKeys.ROUND_LABS`，留空专供粘贴电脑新结果）→ `病情分析与诊断依据` → `鉴别诊断` → `诊疗计划`；
+  - 日常病程升级为 **3 块结构**：`症状与体征`（带默认底稿）→ `辅助检查` → `病情分析与诊疗计划`；
+  - 老用户覆盖安装时自动识别未改动的旧版默认分类并无损升级，完整保留用户自建或改名的分块。
+- **首程/入院/查房数据联动一键导入 + 7 场景完全透明 AI 配置**（`PatientNotesStore.kt` / `AiPolishStore.kt` / `AiPolishClient.kt` / `LiteWorkspaceViewModel.kt` / `BlockEditorScreen.kt` / `LiteKeyboardActivity.kt` / `ClinicalTemplateSheets.kt`）：
+  - **初步诊断防偏离与一键同步**：新建首次病程自动预填入院已有的「初步诊断」；首程 AI 批量生成强制以入院初步诊断为准；单块编辑页支持一键「同步入院初步诊断」（已有内容时弹「追加 / 覆盖 / 取消」防误覆盖）；
+  - **独立「依初步诊断生成诊断依据」（场景 ⑤）**：医生调整/增删初步诊断后，在「诊断依据」编辑页点「AI 依诊断生成」即可结合最新初步诊断 + 入院资料逐条生成对应依据，并写入独立可编辑提示词；
+  - **查房一键导入首程内容**：查房「病情分析与诊断依据」支持一键「从首程导入诊断与依据」，「鉴别诊断」支持一键「从首程导入鉴别诊断」（同样具备防覆盖弹窗）；
+  - **查房与日常病程 AI 智能生成分析/计划（场景 ⑦）**：自动汇总首次病程基线资料 + 本次病程当日症状查体与粘贴的新辅助检查 + 医生输入的病情变化/医嘱要点，生成贴合本次查房/病程的分析或诊疗计划；
+  - **AI 配置页极致精简与全透明**：快捷端点预设精简为仅保留 `DeepSeek`（其余自由填写 URL/Model）；场景提示词扩展至全部 **7 项**，每张手风琴卡片完整透明展示「触发位置」「自动传入上下文」「输出与回填目标」与可自由编辑/清空/恢复推荐的提示词，并修复卡片长标题截断（`maxLines = 2`）。
+- **日期/时间选择器彻底 Material 3 主题化**（`ClinicalTemplateSheets.kt`）：
+  - 将原系统 Holo/弹窗式 `android.app.DatePickerDialog` 与 `TimePickerDialog` 替换为纯 Jetpack Compose Material 3 `DatePickerDialog` + `DatePicker`（内置 UTC 午夜毫秒转换，避免 UTC+8 偏移一天）以及支持表盘/键盘双模式切换的 24 小时 M3 `TimePicker`/`TimeInput`，100% 跟随当前 Orion 主题配色与浅/深色模式。
+
+### 2. 全栈代码深度审计与 P0/P1/P2 集中修复加固（固件 + PC 脚本 + Android 核心与 UI）
+
+- **ESP32-S3-Zero 固件安全与健壮性**（`firmware/main/bridge.c` / `firmware/sdkconfig.defaults`）：
+  - **P0**：移除 `app_main()` 中重复注册的 `ble_gap_event_listener_register(&s_gap_listener, gap_event_cb, NULL)`，根治 GAP 与 `NOTIFY_TX`（Indication）事件双触发竞态；将 `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` 由 `3` 收紧为 `1` 以匹配单连接状态机。
+  - **P1**：超长行缓冲溢出时进入 `discard_until_eol` 丢弃至行尾，防止半截残片被误解析为下一条命令；GBK 模式新增 `gbk_clinical_fallback_cp()`，将 `SpO₂`/`kg/m²`/`cm³`/`•`/NBSP 等临床常见非 GBK 符号安全降级防乱码；放宽 `gatt_cmd_access` 临时缓冲至 `520B`、收紧 `contains_stop_command()` 为独立 `STOP` 包匹配、替换 `REPORT_ID_KEYBOARD` 并改用可重入 `strtok_r`。
+- **PC 工具、WebHID 与构建/烧录/离线引导脚本**（`tools/` / `scripts/` / `android/.../assets/pc_scripts/`）：
+  - **P0**：修复 `CareKey_Clipboard_Win.bat` 异步 Overlapped HID 读写内存安全漏洞——使用 `GCHandle.Alloc(..., Pinned)` 固定收发缓冲、`Marshal.AllocHGlobal` 分配零初始化 `NativeOverlapped`，超时 `CancelIoEx` 后通过 `GetOverlappedResult(..., true)` 等待内核撤回 I/O 再释放内存；同步修复 `start ""` 移除 `/b`、受限语言模式弹窗提示、VID/PID 路径预筛、动态最终超时与失败重试、GDI `DestroyIcon` 与 UI 线程 `SafeBeginInvoke`。
+  - **P1/P2**：`CareKey_Clipboard_Mac.command` 优先选用 Homebrew/本机 `python3` 并显式 `CFRetain`/`CFRelease` 与 UTF-8 环境；`clipboard-debug.html` 增加并发操作锁与 waiter/拔线状态清理；`build_zero.sh` 隔离 Profile 构建目录与相对路径校验文件；`flash_zero.sh` 默认 `--flash-size keep` 并改为 `write_flash --after no_reset` + `verify_flash --before no_reset --after hard_reset`；`gen_android_bootstrap_assets.py` 重构并重新生成 Win/Mac 离线引导脚本（单行 ≤ 79 字符、移除 `eval`、补全错误退出与临时文件清理）。
+- **Android 通信、隐私安全、存储与 AI 引擎**（`android/` 核心与 `clinical/`）：
+  - **P0 隐私与安全**：`AiPolishStore` 改用 Android Keystore `AES/GCM/NoPadding` 加密存储 API Key（自动兼容迁移旧明文）；新增 `res/xml/data_extraction_rules.xml` 全面禁止云备份与设备间传输；`PcClipboardStore` 改用独立 `AtomicFile` 异步落盘、增加分片/总字节数防 OOM 上限，后台通知改为仅传递 `EXTRA_COPY_CLIPBOARD_ID` 且设为 `VISIBILITY_PRIVATE`；`HidKeyboardService` 适配 Android 14+ `FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE` 异常降级；`BoardBleManager` 统一 GATT `WriteChar`/`WriteDesc` 串行队列、支持多监听订阅（修复与连接页回调互踩）、`commandMutex` 串行应答与码点安全分片；`TypingEngine` 默认 `MODE_GBK` 并补齐 GBK 临床降级与断线异常透传。
+  - **P0/P1 模板、患者与 AI**：修复 `ClinicalTemplateStore.migrateToSixStages()` 误将「出院评估」迁入出院并重复生成 Bug，引入独立 `SectionKeys.DISCHARGE_ASSESS`，将 `ClinicalTemplateCatalog` 通用模板判定改为白名单排除心内专病（阻断心内模板泄漏至自定义科室），并新增文书分类重命名；`PatientNotesStore` 升级为 350ms 异步防抖 `AtomicFile` 写盘 + `flushSync()` + 损坏自动 `.bak` 备份与 `loadError` 提示，批量 AI 撤销由整表覆盖升级为增量 `BatchUndoPatch`；`AiPolishClient` 改用 `suspendCancellableCoroutine` 支持真中断 HTTP 连接、修复 JSON `null`/数组解析与 `<think>` 剥离、增加 2 MB 响应上限与按端点分流思考参数。
+- **Android UI 架构拆分与交互/性能优化**（`LiteKeyboardActivity.kt` / `LiteWorkspaceViewModel.kt` / `OutputSessionController.kt` / `ui/expressive/`）：
+  - 将 2955 行 `LiteKeyboardActivity` 拆分为 `LiteWorkspaceViewModel`（跨配置重建保留草稿/SAF 载荷/导航与按 `(patientId, scopeTag)` 严格隔离的 AI 状态）与 `OutputSessionController`（板端文本发送优化为 8 码点小批次提速、诊断防重入锁、动态读取离线脚本行数大小），并在主界面增加传输中返回键二次确认。
+  - 修复临床编辑器光标移动误触发写盘、长按粘贴防误覆盖已有病历弹窗确认、按科室分流心内/全科质控清单、入院采集卡可自由折叠且折叠态保留撤销入口、筛选态与病程组内分块精准上移/下移、AI 模型列表支持搜索与展开全部、多个底部抽屉补齐 `imePadding()`、`DatePickerDialog`/`TimePickerDialog` 退出销毁防泄漏、空态关闭 60fps 无限旋转、动态读取 App 版本号、抽取共用顶栏/剪贴板卡片与无障碍语义加固。
+- **验证状态**：本机已完成 `bash -n`、`py_compile`、`CareKey_Clipboard_Mac.command --self-test`、Win/Mac 离线脚本字节级还原校验、C# 5.0 静态扫描、WebHID `node --check`、35 个 Kotlin 文件括号/32 处 Composable 签名/成员引用/XML 与敏感信息扫描；**修改后的固件、APK 与 Windows CI 自检尚待推送触发 GitHub Actions 云端编译与真机实测**。
+
+---
+
 ## 2026-12-04｜全场景 AI 提示词透明配置、修复拉模型清 Key Bug、精简出院评估与标杆通用模板（Commit `22707ae` / `lite21-clinical`）
 
 - **修复「AI 配置」页点「获取可用模型」清空已填 API Key 的真机 Bug**（`ClinicalTemplateSheets.kt` / `AiPolishStore.kt`）：

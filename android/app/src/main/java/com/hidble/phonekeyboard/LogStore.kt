@@ -45,17 +45,10 @@ object LogStore {
     private val _entries = MutableStateFlow<List<RuntimeLogEntry>>(emptyList())
     val entries: StateFlow<List<RuntimeLogEntry>> = _entries.asStateFlow()
 
-    /** 兼容旧订阅回调 */
-    var listener: (() -> Unit)? = null
-
     val size: Int
         get() = synchronized(lock) { buffer.size }
 
     fun all(): List<RuntimeLogEntry> = _entries.value
-
-    fun droppedEntryCount(): Int = synchronized(lock) { droppedCount }
-
-    fun errorCount(): Int = _entries.value.count { it.level == LogLevel.ERROR }
 
     /** 发起新连接时调用：清空上一轮会话日志，并写入本轮会话起始标记 */
     fun startNewSession(reason: String) {
@@ -65,7 +58,6 @@ object LogStore {
             addLocked(LogChannel.SYSTEM, LogLevel.INFO, "── 新连接会话：$reason ──")
             _entries.value = buffer.toList()
         }
-        listener?.invoke()
     }
 
     fun append(channel: LogChannel, level: LogLevel, message: String) {
@@ -73,7 +65,6 @@ object LogStore {
             addLocked(channel, level, message)
             _entries.value = buffer.toList()
         }
-        listener?.invoke()
     }
 
     /** 兼容旧单参数接口（供 KeyboardRuntime 手机直连 HID 调用） */
@@ -93,7 +84,6 @@ object LogStore {
             droppedCount = 0
             _entries.value = emptyList()
         }
-        listener?.invoke()
     }
 
     /** 格式化为可直接复制或导出为 .txt 的脱敏排障日志 */
@@ -104,8 +94,8 @@ object LogStore {
             snapshot = buffer.toList()
             dropped = droppedCount
         }
-        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
-        val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         return buildString {
             appendLine("=== CareKey Lite 运行诊断日志 ===")
             appendLine("导出时间: ${dateFmt.format(Date())}")
@@ -126,7 +116,7 @@ object LogStore {
     }
 
     fun suggestedLogFileName(): String {
-        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         return "CareKey_Log_$ts.txt"
     }
 

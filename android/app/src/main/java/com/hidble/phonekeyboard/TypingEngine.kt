@@ -1,5 +1,6 @@
 package com.hidble.phonekeyboard
 
+import android.os.SystemClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -192,24 +193,28 @@ class TypingEngine(
         private const val SEND_RETRY_WAIT_MS = 20L
         // 每一档速度相对上版再提高约 10%，即延迟系数除以 1.1；9/10 档继续突破保护下限。
         private val SPEED_SCALES = intArrayOf(1339, 1105, 905, 704, 535, 385, 261, 168, 87, 27)
-
-        private val gbkEncoder = Charset.forName("GBK").newEncoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
     }
 
     @Volatile
-    var unicodeMode: Int = MODE_ALTX
+    var unicodeMode: Int = MODE_GBK
 
     @Volatile
     var speedLevel: Int = 5
 
+    @Volatile
     private var capsLock = false
     @Volatile
     private var numLock = false
+    @Volatile
     private var ledKnown = false
     private var gbkNumLockWarned = false
     private val mutex = Mutex()
+    // 仅在 mutex 锁内使用的实例级编码器，避免 companion 静态共享导致线程安全问题
+    private val gbkEncoder by lazy {
+        Charset.forName("GBK").newEncoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+    }
 
     /** GBK 模式需要目标机 NumLock 开启；未开启时回调（每次发送最多提示一次） */
     var onGbkNumLockWarning: (() -> Unit)? = null
@@ -229,28 +234,33 @@ class TypingEngine(
     suspend fun typeText(text: String) = typeText(text, null)
 
     suspend fun typeText(text: String, control: TextOutputControl?) = mutex.withLock {
-        val cps = text.codePoints().toArray()
+        val cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+        val cps = cleaned.codePoints().toArray()
         var sent = 0
         try {
             gbkNumLockWarned = false
             // 发送前先清掉目标端可能残留的按键/修饰键状态（避免误触全选/快捷键导致删光文本）
             releaseAll()
-            for (cp in cps) {
+            for (rawCp in cps) {
                 control?.checkpoint()
-                if (cp == '\r'.code) continue
+                val cp = if (unicodeMode == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
+                    gbkClinicalFallback(rawCp) ?: rawCp
+                } else {
+                    rawCp
+                }
                 if (cp == '\n'.code) {
-                    queue(0, HidKeys.KEY_RETURN, KEY_DOWN_MS)
-                    queue(0, 0, CHAR_GAP_MS)
+                    queue(0, HidKeys.KEY_RETURN, KEY_DOWN_MS, control)
+                    queue(0, 0, CHAR_GAP_MS, control)
                 } else if (cp < 0x80) {
                     val hit = asciiToHid(cp.toChar())
                     if (hit != null) {
-                        queue(hit.first, hit.second, KEY_DOWN_MS)
-                        queue(0, 0, CHAR_GAP_MS)
+                        queue(hit.first, hit.second, KEY_DOWN_MS, control)
+                        queue(0, 0, CHAR_GAP_MS, control)
                     } else {
-                        typeUnicodeLocked(cp)
+                        typeUnicodeLocked(cp, control)
                     }
                 } else {
-                    typeUnicodeLocked(cp)
+                    typeUnicodeLocked(cp, control)
                 }
                 sent++
                 control?.onProgress?.invoke(sent, cps.size)
@@ -259,6 +269,7 @@ class TypingEngine(
         } catch (e: HidSendInterruptedException) {
             releaseAll()
             onSendInterrupted?.invoke(sent)
+            throw IllegalStateException("输出中断：电脑连接可能已断开（已输入 $sent 字）", e)
         } catch (e: CancellationException) {
             releaseAll()
             throw e
@@ -278,97 +289,92 @@ class TypingEngine(
     /** 按一个键（可带修饰键） */
     suspend fun pressKey(key: Int, modifiers: Int = 0) = mutex.withLock {
         try {
-            queue(modifiers, key, KEY_DOWN_MS)
-            queue(0, 0, KEY_UP_MS)
+            queue(modifiers, key, KEY_DOWN_MS, null)
+            queue(0, 0, KEY_UP_MS, null)
         } catch (e: HidSendInterruptedException) {
             // 发送失败（连接断开等）：忽略单键操作
         }
     }
 
-    /** 直接输入一个 Unicode 码点（走当前中文模式） */
-    suspend fun sendUnicode(codepoint: Int) = mutex.withLock {
-        try {
-            typeUnicodeLocked(codepoint)
-        } catch (e: HidSendInterruptedException) {
-            // 发送失败（连接断开等）：忽略
-        }
+    /** 医院 GBK 码表缺失的高频临床上下标与项目符号安全降级，与固件保持一致 */
+    private fun gbkClinicalFallback(cp: Int): Int? = when (cp) {
+        0x2080 -> '0'.code
+        0x2081 -> '1'.code
+        0x2082 -> '2'.code // ₂ (SpO₂ / CO₂)
+        0x2083 -> '3'.code
+        0x2084 -> '4'.code
+        0x00B9 -> '1'.code
+        0x00B2 -> '2'.code // ² (kg/m²)
+        0x00B3 -> '3'.code // ³ (cm³)
+        0x2022 -> 0x00B7   // • -> ·
+        0x00A0 -> ' '.code
+        else -> null
     }
 
-    private suspend fun typeUnicodeLocked(cp: Int) {
+    private suspend fun typeUnicodeLocked(cp: Int, control: TextOutputControl?) {
         when (unicodeMode) {
             MODE_ALTX -> {
                 val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
-                // 关键修复：先打 "U+" 前缀，再打十六进制码，最后 Alt+X。
-                // Word/记事本会把光标前所有相邻十六进制字符读成一个码点；前面有数字/字母时
-                // （如日期 "2025" 后面接 "5E74"）会被合并成超长无效码点导致不转换/乱码。
-                // "U+" 是微软官方给出的消除歧义写法，转换时会被应用本身吃掉，不留残余。
-                queue(0, 0, CHAR_GAP_MS)
+                queue(0, 0, CHAR_GAP_MS, control)
                 val u = asciiToHid('U') ?: return
-                queue(u.first, u.second, KEY_DOWN_MS)
-                queue(0, 0, CHAR_GAP_MS)
+                queue(u.first, u.second, KEY_DOWN_MS, control)
+                queue(0, 0, CHAR_GAP_MS, control)
                 val plus = asciiToHid('+') ?: return
-                queue(plus.first, plus.second, KEY_DOWN_MS)
-                queue(0, 0, CHAR_GAP_MS)
+                queue(plus.first, plus.second, KEY_DOWN_MS, control)
+                queue(0, 0, CHAR_GAP_MS, control)
                 for (ch in digits) {
                     val hit = asciiToHid(ch) ?: return
-                    queue(hit.first, hit.second, KEY_DOWN_MS)
-                    queue(0, 0, CHAR_GAP_MS)
+                    queue(hit.first, hit.second, KEY_DOWN_MS, control)
+                    queue(0, 0, CHAR_GAP_MS, control)
                 }
-                // 停顿后再按 Alt+X：保证最后一位数字已被应用写入文档
                 delay(scaled(ALT_PRE_MS))
-                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_X, KEY_DOWN_MS)
-                queue(0, 0, ALT_FINAL_MS)
+                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_X, KEY_DOWN_MS, control)
+                queue(0, 0, ALT_FINAL_MS, control)
             }
             MODE_HEX -> {
                 val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
-                // Alt 与小键盘+ 合并进同一份报告，省 1 个报告/字
-                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_KP_PLUS, KEY_DOWN_MS)
-                queue(HidKeys.MOD_LEFTALT, 0, 0)
+                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_KP_PLUS, KEY_DOWN_MS, control)
+                queue(HidKeys.MOD_LEFTALT, 0, 0, control)
                 for (ch in digits) {
                     val key = if (ch in '0'..'9') HidKeys.KP_DIGITS[ch - '0'] else HidKeys.KEY_A + (ch - 'A')
-                    queue(HidKeys.MOD_LEFTALT, key, KEY_DOWN_MS)
-                    // 数字抬起不再额外等待：蓝牙链路本身有传输间隔，下一键的按下延迟负责拉开间距
-                    queue(HidKeys.MOD_LEFTALT, 0, 0)
+                    queue(HidKeys.MOD_LEFTALT, key, KEY_DOWN_MS, control)
+                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
                 }
-                // 停顿后再松开 Alt：确保 Windows 已完成数字输入并触发转换
                 delay(scaled(ALT_PRE_MS))
-                queue(0, 0, ALT_FINAL_MS)
+                queue(0, 0, ALT_FINAL_MS, control)
             }
             MODE_GBK -> {
                 val gbk = gbkValue(cp)
                 val digits = if (gbk != null) gbk.toString() else "0$cp"
-                // 主机回报 NumLock 关闭时，先模拟一次 NumLock 按键并等待 LED 状态更新。
+                // 主机回报 NumLock 关闭时，模拟一次完整的 NumLock 按下 + 抬起，再等待 LED 更新
                 if (ledKnown && !numLock) {
-                    queue(0, HidKeys.KEY_NUM_LOCK, KEY_DOWN_MS)
-                    val deadline = System.currentTimeMillis() + 800
-                    while (!numLock && System.currentTimeMillis() < deadline) {
+                    queue(0, HidKeys.KEY_NUM_LOCK, KEY_DOWN_MS, control)
+                    queue(0, 0, KEY_UP_MS, control)
+                    val deadline = SystemClock.elapsedRealtime() + 800L
+                    while (!numLock && SystemClock.elapsedRealtime() < deadline) {
+                        control?.checkpoint()
                         delay(20)
                     }
                 }
-                // 若主机没有回报开启状态，仍提示一次，避免静默把方向键输入目标软件。
                 if (ledKnown && !numLock && !gbkNumLockWarned) {
                     gbkNumLockWarned = true
                     onGbkNumLockWarning?.invoke()
                 }
-                // Alt 与第一位数字合并发送，省 1 个报告/字
                 for (ch in digits) {
-                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS)
-                    queue(HidKeys.MOD_LEFTALT, 0, 0)
+                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS, control)
+                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
                 }
-                // 停顿后再松开 Alt：确保 Windows 已完成数字输入并触发转换
                 delay(scaled(ALT_PRE_MS))
-                queue(0, 0, ALT_FINAL_MS)
+                queue(0, 0, ALT_FINAL_MS, control)
             }
             else -> { // MODE_DECIMAL：Alt+0+十进制（必须带前导 0，否则 Windows 按 ANSI 码页取模）
                 val digits = "0$cp"
-                // Alt 与第一位数字（前导 0）合并发送，省 1 个报告/字
                 for (ch in digits) {
-                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS)
-                    queue(HidKeys.MOD_LEFTALT, 0, 0)
+                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS, control)
+                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
                 }
-                // 停顿后再松开 Alt：确保 Windows 已完成数字输入并触发转换
                 delay(scaled(ALT_PRE_MS))
-                queue(0, 0, ALT_FINAL_MS)
+                queue(0, 0, ALT_FINAL_MS, control)
             }
         }
     }
@@ -377,6 +383,7 @@ class TypingEngine(
     private fun gbkValue(cp: Int): Int? {
         if (cp < 0 || cp > 0x10FFFF) return null
         val bytes = try {
+            gbkEncoder.reset()
             val buf = gbkEncoder.encode(CharBuffer.wrap(String(Character.toChars(cp))))
             val arr = ByteArray(buf.remaining())
             buf.get(arr)
@@ -449,17 +456,19 @@ class TypingEngine(
     }
 
     /** 发送一份 8 字节报告并等待（速度缩放）；发送失败自动重试，中断则抛异常终止本次输入 */
-    private suspend fun queue(modifier: Int, key: Int, delayMs: Int) {
+    private suspend fun queue(modifier: Int, key: Int, delayMs: Int, control: TextOutputControl?) {
         val report = ByteArray(8)
         report[0] = modifier.toByte()
         report[2] = key.toByte()
-        sendReportWithRetry(report)
-        delay(scaled(delayMs))
+        sendReportWithRetry(report, control)
+        val waitMs = scaled(delayMs)
+        if (waitMs > 0L) delay(waitMs)
     }
 
-    private suspend fun sendReportWithRetry(report: ByteArray) {
+    private suspend fun sendReportWithRetry(report: ByteArray, control: TextOutputControl?) {
         var attempts = 0
         while (!send(report)) {
+            if (control?.cancelled == true) throw CancellationException("HID output stopped")
             attempts++
             if (attempts >= SEND_MAX_RETRIES) throw HidSendInterruptedException()
             delay(SEND_RETRY_WAIT_MS)
@@ -467,6 +476,7 @@ class TypingEngine(
     }
 
     private fun scaled(ms: Int): Long {
+        if (ms <= 0) return 0L
         val idx = speedLevel.coerceIn(1, 10) - 1
         val v = ms.toLong() * SPEED_SCALES[idx] / 1000L
         val minimum = when (speedLevel.coerceIn(1, 10)) {

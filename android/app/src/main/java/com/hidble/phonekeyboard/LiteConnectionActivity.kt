@@ -105,6 +105,35 @@ class LiteConnectionActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private val discoveredMap = linkedMapOf<String, ScanDevice>()
     private lateinit var boardManager: BoardBleManager
+    private val scanStopRunnable = Runnable { stopUnifiedScan() }
+
+    private val boardConnectionListener: (Boolean) -> Unit = { connected ->
+        runOnUiThread {
+            connectingHint = null
+            if (connected) {
+                errorMessage = null
+                val address = BoardLink.connectedAddress().orEmpty()
+                val name = BoardLink.connectedName() ?: "ESP32-S3-Zero"
+                if (address.isNotBlank()) {
+                    LiteConnectionMemory.save(this, LiteConnectionMemory.KIND_BOARD, address, name)
+                    val esp = TerminalRegistry.byId(TerminalRegistry.ESP32_S3)
+                    TerminalRegistry.select(this, esp)
+                    TerminalRegistry.saveAddressString(this, esp, address)
+                    rememberedDevice = LiteConnectionMemory.load(this)
+                }
+                OutputRouter.applySettingsToBoard(this)
+                Toast.makeText(this, "连接成功", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val boardErrorListener: (String) -> Unit = { message ->
+        runOnUiThread {
+            connectingHint = null
+            errorMessage = message
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+    }
 
     // 响应式 UI 状态
     private var devicesList by mutableStateOf<List<ScanDevice>>(emptyList())
@@ -147,14 +176,20 @@ class LiteConnectionActivity : AppCompatActivity() {
                     val device = intent.bluetoothDevice() ?: return
                     val name = intent.getStringExtra(BluetoothDevice.EXTRA_NAME)
                     val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, 0).toInt()
-                    addDevice(device, name, rssi)
+                    addDevice(device, name, rssi, hasBridgeService = false)
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                     val device = intent.bluetoothDevice() ?: return
                     val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
-                    if (state == BluetoothDevice.BOND_BONDED && pendingComputerAddress == device.address) {
-                        pendingComputerAddress = null
-                        connectComputer(device)
+                    if (pendingComputerAddress == device.address) {
+                        if (state == BluetoothDevice.BOND_BONDED) {
+                            pendingComputerAddress = null
+                            connectComputer(device)
+                        } else if (state == BluetoothDevice.BOND_NONE) {
+                            pendingComputerAddress = null
+                            connectingHint = null
+                            errorMessage = "配对已取消或失败，请重试"
+                        }
                     }
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> Unit
@@ -239,48 +274,27 @@ class LiteConnectionActivity : AppCompatActivity() {
         runCatching { unregisterReceiver(discoveryReceiver) }
         boardManager.onDeviceFound = null
         boardManager.onScanStateChanged = null
-        boardManager.onConnectionStateChanged = null
-        boardManager.onError = null
+        boardManager.removeConnectionListener(boardConnectionListener)
+        boardManager.removeErrorListener(boardErrorListener)
         super.onDestroy()
     }
 
     private fun setupBoardCallbacks() {
-        boardManager.onDeviceFound = { device, rssi, name ->
-            runOnUiThread { addDevice(device, name, rssi) }
+        boardManager.onDeviceFound = { device, rssi, name, hasBridgeService ->
+            runOnUiThread { addDevice(device, name, rssi, hasBridgeService) }
         }
-        boardManager.onConnectionStateChanged = { connected ->
-            runOnUiThread {
-                connectingHint = null
-                if (connected) {
-                    errorMessage = null
-                    val address = BoardLink.connectedAddress().orEmpty()
-                    val name = BoardLink.connectedName() ?: "ESP32-S3-Zero"
-                    if (address.isNotBlank()) {
-                        LiteConnectionMemory.save(this, LiteConnectionMemory.KIND_BOARD, address, name)
-                        TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.ESP32_S3))
-                        rememberedDevice = LiteConnectionMemory.load(this)
-                    }
-                    OutputRouter.applySettingsToBoard(this)
-                    Toast.makeText(this, "连接成功", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-        boardManager.onError = { message ->
-            runOnUiThread {
-                connectingHint = null
-                errorMessage = message
-                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-            }
-        }
+        boardManager.addConnectionListener(boardConnectionListener)
+        boardManager.addErrorListener(boardErrorListener)
     }
 
     private fun disconnectActive() {
         connectingHint = null
         errorMessage = null
-        if (BoardLink.isConnected()) {
+        pendingComputerAddress = null
+        if (BoardLink.isConnected() || BoardLink.isConnecting()) {
             boardManager.disconnect()
             Toast.makeText(this, "已断开 ESP32 开发板", Toast.LENGTH_SHORT).show()
-        } else if (KeyboardRuntime.snapshot().connected) {
+        } else if (KeyboardRuntime.snapshot().connected || KeyboardRuntime.snapshot().registered) {
             KeyboardRuntime.disable()
             Toast.makeText(this, "已断开电脑直连", Toast.LENGTH_SHORT).show()
         }
@@ -305,10 +319,12 @@ class LiteConnectionActivity : AppCompatActivity() {
         addBondedDevices(adapter)
         runCatching { adapter.startDiscovery() }
         boardManager.startScan()
-        handler.postDelayed({ stopUnifiedScan() }, SCAN_DURATION_MS)
+        handler.removeCallbacks(scanStopRunnable)
+        handler.postDelayed(scanStopRunnable, SCAN_DURATION_MS)
     }
 
     private fun stopUnifiedScan() {
+        handler.removeCallbacks(scanStopRunnable)
         if (!scanning) return
         scanning = false
         runCatching { bluetoothAdapter()?.cancelDiscovery() }
@@ -318,20 +334,20 @@ class LiteConnectionActivity : AppCompatActivity() {
     private fun addBondedDevices(adapter: BluetoothAdapter) {
         try {
             adapter.bondedDevices.orEmpty().forEach { device ->
-                addDevice(device, runCatching { device.name }.getOrNull(), 0)
+                addDevice(device, runCatching { device.name }.getOrNull(), 0, hasBridgeService = false)
             }
         } catch (_: SecurityException) {
             Unit
         }
     }
 
-    private fun addDevice(device: BluetoothDevice, discoveredName: String?, rssi: Int) {
+    private fun addDevice(device: BluetoothDevice, discoveredName: String?, rssi: Int, hasBridgeService: Boolean) {
         val existing = discoveredMap[device.address]
         val safeName = discoveredName?.takeIf { it.isNotBlank() }
             ?: runCatching { device.name }.getOrNull()
             ?: existing?.name
         val effectiveRssi = if (rssi != 0) rssi else existing?.rssi ?: 0
-        val board = isBoardDevice(device, safeName)
+        val board = existing?.isBoard == true || isBoardDevice(device, safeName, hasBridgeService)
         discoveredMap[device.address] = ScanDevice(
             device = device,
             address = device.address,
@@ -360,19 +376,21 @@ class LiteConnectionActivity : AppCompatActivity() {
         }
     }
 
-    private fun isBoardDevice(device: BluetoothDevice, name: String?): Boolean {
+    private fun isBoardDevice(device: BluetoothDevice, name: String?, hasBridgeService: Boolean): Boolean {
+        if (hasBridgeService) return true
         val visible = name?.takeIf { it.isNotBlank() }
             ?: runCatching { device.name }.getOrNull().orEmpty()
-        if (listOf("ESP32", "CareKey", "Pico", "键盘", "Keyboard").any { visible.contains(it, ignoreCase = true) }) {
-            return true
-        }
-        val type = runCatching { device.type }.getOrDefault(BluetoothDevice.DEVICE_TYPE_UNKNOWN)
-        return type == BluetoothDevice.DEVICE_TYPE_LE
+        return listOf("ESP32", "CareKey", "Pico", "键盘终端").any { visible.contains(it, ignoreCase = true) }
     }
 
     private fun connectComputer(device: BluetoothDevice) {
         val name = runCatching { device.name }.getOrNull() ?: "电脑"
-        if (device.bondState != BluetoothDevice.BOND_BONDED) {
+        val bondState = runCatching { device.bondState }.getOrElse {
+            connectingHint = null
+            errorMessage = "缺少蓝牙连接权限，请先授权"
+            return
+        }
+        if (bondState != BluetoothDevice.BOND_BONDED) {
             pendingComputerAddress = device.address
             connectingHint = "正在与 $name 配对，请在手机和电脑上确认…"
             val started = runCatching { device.createBond() }.getOrDefault(false)
@@ -387,8 +405,6 @@ class LiteConnectionActivity : AppCompatActivity() {
         LogStore.startNewSession("直连电脑蓝牙 HID：$name (${device.address})")
         handler.postDelayed({
             KeyboardRuntime.connectComputer(device)
-            LiteConnectionMemory.save(this, LiteConnectionMemory.KIND_COMPUTER, device.address, name)
-            rememberedDevice = LiteConnectionMemory.load(this)
             TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.PHONE_HID))
             connectingHint = "正在主动连接 $name…"
         }, 650)
@@ -419,7 +435,9 @@ class LiteConnectionActivity : AppCompatActivity() {
         errorMessage = null
         connectingHint = "正在连接 ${remembered.name.ifBlank { remembered.address }}…"
         if (remembered.kind == LiteConnectionMemory.KIND_BOARD) {
-            TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.ESP32_S3))
+            val esp = TerminalRegistry.byId(TerminalRegistry.ESP32_S3)
+            TerminalRegistry.select(this, esp)
+            TerminalRegistry.saveAddress(this, esp, device)
             boardManager.connect(device)
         } else {
             TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.PHONE_HID))
@@ -470,7 +488,11 @@ class LiteConnectionActivity : AppCompatActivity() {
                 Manifest.permission.BLUETOOTH_ADVERTISE
             )
         } else {
-            arrayOf(Manifest.permission.BLUETOOTH, Manifest.permission.BLUETOOTH_ADMIN)
+            arrayOf(
+                Manifest.permission.BLUETOOTH,
+                Manifest.permission.BLUETOOTH_ADMIN,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            )
         }
         return permissions.all {
             ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
@@ -664,9 +686,9 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                if (isConnected) {
+                                if (isConnected || connectingHint != null) {
                                     OrionActionButton(
-                                        text = "断开连接",
+                                        text = if (isConnected) "断开连接" else "取消连接",
                                         icon = Icons.Rounded.LinkOff,
                                         tonal = true,
                                         colors = ButtonDefaults.filledTonalButtonColors(

@@ -47,11 +47,13 @@ object SectionKeys {
     const val PLAN = "plan"
 
     const val ROUND_SUBJ = "round_subj"
+    const val ROUND_LABS = "round_labs"
     const val ROUND_ANALYSIS = "round_analysis"
     const val ROUND_DDX = "round_ddx"
     const val ROUND_PLAN = "round_plan"
 
     const val ADMISSION_ASSESS = "admission_assess"
+    const val DISCHARGE_ASSESS = "discharge_assess"
     const val COMM = "comm"
 
     const val DISCHARGE_ADMIT = "discharge_admit"

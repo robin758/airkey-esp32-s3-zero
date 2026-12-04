@@ -1,120 +1,84 @@
 package com.hidble.phonekeyboard
 
-import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothDevice
 import android.content.Context
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
 
 /**
- * 统一输出路由：住院病例不再关心当前是哪块板子。
- * 手机蓝牙仍走 KeyboardRuntime；Pico/ESP32/YD-ESP32 使用历史代码中完全一致的 BLE 协议。
+ * 统一输出路由：收敛手机直连 HID 与 ESP32-S3-Zero 桥接板的连接判定、快捷按键与参数下发。
  */
 object OutputRouter {
     private const val PREFS_NAME = "hidble_prefs"
     private const val KEY_SPEED_LEVEL = "speed_level"
     private const val KEY_UNICODE_MODE = "unicode_mode"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     fun selected(context: Context): TerminalDefinition = TerminalRegistry.selected(context)
-
-    fun select(context: Context, terminal: TerminalDefinition) {
-        TerminalRegistry.select(context, terminal)
-        applySettingsToBoard(context)
-    }
 
     fun isConnected(context: Context, terminal: TerminalDefinition): Boolean =
         if (terminal.id == TerminalRegistry.PHONE_HID) {
             KeyboardRuntime.snapshot().connected
         } else {
-            val expected = TerminalRegistry.address(context, terminal)
-            BoardLink.isConnected() && (expected == null || BoardLink.connectedAddress() == expected)
+            // 只要已连通任意 ESP32 桥接板即视为已连接，避免多来源地址记忆分裂造成误判
+            BoardLink.isConnected()
         }
 
-    fun connectSavedBoard(context: Context, terminal: TerminalDefinition): Boolean {
-        if (!terminal.isBoard) return false
-        val address = TerminalRegistry.address(context, terminal) ?: return false
-        return runCatching {
-            val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-                ?: return false
-            val device = adapter.getRemoteDevice(address)
-            BoardLink.get(context).connect(device)
-            true
-        }.getOrDefault(false)
-    }
-
-    fun connectBoard(context: Context, terminal: TerminalDefinition, device: android.bluetooth.BluetoothDevice) {
+    fun connectBoard(context: Context, terminal: TerminalDefinition, device: BluetoothDevice) {
         TerminalRegistry.saveAddress(context, terminal, device)
         BoardLink.get(context).connect(device)
     }
 
-    fun sendText(
-        context: Context,
-        text: String,
-        onFinished: (Boolean, String) -> Unit
-    ) {
+    /** 统一发送单个快捷微键（同时支持 ESP32 与手机直连蓝牙 HID） */
+    fun sendQuickKey(context: Context, keyName: String): Boolean {
         val terminal = selected(context)
-        if (terminal.id == TerminalRegistry.PHONE_HID) {
-            KeyboardRuntime.sendText(text, onFinished)
-            return
-        }
-
-        scope.launch {
-            val manager = BoardLink.get(context.applicationContext)
-            if (!manager.isConnected()) {
-                val reconnected = reconnectBoardAndWait(context, terminal)
-                if (!reconnected) {
-                    onFinished(false, "${terminal.displayName} 未连接")
-                    return@launch
-                }
+        return when {
+            terminal.isBoard && BoardLink.isConnected() -> {
+                BoardLink.sendKey(keyName)
+                true
             }
-            applySettingsToBoard(context)
-            if (manager.isConnected()) {
-                manager.sendText(text)
-                onFinished(true, "已提交到 ${terminal.displayName}")
-            } else {
-                onFinished(false, "${terminal.displayName} 发送失败")
+            !terminal.isBoard && KeyboardRuntime.snapshot().connected -> {
+                KeyboardRuntime.sendQuickKey(keyName)
             }
+            BoardLink.isConnected() -> {
+                BoardLink.sendKey(keyName)
+                true
+            }
+            KeyboardRuntime.snapshot().connected -> {
+                KeyboardRuntime.sendQuickKey(keyName)
+            }
+            else -> false
         }
     }
 
-    suspend fun sendTextAwait(context: Context, text: String): Pair<Boolean, String> =
-        suspendCancellableCoroutine { continuation ->
-            sendText(context, text) { success, message ->
-                if (continuation.isActive) {
-                    continuation.resume(success to message)
-                }
+    /** 统一发送组合快捷键（同时支持 ESP32 与手机直连蓝牙 HID） */
+    fun sendQuickMod(context: Context, combo: String): Boolean {
+        val terminal = selected(context)
+        return when {
+            terminal.isBoard && BoardLink.isConnected() -> {
+                BoardLink.sendMod(combo)
+                true
             }
+            !terminal.isBoard && KeyboardRuntime.snapshot().connected -> {
+                KeyboardRuntime.sendQuickMod(combo)
+            }
+            BoardLink.isConnected() -> {
+                BoardLink.sendMod(combo)
+                true
+            }
+            KeyboardRuntime.snapshot().connected -> {
+                KeyboardRuntime.sendQuickMod(combo)
+            }
+            else -> false
         }
+    }
 
     fun applySettingsToBoard(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        BoardLink.setSpeed(prefs.getInt(KEY_SPEED_LEVEL, 5))
-        BoardLink.setUnicodeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
+        val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+        val mode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
+        KeyboardRuntime.hidProtocol()?.setSpeed(speed)
+        KeyboardRuntime.hidProtocol()?.setUnicodeMode(mode)
+        BoardLink.setSpeed(speed)
+        BoardLink.setUnicodeMode(mode)
         BoardLink.setAsciiAltInGbk(PcClipboardStore.isAsciiAltEnabled(context))
         BoardLink.setMacHexMode(PcClipboardStore.isMacHexEnabled(context))
-    }
-
-    private suspend fun reconnectBoardAndWait(
-        context: Context,
-        terminal: TerminalDefinition,
-        timeoutMs: Long = 6000
-    ): Boolean {
-        val address = TerminalRegistry.address(context, terminal) ?: return false
-        val manager = BoardLink.get(context.applicationContext)
-        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-            ?: return false
-        val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return false
-        manager.connect(device)
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (manager.isConnected()) return true
-            delay(250)
-        }
-        return false
     }
 }

@@ -1,0 +1,509 @@
+package com.hidble.phonekeyboard
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.hidble.phonekeyboard.ui.expressive.DebugReportState
+import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
+import com.hidble.phonekeyboard.ui.expressive.OutputProgressState
+import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
+import com.hidble.phonekeyboard.ui.expressive.StatusTone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * 统一封装文字/分块发送到电脑、离线释放脚本、暂停/急停与硬件 DEBUG 诊断的状态与协程生命周期。
+ */
+class OutputSessionController(
+    private val scope: CoroutineScope
+) {
+    companion object {
+        const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Win.bat"
+        const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Mac.command"
+
+        private const val BOARD_BATCH_MAX_CODEPOINTS = 8
+        private const val BOARD_BATCH_MAX_UTF8_BYTES = 48
+    }
+
+    var outputProgress by mutableStateOf(OutputProgressState())
+        private set
+
+    var customStatusBanner by mutableStateOf<StatusBannerState?>(null)
+
+    var debugReportState by mutableStateOf<DebugReportState?>(null)
+
+    val isOutputActive: Boolean
+        get() = outputControl != null
+
+    private var outputControl: TextOutputControl? = null
+    private var sendJob: Job? = null
+    private var diagnosticsJob: Job? = null
+    private var diagnosticsRunning = false
+    private var outputGeneration = 0
+    private var activeOutputIsBoard = false
+
+    fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
+        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 14.1 KB · 196 行")
+        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 10.7 KB · 154 行")
+        return listOf(
+            OfflineScriptOption(
+                id = "win",
+                title = "Windows 10/11",
+                subtitle = winSub,
+                assetPath = ASSET_WIN_BOOTSTRAP,
+                targetFileName = "Deploy_CareKey_Win.bat",
+                steps = listOf(
+                    "将 Windows 电脑切换为【英文输入法】；",
+                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
+                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_CareKey_Win.bat；",
+                    "双击运行，自动校验 SHA-256 并在同目录还原出 CareKey_Clipboard_Win.bat！"
+                )
+            ),
+            OfflineScriptOption(
+                id = "mac",
+                title = "macOS",
+                subtitle = macSub,
+                assetPath = ASSET_MAC_BOOTSTRAP,
+                targetFileName = "Deploy_CareKey_Mac.command",
+                steps = listOf(
+                    "将 Mac 切换为【英文输入法】；",
+                    "强烈建议在终端运行 cat > ~/Desktop/Deploy_CareKey_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
+                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_CareKey_Mac.command；",
+                    "双击运行，自动校验 SHA-256 并在同目录还原出 CareKey_Clipboard_Mac.command！"
+                )
+            )
+        )
+    }
+
+    fun readAssetAscii(context: Context, assetPath: String): String? = runCatching {
+        context.assets.open(assetPath).bufferedReader(Charsets.US_ASCII).use { it.readText() }
+    }.getOrNull()
+
+    fun checkBoardUsbReadyForTyping(
+        terminal: TerminalDefinition,
+        onToast: (String, Boolean) -> Unit
+    ): Boolean {
+        if (terminal.isBoard && BoardLink.isConnected() && BoardLink.isBoardUsbMounted() == false) {
+            val msg = "开发板 USB 尚未连接电脑，请检查数据线后再发送"
+            LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "发送已前置拦截：$msg")
+            customStatusBanner = StatusBannerState(msg, StatusTone.WARN)
+            onToast(msg, true)
+            return false
+        }
+        return true
+    }
+
+    fun startOutputWithText(
+        context: Context,
+        rawText: String,
+        taskTitle: String = "正在输入到电脑",
+        unicodeMode: Int,
+        speedLevel: Int,
+        asciiAltEnabled: Boolean,
+        macHexEnabled: Boolean,
+        fallbackDeviceName: String?,
+        onNotConnected: () -> Unit,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (outputControl != null) {
+            onToast("当前已有输出任务在进行，请先暂停或急停", false)
+            return
+        }
+        val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
+        if (text.isBlank()) {
+            onToast("请先输入要发送的文字", false)
+            return
+        }
+        val app = context.applicationContext
+        val terminal = OutputRouter.selected(app)
+        if (!OutputRouter.isConnected(app, terminal)) {
+            customStatusBanner = StatusBannerState("尚未连接设备，请先连接", StatusTone.WARN)
+            onToast("请先连接 ESP32-S3-Zero 或电脑", false)
+            onNotConnected()
+            return
+        }
+        if (!checkBoardUsbReadyForTyping(terminal, onToast)) return
+
+        val generation = ++outputGeneration
+        val control = TextOutputControl()
+        outputControl = control
+        activeOutputIsBoard = terminal.isBoard
+        val targetDevice = when {
+            KeyboardRuntime.snapshot().connected -> KeyboardRuntime.snapshot().deviceName
+            BoardLink.isConnected() -> BoardLink.connectedName()
+            else -> fallbackDeviceName
+        } ?: terminal.displayName
+        val total = text.codePointCount(0, text.length)
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            LogLevel.INFO,
+            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档，通道=${if (terminal.isBoard) "ESP32" else "直连HID"}）"
+        )
+        outputProgress = OutputProgressState(
+            active = true,
+            paused = false,
+            countdownSec = 0,
+            sent = 0,
+            total = total,
+            taskTitle = taskTitle,
+            unitLabel = "字",
+            deviceLabel = targetDevice
+        )
+        customStatusBanner = StatusBannerState("目标设备：$targetDevice", StatusTone.ACCENT)
+
+        control.onProgress = { sent, all ->
+            scope.launch {
+                if (generation == outputGeneration && outputControl === control) {
+                    outputProgress = outputProgress.copy(sent = sent, total = all)
+                }
+            }
+        }
+
+        if (terminal.id == TerminalRegistry.PHONE_HID) {
+            KeyboardRuntime.typeTextControlled(
+                text = text,
+                speed = speedLevel,
+                control = control
+            ) { success, message ->
+                scope.launch { finishOutput(generation, success, message) }
+            }
+        } else {
+            sendJob = scope.launch {
+                try {
+                    sendToBoardControlled(
+                        context = app,
+                        text = text,
+                        control = control,
+                        unicodeMode = unicodeMode,
+                        speedLevel = speedLevel,
+                        asciiAltEnabled = asciiAltEnabled,
+                        macHexEnabled = macHexEnabled
+                    )
+                    finishOutput(generation, true, "发送完成：$total / $total 字")
+                } catch (_: CancellationException) {
+                    if (generation == outputGeneration && !control.cancelled) {
+                        finishOutput(generation, false, "发送已中断")
+                    }
+                } catch (error: Exception) {
+                    finishOutput(generation, false, error.message ?: "发送失败")
+                }
+            }
+        }
+    }
+
+    fun launchOfflineScriptDeploy(
+        context: Context,
+        option: OfflineScriptOption,
+        unicodeMode: Int,
+        speedLevel: Int,
+        asciiAltEnabled: Boolean,
+        onNotConnected: () -> Unit,
+        onBeforeStart: () -> Unit,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (outputControl != null) {
+            onToast("当前已有输出任务在进行，请先停止", false)
+            return
+        }
+        if (!BoardLink.isConnected()) {
+            onToast("请先连接 ESP32-S3-Zero 开发板", false)
+            onNotConnected()
+            return
+        }
+        if (!checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3), onToast)) return
+        val app = context.applicationContext
+        val scriptText = readAssetAscii(app, option.assetPath)
+        if (scriptText.isNullOrBlank()) {
+            onToast("未找到内置脚本资源：${option.assetPath}", true)
+            return
+        }
+        val lines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
+        onBeforeStart()
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            LogLevel.INFO,
+            "开始离线部署脚本：${option.targetFileName}（共 ${lines.size} 行，速度 ${speedLevel} 档）"
+        )
+
+        val generation = ++outputGeneration
+        val control = TextOutputControl()
+        outputControl = control
+        activeOutputIsBoard = true
+        val targetDevice = BoardLink.connectedName() ?: "ESP32-S3-Zero"
+        outputProgress = OutputProgressState(
+            active = true,
+            paused = false,
+            countdownSec = 3,
+            sent = 0,
+            total = lines.size,
+            taskTitle = "释放 ${option.targetFileName}",
+            unitLabel = "行",
+            deviceLabel = targetDevice
+        )
+        customStatusBanner = StatusBannerState("目标设备：$targetDevice", StatusTone.ACCENT)
+
+        control.onProgress = { sent, total ->
+            scope.launch {
+                if (generation == outputGeneration && outputControl === control) {
+                    outputProgress = outputProgress.copy(sent = sent, total = total, countdownSec = 0)
+                }
+            }
+        }
+
+        sendJob = scope.launch {
+            var disabledAsciiAlt = false
+            try {
+                for (sec in 3 downTo 1) {
+                    control.checkpoint()
+                    if (control.cancelled) throw CancellationException("Output stopped")
+                    outputProgress = outputProgress.copy(countdownSec = sec)
+                    delay(1000)
+                }
+                outputProgress = outputProgress.copy(countdownSec = 0)
+
+                val board = BoardLink.get(app)
+                if (!board.isConnected()) error("开发板连接已断开")
+                val spdResp = board.sendCommandAwait("SPEED:$speedLevel")
+                if (spdResp.startsWith("ERR")) error(spdResp)
+                val modeResp = board.sendCommandAwait("UMOD:$unicodeMode")
+                if (modeResp.startsWith("ERR")) error(modeResp)
+                // 离线引导脚本 100% 纯 ASCII，确保释放期间不触发 GBK ASCII_ALT 慢速 Alt 码
+                board.sendCommandAwait("ASCII_ALT:0")
+                disabledAsciiAlt = true
+
+                for ((index, line) in lines.withIndex()) {
+                    control.checkpoint()
+                    if (control.cancelled) throw CancellationException("Output stopped")
+                    if (line.isNotEmpty()) {
+                        val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
+                        if (resp.startsWith("ERR")) error(resp)
+                    }
+                    val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
+                    if (enterResp.startsWith("ERR")) error(enterResp)
+                    control.onProgress?.invoke(index + 1, lines.size)
+                }
+                finishOutput(generation, true, "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行")
+            } catch (_: CancellationException) {
+                if (generation == outputGeneration && !control.cancelled) {
+                    finishOutput(generation, false, "脚本释放已中断")
+                }
+            } catch (error: Exception) {
+                finishOutput(generation, false, error.message ?: "脚本释放失败")
+            } finally {
+                if (disabledAsciiAlt && asciiAltEnabled && BoardLink.isConnected()) {
+                    BoardLink.setAsciiAltInGbk(true)
+                }
+            }
+        }
+    }
+
+    fun togglePauseOutput() {
+        val control = outputControl ?: return
+        val nextPaused = !outputProgress.paused
+        control.paused = nextPaused
+        outputProgress = outputProgress.copy(paused = nextPaused)
+        customStatusBanner = if (nextPaused) {
+            StatusBannerState("已暂停输出，点击继续或红色急停", StatusTone.WARN)
+        } else {
+            StatusBannerState("目标设备：${outputProgress.deviceLabel}", StatusTone.ACCENT)
+        }
+    }
+
+    fun stopOutput(statusMessage: String) {
+        if (outputControl == null) return
+        outputGeneration++
+        outputControl?.cancel()
+        sendJob?.cancel()
+        sendJob = null
+        if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
+        outputControl = null
+        outputProgress = OutputProgressState()
+        customStatusBanner = StatusBannerState(statusMessage, StatusTone.NORMAL)
+    }
+
+    fun runBoardDiagnostics(
+        context: Context,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        if (!BoardLink.isConnected()) {
+            onToast("请先连接 ESP32-S3-Zero 开发板", false)
+            return
+        }
+        if (outputControl != null) {
+            onToast("正在发送中，请等待完成或先急停", false)
+            return
+        }
+        if (diagnosticsRunning) {
+            onToast("诊断查询进行中，请稍候…", false)
+            return
+        }
+        diagnosticsRunning = true
+        onToast("正在查询开发板内部状态…", false)
+        diagnosticsJob?.cancel()
+        diagnosticsJob = scope.launch {
+            try {
+                val raw = BoardLink.sendCommandAwait("DEBUG", timeoutMs = 10_000)
+                debugReportState = parseDebugReport(raw)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onToast("诊断查询失败：${e.message}", true)
+            } finally {
+                diagnosticsRunning = false
+            }
+        }
+    }
+
+    fun cancelAll() {
+        diagnosticsJob?.cancel()
+        diagnosticsJob = null
+        diagnosticsRunning = false
+        if (outputControl != null) {
+            outputGeneration++
+            outputControl?.cancel()
+            sendJob?.cancel()
+            if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
+            outputControl = null
+            sendJob = null
+            outputProgress = OutputProgressState()
+        }
+    }
+
+    /**
+     * 小批次发送至 ESP32-S3-Zero（每批最多 8 码点 / 48 UTF-8 字节，遇换行切批）：
+     * 相比逐字 BLE 往返大幅提速（500 字由 500 次 RTT 降至约 65 次），同时保持暂停/急停亚秒级响应与平滑进度条。
+     */
+    private suspend fun sendToBoardControlled(
+        context: Context,
+        text: String,
+        control: TextOutputControl,
+        unicodeMode: Int,
+        speedLevel: Int,
+        asciiAltEnabled: Boolean,
+        macHexEnabled: Boolean
+    ) {
+        val board = BoardLink.get(context)
+        if (!board.isConnected()) error("当前设备尚未连接")
+        val spdResp = board.sendCommandAwait("SPEED:$speedLevel")
+        if (spdResp.startsWith("ERR")) error(spdResp)
+        val modeResp = board.sendCommandAwait("UMOD:$unicodeMode")
+        if (modeResp.startsWith("ERR")) error(modeResp)
+        val aaltResp = board.sendCommandAwait("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}")
+        if (aaltResp.startsWith("ERR")) error(aaltResp)
+        val mhexResp = board.sendCommandAwait("MAC_HEX:${if (macHexEnabled) 1 else 0}")
+        if (mhexResp.startsWith("ERR")) error(mhexResp)
+
+        val codePoints = text.codePoints().toArray()
+        val total = codePoints.size
+        var idx = 0
+        val sb = StringBuilder(BOARD_BATCH_MAX_CODEPOINTS * 2)
+
+        while (idx < total) {
+            control.checkpoint()
+            if (control.cancelled) throw CancellationException("Output stopped")
+
+            sb.setLength(0)
+            var batchCpCount = 0
+            var batchBytes = 0
+            while (idx < total && batchCpCount < BOARD_BATCH_MAX_CODEPOINTS) {
+                val cp = codePoints[idx]
+                if (cp == '\n'.code) {
+                    if (batchCpCount == 0) {
+                        sb.append('\n')
+                        batchCpCount = 1
+                        idx++
+                    }
+                    break
+                }
+                val cpBytes = when {
+                    cp <= 0x7F -> 1
+                    cp <= 0x7FF -> 2
+                    cp <= 0xFFFF -> 3
+                    else -> 4
+                }
+                if (batchCpCount > 0 && batchBytes + cpBytes > BOARD_BATCH_MAX_UTF8_BYTES) {
+                    break
+                }
+                sb.appendCodePoint(cp)
+                batchBytes += cpBytes
+                batchCpCount++
+                idx++
+            }
+
+            val chunk = sb.toString()
+            val resp = if (chunk == "\n") {
+                board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
+            } else {
+                board.sendTextAwait(chunk, timeoutMs = 25_000)
+            }
+            if (resp.startsWith("ERR")) error(resp)
+            control.onProgress?.invoke(idx, total)
+        }
+    }
+
+    private fun finishOutput(generation: Int, success: Boolean, message: String) {
+        if (generation != outputGeneration) return
+        outputControl = null
+        sendJob = null
+        outputProgress = OutputProgressState()
+        LogStore.append(
+            LogChannel.BOARD_PC,
+            if (success) LogLevel.OK else LogLevel.ERROR,
+            "输出结束：$message"
+        )
+        customStatusBanner = StatusBannerState(
+            message = message,
+            tone = if (success) StatusTone.SUCCESS else StatusTone.DANGER
+        )
+    }
+
+    private fun describeAssetStats(context: Context, assetPath: String, fallback: String): String {
+        return runCatching {
+            val bytes = context.assets.open(assetPath).use { it.readBytes() }
+            val text = bytes.toString(Charsets.US_ASCII)
+            val lines = text.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }.size
+            val kb = String.format(Locale.US, "%.1f", bytes.size / 1024.0)
+            "约 $kb KB · $lines 行"
+        }.getOrDefault(fallback)
+    }
+
+    private fun parseDebugReport(raw: String): DebugReportState {
+        val body = raw.removePrefix("DBG:").trim()
+        val kv = linkedMapOf<String, String>()
+        body.split(' ').forEach { token ->
+            val eq = token.indexOf('=')
+            if (eq > 0) kv[token.substring(0, eq)] = token.substring(eq + 1)
+        }
+        if (kv.isEmpty()) {
+            return DebugReportState(raw, "原始响应：$raw", listOf("原始响应" to raw))
+        }
+        val umodText = when (kv["umod"]) {
+            "0" -> "十进制 (0)"
+            "1" -> "十六进制 / Mac (1)"
+            "2" -> "GBK (2)"
+            "3" -> "Alt+X (3)"
+            else -> kv["umod"] ?: "-"
+        }
+        val rows = buildList {
+            add("蓝牙链路（手机↔板子）" to "已连接")
+            add("USB 挂载（板子↔电脑）" to if (kv["mount"] == "1") "已挂载到电脑" else "未挂载（仅供电）")
+            add("USB 休眠状态" to if (kv["susp"] == "1") "已挂起（发字自动唤醒）" else "活跃正常")
+            add("USB HID 就绪" to if (kv["hidrdy"] == "1") "就绪" else "忙碌/未就绪")
+            add("主机 NumLock" to "${kv["nl"] ?: "-"}（已知/开启）")
+            add("主机 CapsLock" to "${kv["cl"] ?: "-"}（已知/开启）")
+            add("中文模式 / 速度" to "$umodText · ${kv["spd"] ?: "-"} 档")
+            add("防输入法截胡 (ASCII_ALT)" to if (kv["aalt"] == "1") "开启" else "关闭")
+            add("Mac 十六进制映射 (MAC_HEX)" to if (kv["mhex"] == "1") "开启" else "关闭")
+            add("固件 Profile" to if (kv["bidir"] == "1") "双向 (0x303A:0x4012)" else "纯单向键盘")
+            kv["csub"]?.let { add("0x1237 订阅状态" to "$it（Notify/Indicate）") }
+            kv["sn"]?.let { add("设备序列号" to it) }
+        }
+        val formatted = rows.joinToString("\n") { (k, v) -> "• $k：$v" }
+        return DebugReportState(raw = raw, formattedText = formatted, rows = rows)
+    }
+}

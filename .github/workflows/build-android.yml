@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
 
-          APK_NAME="CareKey-Lite-Bidirectional-v4.0-test30-lite21-clinical.apk"
+          APK_NAME="CareKey-Lite-Bidirectional-v4.0-test30-lite22-clinical.apk"
           cp "$APK_SRC" "$OUT_DIR/$APK_NAME"
 
           (

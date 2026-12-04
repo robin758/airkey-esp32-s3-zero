@@ -1,8 +1,13 @@
 package com.hidble.phonekeyboard
 
+import android.Manifest
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,8 +22,7 @@ data class KeyboardSnapshot(
 )
 
 /**
- * 全 App 共享的蓝牙 HID 会话。
- * 住院管理页面和原键盘工具页面使用同一个注册实例，避免重复占用系统 HID profile。
+ * 全 App 共享的手机直连蓝牙 HID 会话。
  */
 object KeyboardRuntime {
     private const val PREFS_NAME = "hidble_prefs"
@@ -26,6 +30,7 @@ object KeyboardRuntime {
     private const val KEY_UNICODE_MODE = "unicode_mode"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var manager: HidDeviceManager? = null
     private var protocol: HidProtocol? = null
     private var typingEngine: TypingEngine? = null
@@ -63,8 +68,8 @@ object KeyboardRuntime {
                     LogStore.append("输出中断：电脑连接可能已断开（已输入 $sent 字）")
                 }
             ).apply {
-                speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5)
-                unicodeMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_ALTX)
+                speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+                unicodeMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
                 onGbkNumLockWarning = {
                     LogStore.append("GBK 模式需要目标电脑开启 NumLock")
                 }
@@ -75,8 +80,10 @@ object KeyboardRuntime {
 
             hidManager.onAppStatusChanged = { isRegistered ->
                 registered = isRegistered
-                connected = if (isRegistered) connected else false
-                connectedDeviceName = if (isRegistered) connectedDeviceName else null
+                if (!isRegistered) {
+                    connected = false
+                    connectedDeviceName = null
+                }
                 if (isRegistered) {
                     startForegroundService(app)
                 } else {
@@ -89,7 +96,7 @@ object KeyboardRuntime {
                     BluetoothProfile.STATE_CONNECTED -> {
                         connected = true
                         connectedDeviceName = runCatching { device?.name }.getOrNull() ?: "目标电脑"
-                        LogStore.append("已连接电脑：${connectedDeviceName}")
+                        LogStore.append("已连接电脑：$connectedDeviceName")
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
                         connected = false
@@ -108,12 +115,6 @@ object KeyboardRuntime {
         }
     }
 
-    fun setStateListener(listener: ((KeyboardSnapshot) -> Unit)?) {
-        stateListeners.clear()
-        listener?.let { stateListeners.add(it) }
-        listener?.invoke(snapshot())
-    }
-
     fun addStateListener(listener: (KeyboardSnapshot) -> Unit) {
         stateListeners.add(listener)
         listener(snapshot())
@@ -123,14 +124,7 @@ object KeyboardRuntime {
         stateListeners.remove(listener)
     }
 
-    fun hidManager(): HidDeviceManager? {
-        manager?.init()
-        return manager
-    }
-
     fun hidProtocol(): HidProtocol? = protocol
-
-    fun isBluetoothOn(): Boolean = manager?.isBluetoothOn() == true
 
     fun refreshConnection() {
         manager?.init()
@@ -147,15 +141,8 @@ object KeyboardRuntime {
         registered = false
         connected = false
         connectedDeviceName = null
+        appContext?.let { stopForegroundService(it) }
         notifyState()
-    }
-
-    fun pairRequests(): List<Pair<String, android.bluetooth.BluetoothDevice>> {
-        val result = mutableListOf<Pair<String, android.bluetooth.BluetoothDevice>>()
-        manager?.bondedDevices()?.forEach { device ->
-            result += (device.name ?: "未知设备") + " (${device.address})" to device
-        }
-        return result
     }
 
     fun lastComputerAddress(): String? = manager?.lastHostAddress()
@@ -164,21 +151,18 @@ object KeyboardRuntime {
         manager?.connect(device)
     }
 
-    fun connect(device: android.bluetooth.BluetoothDevice) {
-        manager?.connect(device)
+    fun sendQuickKey(keyName: String): Boolean {
+        val proto = protocol ?: return false
+        if (!connected) return false
+        scope.launch { runCatching { proto.pressKeyByName(keyName) } }
+        return true
     }
 
-    fun sendText(text: String, onFinished: (Boolean, String) -> Unit) {
-        val printer = protocol
-        if (printer == null || !connected) {
-            onFinished(false, "尚未连接到目标电脑")
-            return
-        }
-        scope.launch {
-            runCatching { printer.typeText(text) }
-                .onSuccess { onFinished(true, "已发送 ${text.length} 字") }
-                .onFailure { onFinished(false, it.message ?: "发送失败") }
-        }
+    fun sendQuickMod(combo: String): Boolean {
+        val proto = protocol ?: return false
+        if (!connected) return false
+        scope.launch { runCatching { proto.pressComboString(combo) } }
+        return true
     }
 
     fun typeTextControlled(
@@ -189,16 +173,19 @@ object KeyboardRuntime {
     ) {
         val engine = typingEngine
         if (engine == null || !connected) {
-            onFinished(false, "尚未连接到电脑")
+            mainHandler.post { onFinished(false, "尚未连接到电脑") }
             return
         }
-        engine.speedLevel = speed.coerceIn(1, 10)
+        val clampedSpeed = speed.coerceIn(1, 10)
         scope.launch {
+            engine.speedLevel = clampedSpeed
             runCatching { engine.typeText(text, control) }
-                .onSuccess { onFinished(true, "输出完成") }
+                .onSuccess {
+                    mainHandler.post { onFinished(true, "输出完成") }
+                }
                 .onFailure { error ->
-                    if (control.cancelled) onFinished(false, "输出已停止")
-                    else onFinished(false, error.message ?: "输出失败")
+                    val msg = if (control.cancelled) "输出已停止" else (error.message ?: "输出失败")
+                    mainHandler.post { onFinished(false, msg) }
                 }
         }
     }
@@ -212,7 +199,18 @@ object KeyboardRuntime {
         stateListeners.forEach { it(state) }
     }
 
+    private fun hasBluetoothConnectPermission(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
     private fun startForegroundService(context: Context) {
+        // Android 12+ 后台不可直接启动前台服务，Android 14+ 需已授予 BLUETOOTH_CONNECT
+        if (!InpatientApplication.isAppInForeground()) return
+        if (!hasBluetoothConnectPermission(context)) return
         runCatching {
             ContextCompat.startForegroundService(
                 context,

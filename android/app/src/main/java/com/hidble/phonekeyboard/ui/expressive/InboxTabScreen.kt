@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,6 +35,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -72,7 +72,7 @@ fun InboxTabScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
     LazyColumn(
         modifier = Modifier
@@ -339,13 +339,14 @@ fun InboxTabScreen(
                                     contentDescription = "删除",
                                     tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onDeleteItem(item)
                                         }
-                                        .padding(4.dp)
+                                        .padding(6.dp)
                                 )
                             }
                             Text(
@@ -356,9 +357,6 @@ fun InboxTabScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-                    if (index != rest.lastIndex) {
-                        Spacer(Modifier.height(0.dp))
                     }
                 }
             }

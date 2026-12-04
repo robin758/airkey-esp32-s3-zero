@@ -7,18 +7,15 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -41,10 +38,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -90,58 +91,34 @@ import androidx.compose.ui.unit.sp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
+import com.hidble.phonekeyboard.ReceivedClipboardItem
+import com.hidble.phonekeyboard.TypingEngine
 import androidx.core.graphics.ColorUtils
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.toPath
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** Orion 招牌柔和马卡龙粉彩双色对：在浅色和深色主题下都清晰耐看 */
+/** Orion 招牌柔和马卡龙粉彩双色对：在浅色和深色主题下都清晰耐看（已按色值与明暗缓存） */
 @Composable
 fun expressiveTonalPair(accent: Color): Pair<Color, Color> {
-    val hsl = FloatArray(3).also { ColorUtils.colorToHSL(accent.toArgb(), it) }
     val light = MaterialTheme.colorScheme.isLightSurface
-    val container = Color.hsl(
-        hue = hsl[0],
-        saturation = (hsl[1] * 0.72f).coerceAtMost(0.75f),
-        lightness = if (light) 0.90f else 0.24f
-    )
-    val content = Color.hsl(
-        hue = hsl[0],
-        saturation = hsl[1].coerceAtMost(0.82f),
-        lightness = if (light) 0.30f else 0.84f
-    )
-    return container to content
-}
-
-/** 带弹簧按压反馈的点击修饰符（对齐 Orion Store springClick） */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun Modifier.springClickable(
-    shape: Shape = RoundedCornerShape(20.dp),
-    enabled: Boolean = true,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit
-): Modifier {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.965f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "spring_scale"
-    )
-    return this
-        .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-        }
-        .clip(shape)
-        .combinedClickable(
-            interactionSource = source,
-            indication = androidx.compose.foundation.LocalIndication.current,
-            enabled = enabled,
-            onClick = onClick,
-            onLongClick = onLongClick
+    return remember(accent, light) {
+        val hsl = FloatArray(3).also { ColorUtils.colorToHSL(accent.toArgb(), it) }
+        val container = Color.hsl(
+            hue = hsl[0],
+            saturation = (hsl[1] * 0.72f).coerceAtMost(0.75f),
+            lightness = if (light) 0.90f else 0.24f
         )
+        val content = Color.hsl(
+            hue = hsl[0],
+            saturation = hsl[1].coerceAtMost(0.82f),
+            lightness = if (light) 0.30f else 0.84f
+        )
+        container to content
+    }
 }
 
 /** 实时在两种 MaterialShapes 多边形之间平滑形变 */
@@ -186,16 +163,20 @@ fun OrionMorphHero(
         }
     }
 
-    val spinTransition = rememberInfiniteTransition(label = "hero_spin")
-    val spinAngle by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "hero_spin_angle"
-    )
+    val spinAngle = if (slowSpin) {
+        val spinTransition = rememberInfiniteTransition(label = "hero_spin")
+        spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "hero_spin_angle"
+        ).value
+    } else {
+        0f
+    }
 
     val animatedColor by animateColorAsState(
         targetValue = containerColor,
@@ -206,14 +187,16 @@ fun OrionMorphHero(
     val morph = remember(from, to, shapes) {
         Morph(shapes[from.mod(shapes.size)], shapes[to.mod(shapes.size)])
     }
-    val shape = ExpressiveMorphShape(morph, progress.value)
+    val shape = remember(morph, progress.value) {
+        ExpressiveMorphShape(morph, progress.value)
+    }
 
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    rotationZ = ((to + progress.value - 1f) * 90f) + if (slowSpin) spinAngle else 0f
+                    rotationZ = ((to + progress.value - 1f) * 90f) + spinAngle
                 }
                 .background(animatedColor, shape)
         )
@@ -359,7 +342,7 @@ fun OrionRow(
     }
 }
 
-/** 带 ✓/× 滑块图标的 Orion 开关行 */
+/** 带 ✓/× 滑块图标的 Orion 开关行（单语义 toggleable 容器，避免无障碍双焦点冲突） */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrionToggleRow(
@@ -373,22 +356,52 @@ fun OrionToggleRow(
     enabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
-    OrionRow(
-        title = title,
-        subtitle = subtitle,
-        icon = icon,
-        iconAccent = iconAccent,
-        iconShape = iconShape,
-        enabled = enabled,
-        onClick = { onCheckedChange(!checked) }
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(4.dp))
+            .background(cs.surfaceContainerLow)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { next ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onCheckedChange(next)
+                }
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        OrionTonalIcon(
+            icon = icon,
+            accent = iconAccent,
+            shape = iconShape
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.45f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (enabled) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = { next ->
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(next)
-            },
+            onCheckedChange = null,
             thumbContent = {
                 Icon(
                     imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
@@ -597,7 +610,7 @@ fun OrionEmptyState(
             stateIndex = 0,
             size = 96.dp,
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-            slowSpin = true
+            slowSpin = false
         ) {
             Icon(
                 imageVector = icon,
@@ -871,7 +884,10 @@ fun OrionFloatingPillDock(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(pillBg)
-                            .clickable {
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab
+                            ) {
                                 if (!selected) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectTab(idx)
@@ -916,6 +932,206 @@ fun OrionFloatingPillDock(
                             color = contentColor,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 复用顶部双药丸栏：左双链路状态，右模式与速度速切胶囊 */
+@Composable
+fun TopDualLinkBar(
+    dualLink: DualLinkDisplay,
+    unicodeMode: Int,
+    speedLevel: Int,
+    macHexEnabled: Boolean,
+    onOpenConnection: () -> Unit,
+    onOpenQuickModeSheet: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val modeShort = when (unicodeMode) {
+        TypingEngine.MODE_GBK -> "GBK"
+        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六" else "Win十六"
+        TypingEngine.MODE_DECIMAL -> "十进制"
+        else -> "Alt+X"
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DualLinkStatusPill(
+            display = dualLink,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenConnection()
+            },
+            modifier = Modifier.weight(1f)
+        )
+        Surface(
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onOpenQuickModeSheet()
+            },
+            shape = RoundedCornerShape(22.dp),
+            color = cs.primaryContainer,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "快速切换模式与速度",
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "$modeShort·${speedLevel}档",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.onPrimaryContainer,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** 复用电脑剪贴板速览卡片（临床分块与极简模式共用，缓存日期格式化器） */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SharedClipboardMiniCard(
+    boardState: BoardLinkSnapshot,
+    receiveEnabled: Boolean,
+    autoCopyEnabled: Boolean,
+    latest: ReceivedClipboardItem?,
+    totalCount: Int,
+    errorText: String?,
+    secondaryActionLabel: String,
+    onCardClick: () -> Unit,
+    onCopy: () -> Unit,
+    onSecondaryAction: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val (badgeText, badgeColor) = when {
+        boardState.clipboardSubscribed -> (if (autoCopyEnabled) "自动复制" else "双向就绪") to ExpressiveAccents.Safe
+        boardState.connected && !receiveEnabled -> "已关接收" to ExpressiveAccents.Caution
+        boardState.connected -> "单向固件" to cs.onSurfaceVariant
+        else -> (if (receiveEnabled) "待连接" else "已关闭") to cs.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onCardClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(26.dp),
+        color = cs.surfaceContainerLow,
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OrionTonalIcon(
+                    icon = Icons.Rounded.ContentCopy,
+                    accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
+                    shape = MaterialShapes.Cookie6Sided.toShape(),
+                    size = 36.dp,
+                    iconSize = 18.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    val timeLabel = latest?.timestampMs?.takeIf { it > 0L }?.let {
+                        timeFmt.format(Date(it))
+                    }
+                    Text(
+                        text = if (timeLabel != null) "来自电脑 · $timeLabel" else "来自电脑剪贴板",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface
+                    )
+                    Text(
+                        text = errorText ?: if (latest != null) {
+                            "${latest.text.length} 字 · 共 $totalCount 条历史"
+                        } else {
+                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）即传至此"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (errorText != null) cs.error else cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (latest != null) {
+                Text(
+                    text = latest.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceContainerLowest)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        onClick = onCopy,
+                        shape = CircleShape,
+                        color = cs.primaryContainer,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("复制", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
+                        }
+                    }
+                    Surface(
+                        onClick = onSecondaryAction,
+                        shape = CircleShape,
+                        color = cs.secondaryContainer,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = secondaryActionLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSecondaryContainer
+                            )
+                        }
                     }
                 }
             }
