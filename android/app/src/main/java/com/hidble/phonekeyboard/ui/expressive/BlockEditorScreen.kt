@@ -81,6 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.TypingEngine
+import com.hidble.phonekeyboard.clinical.AiPolishClient
+import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
 import com.hidble.phonekeyboard.clinical.SectionKeys
 
@@ -99,7 +101,8 @@ fun ExpandedBlockEditorScreen(
     isCardiology: Boolean = false,
     hasAdmissionContext: Boolean = false,
     hasPrelimDxContext: Boolean = false,
-    hasCourseAiContext: Boolean = false,
+    hasFirstCourseContext: Boolean = false,
+    hasSameGroupContext: Boolean = false,
     quickImportLabel: String? = null,
     quickImportText: String = "",
     onQuickImportMissing: (() -> Unit)? = null,
@@ -116,7 +119,7 @@ fun ExpandedBlockEditorScreen(
     onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyBlock: (String) -> Unit,
@@ -138,36 +141,68 @@ fun ExpandedBlockEditorScreen(
         }
     }
 
-    val isDdx = block.sectionKey == SectionKeys.DDX || block.sectionKey == SectionKeys.ROUND_DDX || block.title.contains("鉴别诊断")
-    val isDxBasis = block.sectionKey == SectionKeys.DX_BASIS ||
-        (block.sectionKey != SectionKeys.ROUND_ANALYSIS && block.title.contains("诊断依据") && !block.title.contains("病情分析"))
-    val isCourseAnalysisOrPlan = block.sectionKey == SectionKeys.ROUND_ANALYSIS || block.sectionKey == SectionKeys.ROUND_PLAN
-    val isFromAdmissionCapable = block.sectionKey in setOf(
-        SectionKeys.CASE_SUMMARY,
-        SectionKeys.PRELIM_DX
-    )
-    val aiActionLabel = when {
-        isDxBasis -> if (hasPrelimDxContext) "AI 依诊断生成" else "AI 生成依据"
-        isCourseAnalysisOrPlan -> if (block.sectionKey == SectionKeys.ROUND_PLAN && !block.title.contains("分析")) {
-            "AI 生成计划"
+    val resolvedPlan = remember(
+        block.title,
+        block.stage,
+        block.sectionKey,
+        block.aiSceneMode,
+        block.aiContextFlags,
+        tfv.text.isBlank(),
+        hasAdmissionContext,
+        hasPrelimDxContext,
+        hasFirstCourseContext,
+        hasSameGroupContext
+    ) {
+        AiPolishClient.resolveBlockAiPlan(
+            blockTitle = block.title,
+            stage = block.stage,
+            sectionKey = block.sectionKey,
+            aiSceneMode = block.aiSceneMode,
+            aiContextFlags = block.aiContextFlags,
+            draftText = tfv.text,
+            hasAdmission = hasAdmissionContext,
+            hasPrelimDx = hasPrelimDxContext,
+            hasFirstCourse = hasFirstCourseContext,
+            hasSameGroupFindings = hasSameGroupContext
+        )
+    }
+
+    val aiActionLabel = resolvedPlan.actionLabel
+    val aiContextSummary = remember(resolvedPlan, block.templateHint.isNotBlank()) {
+        if (resolvedPlan.contextStatuses.isNotEmpty()) {
+            "关联：" + resolvedPlan.contextStatuses.joinToString(" · ") { (name, ready) ->
+                if (ready) "$name✓" else "$name(待补)"
+            }
         } else {
-            "AI 生成分析/计划"
+            val base = buildList {
+                if (block.templateHint.isNotBlank()) add("模板参考")
+                add("质控要点")
+                add("当前正文")
+            }
+            "附带：" + base.joinToString(" · ")
         }
-        isDdx && tfv.text.isNotBlank() -> "AI 润色鉴别"
-        isDdx && hasAdmissionContext -> "AI 生成鉴别"
-        isFromAdmissionCapable && tfv.text.isBlank() && hasAdmissionContext -> "AI 依入院生成"
-        else -> "AI 润色"
     }
     val smartPlaceholder = when {
-        isDxBasis -> "修改或确认「初步诊断」后，点下方「$aiActionLabel」即可依据当前最新初步诊断与入院采集信息逐条生成诊断依据…"
-        isCourseAnalysisOrPlan && hasCourseAiContext -> "可在此填入今日新变化、新医嘱要点，点下方「$aiActionLabel」即可自动结合首程基线与本次已录症状查体、辅助检查生成正文…"
-        isCourseAnalysisOrPlan -> "在此输入今日病情变化与新医嘱要点，点下方「$aiActionLabel」即可结合首程生成规范的病情分析或诊疗计划…"
-        block.sectionKey == SectionKeys.ROUND_LABS -> "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果…"
-        isDdx && quickImportLabel != null -> "可点上方「$quickImportLabel」直接沿用首程鉴别后修改，或输入拟鉴别病名点「$aiActionLabel」…"
-        isDdx -> "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
-        isFromAdmissionCapable && hasAdmissionContext -> "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
-        block.templateHint.isNotBlank() -> "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「AI 润色」规范整理，再一键发送到电脑。"
-        else -> "在此语音输入或打字录入「${block.title}」内容…\n支持「AI 润色」或「粘贴」，内容自动本机离线保存。"
+        resolvedPlan.sceneId == AiSceneModes.DX_BASIS ->
+            "修改或确认「初步诊断」后，点下方「$aiActionLabel」即可依据当前最新初步诊断与入院采集信息逐条生成诊断依据…"
+        resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN && (hasSameGroupContext || hasFirstCourseContext) ->
+            "可在此填入今日新变化、新医嘱要点，点下方「$aiActionLabel」即可自动结合首程基线与本次已录症状查体、辅助检查生成正文…"
+        resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN ->
+            "在此输入今日病情变化与新医嘱要点，点下方「$aiActionLabel」即可结合首程生成规范的病情分析或诊疗计划…"
+        block.sectionKey == SectionKeys.ROUND_LABS ->
+            "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果…"
+        resolvedPlan.sceneId == AiSceneModes.DDX && quickImportLabel != null ->
+            "可点上方「$quickImportLabel」直接沿用首程鉴别后修改，或输入拟鉴别病名点「$aiActionLabel」…"
+        resolvedPlan.sceneId == AiSceneModes.DDX ->
+            "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
+        resolvedPlan.sceneId == AiSceneModes.FIRST_COURSE ->
+            "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
+        resolvedPlan.isCustomBound && resolvedPlan.allowEmptyDraft ->
+            "本模板已配置自动带入前文上下文，可直接点「$aiActionLabel」生成，也可先补充要点后再由 AI 整理…"
+        block.templateHint.isNotBlank() ->
+            "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「$aiActionLabel」规范整理，再一键发送到电脑。"
+        else ->
+            "在此语音输入或打字录入「${block.title}」内容…\n支持「$aiActionLabel」或「粘贴」，内容自动本机离线保存。"
     }
 
     ImmersiveTextEditorCore(
@@ -177,6 +212,10 @@ fun ExpandedBlockEditorScreen(
         placeholder = smartPlaceholder,
         sendButtonLabel = "发送「${block.title}」到电脑",
         aiActionLabel = aiActionLabel,
+        aiRuleLabel = resolvedPlan.ruleLabel,
+        aiRuleContextSummary = aiContextSummary,
+        aiRuleSceneId = resolvedPlan.sceneId,
+        aiRuleCustomBound = resolvedPlan.isCustomBound,
         textValue = tfv,
         onTextValueChange = { next ->
             val textChanged = next.text != tfv.text
@@ -237,7 +276,7 @@ fun MinimalImmersiveEditorScreen(
     onAiPolish: (String) -> Unit,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyText: (String) -> Unit,
@@ -257,6 +296,10 @@ fun MinimalImmersiveEditorScreen(
         placeholder = "在此全屏输入、语音听写或粘贴要键入电脑的文字…\n支持「AI 润色」整理，长按「粘贴」可直接粘贴并发送。",
         sendButtonLabel = "发送到电脑",
         aiActionLabel = "AI 润色",
+        aiRuleLabel = "① 快速输入模式 · AI 润色",
+        aiRuleContextSummary = "附带：仅当前输入文本（不附带患者病历上下文）",
+        aiRuleSceneId = AiSceneModes.QUICK,
+        aiRuleCustomBound = false,
         textValue = textValue,
         onTextValueChange = onTextChange,
         templateHint = "",
@@ -302,6 +345,10 @@ private fun ImmersiveTextEditorCore(
     placeholder: String,
     sendButtonLabel: String,
     aiActionLabel: String,
+    aiRuleLabel: String,
+    aiRuleContextSummary: String,
+    aiRuleSceneId: String,
+    aiRuleCustomBound: Boolean,
     textValue: TextFieldValue,
     onTextValueChange: (TextFieldValue) -> Unit,
     templateHint: String,
@@ -323,7 +370,7 @@ private fun ImmersiveTextEditorCore(
     onAiPolish: ((currentDraft: String, qcItems: List<String>) -> Unit)?,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onDismissAiError: () -> Unit,
     onReadClipboard: () -> String,
     onCopyText: (String) -> Unit,
@@ -712,6 +759,73 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
+                // 2.24 当前命中的 AI 规则与联动上下文提示条（一眼看清走 7 项中的哪条规则，点击直达对应规则查看/微调）
+                if (onAiPolish != null) {
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAiSettings(aiRuleSceneId)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Indigo.copy(alpha = 0.09f),
+                        border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.24f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 11.dp, vertical = if (imeVisible) 5.dp else 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "当前 AI 规则",
+                                tint = ExpressiveAccents.Indigo,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "AI 规则：$aiRuleLabel",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = ExpressiveAccents.Indigo,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (aiRuleCustomBound) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Surface(shape = CircleShape, color = cs.primary.copy(alpha = 0.16f)) {
+                                            Text(
+                                                text = "自定义",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = cs.primary,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!imeVisible && aiRuleContextSummary.isNotBlank()) {
+                                    Text(
+                                        text = aiRuleContextSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (aiConfigured) "查看规则 ›" else "去配置 ›",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = ExpressiveAccents.Indigo
+                            )
+                        }
+                    }
+                }
+
                 // 2.25 AI 润色进度 / 撤销还原 / 错误反馈条
                 if (aiPolishing) {
                     Surface(
@@ -732,7 +846,7 @@ private fun ImmersiveTextEditorCore(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "AI 正在结合模板与质控要点规范润色…",
+                                text = "正在执行「$aiRuleLabel」…",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ExpressiveAccents.Indigo,
                                 modifier = Modifier.weight(1f)
@@ -775,7 +889,7 @@ private fun ImmersiveTextEditorCore(
                                     .clip(CircleShape)
                                     .clickable {
                                         onDismissAiError()
-                                        onOpenAiSettings()
+                                        onOpenAiSettings(aiRuleSceneId)
                                     }
                                     .padding(horizontal = 6.dp, vertical = 3.dp)
                             )
@@ -890,7 +1004,7 @@ private fun ImmersiveTextEditorCore(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (aiPolishing) onCancelAiPolish()
-                                else if (!aiConfigured) onOpenAiSettings()
+                                else if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             }
                         )
@@ -1007,7 +1121,7 @@ private fun ImmersiveTextEditorCore(
                     if (onAiPolish != null) {
                         CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenAiSettings()
+                            onOpenAiSettings(aiRuleSceneId)
                         }
                     }
                     EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
@@ -1092,7 +1206,7 @@ private fun ImmersiveTextEditorCore(
                             enabled = !aiPolishing,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (!aiConfigured) onOpenAiSettings()
+                                if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             },
                             modifier = Modifier.weight(0.88f)

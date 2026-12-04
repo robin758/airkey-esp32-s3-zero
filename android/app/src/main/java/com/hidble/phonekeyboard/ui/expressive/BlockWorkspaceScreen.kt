@@ -144,7 +144,7 @@ fun BlockWorkspaceScreen(
     onOpenAiSettings: () -> Unit,
     onToggleCourseExpand: (String) -> Unit,
     onToggleCourseSortOrder: () -> Unit,
-    onAddCourseNote: () -> Unit,
+    onAddDatedRecord: (RecordStage) -> Unit,
     onEditCourseMeta: (CourseNoteGroup) -> Unit,
     onAddBlockToCourse: (CourseNoteGroup) -> Unit,
     onSendCourseGroup: (CourseNoteGroup) -> Unit,
@@ -178,8 +178,21 @@ fun BlockWorkspaceScreen(
         else all.filter { it.stage == selectedStage }
     }
     val visibleBlockIds = remember(visibleBlocks) { visibleBlocks.map { it.id } }
-    val courseGroups = remember(patient?.blocks, courseSortAscending) {
-        patient?.let { PatientNotesStore.extractCourseGroups(it, ascending = courseSortAscending) }.orEmpty()
+    val datedGroupsByStage = remember(patient?.blocks, courseSortAscending) {
+        if (patient == null) {
+            emptyMap()
+        } else {
+            RecordStage.entries
+                .filter { it.isDatedMultiRecord }
+                .associateWith { st ->
+                    PatientNotesStore.extractDatedGroups(patient, st, ascending = courseSortAscending)
+                }
+        }
+    }
+    val activeDatedGroups = remember(selectedStage, datedGroupsByStage) {
+        if (selectedStage != null && selectedStage.isDatedMultiRecord) {
+            datedGroupsByStage[selectedStage].orEmpty()
+        } else emptyList()
     }
 
     val dualLink = resolveDualLinkDisplay(
@@ -424,8 +437,8 @@ fun BlockWorkspaceScreen(
                         onClick = { onSelectStage(null) }
                     )
                     RecordStage.entries.forEach { st ->
-                        val count = if (st == RecordStage.COURSE) {
-                            courseGroups.size
+                        val count = if (st.isDatedMultiRecord) {
+                            datedGroupsByStage[st]?.size ?: 0
                         } else {
                             patient.blocks.count { it.stage == st }
                         }
@@ -473,10 +486,21 @@ fun BlockWorkspaceScreen(
                 }
             }
 
-            // 5. 分块列表（其中「病程」栏目采用按日期排序的折叠时间轴，点开才展开小病程分块）
-            if (selectedStage == RecordStage.COURSE) {
-                if (courseGroups.isEmpty()) {
-                    item(key = "empty_course_groups") {
+            // 5. 分块列表（病程 / 评估 / 沟通 / 其他 4 个多条记录栏目统一采用按日期排序的折叠时间轴，支持多次新建）
+            if (selectedStage != null && selectedStage.isDatedMultiRecord) {
+                val noun = selectedStage.recordNoun
+                val emptyBody = when (selectedStage) {
+                    RecordStage.COURSE ->
+                        "按住院顺位快速添加：首程 → 首次主治查房 → 首次主任查房 → 日常病程，自动按日期排序，点开编辑分块"
+                    RecordStage.ASSESSMENT ->
+                        "支持同一患者多次按日期归档评估：入院评估、病情变化评估、术前评估、出院评估，互不覆盖"
+                    RecordStage.COMMUNICATION ->
+                        "支持同一患者多次按日期记录医患沟通：入院谈话、结果回报、病情变化、操作手术及出院沟通，随时追加"
+                    else ->
+                        "支持按日期多次创建自定义文书（术前小结、阶段小结、转科记录、会诊记录或自建模板），自动折叠归档"
+                }
+                if (activeDatedGroups.isEmpty()) {
+                    item(key = "empty_dated_groups_${selectedStage.id}") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(28.dp),
@@ -498,12 +522,12 @@ fun BlockWorkspaceScreen(
                                     iconSize = 24.dp
                                 )
                                 Text(
-                                    text = "暂无按日期归档的病程记录",
+                                    text = "暂无按日期归档的${noun}记录",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = cs.onSurface
                                 )
                                 Text(
-                                    text = "按住院顺位快速添加：首程 → 首次主治查房 → 首次主任查房 → 日常病程，自动按日期排序，点开编辑小病程",
+                                    text = emptyBody,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = cs.onSurfaceVariant
                                 )
@@ -514,9 +538,9 @@ fun BlockWorkspaceScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OrionActionButton(
-                                        text = "添加按日期病程",
+                                        text = "添加${noun}记录",
                                         icon = Icons.Rounded.Add,
-                                        onClick = onAddCourseNote,
+                                        onClick = { onAddDatedRecord(selectedStage) },
                                         modifier = Modifier.weight(1.15f)
                                     )
                                     OrionActionButton(
@@ -531,7 +555,7 @@ fun BlockWorkspaceScreen(
                         }
                     }
                 } else {
-                    item(key = "course_toolbar") {
+                    item(key = "dated_toolbar_${selectedStage.id}") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -540,7 +564,7 @@ fun BlockWorkspaceScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "共 ${courseGroups.size} 次病程 · 点选展开小病程",
+                                text = "共 ${activeDatedGroups.size} 次${noun} · 点选展开分块",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
@@ -565,7 +589,7 @@ fun BlockWorkspaceScreen(
                             Surface(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onAddCourseNote()
+                                    onAddDatedRecord(selectedStage)
                                 },
                                 shape = CircleShape,
                                 color = cs.primaryContainer
@@ -576,13 +600,13 @@ fun BlockWorkspaceScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
-                                        contentDescription = "添加病程",
+                                        contentDescription = "添加${noun}",
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = "添加病程",
+                                        text = "添加${noun}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = cs.onPrimaryContainer
                                     )
@@ -591,7 +615,7 @@ fun BlockWorkspaceScreen(
                         }
                     }
 
-                    itemsIndexed(courseGroups, key = { _, g -> g.groupId }) { groupIdx, group ->
+                    itemsIndexed(activeDatedGroups, key = { _, g -> g.groupId }) { groupIdx, group ->
                         val accent = blockPaletteAccents[groupIdx % blockPaletteAccents.size]
                         CourseNoteGroupCard(
                             group = group,
@@ -710,10 +734,10 @@ fun BlockWorkspaceScreen(
                     ) { busy ->
                         if (!busy) {
                             val sendableCount = visibleBlocks.count { it.content.isNotBlank() }
-                            val sendableCourseCount = courseGroups.count { it.filledCount > 0 }
+                            val sendableGroupCount = activeDatedGroups.count { it.filledCount > 0 }
                             val label = when {
-                                selectedStage == RecordStage.COURSE && sendableCourseCount > 0 ->
-                                    "按日期发送全部 $sendableCourseCount 次病程到电脑"
+                                selectedStage != null && selectedStage.isDatedMultiRecord && sendableGroupCount > 0 ->
+                                    "按日期发送全部 $sendableGroupCount 次${selectedStage.recordNoun}到电脑"
                                 selectedStage != null && sendableCount > 0 ->
                                     "发送「${selectedStage.label}」全部 $sendableCount 块到电脑"
                                 selectedStage != null ->
@@ -1182,9 +1206,10 @@ private fun CourseNoteGroupCard(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
+                val noun = group.stage.recordNoun
                 BlockIconTiny(
                     icon = Icons.Rounded.Edit,
-                    desc = "修改病程日期与标题",
+                    desc = "修改${noun}日期与标题",
                     onClick = onEditMeta
                 )
                 Spacer(Modifier.width(4.dp))
@@ -1202,7 +1227,7 @@ private fun CourseNoteGroupCard(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = "发送整次病程到电脑",
+                        contentDescription = "发送整次${noun}到电脑",
                         tint = if (canSendGroup) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.size(15.dp)
                     )
@@ -1210,23 +1235,25 @@ private fun CourseNoteGroupCard(
                 Spacer(Modifier.width(4.dp))
                 BlockIconTiny(
                     icon = Icons.Rounded.DeleteOutline,
-                    desc = "删除本次病程",
+                    desc = "删除本次${noun}",
                     tint = cs.error.copy(alpha = 0.8f),
                     onClick = onDeleteWholeCourse
                 )
                 Spacer(Modifier.width(2.dp))
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "收起小病程" else "展开小病程",
+                    contentDescription = if (expanded) "收起分块" else "展开分块",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
             }
 
-            // 点开后呈现该次病程下的各个小病程分块（首次病程顶部额外提供「依据入院记录 AI 生成」入口）
+            // 点开后呈现该次记录下的各个分块（首次病程顶部额外提供「依据入院记录 AI 生成」入口）
             AnimatedVisibility(visible = expanded) {
-                val isFirstCourse = group.title.contains("首次病程") ||
-                    group.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
+                val isFirstCourse = group.stage == RecordStage.COURSE && (
+                    group.title.contains("首次病程") ||
+                        group.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
+                    )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1382,7 +1409,7 @@ private fun CourseNoteGroupCard(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "为「${group.title}」新增一个小病程块",
+                                text = "为「${group.title}」新增一个分块",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = cs.primary
                             )

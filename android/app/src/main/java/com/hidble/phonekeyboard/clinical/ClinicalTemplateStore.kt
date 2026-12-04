@@ -306,9 +306,13 @@ object ClinicalTemplateStore {
         title: String,
         stage: RecordStage,
         promptText: String,
-        prefillContent: Boolean = false
+        prefillContent: Boolean = false,
+        aiSceneMode: String = AiSceneModes.AUTO,
+        aiContextFlags: List<String> = emptyList()
     ) {
         val cleanTitle = title.trim().ifEmpty { "模板块" }
+        val cleanAiMode = AiSceneModes.normalize(aiSceneMode)
+        val cleanAiFlags = AiContextFlags.sanitize(aiContextFlags)
         updateTree(context) { list ->
             list.map { dept ->
                 if (dept.id != deptId) dept
@@ -327,7 +331,9 @@ object ClinicalTemplateStore {
                                                     title = cleanTitle,
                                                     stage = stage,
                                                     promptText = promptText,
-                                                    prefillContent = prefillContent
+                                                    prefillContent = prefillContent,
+                                                    aiSceneMode = cleanAiMode,
+                                                    aiContextFlags = cleanAiFlags
                                                 )
                                             } else b
                                         }
@@ -338,7 +344,9 @@ object ClinicalTemplateStore {
                                             stage = stage,
                                             sectionKey = SectionKeys.FREE,
                                             promptText = promptText,
-                                            prefillContent = prefillContent
+                                            prefillContent = prefillContent,
+                                            aiSceneMode = cleanAiMode,
+                                            aiContextFlags = cleanAiFlags
                                         )
                                     }
                                     cat.copy(blocks = nextBlocks)
@@ -596,7 +604,9 @@ object ClinicalTemplateStore {
                             stage = b.stage,
                             sectionKey = b.sectionKey,
                             promptText = b.promptText,
-                            prefillContent = b.prefillContent
+                            prefillContent = b.prefillContent,
+                            aiSceneMode = b.aiSceneMode,
+                            aiContextFlags = b.aiContextFlags
                         )
                     }
                 )
@@ -631,6 +641,12 @@ object ClinicalTemplateStore {
                                 put("sectionKey", b.sectionKey)
                                 put("promptText", b.promptText)
                                 put("prefillContent", b.prefillContent)
+                                if (b.aiSceneMode != AiSceneModes.AUTO) {
+                                    put("aiSceneMode", b.aiSceneMode)
+                                }
+                                if (b.aiContextFlags.isNotEmpty()) {
+                                    put("aiContextFlags", JSONArray(b.aiContextFlags))
+                                }
                             }
                         )
                     }
@@ -692,6 +708,15 @@ object ClinicalTemplateStore {
                                 val blocks = buildList {
                                     for (m in 0 until blkArr.length()) {
                                         val bObj = blkArr.optJSONObject(m) ?: continue
+                                        val aiFlagsArr = bObj.optJSONArray("aiContextFlags")
+                                        val aiFlags = buildList {
+                                            if (aiFlagsArr != null) {
+                                                for (f in 0 until aiFlagsArr.length()) {
+                                                    val s = aiFlagsArr.optString(f).trim()
+                                                    if (s.isNotEmpty()) add(s)
+                                                }
+                                            }
+                                        }
                                         add(
                                             BlockTemplateNode(
                                                 id = bObj.optString("id").ifBlank { "blk_${k}_$m" },
@@ -699,7 +724,9 @@ object ClinicalTemplateStore {
                                                 stage = RecordStage.fromId(bObj.optString("stage").ifBlank { catStage.id }),
                                                 sectionKey = bObj.optString("sectionKey", ""),
                                                 promptText = bObj.optString("promptText", ""),
-                                                prefillContent = bObj.optBoolean("prefillContent", false)
+                                                prefillContent = bObj.optBoolean("prefillContent", false),
+                                                aiSceneMode = AiSceneModes.normalize(bObj.optString("aiSceneMode", "")),
+                                                aiContextFlags = AiContextFlags.sanitize(aiFlags)
                                             )
                                         )
                                     }

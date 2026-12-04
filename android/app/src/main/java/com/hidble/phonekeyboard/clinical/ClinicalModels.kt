@@ -16,6 +16,21 @@ enum class RecordStage(
     DISCHARGE("discharge", "出院", "出院"),
     OTHER("other", "其他", "其他");
 
+    /** 是否采用「按日期多条折叠卡片」模式（病程 / 评估 / 沟通 / 其他均支持按时间点新建多次记录） */
+    val isDatedMultiRecord: Boolean
+        get() = this == COURSE || this == ASSESSMENT || this == COMMUNICATION || this == OTHER
+
+    /** 对应按日期记录的单次称呼（用于按钮、工具栏与抽屉文案） */
+    val recordNoun: String
+        get() = when (this) {
+            COURSE -> "病程"
+            ASSESSMENT -> "评估"
+            COMMUNICATION -> "沟通"
+            OTHER -> "文书"
+            ADMISSION -> "入院"
+            DISCHARGE -> "出院"
+        }
+
     companion object {
         fun fromId(raw: String?): RecordStage = when (raw) {
             "admission" -> ADMISSION
@@ -65,6 +80,62 @@ object SectionKeys {
 }
 
 /**
+ * 模板块 / 信息块可选 AI 场景角色（默认 AUTO 自动识别，也可在模板编辑页显式指定；ID 与 AI 配置页手风琴一致）
+ */
+object AiSceneModes {
+    const val AUTO = "auto"
+    const val QUICK = "quick"
+    const val BLOCK_POLISH = "block"
+    const val ADMISSION_SPLIT = "admission"
+    const val FIRST_COURSE = "first_course"
+    const val DX_BASIS = "dx_basis"
+    const val DDX = "ddx"
+    const val COURSE_ANALYSIS_PLAN = "course_analysis_plan"
+
+    data class Option(val id: String, val label: String, val shortLabel: String)
+
+    val BLOCK_OPTIONS: List<Option> = listOf(
+        Option(AUTO, "自动识别（默认）", "自动"),
+        Option(BLOCK_POLISH, "② 通用单块润色", "② 通用润色"),
+        Option(DX_BASIS, "⑤ 依诊断生成依据", "⑤ 诊断依据"),
+        Option(DDX, "⑥ 鉴别诊断展开", "⑥ 鉴别诊断"),
+        Option(COURSE_ANALYSIS_PLAN, "⑦ 查房/病程分析与计划", "⑦ 分析/计划")
+    )
+
+    fun normalize(raw: String?): String = when (raw?.trim()) {
+        BLOCK_POLISH, DX_BASIS, DDX, COURSE_ANALYSIS_PLAN -> raw.trim()
+        else -> AUTO
+    }
+
+    fun shortLabelOf(id: String): String =
+        BLOCK_OPTIONS.firstOrNull { it.id == id }?.shortLabel ?: "自动"
+}
+
+/**
+ * 模板块 / 信息块可选额外自动带入的患者上下文（默认留空，按场景自动决定；勾选后 AI 请求自动附带对应资料）
+ */
+object AiContextFlags {
+    const val ADMISSION = "admission"
+    const val PRELIM_DX = "prelim_dx"
+    const val FIRST_COURSE = "first_course"
+    const val SAME_GROUP = "same_group"
+
+    data class Option(val id: String, val label: String, val desc: String)
+
+    val ALL_OPTIONS: List<Option> = listOf(
+        Option(ADMISSION, "入院记录", "患者入院各分块或入院语音采集内容"),
+        Option(PRELIM_DX, "初步诊断", "首程/入院最新确认的初步诊断"),
+        Option(FIRST_COURSE, "首次病程基线", "首次病程记录汇总（无首程则回退入院）"),
+        Option(SAME_GROUP, "本次同组其他分块", "同一次病程/评估/沟通/文书下已填的其他块")
+    )
+
+    val VALID_IDS: Set<String> = ALL_OPTIONS.map { it.id }.toSet()
+
+    fun sanitize(raw: List<String>): List<String> =
+        raw.map { it.trim() }.filter { it in VALID_IDS }.distinct()
+}
+
+/**
  * 三层可编辑模板库节点模型：
  *   DepartmentNode（科室）
  *     └── DiseaseNode（疾病谱，含「通用」）
@@ -78,7 +149,9 @@ data class BlockTemplateNode(
     val stage: RecordStage,
     val sectionKey: String = SectionKeys.FREE,
     val promptText: String,
-    val prefillContent: Boolean = false
+    val prefillContent: Boolean = false,
+    val aiSceneMode: String = AiSceneModes.AUTO,
+    val aiContextFlags: List<String> = emptyList()
 )
 
 data class DocCategoryNode(

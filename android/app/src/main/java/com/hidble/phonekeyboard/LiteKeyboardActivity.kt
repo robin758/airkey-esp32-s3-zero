@@ -507,7 +507,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onToggleCourseSortOrder = {
                                             vm.courseSortAscending = !vm.courseSortAscending
                                         },
-                                        onAddCourseNote = { vm.showAddCourseSheet = true },
+                                        onAddDatedRecord = { st -> vm.addDatedRecordStage = st },
                                         onEditCourseMeta = { grp ->
                                             activePatient?.let { p -> vm.editingCourseGroup = p.id to grp }
                                         },
@@ -515,7 +515,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             activePatient?.let { p ->
                                                 vm.blockTitleSheetMode = BlockTitleMode.Add(
                                                     patientId = p.id,
-                                                    defaultStage = RecordStage.COURSE,
+                                                    defaultStage = grp.stage,
                                                     courseGroupId = grp.groupId,
                                                     courseDate = grp.dateText,
                                                     courseTitle = grp.title
@@ -769,11 +769,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             val admContextSummary = PatientNotesStore.buildAdmissionContextSummary(expPatient)
                             val prelimDxContext = PatientNotesStore.findFirstCoursePrelimDx(expPatient, expBlock.courseGroupId)
                             val firstCourseContext = PatientNotesStore.buildFirstCourseContextSummary(expPatient)
-                            val currentCourseFindings = if (expBlock.stage == RecordStage.COURSE) {
+                            val currentCourseFindings = if (expBlock.stage.isDatedMultiRecord) {
                                 PatientNotesStore.buildCurrentCourseFindingsSummary(
                                     patient = expPatient,
                                     courseGroupId = expBlock.courseGroupId,
-                                    excludeBlockId = expBlock.id
+                                    excludeBlockId = expBlock.id,
+                                    stage = expBlock.stage
                                 )
                             } else ""
                             val (quickImportLabel, quickImportText) = when {
@@ -795,7 +796,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 isCardiology = isCardiology,
                                 hasAdmissionContext = admContextSummary.isNotBlank(),
                                 hasPrelimDxContext = prelimDxContext.isNotBlank(),
-                                hasCourseAiContext = currentCourseFindings.isNotBlank() || firstCourseContext.isNotBlank(),
+                                hasFirstCourseContext = PatientNotesStore.findFirstCourseGroup(expPatient)
+                                    ?.blocks?.any { it.content.isNotBlank() } == true,
+                                hasSameGroupContext = currentCourseFindings.isNotBlank(),
                                 quickImportLabel = quickImportLabel,
                                 quickImportText = quickImportText,
                                 onQuickImportMissing = {
@@ -836,7 +839,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         templateHint = expBlock.templateHint,
                                         qcItems = qcItems,
                                         rawDraft = draftText,
+                                        stage = expBlock.stage,
                                         sectionKey = expBlock.sectionKey,
+                                        aiSceneMode = expBlock.aiSceneMode,
+                                        aiContextFlags = expBlock.aiContextFlags,
                                         admissionContext = admContextSummary,
                                         prelimDxContext = prelimDxContext,
                                         firstCourseContext = firstCourseContext,
@@ -847,7 +853,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
                                 onUndoAiPolish = { vm.undoAiPolish(this@LiteKeyboardActivity, showToast) },
-                                onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                                onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                 onDismissAiError = { vm.dismissAiPolishError() },
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
                                 onCopyBlock = { txt -> copyPlainText(txt, expBlock.title) },
@@ -905,10 +911,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         templates = blocks
                                     )
                                     vm.templatePickerMode = null
-                                    if (created.isNotEmpty() && created.first().stage == RecordStage.COURSE) {
+                                    if (created.isNotEmpty() && created.first().stage.isDatedMultiRecord) {
+                                        val st = created.first().stage
                                         vm.expandedCourseGroupId = null
-                                        vm.selectedWorkspaceStage = RecordStage.COURSE
-                                        showToast("已新增病程「$docCategoryTitle」（${created.size} 块），点击折叠卡片展开录入", false)
+                                        vm.selectedWorkspaceStage = st
+                                        showToast("已新增${st.recordNoun}「$docCategoryTitle」（${created.size} 块），点击折叠卡片展开录入", false)
                                     } else if (created.size == 1) {
                                         vm.expandedBlockTarget = target.id to created.first().id
                                     } else if (created.isNotEmpty()) {
@@ -982,7 +989,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onAiPolish = { draft -> vm.startQuickAiPolish(this@LiteKeyboardActivity, draft, showToast) },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
                                 onUndoAiPolish = { vm.undoQuickAiPolish(showToast) },
-                                onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                                onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                 onDismissAiError = { vm.dismissAiPolishError() },
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
                                 onCopyText = { txt -> copyPlainText(txt, "输入内容") },
@@ -1030,6 +1037,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 modelsFetchStatus = vm.aiModelsFetchStatus,
                                 testing = vm.aiTestingConnection,
                                 testStatus = vm.aiTestStatus,
+                                initialExpandedSceneId = vm.aiSettingsInitialSceneId,
                                 onFetchModels = { url, key ->
                                     vm.fetchAiModels(this@LiteKeyboardActivity, url, key, showToast)
                                 },
@@ -1269,7 +1277,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 categoryTitle = sub.category.title,
                                 defaultStage = sub.category.stage,
                                 editingBlock = sub.block,
-                                onSave = { title, stage, promptText, prefillContent ->
+                                onSave = { title, stage, promptText, prefillContent, aiSceneMode, aiContextFlags ->
                                     ClinicalTemplateStore.upsertBlockTemplate(
                                         context = this@LiteKeyboardActivity,
                                         deptId = sub.dept.id,
@@ -1279,7 +1287,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         title = title,
                                         stage = stage,
                                         promptText = promptText,
-                                        prefillContent = prefillContent
+                                        prefillContent = prefillContent,
+                                        aiSceneMode = aiSceneMode,
+                                        aiContextFlags = aiContextFlags
                                     )
                                     vm.templateSubSheet = null
                                     showToast("模板块「$title」已保存", false)
@@ -1302,26 +1312,29 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         }
                     }
 
-                    if (vm.showAddCourseSheet && activePatient != null && activeDisease != null) {
+                    val addStage = vm.addDatedRecordStage
+                    if (addStage != null && activePatient != null && activeDisease != null) {
                         AddCourseNoteSheet(
                             patient = activePatient,
                             disease = activeDisease,
-                            suggestedPreset = PatientNotesStore.nextSuggestedCoursePreset(activePatient),
-                            onConfirm = { courseDate, courseTitle, templates, customTitles ->
-                                val (_, created) = PatientNotesStore.addCourseNote(
+                            stage = addStage,
+                            suggestedPreset = PatientNotesStore.nextSuggestedPresetForStage(activePatient, activeDisease, addStage),
+                            onConfirm = { recordDate, recordTitle, templates, customTitles ->
+                                val (_, created) = PatientNotesStore.addDatedNoteGroup(
                                     context = this@LiteKeyboardActivity,
                                     patientId = activePatient.id,
-                                    courseDate = courseDate,
-                                    courseTitle = courseTitle,
+                                    stage = addStage,
+                                    recordDate = recordDate,
+                                    recordTitle = recordTitle,
                                     templates = templates,
                                     customTitles = customTitles
                                 )
-                                vm.showAddCourseSheet = false
-                                vm.selectedWorkspaceStage = RecordStage.COURSE
+                                vm.addDatedRecordStage = null
+                                vm.selectedWorkspaceStage = addStage
                                 vm.expandedCourseGroupId = null
-                                showToast("已添加「$courseTitle」（${created.size} 块），点击折叠卡片即可展开录入", false)
+                                showToast("已添加${addStage.recordNoun}「$recordTitle」（${created.size} 块），点击折叠卡片即可展开录入", false)
                             },
-                            onDismiss = { vm.showAddCourseSheet = false }
+                            onDismiss = { vm.addDatedRecordStage = null }
                         )
                     }
 
@@ -1334,10 +1347,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     patientId = pid,
                                     courseGroupId = grp.groupId,
                                     newDate = newDate,
-                                    newTitle = newTitle
+                                    newTitle = newTitle,
+                                    stage = grp.stage
                                 )
                                 vm.editingCourseGroup = null
-                                showToast("病程日期与标题已更新", false)
+                                showToast("${grp.stage.recordNoun}日期与标题已更新", false)
                             },
                             onDismiss = { vm.editingCourseGroup = null }
                         )
@@ -1364,7 +1378,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             courseDate = mode.courseDate,
                                             courseTitle = mode.courseTitle
                                         )
-                                        if (created.stage == RecordStage.COURSE && created.courseGroupId.isNotBlank()) {
+                                        if (created.stage.isDatedMultiRecord && created.courseGroupId.isNotBlank()) {
                                             vm.expandedCourseGroupId = created.courseGroupId
                                         }
                                         vm.blockTitleSheetMode = null
@@ -1452,25 +1466,28 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onDismiss = { vm.pendingDangerAction = null }
                             )
 
-                            is DangerAction.DeleteCourseGroup -> ConfirmDangerDialog(
-                                title = "删除病程「${action.group.title}」",
-                                message = "将连同本次病程（${action.group.dateText}）下全部 ${action.group.blocks.size} 个小分块（共 ${action.group.totalChars} 字）一起删除，确定继续？",
-                                confirmLabel = "删除病程",
-                                onConfirm = {
-                                    PatientNotesStore.deleteCourseGroup(
-                                        this@LiteKeyboardActivity,
-                                        action.patientId,
-                                        action.group.groupId
-                                    )
-                                    if (vm.expandedCourseGroupId == action.group.groupId) {
-                                        vm.expandedCourseGroupId = null
-                                    }
-                                    vm.onBlocksRemoved(action.patientId, action.group.blocks.map { it.id }.toSet())
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除本次病程记录", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
+                            is DangerAction.DeleteCourseGroup -> {
+                                val noun = action.group.stage.recordNoun
+                                ConfirmDangerDialog(
+                                    title = "删除${noun}「${action.group.title}」",
+                                    message = "将连同本次${noun}（${action.group.dateText}）下全部 ${action.group.blocks.size} 个分块（共 ${action.group.totalChars} 字）一起删除，确定继续？",
+                                    confirmLabel = "删除${noun}",
+                                    onConfirm = {
+                                        PatientNotesStore.deleteCourseGroup(
+                                            this@LiteKeyboardActivity,
+                                            action.patientId,
+                                            action.group.groupId
+                                        )
+                                        if (vm.expandedCourseGroupId == action.group.groupId) {
+                                            vm.expandedCourseGroupId = null
+                                        }
+                                        vm.onBlocksRemoved(action.patientId, action.group.blocks.map { it.id }.toSet())
+                                        vm.pendingDangerAction = null
+                                        showToast("已删除本次${noun}记录", false)
+                                    },
+                                    onDismiss = { vm.pendingDangerAction = null }
+                                )
+                            }
 
                             is DangerAction.DeletePatient -> ConfirmDangerDialog(
                                 title = "删除患者「${action.patient.displayTitle}」",
@@ -1953,11 +1970,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun requestDeleteCourseGroup(patientId: String, group: CourseNoteGroup) {
+        val noun = group.stage.recordNoun
         if (group.totalChars == 0) {
             PatientNotesStore.deleteCourseGroup(this, patientId, group.groupId)
             if (vm.expandedCourseGroupId == group.groupId) vm.expandedCourseGroupId = null
             vm.onBlocksRemoved(patientId, group.blocks.map { it.id }.toSet())
-            showToast("已删除空白病程「${group.title}」", false)
+            showToast("已删除空白${noun}「${group.title}」", false)
         } else {
             vm.pendingDangerAction = DangerAction.DeleteCourseGroup(patientId, group)
         }

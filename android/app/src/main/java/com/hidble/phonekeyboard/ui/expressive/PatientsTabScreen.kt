@@ -523,15 +523,17 @@ fun PatientsTabScreen(
                             )
                         }
 
-                        // 仅展示清爽的病历大分类进度胶囊（如 入院 4/9、病程 3次），缓存统计避免重组反复分配
-                        val (courseCount, stageStats) = remember(patient.blocks) {
-                            val cCount = PatientNotesStore.extractCourseGroups(patient).size
+                        // 仅展示清爽的病历大分类进度胶囊（如 入院 4/9、病程 3次、评估 2次、沟通 2次），缓存统计避免重组反复分配
+                        val (datedCounts, stageStats) = remember(patient.blocks) {
+                            val counts = RecordStage.entries
+                                .filter { it.isDatedMultiRecord }
+                                .associateWith { st -> PatientNotesStore.extractDatedGroups(patient, st).size }
                             val stats = RecordStage.entries.mapNotNull { st ->
                                 val inStage = patient.blocks.filter { it.stage == st }
                                 if (inStage.isEmpty()) null
                                 else Triple(st, inStage.count { it.content.isNotBlank() }, inStage.size)
                             }
-                            cCount to stats
+                            counts to stats
                         }
                         if (stageStats.isNotEmpty()) {
                             FlowRow(
@@ -540,8 +542,8 @@ fun PatientsTabScreen(
                             ) {
                                 stageStats.forEach { (st, filledCnt, totalCnt) ->
                                     val hasFilled = filledCnt > 0
-                                    val pillLabel = if (st == RecordStage.COURSE) {
-                                        "${st.label} ${courseCount}次"
+                                    val pillLabel = if (st.isDatedMultiRecord) {
+                                        "${st.label} ${datedCounts[st] ?: 0}次"
                                     } else {
                                         "${st.label} $filledCnt/$totalCnt"
                                     }
@@ -694,8 +696,17 @@ fun PatientDetailScreen(
         if (selectedStage == null) patient.blocks
         else patient.blocks.filter { it.stage == selectedStage }
     }
-    val courseGroups = remember(patient.blocks, courseSortAscending) {
-        PatientNotesStore.extractCourseGroups(patient, ascending = courseSortAscending)
+    val datedGroupsByStage = remember(patient.blocks, courseSortAscending) {
+        RecordStage.entries
+            .filter { it.isDatedMultiRecord }
+            .associateWith { st ->
+                PatientNotesStore.extractDatedGroups(patient, st, ascending = courseSortAscending)
+            }
+    }
+    val activeDatedGroups = remember(selectedStage, datedGroupsByStage) {
+        if (selectedStage != null && selectedStage.isDatedMultiRecord) {
+            datedGroupsByStage[selectedStage].orEmpty()
+        } else emptyList()
     }
 
     Surface(
@@ -799,8 +810,8 @@ fun PatientDetailScreen(
                             selected = selectedStage == null
                         ) { selectedStage = null }
                         RecordStage.entries.forEach { st ->
-                            val cnt = if (st == RecordStage.COURSE) {
-                                courseGroups.size
+                            val cnt = if (st.isDatedMultiRecord) {
+                                datedGroupsByStage[st]?.size ?: 0
                             } else {
                                 patient.blocks.count { it.stage == st }
                             }
@@ -813,18 +824,20 @@ fun PatientDetailScreen(
                 }
             }
 
-            // 逐块病历正文展示（其中「病程」栏目采用与首页一致的按日期折叠时间轴）
-            if (selectedStage == RecordStage.COURSE) {
-                if (courseGroups.isEmpty()) {
+            // 逐块病历正文展示（病程 / 评估 / 沟通 / 其他 4 个多条记录栏目采用与首页一致的按日期折叠时间轴）
+            if (selectedStage != null && selectedStage!!.isDatedMultiRecord) {
+                val curStage = selectedStage!!
+                val noun = curStage.recordNoun
+                if (activeDatedGroups.isEmpty()) {
                     item {
                         OrionEmptyState(
                             icon = Icons.Rounded.Description,
-                            title = "「病程」暂无按日期记录",
-                            body = "点上方「切回首页继续录入」即可按临床顺位添加按日期排序的病程记录"
+                            title = "「${curStage.label}」暂无按日期记录",
+                            body = "点上方「切回首页继续录入」即可多次添加按日期排序的${noun}记录"
                         )
                     }
                 } else {
-                    item(key = "detail_course_toolbar") {
+                    item(key = "detail_dated_toolbar_${curStage.id}") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -832,7 +845,7 @@ fun PatientDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "共 ${courseGroups.size} 次病程 · 点选查看小病程",
+                                text = "共 ${activeDatedGroups.size} 次${noun} · 点选查看分块",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
@@ -854,14 +867,14 @@ fun PatientDetailScreen(
                             }
                         }
                     }
-                    itemsIndexed(courseGroups, key = { _, g -> g.groupId }) { gIdx, group ->
+                    itemsIndexed(activeDatedGroups, key = { _, g -> g.groupId }) { gIdx, group ->
                         val isExpanded = expandedCourseGroupId == group.groupId
                         val accent = patientAvatarAccents[gIdx % patientAvatarAccents.size]
                         val (badgeBg, badgeFg) = expressiveTonalPair(accent)
                         val dateParts = group.dateText.trim().split(' ')
                         val mdPart = dateParts.getOrNull(0)?.let { d ->
                             if (d.length >= 10 && d[4] == '-') d.substring(5, 10) else d.take(6)
-                        }.orEmpty().ifBlank { "病程" }
+                        }.orEmpty().ifBlank { noun }
                         val hmPart = dateParts.getOrNull(1)?.take(5).orEmpty()
 
                         Surface(
@@ -1040,7 +1053,7 @@ fun PatientDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                val categoryBadge = if (block.stage == RecordStage.COURSE && block.courseDate.isNotBlank()) {
+                                val categoryBadge = if (block.stage.isDatedMultiRecord && block.courseDate.isNotBlank()) {
                                     val md = block.courseDate.trim().let { d ->
                                         if (d.length >= 10 && d[4] == '-') d.substring(5, 10) else d.take(5)
                                     }

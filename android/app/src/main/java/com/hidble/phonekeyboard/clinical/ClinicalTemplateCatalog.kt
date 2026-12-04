@@ -100,6 +100,112 @@ object ClinicalTemplateCatalog {
         CourseTypePreset("chief", "主任查房", "疑难分析 / 出院前定案", "round")
     )
 
+    val ASSESSMENT_TYPE_PRESETS: List<CourseTypePreset> = listOf(
+        CourseTypePreset("assess_admit", "入院评估", "入院当天完成", "admit_assess"),
+        CourseTypePreset("assess_change", "病情变化评估", "病情波动或方案调整", "admit_assess"),
+        CourseTypePreset("assess_preop", "术前 / 操作前评估", "有创操作或手术前", "admit_assess"),
+        CourseTypePreset("assess_discharge", "出院评估", "出院前 / 出院24h内", "discharge_assess")
+    )
+
+    val COMMUNICATION_TYPE_PRESETS: List<CourseTypePreset> = listOf(
+        CourseTypePreset("comm_admit", "入院首次谈话", "入院当天沟通告知", "comm_1"),
+        CourseTypePreset("comm_result", "结果回报 / 方案明确", "检查回报或方案调整", "comm_2"),
+        CourseTypePreset("comm_change", "病情变化 / 拒绝暂缓", "波动处置或拒查告知", "comm_3"),
+        CourseTypePreset("comm_preop", "操作 / 手术与费用告知", "有创操作或自费确认", "comm_2"),
+        CourseTypePreset("comm_discharge", "出院前沟通", "带药复诊与危急警示", "comm_4")
+    )
+
+    val OTHER_FALLBACK_PRESETS: List<CourseTypePreset> = listOf(
+        CourseTypePreset("other_preop", "术前小结", "手术 / 有创操作前", "other_free"),
+        CourseTypePreset("other_stage", "阶段小结", "住院阶段性总结", "other_free"),
+        CourseTypePreset("other_transfer", "转科记录", "转出 / 转入交接", "other_free"),
+        CourseTypePreset("other_consult", "会诊记录", "他科会诊与意见", "other_free"),
+        CourseTypePreset("other_doc", "其他文书", "自定义专科记录", "other_default")
+    )
+
+    /** 获取指定栏目在「+ 添加按日期记录」抽屉中的快捷类型预设（优先纳入用户在该科室/病种下自建的文书分类） */
+    fun presetsForStage(disease: DiseaseNode, stage: RecordStage): List<CourseTypePreset> = when (stage) {
+        RecordStage.COURSE -> COURSE_TYPE_PRESETS
+        RecordStage.ASSESSMENT -> {
+            val base = ASSESSMENT_TYPE_PRESETS.toMutableList()
+            val baseTitles = base.map { it.title }.toSet()
+            disease.categories
+                .filter { it.stage == RecordStage.ASSESSMENT && it.title !in baseTitles && !it.title.contains("入院评估") && !it.title.contains("出院评估") }
+                .forEach { cat ->
+                    base += CourseTypePreset("cat_${cat.id}", cat.title, cat.deadlineHint, "cat:${cat.id}")
+                }
+            base
+        }
+        RecordStage.COMMUNICATION -> {
+            val base = COMMUNICATION_TYPE_PRESETS.toMutableList()
+            disease.categories
+                .filter { it.stage == RecordStage.COMMUNICATION && it.title != "医患沟通记录" }
+                .forEach { cat ->
+                    base += CourseTypePreset("cat_${cat.id}", cat.title, cat.deadlineHint, "cat:${cat.id}")
+                }
+            base
+        }
+        RecordStage.OTHER -> {
+            val customCats = disease.categories
+                .filter { it.stage == RecordStage.OTHER }
+                .map { cat ->
+                    CourseTypePreset("cat_${cat.id}", cat.title, cat.deadlineHint.ifBlank { "自定义文书" }, "cat:${cat.id}")
+                }
+            val existingTitles = customCats.map { it.title }.toSet()
+            customCats + OTHER_FALLBACK_PRESETS.filterNot { it.title in existingTitles }
+        }
+        else -> COURSE_TYPE_PRESETS
+    }
+
+    /** 按栏目与快捷类型匹配当前患者病种下的对应模板分块（完整复用用户自定义修改与 AI 绑定） */
+    fun blocksForDatedPreset(
+        disease: DiseaseNode,
+        stage: RecordStage,
+        preset: CourseTypePreset
+    ): List<BlockTemplateNode> {
+        if (preset.templateKind.startsWith("cat:")) {
+            val catId = preset.templateKind.removePrefix("cat:")
+            return disease.categories.firstOrNull { it.id == catId }?.blocks.orEmpty()
+        }
+        return when (stage) {
+            RecordStage.COURSE -> blocksForCoursePreset(disease, preset)
+            RecordStage.ASSESSMENT -> {
+                val cat = if (preset.templateKind == "discharge_assess") {
+                    disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("出院") }
+                        ?: buildDischargeAssessCategory(disease.id, disease.name)
+                } else {
+                    disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("入院") }
+                        ?: disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT }
+                        ?: buildAdmissionAssessCategory(disease.id, disease.name)
+                }
+                cat.blocks
+            }
+            RecordStage.COMMUNICATION -> {
+                val cat = disease.categories.firstOrNull { it.stage == RecordStage.COMMUNICATION }
+                    ?: buildCommunicationCategory(disease.id)
+                val matched = when (preset.templateKind) {
+                    "comm_1" -> cat.blocks.firstOrNull { it.id.endsWith("_comm_1") || it.title.contains("入院") }
+                    "comm_2" -> cat.blocks.firstOrNull { it.id.endsWith("_comm_2") || it.title.contains("结果") || it.title.contains("方案") }
+                    "comm_3" -> cat.blocks.firstOrNull { it.id.endsWith("_comm_3") || it.title.contains("变化") || it.title.contains("拒绝") }
+                    "comm_4" -> cat.blocks.firstOrNull { it.id.endsWith("_comm_4") || it.title.contains("出院") }
+                    else -> null
+                }
+                if (matched != null) listOf(matched) else cat.blocks.take(1)
+            }
+            RecordStage.OTHER -> {
+                val exactCat = disease.categories.firstOrNull { it.stage == RecordStage.OTHER && it.title == preset.title }
+                if (exactCat != null) {
+                    exactCat.blocks
+                } else if (preset.templateKind == "other_default") {
+                    disease.categories.firstOrNull { it.stage == RecordStage.OTHER }?.blocks.orEmpty()
+                } else {
+                    emptyList()
+                }
+            }
+            else -> emptyList()
+        }
+    }
+
     /** 常规含标准模板的 5 个入院板块（AI 拆块时自动“特异性/阳性前置 + 模板去冲突补全”） */
     val STANDARDIZED_ADMISSION_KEYS: Set<String> = setOf(
         SectionKeys.PAST_HISTORY,

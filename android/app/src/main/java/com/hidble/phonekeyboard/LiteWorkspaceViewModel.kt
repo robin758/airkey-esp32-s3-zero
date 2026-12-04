@@ -144,7 +144,7 @@ class LiteWorkspaceViewModel : ViewModel() {
     // 弹窗 / 底部抽屉状态
     var showQuickModeSheet by mutableStateOf(false)
     var showOfflineDeploySheet by mutableStateOf(false)
-    var showAddCourseSheet by mutableStateOf(false)
+    var addDatedRecordStage by mutableStateOf<RecordStage?>(null)
     var editingCourseGroup by mutableStateOf<Pair<String, CourseNoteGroup>?>(null)
     var templatePickerMode by mutableStateOf<TemplatePickerMode?>(null)
     var pickerDeptId by mutableStateOf("")
@@ -190,6 +190,8 @@ class LiteWorkspaceViewModel : ViewModel() {
         private set
     var aiModelsFetchStatus by mutableStateOf<Pair<Boolean, String>?>(null)
     var aiFetchedModels by mutableStateOf<List<String>>(emptyList())
+    var aiSettingsInitialSceneId by mutableStateOf<String?>(null)
+        private set
 
     private var aiPolishJob: Job? = null
     private var aiBatchJob: Job? = null
@@ -211,10 +213,11 @@ class LiteWorkspaceViewModel : ViewModel() {
         aiBatchErrorMessage = null
     }
 
-    fun openAiSettings(cachedModels: List<String>) {
+    fun openAiSettings(cachedModels: List<String>, expandSceneId: String? = null) {
         aiTestStatus = null
         aiModelsFetchStatus = null
         aiFetchedModels = cachedModels
+        aiSettingsInitialSceneId = expandSceneId
         showAiSettingsScreen = true
     }
 
@@ -223,6 +226,7 @@ class LiteWorkspaceViewModel : ViewModel() {
         aiFetchModelsJob?.cancel()
         aiTestingConnection = false
         aiFetchingModels = false
+        aiSettingsInitialSceneId = null
         showAiSettingsScreen = false
     }
 
@@ -365,7 +369,10 @@ class LiteWorkspaceViewModel : ViewModel() {
         templateHint: String,
         qcItems: List<String>,
         rawDraft: String,
+        stage: RecordStage = RecordStage.ADMISSION,
         sectionKey: String = SectionKeys.FREE,
+        aiSceneMode: String = com.hidble.phonekeyboard.clinical.AiSceneModes.AUTO,
+        aiContextFlags: List<String> = emptyList(),
         admissionContext: String = "",
         prelimDxContext: String = "",
         firstCourseContext: String = "",
@@ -381,29 +388,21 @@ class LiteWorkspaceViewModel : ViewModel() {
             onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
             return
         }
-        val isDxBasis = sectionKey == SectionKeys.DX_BASIS ||
-            (sectionKey != SectionKeys.ROUND_ANALYSIS && blockTitle.contains("诊断依据") && !blockTitle.contains("病情分析"))
-        val isCourseAnalysisOrPlan = sectionKey == SectionKeys.ROUND_ANALYSIS || sectionKey == SectionKeys.ROUND_PLAN
-        val isDdx = sectionKey == SectionKeys.DDX || sectionKey == SectionKeys.ROUND_DDX || blockTitle.contains("鉴别诊断")
-        val isFromAdmissionCapable = sectionKey in setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX)
-
-        if (rawDraft.isBlank()) {
-            val missingTip = when {
-                isDxBasis && prelimDxContext.isBlank() && admissionContext.isBlank() ->
-                    "请先填写「初步诊断」或完善入院记录后再生成诊断依据"
-                isCourseAnalysisOrPlan && currentCourseFindings.isBlank() && firstCourseContext.isBlank() && admissionContext.isBlank() ->
-                    "请先录入当日症状查体/辅助检查、新医嘱要点或完善首次病程后再点击 AI"
-                isDdx && admissionContext.isBlank() && firstCourseContext.isBlank() ->
-                    "请先完善入院记录或在正文框输入拟鉴别疾病后再点击 AI"
-                !isDxBasis && !isCourseAnalysisOrPlan && !isDdx && !(isFromAdmissionCapable && admissionContext.isNotBlank()) ->
-                    if (isFromAdmissionCapable) "请先完善入院记录或在此语音输入内容后再点击 AI"
-                    else "请先在下方正文框语音输入或填入内容后再 AI 润色"
-                else -> null
-            }
-            if (missingTip != null) {
-                onToast(missingTip, false)
-                return
-            }
+        val resolvedPlan = AiPolishClient.resolveBlockAiPlan(
+            blockTitle = blockTitle,
+            stage = stage,
+            sectionKey = sectionKey,
+            aiSceneMode = aiSceneMode,
+            aiContextFlags = aiContextFlags,
+            draftText = rawDraft,
+            hasAdmission = admissionContext.isNotBlank(),
+            hasPrelimDx = prelimDxContext.isNotBlank(),
+            hasFirstCourse = firstCourseContext.isNotBlank(),
+            hasSameGroupFindings = currentCourseFindings.isNotBlank()
+        )
+        if (!resolvedPlan.allowEmptyDraft && rawDraft.isBlank()) {
+            onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容后再点击 AI", false)
+            return
         }
         val scopeKey = "$patientId:$blockId"
         dismissAiPolishError()
@@ -419,7 +418,10 @@ class LiteWorkspaceViewModel : ViewModel() {
                     templateHint = templateHint,
                     qcItems = qcItems,
                     rawDraft = rawDraft,
+                    stage = stage,
                     sectionKey = sectionKey,
+                    aiSceneMode = aiSceneMode,
+                    aiContextFlags = aiContextFlags,
                     admissionContext = admissionContext,
                     prelimDxContext = prelimDxContext,
                     firstCourseContext = firstCourseContext,

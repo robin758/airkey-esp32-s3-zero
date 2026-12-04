@@ -3,6 +3,8 @@ package com.hidble.phonekeyboard
 import android.content.Context
 import android.util.Log
 import androidx.core.util.AtomicFile
+import com.hidble.phonekeyboard.clinical.AiContextFlags
+import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.BlockTemplateNode
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
@@ -43,15 +45,18 @@ data class PatientBlock(
     val updatedAtMs: Long,
     val courseGroupId: String = "",
     val courseDate: String = "",
-    val courseTitle: String = ""
+    val courseTitle: String = "",
+    val aiSceneMode: String = AiSceneModes.AUTO,
+    val aiContextFlags: List<String> = emptyList()
 )
 
-/** 按日期归组的单次病程记录（如 2026-12-03 14:30 · 首次病程记录，展开后包含其下各小分块） */
+/** 按日期归组的单次病历记录（统一服务病程 / 评估 / 沟通 / 其他 4 个多条记录栏目） */
 data class CourseNoteGroup(
     val groupId: String,
     val dateText: String,
     val title: String,
-    val blocks: List<PatientBlock>
+    val blocks: List<PatientBlock>,
+    val stage: RecordStage = RecordStage.COURSE
 ) {
     val filledCount: Int get() = blocks.count { it.content.isNotBlank() }
     val totalChars: Int get() = blocks.sumOf { it.content.length }
@@ -356,20 +361,23 @@ object PatientNotesStore {
         sectionKey: String = SectionKeys.FREE,
         courseGroupId: String = "",
         courseDate: String = "",
-        courseTitle: String = ""
+        courseTitle: String = "",
+        aiSceneMode: String = AiSceneModes.AUTO,
+        aiContextFlags: List<String> = emptyList()
     ): PatientBlock {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val now = System.currentTimeMillis()
             val cleanTitle = title.trim().ifEmpty { "信息块" }
-            val resolvedGroupId = if (stage == RecordStage.COURSE && courseGroupId.isBlank()) {
-                "crs_${UUID.randomUUID().toString().take(8)}"
+            val isDatedStage = stage.isDatedMultiRecord
+            val resolvedGroupId = if (isDatedStage && courseGroupId.isBlank()) {
+                "${groupPrefixForStage(stage)}_${UUID.randomUUID().toString().take(8)}"
             } else courseGroupId
-            val resolvedDate = if (stage == RecordStage.COURSE && courseDate.isBlank()) {
+            val resolvedDate = if (isDatedStage && courseDate.isBlank()) {
                 currentCourseDateTimeString()
             } else courseDate
-            val resolvedCourseTitle = if (stage == RecordStage.COURSE && courseTitle.isBlank()) {
+            val resolvedCourseTitle = if (isDatedStage && courseTitle.isBlank()) {
                 docCategoryTitle.ifBlank { cleanTitle }
             } else courseTitle
 
@@ -384,7 +392,9 @@ object PatientNotesStore {
                 updatedAtMs = now,
                 courseGroupId = resolvedGroupId,
                 courseDate = resolvedDate,
-                courseTitle = resolvedCourseTitle
+                courseTitle = resolvedCourseTitle,
+                aiSceneMode = AiSceneModes.normalize(aiSceneMode),
+                aiContextFlags = AiContextFlags.sanitize(aiContextFlags)
             )
             val nextList = _state.value.patients.map { p ->
                 if (p.id == patientId) p.copy(blocks = p.blocks + block, updatedAtMs = now) else p
@@ -408,13 +418,14 @@ object PatientNotesStore {
         templates: List<BlockTemplateNode>
     ): List<PatientBlock> {
         if (templates.isEmpty()) return emptyList()
-        val isCourse = templates.first().stage == RecordStage.COURSE
-        return if (isCourse) {
-            addCourseNote(
+        val targetStage = templates.first().stage
+        return if (targetStage.isDatedMultiRecord) {
+            addDatedNoteGroup(
                 context = context,
                 patientId = patientId,
-                courseDate = currentCourseDateTimeString(),
-                courseTitle = docCategoryTitle.ifBlank { "病程记录" },
+                stage = targetStage,
+                recordDate = currentCourseDateTimeString(),
+                recordTitle = docCategoryTitle.ifBlank { "${targetStage.recordNoun}记录" },
                 templates = templates
             ).second
         } else {
@@ -431,7 +442,9 @@ object PatientNotesStore {
                         stage = tpl.stage,
                         docCategoryTitle = docCategoryTitle,
                         sectionKey = tpl.sectionKey,
-                        updatedAtMs = now
+                        updatedAtMs = now,
+                        aiSceneMode = AiSceneModes.normalize(tpl.aiSceneMode),
+                        aiContextFlags = AiContextFlags.sanitize(tpl.aiContextFlags)
                     )
                 }
                 val nextList = _state.value.patients.map { p ->
@@ -444,6 +457,23 @@ object PatientNotesStore {
         }
     }
 
+    private fun groupPrefixForStage(stage: RecordStage): String = when (stage) {
+        RecordStage.COURSE -> "crs"
+        RecordStage.ASSESSMENT -> "ass"
+        RecordStage.COMMUNICATION -> "com"
+        RecordStage.OTHER -> "oth"
+        else -> "grp"
+    }
+
+    private fun effectiveGroupKey(block: PatientBlock): String {
+        if (block.courseGroupId.isNotBlank()) return block.courseGroupId
+        return if (block.stage == RecordStage.COURSE) {
+            "legacy_${block.docCategoryTitle.ifBlank { "病程记录" }}"
+        } else {
+            "legacy_${block.stage.id}_${block.id}"
+        }
+    }
+
     /** 生成标准可排序的病程日期时间字符串（yyyy-MM-dd HH:mm，固定 Locale.US 防非拉丁数字破坏排序） */
     fun currentCourseDateTimeString(daysOffset: Int = 0): String {
         val cal = Calendar.getInstance()
@@ -451,23 +481,61 @@ object PatientNotesStore {
         return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(cal.time)
     }
 
-    /** 提取某患者全部按日期分组排序的病程记录（自动兼容旧版未分组的病程块） */
-    fun extractCourseGroups(patient: PatientRecord, ascending: Boolean = true): List<CourseNoteGroup> {
-        val courseBlocks = patient.blocks.filter { it.stage == RecordStage.COURSE }
-        if (courseBlocks.isEmpty()) return emptyList()
+    /** 提取某患者指定多条记录栏目（病程 / 评估 / 沟通 / 其他）的按日期分组列表（100% 兼容旧版未分组记录） */
+    fun extractDatedGroups(
+        patient: PatientRecord,
+        stage: RecordStage,
+        ascending: Boolean = true
+    ): List<CourseNoteGroup> {
+        val stageBlocks = patient.blocks.filter { it.stage == stage }
+        if (stageBlocks.isEmpty()) return emptyList()
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val grouped = linkedMapOf<String, MutableList<PatientBlock>>()
-        courseBlocks.forEach { b ->
-            val key = b.courseGroupId.ifBlank { "legacy_${b.docCategoryTitle.ifBlank { "病程记录" }}" }
-            grouped.getOrPut(key) { mutableListOf() }.add(b)
+        stageBlocks.forEach { b ->
+            grouped.getOrPut(effectiveGroupKey(b)) { mutableListOf() }.add(b)
         }
         val groups = grouped.map { (gid, blks) ->
             val first = blks.first()
             val dateText = first.courseDate.ifBlank { fmt.format(Date(first.updatedAtMs)) }
-            val title = first.courseTitle.ifBlank { first.docCategoryTitle.ifBlank { "病程记录" } }
-            CourseNoteGroup(groupId = gid, dateText = dateText, title = title, blocks = blks)
+            val fallbackTitle = if (stage == RecordStage.COURSE) {
+                first.docCategoryTitle.ifBlank { "病程记录" }
+            } else {
+                first.title.ifBlank { first.docCategoryTitle.ifBlank { "${stage.recordNoun}记录" } }
+            }
+            val title = first.courseTitle.ifBlank { fallbackTitle }
+            CourseNoteGroup(groupId = gid, dateText = dateText, title = title, blocks = blks, stage = stage)
         }
         return if (ascending) groups.sortedBy { it.dateText } else groups.sortedByDescending { it.dateText }
+    }
+
+    /** 提取某患者全部按日期分组排序的病程记录（自动兼容旧版未分组的病程块） */
+    fun extractCourseGroups(patient: PatientRecord, ascending: Boolean = true): List<CourseNoteGroup> =
+        extractDatedGroups(patient, RecordStage.COURSE, ascending)
+
+    /** 按临床顺位，智能推荐某多条记录栏目下一次要添加的类型预设 */
+    fun nextSuggestedPresetForStage(
+        patient: PatientRecord,
+        disease: com.hidble.phonekeyboard.clinical.DiseaseNode,
+        stage: RecordStage
+    ): ClinicalTemplateCatalog.CourseTypePreset {
+        val presets = ClinicalTemplateCatalog.presetsForStage(disease, stage)
+        if (presets.isEmpty()) {
+            return ClinicalTemplateCatalog.CourseTypePreset("default", "${stage.recordNoun}记录", "", "default")
+        }
+        val titles = extractDatedGroups(patient, stage).map { it.title }
+        return when (stage) {
+            RecordStage.COURSE -> nextSuggestedCoursePreset(patient)
+            RecordStage.ASSESSMENT -> when {
+                titles.none { it.contains("入院") } -> presets.firstOrNull { it.title.contains("入院") } ?: presets.first()
+                titles.none { it.contains("出院") } -> presets.firstOrNull { it.title.contains("出院") } ?: presets.first()
+                else -> presets.firstOrNull { it.title.contains("病情变化") } ?: presets.first()
+            }
+            RecordStage.COMMUNICATION -> when {
+                titles.isEmpty() -> presets.first()
+                else -> presets.getOrNull(1) ?: presets.first()
+            }
+            else -> presets.first()
+        }
     }
 
     /** 按住院临床常规顺位，智能推荐下一次要添加的病程类型（首程 → 首次主治 → 首次主任 → 日常病程） */
@@ -515,12 +583,15 @@ object PatientNotesStore {
         return parts.joinToString("\n\n")
     }
 
-    /** 读取入院记录中已确认的「初步诊断」正文（用于与首次病程保持一致） */
+    /** 读取入院记录中已确认的「初步诊断 / 入院诊断」正文（用于与首次病程保持一致） */
     fun findAdmissionPrelimDx(patient: PatientRecord): String =
         patient.blocks.firstOrNull { b ->
             b.stage == RecordStage.ADMISSION &&
                 b.content.isNotBlank() &&
-                (b.sectionKey == SectionKeys.PRELIM_DX || b.title == "初步诊断" || b.title.contains("初步诊断"))
+                (b.sectionKey == SectionKeys.PRELIM_DX ||
+                    b.title == "初步诊断" ||
+                    b.title.contains("初步诊断") ||
+                    b.title.contains("入院诊断"))
         }?.content?.trim().orEmpty()
 
     /** 查找患者的首次病程分组（按日期正序取最早的首次病程卡片） */
@@ -598,14 +669,15 @@ object PatientNotesStore {
         return buildAdmissionContextSummary(patient)
     }
 
-    /** 提取当前单次查房/日常病程中已录入的同组其他模块（当日症状、查体与新回报辅助检查），供分析/诊疗计划 AI 结合参考 */
+    /** 提取当前单次病程/评估/沟通/其他记录中已录入的同组其他模块，供 AI 结合参考 */
     fun buildCurrentCourseFindingsSummary(
         patient: PatientRecord,
         courseGroupId: String,
-        excludeBlockId: String = ""
+        excludeBlockId: String = "",
+        stage: RecordStage = RecordStage.COURSE
     ): String {
         if (courseGroupId.isBlank()) return ""
-        val group = extractCourseGroups(patient, ascending = true)
+        val group = extractDatedGroups(patient, stage, ascending = true)
             .firstOrNull { it.groupId == courseGroupId } ?: return ""
         val parts = mutableListOf<String>()
         group.blocks.forEach { b ->
@@ -833,6 +905,7 @@ object PatientNotesStore {
     }
 
     /** 创建按日期归档的一次病程记录（包含多个模板分块 + 可选自定义小分块，均为空时建 1 个空白块） */
+    /** 新增一次按日期归档的病程记录（便捷委托） */
     fun addCourseNote(
         context: Context,
         patientId: String,
@@ -840,20 +913,42 @@ object PatientNotesStore {
         courseTitle: String,
         templates: List<BlockTemplateNode>,
         customTitles: List<String> = emptyList()
+    ): Pair<String, List<PatientBlock>> = addDatedNoteGroup(
+        context = context,
+        patientId = patientId,
+        stage = RecordStage.COURSE,
+        recordDate = courseDate,
+        recordTitle = courseTitle,
+        templates = templates,
+        customTitles = customTitles
+    )
+
+    /** 新增一次按日期归档的多条临床记录（通用支持：病程 / 评估 / 沟通 / 其他） */
+    fun addDatedNoteGroup(
+        context: Context,
+        patientId: String,
+        stage: RecordStage,
+        recordDate: String,
+        recordTitle: String,
+        templates: List<BlockTemplateNode>,
+        customTitles: List<String> = emptyList()
     ): Pair<String, List<PatientBlock>> {
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val now = System.currentTimeMillis()
-            val groupId = "crs_${UUID.randomUUID().toString().take(8)}"
-            val cleanDate = courseDate.trim().ifEmpty { currentCourseDateTimeString() }
-            val cleanTitle = courseTitle.trim().ifEmpty { "病程记录" }
+            val groupId = "${groupPrefixForStage(stage)}_${UUID.randomUUID().toString().take(8)}"
+            val cleanDate = recordDate.trim().ifEmpty { currentCourseDateTimeString() }
+            val cleanTitle = recordTitle.trim().ifEmpty { "${stage.recordNoun}记录" }
             val cleanCustom = customTitles.map { it.trim() }.filter { it.isNotEmpty() }
             val existingPatient = _state.value.patients.firstOrNull { it.id == patientId }
-            val admissionPrelimDx = existingPatient?.let { findAdmissionPrelimDx(it) }.orEmpty()
+            val admissionPrelimDx = if (stage == RecordStage.COURSE) {
+                existingPatient?.let { findAdmissionPrelimDx(it) }.orEmpty()
+            } else ""
             val templateCreated = templates.map { tpl ->
                 val initialContent = when {
-                    tpl.sectionKey == SectionKeys.PRELIM_DX && admissionPrelimDx.isNotBlank() -> admissionPrelimDx
+                    stage == RecordStage.COURSE && tpl.sectionKey == SectionKeys.PRELIM_DX && admissionPrelimDx.isNotBlank() ->
+                        admissionPrelimDx
                     tpl.prefillContent -> tpl.promptText
                     else -> ""
                 }
@@ -862,13 +957,15 @@ object PatientNotesStore {
                     title = tpl.title,
                     content = initialContent,
                     templateHint = tpl.promptText,
-                    stage = RecordStage.COURSE,
+                    stage = stage,
                     docCategoryTitle = cleanTitle,
                     sectionKey = tpl.sectionKey,
                     updatedAtMs = now,
                     courseGroupId = groupId,
                     courseDate = cleanDate,
-                    courseTitle = cleanTitle
+                    courseTitle = cleanTitle,
+                    aiSceneMode = AiSceneModes.normalize(tpl.aiSceneMode),
+                    aiContextFlags = AiContextFlags.sanitize(tpl.aiContextFlags)
                 )
             }
             val customCreated = cleanCustom.map { ct ->
@@ -877,7 +974,7 @@ object PatientNotesStore {
                     title = ct,
                     content = "",
                     templateHint = "",
-                    stage = RecordStage.COURSE,
+                    stage = stage,
                     docCategoryTitle = cleanTitle,
                     sectionKey = SectionKeys.FREE,
                     updatedAtMs = now,
@@ -893,7 +990,7 @@ object PatientNotesStore {
                         title = cleanTitle,
                         content = "",
                         templateHint = "",
-                        stage = RecordStage.COURSE,
+                        stage = stage,
                         docCategoryTitle = cleanTitle,
                         sectionKey = SectionKeys.FREE,
                         updatedAtMs = now,
@@ -912,29 +1009,29 @@ object PatientNotesStore {
         }
     }
 
-    /** 修改某次病程的日期时间与名称（自动兼容旧版未分组病程并赋予真实 groupId） */
+    /** 修改某次按日期记录（病程 / 评估 / 沟通 / 其他）的日期时间与名称（自动兼容旧版未分组记录并赋予真实 groupId） */
     fun updateCourseMeta(
         context: Context,
         patientId: String,
         courseGroupId: String,
         newDate: String,
-        newTitle: String
+        newTitle: String,
+        stage: RecordStage = RecordStage.COURSE
     ) {
         val cleanDate = newDate.trim().ifEmpty { currentCourseDateTimeString() }
-        val cleanTitle = newTitle.trim().ifEmpty { "病程记录" }
+        val cleanTitle = newTitle.trim().ifEmpty { "${stage.recordNoun}记录" }
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val now = System.currentTimeMillis()
             val assignedGroupId = if (courseGroupId.startsWith("legacy_")) {
-                "crs_${UUID.randomUUID().toString().take(8)}"
+                "${groupPrefixForStage(stage)}_${UUID.randomUUID().toString().take(8)}"
             } else courseGroupId
             val nextList = _state.value.patients.map { p ->
                 if (p.id != patientId) p
                 else {
                     val nextBlocks = p.blocks.map { b ->
-                        val effectiveKey = b.courseGroupId.ifBlank { "legacy_${b.docCategoryTitle.ifBlank { "病程记录" }}" }
-                        if (b.stage == RecordStage.COURSE && effectiveKey == courseGroupId) {
+                        if (b.stage.isDatedMultiRecord && effectiveGroupKey(b) == courseGroupId) {
                             b.copy(
                                 courseGroupId = assignedGroupId,
                                 courseDate = cleanDate,
@@ -952,7 +1049,7 @@ object PatientNotesStore {
         }
     }
 
-    /** 删除整次按日期归档的病程记录 */
+    /** 删除整次按日期归档记录（病程 / 评估 / 沟通 / 其他） */
     fun deleteCourseGroup(context: Context, patientId: String, courseGroupId: String) {
         val app = context.applicationContext
         initialize(app)
@@ -962,8 +1059,7 @@ object PatientNotesStore {
                 if (p.id != patientId) p
                 else {
                     val remaining = p.blocks.filterNot { b ->
-                        val effectiveKey = b.courseGroupId.ifBlank { "legacy_${b.docCategoryTitle.ifBlank { "病程记录" }}" }
-                        b.stage == RecordStage.COURSE && effectiveKey == courseGroupId
+                        b.stage.isDatedMultiRecord && effectiveGroupKey(b) == courseGroupId
                     }
                     p.copy(blocks = remaining, updatedAtMs = now)
                 }
@@ -1088,8 +1184,8 @@ object PatientNotesStore {
 
     /** 整份 / 分阶段发送全部非空块正文到电脑（带【块标题】分段；病程阶段自动按日期正序带日期头） */
     fun formatPatientForTyping(patient: PatientRecord, stageFilter: RecordStage? = null): String {
-        if (stageFilter == RecordStage.COURSE) {
-            return extractCourseGroups(patient, ascending = true)
+        if (stageFilter != null && stageFilter.isDatedMultiRecord) {
+            return extractDatedGroups(patient, stageFilter, ascending = true)
                 .map { formatCourseGroupForTyping(it) }
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n\n")
@@ -1202,24 +1298,36 @@ object PatientNotesStore {
         }
     }
 
-    /** 按临床 6 阶段顺序输出标准 Markdown（其中「病程记录」自动按日期时间正序归档为 H3 次级时间轴 + H4 小分块） */
+    /** 按临床 6 阶段顺序输出标准 Markdown（病程 / 评估 / 沟通 / 其他均按日期时间正序归档为 H3 时间轴） */
     private fun appendPatientBodyMarkdown(sb: StringBuilder, patient: PatientRecord) {
         RecordStage.entries.forEach { stage ->
-            if (stage == RecordStage.COURSE) {
-                val courseGroups = extractCourseGroups(patient, ascending = true)
+            if (stage.isDatedMultiRecord) {
+                val datedGroups = extractDatedGroups(patient, stage, ascending = true)
                     .map { g -> g.copy(blocks = g.blocks.filter { it.content.isNotBlank() }) }
                     .filter { it.blocks.isNotEmpty() }
-                if (courseGroups.isNotEmpty()) {
+                if (datedGroups.isNotEmpty()) {
+                    val sectionHeading = when (stage) {
+                        RecordStage.COURSE -> "病程记录"
+                        RecordStage.ASSESSMENT -> "临床评估记录"
+                        RecordStage.COMMUNICATION -> "医患沟通记录"
+                        RecordStage.OTHER -> "其他病历文书"
+                        else -> stage.label
+                    }
                     sb.appendLine()
-                    sb.appendLine("## 病程记录")
-                    courseGroups.forEach { group ->
+                    sb.appendLine("## $sectionHeading")
+                    datedGroups.forEach { group ->
                         sb.appendLine()
                         sb.appendLine("### ${group.dateText} · ${group.title}")
-                        group.blocks.forEach { block ->
+                        if (group.blocks.size == 1 && group.blocks.first().title.trim() == group.title.trim()) {
                             sb.appendLine()
-                            sb.appendLine("#### ${block.title.ifBlank { "记录" }}")
-                            sb.appendLine()
-                            sb.appendLine(block.content.replace("\r\n", "\n").replace('\r', '\n').trim())
+                            sb.appendLine(group.blocks.first().content.replace("\r\n", "\n").replace('\r', '\n').trim())
+                        } else {
+                            group.blocks.forEach { block ->
+                                sb.appendLine()
+                                sb.appendLine("#### ${block.title.ifBlank { "记录" }}")
+                                sb.appendLine()
+                                sb.appendLine(block.content.replace("\r\n", "\n").replace('\r', '\n').trim())
+                            }
                         }
                     }
                 }
@@ -1383,6 +1491,15 @@ object PatientNotesStore {
                                     RecordStage.ASSESSMENT
                                 else -> RecordStage.fromId(rawStage)
                             }
+                            val aiFlagsArr = b.optJSONArray("aiContextFlags")
+                            val aiFlags = buildList {
+                                if (aiFlagsArr != null) {
+                                    for (f in 0 until aiFlagsArr.length()) {
+                                        val s = aiFlagsArr.optString(f).trim()
+                                        if (s.isNotEmpty()) add(s)
+                                    }
+                                }
+                            }
                             add(
                                 PatientBlock(
                                     id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
@@ -1395,7 +1512,9 @@ object PatientNotesStore {
                                     updatedAtMs = b.optLong("updated", updated),
                                     courseGroupId = b.optString("courseGroupId", ""),
                                     courseDate = b.optString("courseDate", ""),
-                                    courseTitle = b.optString("courseTitle", "")
+                                    courseTitle = b.optString("courseTitle", ""),
+                                    aiSceneMode = AiSceneModes.normalize(b.optString("aiSceneMode", "")),
+                                    aiContextFlags = AiContextFlags.sanitize(aiFlags)
                                 )
                             )
                         }
@@ -1450,6 +1569,8 @@ object PatientNotesStore {
                             if (b.courseGroupId.isNotBlank()) put("courseGroupId", b.courseGroupId)
                             if (b.courseDate.isNotBlank()) put("courseDate", b.courseDate)
                             if (b.courseTitle.isNotBlank()) put("courseTitle", b.courseTitle)
+                            if (b.aiSceneMode != AiSceneModes.AUTO) put("aiSceneMode", b.aiSceneMode)
+                            if (b.aiContextFlags.isNotEmpty()) put("aiContextFlags", JSONArray(b.aiContextFlags))
                         }
                     )
                 }
