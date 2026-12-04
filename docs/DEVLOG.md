@@ -39,7 +39,11 @@
 - **Android UI 架构拆分与交互/性能优化**（`LiteKeyboardActivity.kt` / `LiteWorkspaceViewModel.kt` / `OutputSessionController.kt` / `ui/expressive/`）：
   - 将 2955 行 `LiteKeyboardActivity` 拆分为 `LiteWorkspaceViewModel`（跨配置重建保留草稿/SAF 载荷/导航与按 `(patientId, scopeTag)` 严格隔离的 AI 状态）与 `OutputSessionController`（板端文本发送优化为 8 码点小批次提速、诊断防重入锁、动态读取离线脚本行数大小），并在主界面增加传输中返回键二次确认。
   - 修复临床编辑器光标移动误触发写盘、长按粘贴防误覆盖已有病历弹窗确认、按科室分流心内/全科质控清单、入院采集卡可自由折叠且折叠态保留撤销入口、筛选态与病程组内分块精准上移/下移、AI 模型列表支持搜索与展开全部、多个底部抽屉补齐 `imePadding()`、`DatePickerDialog`/`TimePickerDialog` 退出销毁防泄漏、空态关闭 60fps 无限旋转、动态读取 App 版本号、抽取共用顶栏/剪贴板卡片与无障碍语义加固。
-- **验证状态**：本机已完成 `bash -n`、`py_compile`、`CareKey_Clipboard_Mac.command --self-test`、Win/Mac 离线脚本字节级还原校验、C# 5.0 静态扫描、WebHID `node --check`、35 个 Kotlin 文件括号/32 处 Composable 签名/成员引用/XML 与敏感信息扫描；**修改后的固件、APK 与 Windows CI 自检尚待推送触发 GitHub Actions 云端编译与真机实测**。
+- **云端构建与校验（Commits `60f23dc` + `57a326e`，3 条工作流一次全绿）**：
+  - **Android `lite` APK**（Run `47269176174`，3m8s）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite22-clinical.apk`（**5.9 MB**），拉回本地 `dist/carekey-lite-clinical-apk/` 经 `SHA256SUMS.txt` 校验 `OK`，内置最新 Win/Mac 离线脚本齐全；
+  - **ESP32-S3-Zero 双 Profile 固件**（Run `47269176813`，`keyboard_only` 1m46s / `bidirectional_hid` 2m0s）：产出 `784 KB` 与 `788 KB` 合并固件，拉回本地 `dist/` 校验 `SHA256SUMS.txt` 全部 `OK`；
+  - **PC 单文件脚本 & 离线引导自检**（Run `47269181098`，`windows-latest` 14s + `macos-latest` 9s）：`CareKey_Clipboard_Win.bat --self-test`、Windows/macOS 离线引导脚本字节级还原校验与 WebHID CRC-16 全部通过；
+  - **真机状态**：待 Android 真机实测与 ESP32-S3-Zero 实机刷机联调验证。
 
 ---
 
