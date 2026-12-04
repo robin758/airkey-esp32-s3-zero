@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-04  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前开发分支：`feat/clinical-templates`（`lite22-clinical`，基线 Commits `60f23dc` + `57a326e`；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/clinical-templates`（`lite23-clinical`，基线 Commits `60f23dc` + `57a326e` + `2c75a65` + `4668862`；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建全绿（基于最新源码 `57a326e` 一次全绿，产物已拉回本地 `dist/` 完成 SHA-256 校验）：
+> 最近一次云端构建全绿（产物均已拉回本地 `dist/` 完成 SHA-256 校验）：
 > - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `47269176813`（`keyboard_only` 784 KB + `bidirectional_hid` 788 KB）
-> - CareKey Lite Clinical 测试版 APK（`feat/clinical-templates`，按需 `INTERNET` 仅用于用户主动点击 AI 操作，零存储权限）：Actions Run `47269176174`（3m8s，**5.9 MB**，`lite22-clinical`）
+> - CareKey Lite Clinical 测试版 APK（`feat/clinical-templates`，按需 `INTERNET` 仅用于用户主动点击 AI 操作，零存储权限）：Actions Run `47273977445`（3m14s，**6.0 MB**，`lite23-clinical`）
 > - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47269181098`（Win 14s + Mac 9s）
 
 ---
@@ -34,7 +34,7 @@
   - `scripts/gen_android_bootstrap_assets.py`：自动将两份 PC 脚本压缩封装为 100% 纯 ASCII 且带 SHA-256 校验的离线引导脚本打入 APK（`Deploy_CareKey_Win.bat` / `Deploy_CareKey_Mac.command`），供无网/无 U 盘电脑通过 ESP32 键盘直接键入保存、改后缀双击即可原地还原运行；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
 - [x] **CareKey Lite Clinical（Orion Material 3 Expressive）Android App（`android/` + 云端打包）**：
-  - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`），支持 **4 Tab 临床分块工作台（输入 / 患者 / 收件箱 / 设置）** 与持久化记忆的 **3 Tab 极简快速输入模式**；内置三层可编辑临床模板树（科室 → 疾病谱 → 文书分类 → 分块模板，支持新增/重命名/复制衍生与 SAF JSON 备份）、按日期折叠病程时间轴（含纯 M3 日历与表盘/键盘双模式 24h 时钟）、查房 5 块/日常病程 3 块/首程诊疗计划默认底稿、入院统一语音采集 AI 拆块、首次病程与查房一键导入联动与 **7 场景完全透明 AI 配置**（仅保留 DeepSeek 快捷预设，支持自由自定义端点）；
+  - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`），支持 **4 Tab 临床分块工作台（输入 / 患者 / 收件箱 / 设置）** 与持久化记忆的 **3 Tab 极简快速输入模式**；内置三层可编辑临床模板树（科室 → 疾病谱 → 文书分类 → 分块模板，支持新增/重命名/复制衍生、模板块可选 AI 角色与上下文绑定及 SAF JSON 备份）、**病程 / 评估 / 沟通 / 其他 4 栏目按日期多条折叠时间轴**（含纯 M3 日历与表盘/键盘双模式 24h 时钟）、查房 5 块/日常病程 3 块/首程诊疗计划默认底稿、入院统一语音采集 AI 拆块、首次病程与查房一键导入联动、**7 场景完全透明 AI 配置**（仅保留 DeepSeek 快捷预设）与编辑器「当前 AI 规则提示条（点击直达对应规则）」；
   - 隐私与安全边界：零外部存储权限、按需 `INTERNET`（仅在用户主动触发 AI 润色/拉取模型/测试连接时请求）、API Key 使用 Android Keystore `AES-GCM` 加密保存、配置 `data_extraction_rules.xml` 全面禁止云备份与设备间迁移、患者/模板/剪贴板文件均采用 `AtomicFile` 原子写盘与损坏备份恢复；
   - 双链路与通信核心：`BoardBleManager.kt` 实现统一 GATT 串行队列（`WriteChar`/`WriteDesc`）、多监听订阅、运行时 `0x1237` 动态开关、`commandMutex` 串行命令应答与码点安全分片；`OutputSessionController.kt` 支持小批次（8 码点）加速发送、暂停/急停与返回键二次确认；`OutputRouter.kt` 统一支持 ESP32 与手机直连蓝牙 HID 的快捷微键；
   - `PcClipboardStore.kt` 实现 CRC-16 与分片/字节上限防 OOM 校验、独立文件原子持久化最近 20 条历史、前台自动写剪贴板开关与隐私受控通知（按 ID 传递而非 Intent 明文）。
@@ -48,9 +48,9 @@
 
 ## 3. 当前验证状态（严禁虚报）
 
-- **已在本机与云端 CI 验证（基于最新 Commits `60f23dc` + `57a326e`）**：
-  - GitHub Actions 3 条工作流一次全绿：
-    - **Build CareKey Lite Android APK**（Run `47269176174`，3m8s）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite22-clinical.apk`（5.9 MB，R8 混淆与资源压缩通过，拉回本地 `dist/carekey-lite-clinical-apk/` 经 `SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全）；
+- **已在本机与云端 CI 验证（基于最新 Commits `60f23dc` + `57a326e` + `2c75a65` + `4668862`）**：
+  - GitHub Actions 3 条工作流全绿：
+    - **Build CareKey Lite Android APK**（Run `47273977445`，3m14s）：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite23-clinical.apk`（6.0 MB，R8 混淆与资源压缩通过，拉回本地 `dist/carekey-lite-clinical-apk/` 经 `SHA256SUMS.txt` 校验 `OK`，内置 Win/Mac 离线脚本齐全）；
     - **Build ESP32-S3-Zero Firmware**（Run `47269176813`，`keyboard_only` 1m46s / `bidirectional_hid` 2m0s）：双 Profile 合并固件（784 KB / 788 KB）编译通过，拉回本地 `dist/` 校验 `SHA256SUMS.txt` 全部 `OK`；
     - **Verify PC Clipboard Scripts**（Run `47269181098`，Win 14s + Mac 9s）：`windows-latest` 原生 `cmd` + PowerShell 5.1 编译并跑通 `CareKey_Clipboard_Win.bat --self-test`、`Deploy_CareKey_Win.bat` 字节级 `fc /b` 校验、`macos-latest` IOKit 自检、`Deploy_CareKey_Mac.command` 字节级 `cmp -s` 校验与 WebHID CRC-16 校验全部通过；
   - 本机额外核验：35 个 Kotlin 文件括号/签名/成员引用、XML、`bash -n`、`py_compile`、`node --check` 与隐私/密钥扫描全部通过。
@@ -64,7 +64,7 @@
 
 1. **刷机与装 App**：
    - 将最新 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子（或本地 `./scripts/flash_zero.sh`）；
-   - 安装最新 `lite22-clinical` APK，核验双链路状态药丸、评估/沟通/出院/其他套用模板零闪退、首程/查房/日常病程默认底稿与一键导入联动、7 场景透明 AI 配置、纯 M3 日历与时钟选择器、入院统一采集 AI 拆块与增量撤销、心内/全科质控分流、长按粘贴防误覆盖与 Obsidian `.md` 导出。
+   - 安装最新 `lite23-clinical` APK，核验双链路状态药丸、评估/沟通/出院/其他套用模板零闪退、评估/沟通/其他按日期多次新建折叠卡片、模板块可选 AI 角色与上下文绑定、编辑器当前 AI 规则条一键直达、首程/查房/日常病程默认底稿与一键导入联动、7 场景透明 AI 配置、纯 M3 日历与时钟选择器、入院统一采集 AI 拆块与增量撤销、心内/全科质控分流及 Obsidian `.md` 导出。
 3. **单向打字、控制键与硬件运维验证（手机 → 电脑）**：
    - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）、2 分钟静默空闲自动息灯与操作唤醒，以及拔插重启后 NVS 偏好（模式/速度/`ASCII_ALT`/`MAC_HEX`）断电记忆；
    - 验证小批次加速发字、暂停/急停与返回键拦截、快捷微键（ESP32 与手机直连 HID 均生效），以及设置页「硬件状态诊断（DEBUG）」输出；

@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-04｜模板块可选 AI 角色与上下文绑定、编辑器 AI 规则直达提示条、评估/沟通/其他按日期多条记录（Commits `2c75a65` + `4668862` / `lite23-clinical`）
+
+- **模板块可选 AI 角色与自动上下文绑定（默认保持自动，不增加日常操作负担）**（`ClinicalModels.kt` / `ClinicalTemplateStore.kt` / `PatientNotesStore.kt` / `ClinicalTemplateSheets.kt`）：
+  - 为 `BlockTemplateNode` 与 `PatientBlock` 新增向下兼容的 `aiSceneMode`（默认 `auto`）与 `aiContextFlags`（多选：`入院记录` / `初步诊断` / `首次病程基线` / `本次同组其他分块`）；
+  - 模板块编辑抽屉新增默认折叠的「AI 规则与自动上下文（选填）」折叠卡，常规块保持默认即可，「其他」栏目自建新文书（如术前小结、阶段小结、转科记录）可按需勾选自动带入前文上下文并支持空框直接生成；
+  - 底层统一规则解析器补齐语义兜底（支持在自定义查房里手建「病情分析」「诊疗计划」自动命中场景 ⑦，以及入院「入院诊断」标题兜底）。
+- **编辑器「当前 AI 规则提示条」一眼可见 + 点击直达对应规则**（`AiPolishClient.kt` / `LiteWorkspaceViewModel.kt` / `BlockEditorScreen.kt` / `ClinicalTemplateSheets.kt`）：
+  - 抽取统一单一事实源 `AiPolishClient.resolveBlockAiPlan()`，让编辑器展示与实际请求 100% 一致；
+  - 临床与极简编辑页均新增紧凑的「AI 规则：⑤/⑥/⑦/④/②/① … + 关联上下文状态（`初步诊断✓ · 入院记录✓` / `待补`）」提示条；点击提示条直接跳转「AI 配置」并自动滚动展开对应场景规则卡片，便于现场查看或微调提示词。
+- **「评估」「沟通」「其他」全面升级为按日期多条折叠卡片时间轴**（`ClinicalModels.kt` / `ClinicalTemplateCatalog.kt` / `PatientNotesStore.kt` / `BlockWorkspaceScreen.kt` / `PatientsTabScreen.kt` / `ClinicalTemplateSheets.kt` / `LiteKeyboardActivity.kt`）：
+  - 统一 `RecordStage.isDatedMultiRecord`（覆盖 `病程 / 评估 / 沟通 / 其他` 4 栏目），均支持顶部「`共 N 次 · [日期正序/倒序] [+ 添加评估/沟通/文书]`」、快捷类型预设（`其他` 优先展示用户自建文书分类）、M3 日历与 24h 时钟、多条折叠卡片独立展开编辑、整次发送电脑与按日期归档的标准 Markdown 导出；老患者已有数据自动无损兼容。
+- **云端构建与校验（Run `47273977445`，3m14s，绿色通过）**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite23-clinical.apk`（**6.0 MB**，SHA-256 `12ab6ea92ee2795ccfae8532912ab61d53d3a0acd8f79f601c7a9e9475cec0ce`），拉回本地 `dist/carekey-lite-clinical-apk/` 校验 `OK`，内置 Win/Mac 离线脚本齐全（待 Android 真机实测验收）。
+
+---
+
 ## 2026-12-04｜真机反馈临床工作流与 UI 精修 + 全栈 P0/P1/P2 审计加固（`lite22-clinical`）
 
 ### 1. 真机使用反馈驱动的临床工作流与 UI 升级（Android）
