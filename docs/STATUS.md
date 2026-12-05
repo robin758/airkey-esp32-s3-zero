@@ -1,6 +1,6 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-04  
+> 更新日期：2026-12-05  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
 > 当前开发分支：`feat/clinical-templates`（`lite24-clinical`，基线 Commits `60f23dc`..`832afea`；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
@@ -37,7 +37,10 @@
   - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`），支持 **4 Tab 临床分块工作台（输入 / 患者 / 收件箱 / 设置）** 与持久化记忆的 **3 Tab 极简快速输入模式**；内置三层可编辑临床模板树（科室 → 疾病谱 → 文书分类 → 分块模板，支持新增/重命名/复制衍生、模板块可选 AI 角色与上下文绑定及 SAF JSON 备份）、**病程 / 评估 / 沟通 / 其他 4 栏目按日期多条折叠时间轴**（含纯 M3 日历与表盘/键盘双模式 24h 时钟）、查房/日常/沟通/出院情况与医嘱预设底稿、入院统一语音采集 AI 拆块、首程/评估/沟通/出院诊疗经过全闭环 AI 生成与首程病例特点自动引用、**9 场景完全透明 AI 配置**（仅保留 DeepSeek 快捷预设）与编辑器「当前 AI 规则提示条（点击直达对应规则）」；
   - 隐私与安全边界：零外部存储权限、按需 `INTERNET`（仅在用户主动触发 AI 润色/拉取模型/测试连接时请求）、API Key 使用 Android Keystore `AES-GCM` 加密保存、配置 `data_extraction_rules.xml` 全面禁止云备份与设备间迁移、患者/模板/剪贴板文件均采用 `AtomicFile` 原子写盘与损坏备份恢复；
   - 双链路与通信核心：`BoardBleManager.kt` 实现统一 GATT 串行队列（`WriteChar`/`WriteDesc`）、多监听订阅、运行时 `0x1237` 动态开关、`commandMutex` 串行命令应答与码点安全分片；`OutputSessionController.kt` 支持小批次（8 码点）加速发送、暂停/急停与返回键二次确认；`OutputRouter.kt` 统一支持 ESP32 与手机直连蓝牙 HID 的快捷微键；
-  - `PcClipboardStore.kt` 实现 CRC-16 与分片/字节上限防 OOM 校验、独立文件原子持久化最近 20 条历史、前台自动写剪贴板开关与隐私受控通知（按 ID 传递而非 Intent 明文）。
+  - `PcClipboardStore.kt` 实现 CRC-16 与分片/字节上限防 OOM 校验、独立文件原子持久化最近 20 条历史、前台自动写剪贴板开关与隐私受控通知（按 ID 传递而非 Intent 明文）；
+  - **按电脑系统自动切换编码（2026-12-05 新增）**：
+    - **ESP32 固件端（`firmware/main/bridge.c`，同时支持单向与双向 Profile）**：基于纯硬件 USB HID 键盘枚举特征（`tud_hid_set_report_cb` 初始 LED Output Report 与 NumLock 位、`tud_hid_set_idle_cb` 及挂载后 1.8s 稳态防抖，双向模式下可被 PC 助手握手覆盖）自动识别 Windows / macOS，通过 `STATUS:OS=MAC|WIN` 实时推送并在 `DBG:` 中附加 `os=MAC|WIN|UNK`；
+    - **Android App 端**：`BoardBleManager.kt` 新增 `detectedHostOs` 解析上述状态，`LiteKeyboardActivity.kt` 结合 ESP32 信号与手机直连蓝牙 HID 设备名启发式识别，识别到 macOS 自动切为 `macOS 十六进制 (UMOD=1, MAC_HEX=1)`、识别到 Windows 自动切为 `Windows GBK (UMOD=2)`，同一宿主机会话内保留用户手动覆盖不反复抢切，并在设置页与快捷输入参数面板提供持久化开关。
 - [x] **真机反馈临床工作流/UI 升级 + 全栈 P0/P1/P2 深度审计修复与加固（`lite22-clinical`，云端 3 条 CI 已全绿）**：
   - **真机临床与 UI 精修**：彻底根治「评估/沟通/出院/其他」点「套用模板」因重复 ID 导致的闪退（迁移双层去重 + `itemsIndexed` 组合键）；升级首次病程诊疗计划、查房 5 块（增设「辅助检查」独立块）、日常病程 3 块默认底稿并启动无损自动迁移；实现入院/首程初步诊断自动同步与一键导入、查房一键导入首程诊断与鉴别、独立「依诊断生成诊断依据（场景 ⑤）」与「查房/日常病程分析计划生成（场景 ⑦）」；AI 配置页仅留 DeepSeek 预设并透明展示全部 7 场景触发入口/自动上下文/回填目标，修复标题截断；日期/时间选择器升级为纯 Compose Material 3 日历与 24h 时钟；
   - **固件**：移除重复注册 `ble_gap_event_listener_register` 修复 GAP/Indication 双触发竞态；限制 `MAX_CONNECTIONS=1`；超长行 `discard_until_eol` 丢弃残片；GBK 临床上下标安全降级（`SpO₂`/`kg/m²`/`•`/NBSP）；收紧 `STOP` 独立包识别、`REPORT_ID_KEYBOARD` 与 `strtok_r`；
@@ -54,6 +57,10 @@
     - **Build ESP32-S3-Zero Firmware**（Run `47269176813`，`keyboard_only` 1m46s / `bidirectional_hid` 2m0s）：双 Profile 合并固件（784 KB / 788 KB）编译通过，拉回本地 `dist/` 校验 `SHA256SUMS.txt` 全部 `OK`；
     - **Verify PC Clipboard Scripts**（Run `47269181098`，Win 14s + Mac 9s）：`windows-latest` 原生 `cmd` + PowerShell 5.1 编译并跑通 `CareKey_Clipboard_Win.bat --self-test`、`Deploy_CareKey_Win.bat` 字节级 `fc /b` 校验、`macos-latest` IOKit 自检、`Deploy_CareKey_Mac.command` 字节级 `cmp -s` 校验与 WebHID CRC-16 校验全部通过；
   - 本机额外核验：35 个 Kotlin 文件括号/签名/成员引用、XML、`bash -n`、`py_compile`、`node --check` 与隐私/密钥扫描全部通过。
+- **实测问题排查与已知环境限制（2026-12-05 新增）**：
+  - **Windows 10 传统记事本中文无法显示（GBK 全 `?` / Alt+X 乱码 / 十进制全是字母）**：经核查 `firmware/main/bridge.c`、`gbk_table.c` 与 Windows 输入机制，十进制变字母（`codepoint % 256`）反证了固件 HID 键盘、`Left Alt`、小键盘数字与 `NumLock` 均工作正常；问题源于 Windows 10 系统与记事本特性：
+    1. Win10 传统记事本（Win32 `Edit` 控件）原生不支持 `Alt+X`（仅 RichEdit / Word / Win11 记事本支持），且对 `Alt+0+十进制` 仅取模 256 映射单字节 ANSI 字符；
+    2. **GBK 全变问号 `?`** 为系统代码页/输入法未按 CP936 解析双字节 GBK Alt 码所致，需排查：① 关闭「区域 → 管理 → 更改系统区域设置」里的 **Beta UTF-8 (CP65001)** 并确认非 Unicode 语言为 **中文(简体，中国)**（需重启）；② 开启 Win10 2004+ 微软拼音「常规 → 兼容性（使用以前版本的微软拼音输入法）」；③ 保持中文输入法而非独立 `ENG` 键盘布局；④ 双向固件下运行 `CareKey_Clipboard_Win.bat` 走瞬发粘贴可直接绕过 Alt 码限制。
 - **尚未验证（需真实硬件与真机环境实测）**：
   - **尚未在 ESP32-S3-Zero 真机上烧录最新 `keyboard_only` / `bidirectional_hid` 固件并完成实机联调**；
   - 尚未在真实 Android 手机上安装最新 `lite22-clinical` APK 验证全部临床流程（评估/沟通/出院/其他套用模板、查房 5 块/日常病程 3 块自动升级、7 场景 AI 接口、M3 日历时钟），亦尚未在真实 Windows 10/11、macOS 与 Android 手机之间完成端到端双向剪贴板传输与离线键入脚本实测。

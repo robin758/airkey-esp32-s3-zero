@@ -73,7 +73,7 @@ object OutputRouter {
     fun applySettingsToBoard(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
-        val mode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
+        val mode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
         KeyboardRuntime.hidProtocol()?.setSpeed(speed)
         KeyboardRuntime.hidProtocol()?.setUnicodeMode(mode)
         BoardLink.setSpeed(speed)

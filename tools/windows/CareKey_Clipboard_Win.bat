@@ -28,7 +28,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
     if ($modeArg -eq "--tray") {
         try {
             Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-            [System.Windows.Forms.MessageBox]::Show($msg, "CareKey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($msg, "Airkey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         } catch {}
     }
     exit 2
@@ -38,6 +38,7 @@ $csharpSource = @'
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -71,11 +72,28 @@ namespace CareKeyClipboard
 
         public const byte MAGIC_REQ = 0xCA;
         public const byte MAGIC_RSP = 0xCB;
+        public const byte MAGIC_PUSH = 0xCC;
 
         public const byte CMD_START = 0x01;
         public const byte CMD_DATA = 0x02;
         public const byte CMD_END = 0x03;
+        public const byte CMD_CANCEL = 0x04;
         public const byte CMD_PING = 0x10;
+        public const byte CMD_HELPER_HELLO = 0x20;
+        public const byte CMD_PASTE_ACK = 0x21;
+
+        public const byte PUSH_START = 0x01;
+        public const byte PUSH_DATA = 0x02;
+        public const byte PUSH_END = 0x03;
+        public const byte PUSH_CANCEL = 0x04;
+
+        public const byte PASTE_ACK_OK = 0x00;
+        public const byte PASTE_ACK_ERR_CRC = 0x01;
+        public const byte PASTE_ACK_ERR_SEQ = 0x02;
+        public const byte PASTE_ACK_ERR_CLIP = 0x03;
+
+        public const byte OS_CODE_WIN = 1;
+        public const ushort HELPER_LEASE_SEC = 12;
 
         public const byte RSP_ACK_OK = 0x00;
         public const byte RSP_OK_SENT = 0x01;
@@ -219,6 +237,24 @@ namespace CareKeyClipboard
             return "";
         }
 
+        public static bool WriteClipboardTextSafe(string text)
+        {
+            if (text == null) text = "";
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    Clipboard.SetText(text, TextDataFormat.UnicodeText);
+                    return true;
+                }
+                catch
+                {
+                    Thread.Sleep(25);
+                }
+            }
+            return false;
+        }
+
         public static ushort Crc16Ccitt(byte[] data)
         {
             ushort crc = 0xFFFF;
@@ -244,7 +280,7 @@ namespace CareKeyClipboard
             return id;
         }
 
-        private static SafeFileHandle OpenDevice(ushort vid, ushort pid, out int outReportLen, out int inReportLen)
+        public static SafeFileHandle OpenDevice(ushort vid, ushort pid, out int outReportLen, out int inReportLen)
         {
             outReportLen = 65;
             inReportLen = 65;
@@ -399,6 +435,74 @@ namespace CareKeyClipboard
             }
         }
 
+        public static bool SendHelperHello(SafeFileHandle handle, int outReportLen, ushort leaseSec)
+        {
+            byte[] frame = new byte[FRAME_SIZE];
+            frame[0] = MAGIC_REQ;
+            frame[1] = CMD_HELPER_HELLO;
+            frame[2] = NextMsgId();
+            frame[3] = OS_CODE_WIN;
+            frame[4] = (byte)(leaseSec & 0xFF);
+            frame[5] = (byte)((leaseSec >> 8) & 0xFF);
+            return WriteFrame(handle, outReportLen, frame, 600);
+        }
+
+        public static bool SendPasteAck(SafeFileHandle handle, int outReportLen, byte msgId, byte status, ushort byteLen)
+        {
+            byte[] frame = new byte[FRAME_SIZE];
+            frame[0] = MAGIC_REQ;
+            frame[1] = CMD_PASTE_ACK;
+            frame[2] = msgId;
+            frame[3] = status;
+            frame[4] = (byte)(byteLen & 0xFF);
+            frame[5] = (byte)((byteLen >> 8) & 0xFF);
+            return WriteFrame(handle, outReportLen, frame, 600);
+        }
+
+        public static int ReadRawFrame(SafeFileHandle handle, int inReportLen, int timeoutMs, out byte[] frame64)
+        {
+            frame64 = null;
+            byte[] buf = new byte[inReportLen];
+            GCHandle pin = GCHandle.Alloc(buf, GCHandleType.Pinned);
+            IntPtr ovPtr = IntPtr.Zero;
+            try
+            {
+                using (ManualResetEvent evt = new ManualResetEvent(false))
+                {
+                    IntPtr evtHandle = evt.SafeWaitHandle.DangerousGetHandle();
+                    ovPtr = AllocOverlapped(evtHandle);
+                    uint read;
+                    bool ok = ReadFile(handle, pin.AddrOfPinnedObject(), (uint)buf.Length, out read, ovPtr);
+                    if (!ok)
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        if (err != ERROR_IO_PENDING) return -1;
+                        uint wait = WaitForSingleObject(evtHandle, (uint)timeoutMs);
+                        if (wait != WAIT_OBJECT_0)
+                        {
+                            CancelIoEx(handle, ovPtr);
+                            uint ignored;
+                            GetOverlappedResult(handle, ovPtr, out ignored, true);
+                            return 0;
+                        }
+                        if (!GetOverlappedResult(handle, ovPtr, out read, false)) return -1;
+                    }
+                    if (read >= FRAME_SIZE + 1)
+                    {
+                        frame64 = new byte[FRAME_SIZE];
+                        Buffer.BlockCopy(buf, 1, frame64, 0, FRAME_SIZE);
+                        return 1;
+                    }
+                    return 0;
+                }
+            }
+            finally
+            {
+                if (ovPtr != IntPtr.Zero) Marshal.FreeHGlobal(ovPtr);
+                if (pin.IsAllocated) pin.Free();
+            }
+        }
+
         private static byte[] ReadResponse(SafeFileHandle handle, int inReportLen, int timeoutMs, byte expectedMsgId)
         {
             Stopwatch sw = Stopwatch.StartNew();
@@ -475,7 +579,7 @@ namespace CareKeyClipboard
                 case RSP_OK_SENT: return "已发送到手机";
                 case RSP_ERR_NO_PHONE:
                     if (info == "NO_0x1237_SUB" || info == "OLD_APP")
-                        return "手机已连蓝牙，但未安装双向版 CareKey Lite App";
+                        return "手机已连蓝牙，但未安装双向版 Airkey App";
                     return "手机蓝牙未连接 ESP32-S3-Zero";
                 case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
                 case RSP_ERR_CRC: return "USB 校验失败（CRC 不匹配），请重试";
@@ -523,13 +627,15 @@ namespace CareKeyClipboard
                 ushort mtu = (ushort)(rsp[4] | (rsp[5] << 8));
                 bool bleConn = (flags & 0x01) != 0;
                 bool clipSub = (flags & 0x02) != 0;
+                bool pasteOn = (flags & 0x08) != 0;
+                string pasteTag = pasteOn ? " · 瞬发粘贴在线" : "";
                 string summary;
                 if (bleConn && clipSub)
-                    summary = string.Format("USB 与手机双向通道全部就绪（BLE MTU={0}）", mtu);
+                    summary = string.Format("USB 与手机双向通道全部就绪（BLE MTU={0}{1}）", mtu, pasteTag);
                 else if (bleConn)
-                    summary = "USB 正常、手机已连蓝牙，但手机端未订阅 0x1237（请安装双向版 CareKey Lite）";
+                    summary = "USB 正常、手机已连蓝牙，但手机端未订阅 0x1237（请安装双向版 Airkey" + pasteTag + "）";
                 else
-                    summary = "USB Raw HID 正常，但手机尚未连接蓝牙";
+                    summary = "USB Raw HID 正常，但手机尚未连接蓝牙" + pasteTag;
 
                 return new SendResult
                 {
@@ -685,6 +791,107 @@ namespace CareKeyClipboard
         }
     }
 
+    public sealed class PastePushResult
+    {
+        public bool IsComplete { get; set; }
+        public bool IsError { get; set; }
+        public byte MsgId { get; set; }
+        public byte ErrorStatus { get; set; }
+        public byte[] Utf8Bytes { get; set; }
+    }
+
+    public sealed class PastePushAssembler
+    {
+        private bool _active;
+        private byte _msgId;
+        private int _expectedLen;
+        private int _expectedSeq;
+        private byte[] _buf;
+        private int _receivedLen;
+
+        public void Reset()
+        {
+            _active = false;
+            _msgId = 0;
+            _expectedLen = 0;
+            _expectedSeq = 0;
+            _buf = null;
+            _receivedLen = 0;
+        }
+
+        public PastePushResult Feed(byte[] frame)
+        {
+            if (frame == null || frame.Length < NativeHid.FRAME_SIZE || frame[0] != NativeHid.MAGIC_PUSH)
+            {
+                return null;
+            }
+            byte cmd = frame[1];
+            byte msgId = frame[2];
+            byte meta = frame[3];
+            ushort arg16 = (ushort)(frame[4] | (frame[5] << 8));
+
+            if (cmd == NativeHid.PUSH_START)
+            {
+                if (arg16 == 0 || arg16 > NativeHid.MAX_BYTES)
+                {
+                    Reset();
+                    return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_SEQ };
+                }
+                _active = true;
+                _msgId = msgId;
+                _expectedLen = arg16;
+                _expectedSeq = 0;
+                _buf = new byte[arg16];
+                _receivedLen = 0;
+                return null;
+            }
+
+            if (cmd == NativeHid.PUSH_CANCEL)
+            {
+                if (_active && msgId == _msgId) Reset();
+                return null;
+            }
+
+            if (cmd == NativeHid.PUSH_DATA)
+            {
+                if (!_active || msgId != _msgId) return null;
+                if (arg16 != _expectedSeq || meta > NativeHid.PAYLOAD_MAX || _receivedLen + meta > _expectedLen)
+                {
+                    Reset();
+                    return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_SEQ };
+                }
+                if (meta > 0)
+                {
+                    Buffer.BlockCopy(frame, NativeHid.HEADER_SIZE, _buf, _receivedLen, meta);
+                    _receivedLen += meta;
+                }
+                _expectedSeq++;
+                return null;
+            }
+
+            if (cmd == NativeHid.PUSH_END)
+            {
+                if (!_active || msgId != _msgId) return null;
+                byte[] raw = _buf;
+                int gotLen = _receivedLen;
+                int wantLen = _expectedLen;
+                Reset();
+                if (raw == null || gotLen != wantLen)
+                {
+                    return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_SEQ };
+                }
+                ushort crc = NativeHid.Crc16Ccitt(raw);
+                if (crc != arg16)
+                {
+                    return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_CRC };
+                }
+                return new PastePushResult { IsComplete = true, MsgId = msgId, Utf8Bytes = raw };
+            }
+
+            return null;
+        }
+    }
+
     public sealed class TrayHostForm : Form
     {
         private const int WM_HOTKEY = 0x0312;
@@ -703,7 +910,11 @@ namespace CareKeyClipboard
         private readonly ushort _vid;
         private readonly ushort _pid;
         private readonly NotifyIcon _tray;
+        private readonly ToolStripMenuItem _pasteToggleItem;
         private int _sendingFlag;
+        private volatile bool _stopListener;
+        private volatile bool _pasteEnabled = true;
+        private Thread _pasteThread;
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -735,15 +946,30 @@ namespace CareKeyClipboard
             this.Opacity = 0;
 
             ContextMenuStrip menu = new ContextMenuStrip();
+            _pasteToggleItem = new ToolStripMenuItem("手机 → 电脑瞬发粘贴（0.2秒整段秒出）");
+            _pasteToggleItem.CheckOnClick = true;
+            _pasteToggleItem.Checked = true;
+            _pasteToggleItem.CheckedChanged += delegate
+            {
+                _pasteEnabled = _pasteToggleItem.Checked;
+                ShowBalloon(
+                    _pasteEnabled ? "瞬发粘贴已开启" : "瞬发粘贴已暂停",
+                    _pasteEnabled ? "手机发字将瞬间整段粘贴到光标处。" : "已切回纯硬件打字模式。",
+                    ToolTipIcon.Info
+                );
+            };
+
             ToolStripMenuItem sendNowItem = new ToolStripMenuItem("发送当前剪贴板到手机");
             sendNowItem.Click += delegate { SendCurrentClipboard("托盘发送"); };
 
             ToolStripMenuItem pingItem = new ToolStripMenuItem("检测 ESP32 与手机状态");
             pingItem.Click += delegate { TriggerPing(); };
 
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 CareKey 剪贴板助手");
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 Airkey 助手");
             exitItem.Click += delegate { Close(); };
 
+            menu.Items.Add(_pasteToggleItem);
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(sendNowItem);
             menu.Items.Add(pingItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -751,29 +977,68 @@ namespace CareKeyClipboard
 
             _tray = new NotifyIcon();
             _tray.Icon = BuildTrayIcon();
-            _tray.Text = "CareKey 剪贴板回传（选中文字按 Ctrl+Alt+C 复制并发送）";
+            _tray.Text = "Airkey 双向助手（手机秒贴 + Ctrl+Alt+C 传剪贴板）";
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += delegate { TriggerPing(); };
             _tray.Visible = true;
         }
 
+        private static GraphicsPath CreateRoundedRectPath(float x, float y, float w, float h, float r)
+        {
+            float d = r * 2f;
+            GraphicsPath path = new GraphicsPath();
+            path.AddArc(x, y, d, d, 180f, 90f);
+            path.AddArc(x + w - d, y, d, d, 270f, 90f);
+            path.AddArc(x + w - d, y + h - d, d, d, 0f, 90f);
+            path.AddArc(x, y + h - d, d, d, 90f, 90f);
+            path.CloseFigure();
+            return path;
+        }
+
         private static Icon BuildTrayIcon()
         {
-            using (Bitmap bmp = new Bitmap(16, 16))
+            // 1:1 复刻 Android Airkey 应用图标：青蓝对角渐变圆角底 + 白色三元几何键帽（方键 + 信号圆 + 空格药丸）
+            const int size = 32;
+            using (Bitmap bmp = new Bitmap(size, size))
             using (Graphics g = Graphics.FromImage(bmp))
             {
-                g.Clear(Color.FromArgb(16, 32, 42));
-                using (Pen border = new Pen(Color.FromArgb(53, 215, 196), 1.5f))
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.Clear(Color.Transparent);
+
+                using (GraphicsPath bgPath = CreateRoundedRectPath(0.5f, 0.5f, size - 1f, size - 1f, 7.2f))
+                using (LinearGradientBrush bgBrush = new LinearGradientBrush(
+                    new PointF(0f, 0f), new PointF(size, size), Color.FromArgb(0, 210, 180), Color.FromArgb(0, 73, 230)))
                 {
-                    g.DrawRectangle(border, 1, 2, 13, 11);
+                    ColorBlend blend = new ColorBlend();
+                    blend.Colors = new Color[]
+                    {
+                        Color.FromArgb(0, 210, 180),
+                        Color.FromArgb(0, 119, 194),
+                        Color.FromArgb(0, 73, 230)
+                    };
+                    blend.Positions = new float[] { 0.0f, 0.52f, 1.0f };
+                    bgBrush.InterpolationColors = blend;
+                    g.FillPath(bgBrush, bgPath);
                 }
-                using (Brush key = new SolidBrush(Color.FromArgb(79, 195, 247)))
+
+                float s = (size / 108f) * 0.86f;
+                float ox = (size - 108f * s) * 0.5f;
+                float oy = (size - 108f * s) * 0.5f;
+
+                using (SolidBrush white = new SolidBrush(Color.White))
                 {
-                    g.FillRectangle(key, 3, 5, 3, 2);
-                    g.FillRectangle(key, 7, 5, 3, 2);
-                    g.FillRectangle(key, 11, 5, 2, 2);
-                    g.FillRectangle(key, 4, 9, 8, 2);
+                    using (GraphicsPath sq = CreateRoundedRectPath(ox + 26f * s, oy + 28.5f * s, 25f * s, 25f * s, 7.5f * s))
+                    {
+                        g.FillPath(white, sq);
+                    }
+                    g.FillEllipse(white, ox + 57f * s, oy + 28.5f * s, 25f * s, 25f * s);
+                    using (GraphicsPath pill = CreateRoundedRectPath(ox + 26f * s, oy + 60.5f * s, 56f * s, 20f * s, 10f * s))
+                    {
+                        g.FillPath(white, pill);
+                    }
                 }
+
                 IntPtr hIcon = bmp.GetHicon();
                 try
                 {
@@ -793,18 +1058,143 @@ namespace CareKeyClipboard
         {
             base.OnHandleCreated(e);
             bool ok = RegisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.C);
+            _stopListener = false;
+            _pasteThread = new Thread(PasteListenerLoop);
+            _pasteThread.IsBackground = true;
+            _pasteThread.Name = "AirkeyPasteListener";
+            _pasteThread.Start();
+
             string tip = ok
-                ? "选中任意文字后按 Ctrl+Alt+C，自动复制并发送到手机。"
-                : "快捷键 Ctrl+Alt+C 可能被其他软件占用，可右键托盘手动发送。";
-            ShowBalloon("CareKey 剪贴板助手已启动", tip, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                ? "已开启手机瞬发粘贴；选中文字按 Ctrl+Alt+C 可传剪贴板到手机。"
+                : "已开启手机瞬发粘贴（Ctrl+Alt+C 可能被占用，可右键托盘发送）。";
+            ShowBalloon("Airkey 双向助手已启动", tip, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
+            _stopListener = true;
             UnregisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND);
+            try
+            {
+                int outLen, inLen;
+                using (SafeFileHandle h = NativeHid.OpenDevice(_vid, _pid, out outLen, out inLen))
+                {
+                    if (h != null) NativeHid.SendHelperHello(h, outLen, 0);
+                }
+            }
+            catch
+            {
+            }
             _tray.Visible = false;
             _tray.Dispose();
             base.OnFormClosing(e);
+        }
+
+        private void PasteListenerLoop()
+        {
+            PastePushAssembler asm = new PastePushAssembler();
+            while (!_stopListener)
+            {
+                int outLen, inLen;
+                SafeFileHandle handle = NativeHid.OpenDevice(_vid, _pid, out outLen, out inLen);
+                if (handle == null)
+                {
+                    for (int i = 0; i < 15 && !_stopListener; i++) Thread.Sleep(100);
+                    continue;
+                }
+
+                try
+                {
+                    asm.Reset();
+                    bool lastEnabled = _pasteEnabled;
+                    Stopwatch hbSw = Stopwatch.StartNew();
+                    NativeHid.SendHelperHello(handle, outLen, lastEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0);
+
+                    while (!_stopListener)
+                    {
+                        bool curEnabled = _pasteEnabled;
+                        if (curEnabled != lastEnabled)
+                        {
+                            lastEnabled = curEnabled;
+                            if (!NativeHid.SendHelperHello(handle, outLen, curEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0))
+                            {
+                                break;
+                            }
+                            hbSw.Restart();
+                        }
+                        else if (curEnabled && hbSw.ElapsedMilliseconds >= 4000)
+                        {
+                            if (Thread.VolatileRead(ref _sendingFlag) == 0)
+                            {
+                                if (!NativeHid.SendHelperHello(handle, outLen, NativeHid.HELPER_LEASE_SEC))
+                                {
+                                    break;
+                                }
+                                hbSw.Restart();
+                            }
+                        }
+
+                        byte[] rawFrame;
+                        int rr = NativeHid.ReadRawFrame(handle, inLen, 250, out rawFrame);
+                        if (rr < 0)
+                        {
+                            break;
+                        }
+                        if (rr == 0 || rawFrame == null || rawFrame[0] != NativeHid.MAGIC_PUSH)
+                        {
+                            continue;
+                        }
+                        if (!curEnabled)
+                        {
+                            continue;
+                        }
+
+                        PastePushResult res = asm.Feed(rawFrame);
+                        if (res == null) continue;
+
+                        if (res.IsError)
+                        {
+                            NativeHid.SendPasteAck(handle, outLen, res.MsgId, res.ErrorStatus, 0);
+                            continue;
+                        }
+                        if (res.IsComplete && res.Utf8Bytes != null)
+                        {
+                            string text = Encoding.UTF8.GetString(res.Utf8Bytes);
+                            bool copied = false;
+                            if (!_stopListener && !this.IsDisposed && this.IsHandleCreated)
+                            {
+                                try
+                                {
+                                    this.Invoke(new Action(delegate
+                                    {
+                                        copied = NativeHid.WriteClipboardTextSafe(text);
+                                    }));
+                                }
+                                catch
+                                {
+                                    copied = false;
+                                }
+                            }
+                            NativeHid.SendPasteAck(
+                                handle,
+                                outLen,
+                                res.MsgId,
+                                copied ? NativeHid.PASTE_ACK_OK : NativeHid.PASTE_ACK_ERR_CLIP,
+                                copied ? (ushort)res.Utf8Bytes.Length : (ushort)0
+                            );
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    handle.Dispose();
+                }
+
+                if (!_stopListener) Thread.Sleep(800);
+            }
         }
 
         protected override void WndProc(ref Message m)
@@ -880,7 +1270,7 @@ namespace CareKeyClipboard
                     SendResult res = NativeHid.SendText(text, _vid, _pid);
                     SafeBeginInvoke(new Action(delegate
                     {
-                        string title = res.Success ? "CareKey 已复制到手机" : "CareKey 发送失败";
+                        string title = res.Success ? "Airkey 已复制到手机" : "Airkey 发送失败";
                         ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
                     }));
                 }
@@ -888,7 +1278,7 @@ namespace CareKeyClipboard
                 {
                     SafeBeginInvoke(new Action(delegate
                     {
-                        ShowBalloon("CareKey 异常", ex.Message, ToolTipIcon.Error);
+                        ShowBalloon("Airkey 异常", ex.Message, ToolTipIcon.Error);
                     }));
                 }
                 finally
@@ -913,7 +1303,7 @@ namespace CareKeyClipboard
                     SendResult res = NativeHid.SendText(text, _vid, _pid);
                     SafeBeginInvoke(new Action(delegate
                     {
-                        string title = res.Success ? ("CareKey 发送成功 (" + source + ")") : "CareKey 发送失败";
+                        string title = res.Success ? ("Airkey 发送成功 (" + source + ")") : "Airkey 发送失败";
                         ShowBalloon(title, res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Error);
                     }));
                 }
@@ -921,7 +1311,7 @@ namespace CareKeyClipboard
                 {
                     SafeBeginInvoke(new Action(delegate
                     {
-                        ShowBalloon("CareKey 异常", ex.Message, ToolTipIcon.Error);
+                        ShowBalloon("Airkey 异常", ex.Message, ToolTipIcon.Error);
                     }));
                 }
                 finally
@@ -945,14 +1335,14 @@ namespace CareKeyClipboard
                     SendResult res = NativeHid.Ping(_vid, _pid);
                     SafeBeginInvoke(new Action(delegate
                     {
-                        ShowBalloon("CareKey 设备检测", res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
+                        ShowBalloon("Airkey 设备检测", res.Message, res.Success ? ToolTipIcon.Info : ToolTipIcon.Warning);
                     }));
                 }
                 catch (Exception ex)
                 {
                     SafeBeginInvoke(new Action(delegate
                     {
-                        ShowBalloon("CareKey 检测异常", ex.Message, ToolTipIcon.Error);
+                        ShowBalloon("Airkey 检测异常", ex.Message, ToolTipIcon.Error);
                     }));
                 }
                 finally
@@ -976,12 +1366,12 @@ namespace CareKeyClipboard
 try {
     Add-Type -TypeDefinition $csharpSource -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
 } catch {
-    $errMsg = "CareKey 助手初始化失败：" + $_.Exception.Message
+    $errMsg = "Airkey 助手初始化失败：" + $_.Exception.Message
     Write-Host "[ERROR] $errMsg" -ForegroundColor Red
     if ($modeArg -eq "--tray") {
         try {
             Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
-            [System.Windows.Forms.MessageBox]::Show($errMsg, "CareKey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            [System.Windows.Forms.MessageBox]::Show($errMsg, "Airkey 剪贴板助手", [System.Windows.Forms.MessageBoxButtons]::OK, [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         } catch {}
     }
     exit 2
@@ -992,7 +1382,36 @@ if ($modeArg -eq "--self-test") {
     if ($crc -ne 0x29B1) {
         throw ("CRC16 mismatch: got 0x{0:X4}, expected 0x29B1" -f $crc)
     }
-    Write-Host ("[SELF-TEST OK] Windows single-file .bat compiled & CRC16(123456789)=0x{0:X4}" -f $crc) -ForegroundColor Green
+    $sampleText = ("患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。`n" * 6)
+    $rawBytes = [System.Text.Encoding]::UTF8.GetBytes($sampleText)
+    $sampleCrc = [CareKeyClipboard.NativeHid]::Crc16Ccitt($rawBytes)
+    $asm = New-Object CareKeyClipboard.PastePushAssembler
+    $sf = New-Object byte[] 64
+    $sf[0] = 0xCC; $sf[1] = 0x01; $sf[2] = 5; $sf[3] = 1
+    $sf[4] = [byte]($rawBytes.Length -band 0xFF); $sf[5] = [byte](($rawBytes.Length -shr 8) -band 0xFF)
+    [void]$asm.Feed($sf)
+    $seq = 0; $off = 0
+    while ($off -lt $rawBytes.Length) {
+        $chunk = [Math]::Min(58, $rawBytes.Length - $off)
+        $df = New-Object byte[] 64
+        $df[0] = 0xCC; $df[1] = 0x02; $df[2] = 5; $df[3] = [byte]$chunk
+        $df[4] = [byte]($seq -band 0xFF); $df[5] = [byte](($seq -shr 8) -band 0xFF)
+        [Array]::Copy($rawBytes, $off, $df, 6, $chunk)
+        [void]$asm.Feed($df)
+        $off += $chunk; $seq++
+    }
+    $ef = New-Object byte[] 64
+    $ef[0] = 0xCC; $ef[1] = 0x03; $ef[2] = 5; $ef[3] = 1
+    $ef[4] = [byte]($sampleCrc -band 0xFF); $ef[5] = [byte](($sampleCrc -shr 8) -band 0xFF)
+    $res = $asm.Feed($ef)
+    if ($null -eq $res -or -not $res.IsComplete) {
+        throw "PastePushAssembler self-test did not complete"
+    }
+    $decoded = [System.Text.Encoding]::UTF8.GetString($res.Utf8Bytes)
+    if ($decoded -ne $sampleText) {
+        throw "PastePushAssembler text mismatch"
+    }
+    Write-Host ("[SELF-TEST OK] Windows single-file .bat compiled, CRC16(123456789)=0x{0:X4}, paste-push OK" -f $crc) -ForegroundColor Green
     exit 0
 }
 

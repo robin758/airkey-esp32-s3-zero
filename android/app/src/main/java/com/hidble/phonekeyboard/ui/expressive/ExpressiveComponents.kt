@@ -952,11 +952,9 @@ fun TopDualLinkBar(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val modeShort = when (unicodeMode) {
-        TypingEngine.MODE_GBK -> "GBK"
-        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六" else "Win十六"
-        TypingEngine.MODE_DECIMAL -> "十进制"
-        else -> "Alt+X"
+    val modeShort = when (TypingEngine.sanitizeMode(unicodeMode)) {
+        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac·Hex" else "Win·Hex"
+        else -> "Win·GBK"
     }
 
     Row(

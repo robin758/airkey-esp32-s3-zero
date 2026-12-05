@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -37,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -79,8 +81,16 @@ fun QuickModeSpeedSheet(
     unicodeMode: Int,
     speedLevel: Int,
     macHexEnabled: Boolean,
-    onSelectUnicodeMode: (Int) -> Unit,
+    autoSwitchEncodingEnabled: Boolean = true,
+    detectedHostOs: String? = null,
+    instantPasteEnabled: Boolean = true,
+    pcPasteReady: Boolean = false,
+    pcHelperOs: String? = null,
+    onSelectEncodingProfile: (Int, Boolean) -> Unit,
     onChangeSpeed: (Int) -> Unit,
+    onToggleAutoSwitchEncoding: (Boolean) -> Unit = {},
+    onToggleInstantPaste: (Boolean) -> Unit = {},
+    onOpenWinHexScript: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -111,42 +121,42 @@ fun QuickModeSpeedSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_GBK,
+                    title = "Windows · GBK（十进制）",
+                    subtitle = "医院 HIS / 默认中文 Win 首选，免配置（未开 Beta UTF-8）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_GBK, macHexEnabled) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_HEX && !macHexEnabled,
+                    title = "Windows · Unicode（十六进制）",
+                    subtitle = "全软件通吃、兼容 Beta UTF-8（需先跑注册表脚本并注销/重启）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, false) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_HEX && macHexEnabled,
+                    title = "macOS · Unicode（十六进制）",
+                    subtitle = "Mac 全软件通吃（Mac 端需选「Unicode 十六进制输入」）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, true) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenWinHexScript()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.tertiaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_GBK,
-                        title = "Windows GBK",
-                        subtitle = "医院 HIS 首选",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_HEX,
-                        title = if (macHexEnabled) "macOS 十六进制" else "Win 十六进制",
-                        subtitle = if (macHexEnabled) "Option+4位HEX" else "Alt+小键盘+",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_HEX) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_ALTX,
-                        title = "Alt + X",
-                        subtitle = "Word / 记事本",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_ALTX) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_DECIMAL,
-                        title = "Unicode 十进制",
-                        subtitle = "RichEdit 备用",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_DECIMAL) },
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = "Win 打中文全出「?」？说明系统开了 Beta UTF-8，点此一键部署注册表脚本改用 Win 十六进制 →",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                     )
                 }
 
@@ -184,6 +194,103 @@ fun QuickModeSpeedSheet(
                         )
                     }
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OrionTonalIcon(
+                            icon = Icons.Rounded.LaptopMac,
+                            accent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                            shape = MaterialShapes.Pill.toShape(),
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "按系统自动切换编码",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = when (detectedHostOs) {
+                                    "MAC" -> "已识别 macOS · 自动切为 macOS · Unicode（十六进制）"
+                                    "WIN" -> "已识别 Windows · 自动切为 Windows · GBK（十进制）"
+                                    else -> "识别到 Mac→Unicode十六进制，Win→GBK十进制"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (detectedHostOs != null) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = autoSwitchEncodingEnabled,
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAutoSwitchEncoding(it)
+                            }
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OrionTonalIcon(
+                            icon = Icons.Rounded.Bolt,
+                            accent = if (pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
+                            shape = MaterialShapes.SoftBurst.toShape(),
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "优先瞬发粘贴",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface
+                            )
+                            val osLabel = when (pcHelperOs) {
+                                "MAC" -> "macOS"
+                                "WIN" -> "Windows"
+                                else -> "电脑"
+                            }
+                            Text(
+                                text = if (pcPasteReady) {
+                                    "$osLabel 助手在线，整段约 0.2 秒秒出"
+                                } else {
+                                    "未检测到电脑助手，将自动走极速打字"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (pcPasteReady) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = instantPasteEnabled,
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleInstantPaste(it)
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -194,13 +301,17 @@ fun QuickModeSpeedSheet(
 fun OfflineScriptDeploySheet(
     options: List<OfflineScriptOption>,
     speedLevel: Int,
+    initialOptionId: String? = null,
     onStartDeploy: (OfflineScriptOption) -> Unit,
     onCopySource: (OfflineScriptOption) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedIdx by remember { mutableIntStateOf(0) }
+    val initialIndex = remember(options, initialOptionId) {
+        initialOptionId?.let { id -> options.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
+    }
+    var selectedIdx by remember(initialIndex) { mutableIntStateOf(initialIndex) }
     val current = options.getOrNull(selectedIdx) ?: return
 
     ModalBottomSheet(
@@ -229,9 +340,9 @@ fun OfflineScriptDeploySheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     options.forEachIndexed { index, opt ->
                         OrionSelectableCard(
@@ -239,7 +350,7 @@ fun OfflineScriptDeploySheet(
                             title = opt.title,
                             subtitle = opt.subtitle,
                             onClick = { selectedIdx = index },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }

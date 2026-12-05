@@ -2,7 +2,7 @@ name: Build ESP32-S3-Zero Firmware
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'feat/**' ]
     paths:
       - 'firmware/**'
       - '.github/workflows/build-firmware.yml'

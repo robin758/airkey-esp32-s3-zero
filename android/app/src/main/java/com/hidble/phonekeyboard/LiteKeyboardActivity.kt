@@ -195,6 +195,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var speedLevel by mutableIntStateOf(5)
     private var asciiAltEnabled by mutableStateOf(false)
     private var macHexEnabled by mutableStateOf(true)
+    private var autoSwitchEncodingEnabled by mutableStateOf(true)
+    private var lastAutoAppliedOs by mutableStateOf<String?>(null)
+    private var instantPasteEnabled by mutableStateOf(true)
     private var receiveEnabled by mutableStateOf(true)
     private var autoCopyEnabled by mutableStateOf(true)
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
@@ -298,6 +301,29 @@ class LiteKeyboardActivity : AppCompatActivity() {
             val templateLoadError by ClinicalTemplateStore.loadError.collectAsState()
             val aiConfig by AiPolishStore.config.collectAsState()
             val runtimeLogs by LogStore.entries.collectAsState()
+
+            val effectiveDetectedOs = when {
+                boardState.connected -> boardState.detectedHostOs ?: boardState.pcHelperOs
+                phoneHidState.connected -> detectPhoneHidHostOs(phoneHidState.deviceName)
+                else -> null
+            }
+
+            LaunchedEffect(
+                effectiveDetectedOs,
+                autoSwitchEncodingEnabled,
+                boardState.connected,
+                phoneHidState.connected
+            ) {
+                val anyConnected = boardState.connected || phoneHidState.connected
+                if (!anyConnected || effectiveDetectedOs == null) {
+                    lastAutoAppliedOs = null
+                    return@LaunchedEffect
+                }
+                if (!autoSwitchEncodingEnabled) return@LaunchedEffect
+                if (lastAutoAppliedOs == effectiveDetectedOs) return@LaunchedEffect
+                lastAutoAppliedOs = effectiveDetectedOs
+                applyAutoEncodingForOs(effectiveDetectedOs)
+            }
 
             LaunchedEffect(patientLoadError) {
                 val err = patientLoadError ?: return@LaunchedEffect
@@ -663,6 +689,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     speedLevel = speedLevel,
                                     asciiAltEnabled = asciiAltEnabled,
                                     macHexEnabled = macHexEnabled,
+                                    autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+                                    detectedHostOs = effectiveDetectedOs,
+                                    instantPasteEnabled = instantPasteEnabled,
                                     receiveEnabled = receiveEnabled,
                                     autoCopyEnabled = autoCopyEnabled,
                                     themeMode = themeMode,
@@ -689,13 +718,21 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
                                     },
                                     onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
-                                    onSelectUnicodeMode = { applyUnicodeMode(it) },
+                                    onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
                                     onChangeSpeed = { applySpeed(it) },
                                     onToggleAsciiAlt = { applyAsciiAlt(it) },
-                                    onToggleMacHex = { applyMacHex(it) },
+                                    onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
+                                    onToggleInstantPaste = { applyInstantPasteEnabled(it) },
                                     onToggleReceive = { applyReceiveEnabled(it) },
                                     onToggleAutoCopy = { applyAutoCopyEnabled(it) },
-                                    onOpenOfflineScriptDeploy = { vm.showOfflineDeploySheet = true },
+                                    onOpenOfflineScriptDeploy = {
+                                        vm.offlineDeployInitialOptionId = null
+                                        vm.showOfflineDeploySheet = true
+                                    },
+                                    onOpenWinHexScript = {
+                                        vm.offlineDeployInitialOptionId = "win_hex_reg"
+                                        vm.showOfflineDeploySheet = true
+                                    },
                                     onSelectThemeMode = { applyThemeMode(it) },
                                     onToggleDynamicColor = { applyDynamicColor(it) },
                                     onSelectPalette = { applyPalette(it) }
@@ -1075,8 +1112,20 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             unicodeMode = unicodeMode,
                             speedLevel = speedLevel,
                             macHexEnabled = macHexEnabled,
-                            onSelectUnicodeMode = { applyUnicodeMode(it) },
+                            autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+                            detectedHostOs = effectiveDetectedOs,
+                            instantPasteEnabled = instantPasteEnabled,
+                            pcPasteReady = boardState.pcPasteReady,
+                            pcHelperOs = boardState.pcHelperOs,
+                            onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
                             onChangeSpeed = { applySpeed(it) },
+                            onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
+                            onToggleInstantPaste = { applyInstantPasteEnabled(it) },
+                            onOpenWinHexScript = {
+                                vm.showQuickModeSheet = false
+                                vm.offlineDeployInitialOptionId = "win_hex_reg"
+                                vm.showOfflineDeploySheet = true
+                            },
                             onDismiss = { vm.showQuickModeSheet = false }
                         )
                     }
@@ -1085,8 +1134,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         OfflineScriptDeploySheet(
                             options = offlineOptions,
                             speedLevel = speedLevel,
+                            initialOptionId = vm.offlineDeployInitialOptionId,
                             onStartDeploy = { opt ->
                                 vm.showOfflineDeploySheet = false
+                                vm.offlineDeployInitialOptionId = null
                                 vm.outputController.launchOfflineScriptDeploy(
                                     context = this@LiteKeyboardActivity,
                                     option = opt,
@@ -1106,8 +1157,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             onCopySource = { opt ->
                                 copyOfflineScriptSource(opt)
                                 vm.showOfflineDeploySheet = false
+                                vm.offlineDeployInitialOptionId = null
                             },
-                            onDismiss = { vm.showOfflineDeploySheet = false }
+                            onDismiss = {
+                                vm.showOfflineDeploySheet = false
+                                vm.offlineDeployInitialOptionId = null
+                            }
                         )
                     }
 
@@ -1799,7 +1854,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun loadInitialPreferences() {
-        unicodeMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
+        val rawMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
+        unicodeMode = TypingEngine.sanitizeMode(rawMode)
+        if (unicodeMode != rawMode) {
+            prefs.edit().putInt(KEY_UNICODE_MODE, unicodeMode).apply()
+        }
         speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
         phrases = loadPhrases()
         rememberedDevice = LiteConnectionMemory.load(this)
@@ -1813,6 +1872,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         autoCopyEnabled = PcClipboardStore.isAutoCopyEnabled(this)
         asciiAltEnabled = PcClipboardStore.isAsciiAltEnabled(this)
         macHexEnabled = PcClipboardStore.isMacHexEnabled(this)
+        autoSwitchEncodingEnabled = PcClipboardStore.isAutoSwitchEncodingEnabled(this)
+        instantPasteEnabled = PcClipboardStore.isInstantPasteEnabled(this)
         themeMode = PcClipboardStore.getThemeMode(this)
         paletteId = PcClipboardStore.getPaletteId(this)
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
@@ -1829,6 +1890,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun computeDefaultBanner(board: BoardLinkSnapshot): StatusBannerState = when {
         board.connected && board.usbMounted == false ->
             StatusBannerState("手机已连开发板，但开发板 USB 尚未插入电脑", StatusTone.WARN)
+        board.connected && board.pcPasteReady && instantPasteEnabled -> {
+            val osLabel = when (board.pcHelperOs) {
+                "MAC" -> "macOS"
+                "WIN" -> "Windows"
+                else -> "PC"
+            }
+            StatusBannerState("双链路正常 · $osLabel 瞬发粘贴就绪（点击即整段秒出）", StatusTone.SUCCESS)
+        }
         board.connected && board.clipboardSubscribed ->
             StatusBannerState("双链路正常（手机↔板子↔电脑）· 双向剪贴板就绪", StatusTone.NORMAL)
         board.connected && board.hasClipboardChar && !receiveEnabled ->
@@ -1864,11 +1933,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
-    private fun applyUnicodeMode(mode: Int) {
-        unicodeMode = mode
-        prefs.edit().putInt(KEY_UNICODE_MODE, mode).apply()
-        KeyboardRuntime.hidProtocol()?.setUnicodeMode(mode)
-        BoardLink.setUnicodeMode(mode)
+    private fun applyEncodingProfile(mode: Int, macHex: Boolean) {
+        val safeMode = TypingEngine.sanitizeMode(mode)
+        unicodeMode = safeMode
+        prefs.edit().putInt(KEY_UNICODE_MODE, safeMode).apply()
+        if (safeMode == TypingEngine.MODE_HEX && macHexEnabled != macHex) {
+            macHexEnabled = macHex
+            PcClipboardStore.setMacHexEnabled(this, macHex)
+            BoardLink.setMacHexMode(macHex)
+        }
+        KeyboardRuntime.hidProtocol()?.setUnicodeMode(safeMode)
+        BoardLink.setUnicodeMode(safeMode)
     }
 
     private fun applySpeed(level: Int) {
@@ -1889,14 +1964,64 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
-    private fun applyMacHex(enabled: Boolean) {
-        macHexEnabled = enabled
-        PcClipboardStore.setMacHexEnabled(this, enabled)
-        BoardLink.setMacHexMode(enabled)
+    private fun applyAutoSwitchEncodingEnabled(enabled: Boolean) {
+        autoSwitchEncodingEnabled = enabled
+        PcClipboardStore.setAutoSwitchEncodingEnabled(this, enabled)
+        if (enabled) {
+            lastAutoAppliedOs = null
+        }
         showToast(
-            if (enabled) "十六进制已切换为 macOS 模式 (MAC_HEX=1)" else "十六进制已切换为 Windows 模式 (MAC_HEX=0)",
+            if (enabled) "已开启按电脑系统自动切换编码（Mac→Unicode十六进制，Win→GBK十进制）"
+            else "已关闭自动切换编码，将保持当前手动模式",
             false
         )
+    }
+
+    private fun detectPhoneHidHostOs(deviceName: String?): String? {
+        val name = deviceName?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            name.contains("macbook") ||
+                name.contains("imac") ||
+                name.contains("mac mini") ||
+                name.contains("mac studio") ||
+                name.contains("mac pro") ||
+                name.contains("macos") ||
+                name.contains("mac-") ||
+                Regex("\\bmac\\b").containsMatchIn(name) -> "MAC"
+            name.contains("windows") ||
+                name.contains("desktop-") ||
+                name.contains("laptop-") ||
+                name.contains("win10") ||
+                name.contains("win11") ||
+                name.contains("surface") ||
+                name.contains("thinkpad") -> "WIN"
+            else -> null
+        }
+    }
+
+    private fun applyAutoEncodingForOs(os: String) {
+        when (os) {
+            "MAC" -> {
+                if (unicodeMode == TypingEngine.MODE_HEX && macHexEnabled) return
+                applyEncodingProfile(TypingEngine.MODE_HEX, true)
+                LogStore.append(
+                    LogChannel.PHONE_BOARD,
+                    LogLevel.OK,
+                    "已识别 macOS，自动切为 macOS · Unicode（十六进制） (UMOD=1, MAC_HEX=1)"
+                )
+                showToast("已识别 macOS，自动切为 macOS · Unicode（十六进制）", false)
+            }
+            "WIN" -> {
+                if (unicodeMode == TypingEngine.MODE_GBK) return
+                applyEncodingProfile(TypingEngine.MODE_GBK, macHexEnabled)
+                LogStore.append(
+                    LogChannel.PHONE_BOARD,
+                    LogLevel.OK,
+                    "已识别 Windows，自动切为 Windows · GBK（十进制） (UMOD=2)"
+                )
+                showToast("已识别 Windows，自动切为 Windows · GBK（十进制）", false)
+            }
+        }
     }
 
     private fun applyReceiveEnabled(enabled: Boolean) {
@@ -1918,6 +2043,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun applyAutoCopyEnabled(enabled: Boolean) {
         autoCopyEnabled = enabled
         PcClipboardStore.setAutoCopyEnabled(this, enabled)
+    }
+
+    private fun applyInstantPasteEnabled(enabled: Boolean) {
+        instantPasteEnabled = enabled
+        PcClipboardStore.setInstantPasteEnabled(this, enabled)
+        showToast(
+            if (enabled) "已开启优先瞬发粘贴（电脑助手在线时整段秒出，离线自动降级极速打字）"
+            else "已关闭瞬发粘贴（始终走纯硬件键盘打字）",
+            false
+        )
     }
 
     private fun applyThemeMode(mode: Int) {
@@ -1993,18 +2128,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
             false -> "未挂载电脑 (仅供电或未插稳)"
             null -> "未知 / 待连接"
         }
-        val modeName = when (unicodeMode) {
-            TypingEngine.MODE_GBK -> "GBK"
-            TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac十六进制" else "Win十六进制"
-            TypingEngine.MODE_ALTX -> "Alt+X"
-            else -> "Unicode十进制"
+        val modeName = when (TypingEngine.sanitizeMode(unicodeMode)) {
+            TypingEngine.MODE_HEX -> if (macHexEnabled) "macOS·Unicode(十六进制)" else "Windows·Unicode(十六进制)"
+            else -> "Windows·GBK(十进制)"
         }
         val headers = listOf(
             "应用版本" to versionName,
             "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
             "手机↔硬件" to bleSummary,
             "硬件↔电脑" to usbSummary,
-            "输入参数" to "$modeName · ${speedLevel}档 · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
+            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
         )
         return LogStore.formatForExport(headers)
     }
@@ -2055,6 +2188,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             speedLevel = speedLevel,
             asciiAltEnabled = asciiAltEnabled,
             macHexEnabled = macHexEnabled,
+            instantPasteEnabled = instantPasteEnabled,
             fallbackDeviceName = rememberedDevice?.name,
             onNotConnected = { openConnectionActivity() },
             onToast = showToast

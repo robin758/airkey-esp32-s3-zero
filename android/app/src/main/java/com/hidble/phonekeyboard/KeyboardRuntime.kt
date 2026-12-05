@@ -69,7 +69,7 @@ object KeyboardRuntime {
                 }
             ).apply {
                 speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
-                unicodeMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
+                unicodeMode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
                 onGbkNumLockWarning = {
                     LogStore.append("GBK 模式需要目标电脑开启 NumLock")
                 }

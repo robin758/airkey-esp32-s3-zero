@@ -31,7 +31,7 @@ class HidKeyboardService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("CareKey Lite · 蓝牙输出运行中")
+            .setContentTitle("Airkey · 蓝牙输出运行中")
             .setContentText("蓝牙键盘连接保持中，可随时向电脑输入文字")
             .setSmallIcon(R.drawable.ic_notif_carekey)
             .setOngoing(true)

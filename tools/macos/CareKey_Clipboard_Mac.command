@@ -44,6 +44,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import os
+import select
 import subprocess
 import sys
 import time
@@ -60,11 +61,29 @@ MAX_BYTES = 32768
 
 MAGIC_REQ = 0xCA
 MAGIC_RSP = 0xCB
+MAGIC_PUSH = 0xCC
 
 CMD_START = 0x01
 CMD_DATA = 0x02
 CMD_END = 0x03
+CMD_CANCEL = 0x04
 CMD_PING = 0x10
+CMD_HELPER_HELLO = 0x20
+CMD_PASTE_ACK = 0x21
+
+PUSH_START = 0x01
+PUSH_DATA = 0x02
+PUSH_END = 0x03
+PUSH_CANCEL = 0x04
+
+PASTE_ACK_OK = 0x00
+PASTE_ACK_ERR_CRC = 0x01
+PASTE_ACK_ERR_SEQ = 0x02
+PASTE_ACK_ERR_CLIP = 0x03
+
+OS_CODE_MAC = 2
+HELPER_LEASE_SEC = 12
+HELPER_HEARTBEAT_SEC = 4.0
 
 RSP_ACK_OK = 0x00
 RSP_OK_SENT = 0x01
@@ -104,19 +123,90 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
-def build_frame(cmd: int, msg_id: int, arg16: int = 0, payload: bytes = b"") -> bytes:
+def build_frame(
+    cmd: int,
+    msg_id: int,
+    arg16: int = 0,
+    payload: bytes = b"",
+    meta: int | None = None,
+) -> bytes:
     if len(payload) > PAYLOAD_MAX:
         raise ValueError("payload exceeds 58 bytes")
     buf = bytearray(FRAME_SIZE)
     buf[0] = MAGIC_REQ
     buf[1] = cmd & 0xFF
     buf[2] = msg_id & 0xFF
-    buf[3] = len(payload) & 0xFF
+    buf[3] = (len(payload) if meta is None else meta) & 0xFF
     buf[4] = arg16 & 0xFF
     buf[5] = (arg16 >> 8) & 0xFF
     if payload:
         buf[HEADER_SIZE : HEADER_SIZE + len(payload)] = payload
     return bytes(buf)
+
+
+class PastePushAssembler:
+    """接收并重组固件经 Raw HID IN (0xCC) 推送的「手机 -> Mac 瞬发粘贴」文本。"""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.active = False
+        self.msg_id = 0
+        self.flags = 0
+        self.expected_len = 0
+        self.expected_seq = 0
+        self.buf = bytearray()
+
+    def feed(self, frame: bytes):
+        if len(frame) < FRAME_SIZE or frame[0] != MAGIC_PUSH:
+            return None
+        cmd = frame[1]
+        msg_id = frame[2]
+        meta = frame[3]
+        arg16 = frame[4] | (frame[5] << 8)
+
+        if cmd == PUSH_START:
+            if arg16 == 0 or arg16 > MAX_BYTES:
+                self.reset()
+                return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
+            self.active = True
+            self.msg_id = msg_id
+            self.flags = meta
+            self.expected_len = arg16
+            self.expected_seq = 0
+            self.buf = bytearray()
+            return None
+
+        if cmd == PUSH_CANCEL:
+            if self.active and msg_id == self.msg_id:
+                self.reset()
+            return None
+
+        if cmd == PUSH_DATA:
+            if not self.active or msg_id != self.msg_id:
+                return None
+            if arg16 != self.expected_seq or meta > PAYLOAD_MAX or len(self.buf) + meta > self.expected_len:
+                self.reset()
+                return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
+            if meta > 0:
+                self.buf.extend(frame[HEADER_SIZE : HEADER_SIZE + meta])
+            self.expected_seq += 1
+            return None
+
+        if cmd == PUSH_END:
+            if not self.active or msg_id != self.msg_id:
+                return None
+            raw = bytes(self.buf)
+            expected_len = self.expected_len
+            self.reset()
+            if len(raw) != expected_len:
+                return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
+            if crc16_ccitt(raw) != arg16:
+                return ("ERROR", msg_id, PASTE_ACK_ERR_CRC)
+            return ("COMPLETE", msg_id, raw)
+
+        return None
 
 
 def parse_response(frame: bytes) -> dict:
@@ -140,7 +230,7 @@ def describe_error(status: int, info: str) -> str:
         return "已发送到手机"
     if status == RSP_ERR_NO_PHONE:
         if info in ("NO_0x1237_SUB", "OLD_APP"):
-            return "手机已连蓝牙，但未安装双向版 CareKey Lite App"
+            return "手机已连蓝牙，但未安装双向版 Airkey App"
         return "手机蓝牙未连接 ESP32-S3-Zero"
     if status == RSP_ERR_TOO_LARGE:
         return "文本超过 32 KB 上限"
@@ -248,6 +338,7 @@ class CareKeyMacHid:
         self.device = None
         self._in_buf = (ctypes.c_uint8 * FRAME_SIZE)()
         self._rx_queue: deque[bytes] = deque()
+        self._push_queue: deque[bytes] = deque()
         self._cb = IOHIDReportCallback(self._on_input_report)
 
     def _on_input_report(self, _ctx, _result, _sender, _rtype, _report_id, report_ptr, report_len):
@@ -255,6 +346,8 @@ class CareKeyMacHid:
             raw = bytes(report_ptr[i] for i in range(FRAME_SIZE))
             if raw[0] == MAGIC_RSP:
                 self._rx_queue.append(raw)
+            elif raw[0] == MAGIC_PUSH:
+                self._push_queue.append(raw)
 
     @classmethod
     def _next_msg_id(cls) -> int:
@@ -315,7 +408,7 @@ class CareKeyMacHid:
             count = api.cf.CFSetGetCount(dev_set)
             if count <= 0:
                 self.close()
-                raise RuntimeError("未匹配到 CareKey Raw HID 设备")
+                raise RuntimeError("未匹配到 Airkey Raw HID 设备")
             arr = (ctypes.c_void_p * count)()
             api.cf.CFSetGetValues(dev_set, arr)
             self.device = api.cf.CFRetain(arr[0])
@@ -384,12 +477,32 @@ class CareKeyMacHid:
             return False, "等待 ESP32-S3-Zero 响应超时"
         ble_conn = bool(rsp["flags"] & 0x01)
         clip_sub = bool(rsp["flags"] & 0x02)
+        paste_on = bool(rsp["flags"] & 0x08)
         mtu = rsp["detail"]
+        paste_tag = " · 瞬发粘贴在线" if paste_on else ""
         if ble_conn and clip_sub:
-            return True, f"USB 与手机双向通道全部就绪（BLE MTU={mtu}）"
+            return True, f"USB 与手机双向通道全部就绪（BLE MTU={mtu}{paste_tag}）"
         if ble_conn:
-            return False, "USB 正常、手机已连蓝牙，但手机未订阅 0x1237（请安装双向版 CareKey Lite）"
-        return False, "USB Raw HID 正常，但手机尚未连接蓝牙"
+            return False, f"USB 正常、手机已连蓝牙，但手机未订阅 0x1237（请安装双向版 Airkey{paste_tag}）"
+        return False, f"USB Raw HID 正常，但手机尚未连接蓝牙{paste_tag}"
+
+    def send_helper_hello(self, lease_sec: int = HELPER_LEASE_SEC) -> None:
+        msg_id = self._next_msg_id()
+        self.write_frame(build_frame(CMD_HELPER_HELLO, msg_id, arg16=lease_sec, meta=OS_CODE_MAC))
+
+    def send_paste_ack(self, msg_id: int, status: int, byte_len: int = 0) -> None:
+        self.write_frame(build_frame(CMD_PASTE_ACK, msg_id, arg16=byte_len & 0xFFFF, meta=status))
+
+    def poll_push_frames(self, timeout_sec: float = 0.03) -> list[bytes]:
+        if not self._push_queue:
+            self.api.cf.CFRunLoopRunInMode(self.api.kCFRunLoopDefaultMode, timeout_sec, True)
+        out: list[bytes] = []
+        while self._push_queue:
+            out.append(self._push_queue.popleft())
+        # 防止共享模式下其他进程的 0xCB 响应在监听模式中堆积
+        if len(self._rx_queue) > 32:
+            self._rx_queue.clear()
+        return out
 
     def send_text(self, text: str) -> tuple[bool, str]:
         last_res = (False, "发送失败")
@@ -450,6 +563,15 @@ def read_clipboard() -> str:
     return res.stdout.decode("utf-8", errors="replace")
 
 
+def write_clipboard(text: str) -> bool:
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    env["LANG"] = "en_US.UTF-8"
+    env["LC_CTYPE"] = "UTF-8"
+    res = subprocess.run(["pbcopy"], input=text.encode("utf-8"), capture_output=True, check=False, env=env)
+    return res.returncode == 0
+
+
 def simulate_cmd_c(notify_on: bool = False) -> bool:
     res = subprocess.run(
         ["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'],
@@ -461,7 +583,7 @@ def simulate_cmd_c(notify_on: bool = False) -> bool:
         if "1002" in err or "assistive" in err.lower() or "not allowed" in err.lower():
             print("[WARN] 模拟 Cmd+C 需要辅助功能权限；建议将快捷指令输入设为「快捷指令输入」免权限传文本。", file=sys.stderr)
             if notify_on:
-                notify("CareKey 提示", "模拟复制缺少辅助功能权限，改发已有剪贴板（建议快捷指令设为接收文本）", True)
+                notify("Airkey 提示", "模拟复制缺少辅助功能权限，改发已有剪贴板（建议快捷指令设为接收文本）", True)
         return False
     time.sleep(0.18)
     return True
@@ -479,11 +601,11 @@ def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
         with CareKeyMacHid(vid, pid) as hid:
             ok, msg = hid.send_text(text)
         print(f"[{'OK' if ok else 'FAIL'}] {msg}")
-        notify("CareKey 已复制到手机" if ok else "CareKey 发送失败", msg, notify_on)
+        notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on)
         return 0 if ok else 1
     except Exception as e:
         print(f"[ERROR] {e}", file=sys.stderr)
-        notify("CareKey 发送失败", str(e), notify_on)
+        notify("Airkey 发送失败", str(e), notify_on)
         return 2
 
 
@@ -492,11 +614,11 @@ def run_ping(vid: int, pid: int, notify_on: bool) -> int:
         with CareKeyMacHid(vid, pid) as hid:
             ok, msg = hid.ping()
         print(f"[{'OK' if ok else 'WARN'}] {msg}")
-        notify("CareKey 设备检测", msg, notify_on)
+        notify("Airkey 设备检测", msg, notify_on)
         return 0 if ok else 1
     except Exception as e:
         print(f"[ERROR] {e}", file=sys.stderr)
-        notify("CareKey 设备检测失败", str(e), notify_on)
+        notify("Airkey 设备检测失败", str(e), notify_on)
         return 2
 
 
@@ -518,7 +640,7 @@ def run_watch(vid: int, pid: int, notify_on: bool) -> int:
 def run_self_test() -> int:
     check = crc16_ccitt(b"123456789")
     assert check == 0x29B1, f"CRC mismatch: 0x{check:04X}"
-    sample = "患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。\n" * 10
+    sample = "患者男，BP 120/80 mmHg，SpO₂ 98%，T 37.5℃。\n" * 10
     raw = sample.encode("utf-8")
     crc = crc16_ccitt(raw)
     frames = [build_frame(CMD_START, 7, arg16=len(raw))]
@@ -532,44 +654,181 @@ def run_self_test() -> int:
     for f in frames[1:-1]:
         reassembled.extend(f[HEADER_SIZE : HEADER_SIZE + f[3]])
     assert bytes(reassembled) == raw and crc16_ccitt(bytes(reassembled)) == crc
+
+    # 自检手机 -> Mac 瞬发粘贴 0xCC 帧重组与 CRC 校验
+    asm = PastePushAssembler()
+    push_frames = []
+    start_f = bytearray(FRAME_SIZE)
+    start_f[0], start_f[1], start_f[2], start_f[3] = MAGIC_PUSH, PUSH_START, 9, 1
+    start_f[4], start_f[5] = len(raw) & 0xFF, (len(raw) >> 8) & 0xFF
+    push_frames.append(bytes(start_f))
+    seq = 0
+    for i in range(0, len(raw), PAYLOAD_MAX):
+        chunk = raw[i : i + PAYLOAD_MAX]
+        df = bytearray(FRAME_SIZE)
+        df[0], df[1], df[2], df[3] = MAGIC_PUSH, PUSH_DATA, 9, len(chunk)
+        df[4], df[5] = seq & 0xFF, (seq >> 8) & 0xFF
+        df[HEADER_SIZE : HEADER_SIZE + len(chunk)] = chunk
+        push_frames.append(bytes(df))
+        seq += 1
+    end_f = bytearray(FRAME_SIZE)
+    end_f[0], end_f[1], end_f[2], end_f[3] = MAGIC_PUSH, PUSH_END, 9, 1
+    end_f[4], end_f[5] = crc & 0xFF, (crc >> 8) & 0xFF
+    push_frames.append(bytes(end_f))
+
+    final_ev = None
+    for pf in push_frames:
+        ev = asm.feed(pf)
+        if ev is not None:
+            final_ev = ev
+    assert final_ev is not None and final_ev[0] == "COMPLETE" and final_ev[1] == 9 and final_ev[2] == raw
+
     api = _MacIOKit()
     assert api.iokit.IOHIDManagerCreate is not None
-    print(f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, IOKit OK.")
+    print(f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, paste-push OK, IOKit OK.")
     return 0
 
 
-def interactive_menu(vid: int, pid: int, notify_on: bool) -> int:
+def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
     script_path = os.environ.get("CAREKEY_SCRIPT_PATH", "CareKey_Clipboard_Mac.command")
-    print("=" * 64)
-    print("  CareKey ESP32-S3-Zero macOS 双向剪贴板单文件助手")
-    print("=" * 64)
-    run_ping(vid, pid, False)
-    print("")
-    print("一键配置全局快捷键 Control+Option+C（复制并发送到手机）：")
-    print("  1. 打开自带「快捷指令 Shortcuts」→ 新建 → 拖入「运行 Shell 脚本」")
-    print(f'  2. 脚本框只填这一行："{script_path}"')
-    print("  3. 右上角 ⓘ → 勾选「用作快速操作」→ 添加键盘快捷键 Control+Option+C")
-    print("     （推荐同时把「运行 Shell 脚本」的输入设为「快捷指令输入」，零辅助功能权限！）")
-    print("-" * 64)
-    while True:
-        print("\n请选择操作： [1] 发送当前剪贴板  [2] 检测板子状态  [3] 临时监听 Cmd+C  [q] 退出")
-        try:
-            choice = input("> ").strip().lower()
-        except EOFError:
-            return 0
-        if choice == "1":
-            send_clipboard_text(read_clipboard(), vid, pid, notify_on)
-        elif choice == "2":
-            run_ping(vid, pid, False)
-        elif choice == "3":
-            run_watch(vid, pid, notify_on)
-        elif choice in ("q", "quit", "exit"):
-            return 0
+    print("=" * 66)
+    print("  Airkey ESP32-S3-Zero macOS 双向瞬发助手（手机秒贴 + 剪贴板回传）")
+    print("=" * 66)
+    if interactive:
+        print("已自动开启【手机 → Mac 瞬发粘贴】监听（保持本窗口打开即可，最小化不影响）：")
+        print("  • 手机点击发送 → 约 0.1~0.3 秒整段秒贴进当前光标（免辅助功能权限）")
+        print("  • 快捷键配置：在「快捷指令」里新建「运行 Shell 脚本」，填入：")
+        print(f'    "{script_path}"')
+        print("  • 控制台命令（输入字母回车）：[s] 发剪贴板给手机  [p] 检测状态  [w] 开关Cmd+C自动发  [q] 退出")
+        print("-" * 66)
+    else:
+        print("已启动后台监听模式（按 Ctrl+C 退出）...")
+
+    hid: CareKeyMacHid | None = None
+    asm = PastePushAssembler()
+    last_hb = 0.0
+    last_connect_try = 0.0
+    watch_enabled = False
+    last_clip = read_clipboard()
+    last_pasted_text = ""
+    last_clip_poll = 0.0
+    disconnected_announced = False
+
+    def close_hid(send_offline: bool):
+        nonlocal hid
+        if hid is not None:
+            if send_offline:
+                try:
+                    hid.send_helper_hello(0)
+                except Exception:
+                    pass
+            hid.close()
+            hid = None
+
+    try:
+        while True:
+            now = time.monotonic()
+
+            if hid is None:
+                if now - last_connect_try >= 1.5:
+                    last_connect_try = now
+                    try:
+                        cand = CareKeyMacHid(vid, pid)
+                        cand.open()
+                        cand.send_helper_hello(HELPER_LEASE_SEC)
+                        hid = cand
+                        asm.reset()
+                        last_hb = now
+                        disconnected_announced = False
+                        ok, status_msg = hid.ping()
+                        print(f"[ONLINE] 瞬发粘贴已就绪 | {status_msg}", flush=True)
+                    except Exception as e:
+                        if not disconnected_announced:
+                            print(f"[WAIT] 等待插入双向固件 ESP32-S3-Zero... ({e})", flush=True)
+                            disconnected_announced = True
+                time.sleep(0.08)
+            else:
+                try:
+                    if now - last_hb >= HELPER_HEARTBEAT_SEC:
+                        hid.send_helper_hello(HELPER_LEASE_SEC)
+                        last_hb = now
+
+                    for pf in hid.poll_push_frames(0.03):
+                        ev = asm.feed(pf)
+                        if ev is None:
+                            continue
+                        kind, mid, data = ev
+                        if kind == "COMPLETE":
+                            text = data.decode("utf-8", errors="replace")
+                            if write_clipboard(text):
+                                last_pasted_text = text
+                                last_clip = text
+                                hid.send_paste_ack(mid, PASTE_ACK_OK, len(data))
+                                preview = text.replace("\n", " ")[:24]
+                                print(
+                                    f"[PASTE] 已瞬发粘贴 {len(text)} 字（{len(data)} B）：{preview}{'…' if len(text) > 24 else ''}",
+                                    flush=True,
+                                )
+                            else:
+                                hid.send_paste_ack(mid, PASTE_ACK_ERR_CLIP, 0)
+                                print("[FAIL] 写入 macOS 剪贴板失败", file=sys.stderr, flush=True)
+                        elif kind == "ERROR":
+                            hid.send_paste_ack(mid, int(data), 0)
+                            print(f"[WARN] 收到异常瞬发粘贴帧 (err={data})，已通知手机降级打字", file=sys.stderr, flush=True)
+
+                    if watch_enabled and now - last_clip_poll >= 0.3:
+                        last_clip_poll = now
+                        cur = read_clipboard()
+                        if cur and cur != last_clip and cur != last_pasted_text:
+                            last_clip = cur
+                            ok, msg = hid.send_text(cur)
+                            print(f"[{'OK' if ok else 'FAIL'}] Cmd+C 自动发送：{msg}", flush=True)
+                            notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on)
+                except Exception as e:
+                    print(f"[WARN] USB 连接中断，等待重新插回板子... ({e})", flush=True)
+                    close_hid(send_offline=False)
+                    disconnected_announced = True
+                    last_connect_try = now
+
+            if interactive:
+                try:
+                    ready_in, _, _ = select.select([sys.stdin], [], [], 0)
+                except Exception:
+                    ready_in = []
+                if ready_in:
+                    line = sys.stdin.readline()
+                    if not line:
+                        break
+                    choice = line.strip().lower()
+                    if choice in ("q", "quit", "exit"):
+                        break
+                    elif choice in ("s", "1"):
+                        if hid is None:
+                            print("[WARN] 板子未连接，无法发送", flush=True)
+                        else:
+                            ok, msg = hid.send_text(read_clipboard())
+                            print(f"[{'OK' if ok else 'FAIL'}] {msg}", flush=True)
+                    elif choice in ("p", "2"):
+                        if hid is None:
+                            print("[WARN] 板子未连接", flush=True)
+                        else:
+                            ok, msg = hid.ping()
+                            print(f"[{'OK' if ok else 'WARN'}] {msg}", flush=True)
+                    elif choice in ("w", "3"):
+                        watch_enabled = not watch_enabled
+                        last_clip = read_clipboard()
+                        print(f"[INFO] Cmd+C 自动发往手机已{'开启' if watch_enabled else '关闭'}", flush=True)
+    except KeyboardInterrupt:
+        print("\n已停止 Airkey 助手。")
+    finally:
+        close_hid(send_offline=True)
+    return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="CareKey ESP32-S3-Zero macOS 单文件剪贴板工具")
+    parser = argparse.ArgumentParser(description="Airkey ESP32-S3-Zero macOS 单文件双向助手")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument("--listen", action="store_true", help="后台常驻监听手机瞬发粘贴（免辅助功能权限）")
     group.add_argument("--copy-and-send", action="store_true", help="模拟 Cmd+C 复制选中文字并发送到手机")
     group.add_argument("--send", action="store_true", help="直接发送当前剪贴板文本")
     group.add_argument("--watch", action="store_true", help="监听 Cmd+C 自动发送到手机")
@@ -586,6 +845,8 @@ def main() -> int:
 
     notify_on = not args.no_notify
 
+    if args.listen:
+        return run_listen(args.vid, args.pid, notify_on, interactive=False)
     if args.ping:
         return run_ping(args.vid, args.pid, notify_on)
     if args.watch:
@@ -600,7 +861,7 @@ def main() -> int:
 
     # 无参数调用：
     # - 被「快捷指令 Shortcuts」后台调用（无交互终端）时，直接发送传入选中文本，或自动模拟 Cmd+C 复制并发送
-    # - 被 Finder 双击打开（有交互终端）时，进入简洁检测与测试菜单
+    # - 被 Finder 双击打开（有交互终端）时，立即进入双向瞬发守护模式（同时支持快捷发送/检测）
     if not sys.stdin.isatty():
         piped = sys.stdin.read()
         if piped and piped.strip():
@@ -608,7 +869,7 @@ def main() -> int:
         simulate_cmd_c(notify_on)
         return send_clipboard_text(read_clipboard(), args.vid, args.pid, notify_on)
 
-    return interactive_menu(args.vid, args.pid, notify_on)
+    return run_listen(args.vid, args.pid, notify_on, interactive=True)
 
 
 if __name__ == "__main__":

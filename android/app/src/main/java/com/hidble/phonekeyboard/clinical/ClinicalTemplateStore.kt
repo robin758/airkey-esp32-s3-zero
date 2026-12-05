@@ -397,7 +397,7 @@ object ClinicalTemplateStore {
 
     fun suggestedExportFileName(): String {
         val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        return "CareKey_模板库_$date.json"
+        return "Airkey_模板库_$date.json"
     }
 
     /**

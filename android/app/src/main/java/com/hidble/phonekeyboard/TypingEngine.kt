@@ -167,10 +167,11 @@ class TypingEngine(
 
     companion object {
         // 中文输入模式（与固件 UMOD 一致）
-        const val MODE_DECIMAL = 0 // Alt + 0 + 十进制 Unicode 码点（RichEdit 应用）
-        const val MODE_HEX = 1     // Alt + Numpad+ + 十六进制（需 EnableHexNumpad 注册表 + NumLock；Win11 记事本无效）
-        const val MODE_GBK = 2     // Alt + 十进制 GBK 机内码（仅中文版 Windows）
-        const val MODE_ALTX = 3    // 十六进制码 + Alt+X（Win11 记事本/Word 等；无需注册表/NumLock）——默认
+        const val MODE_HEX = 1     // Unicode 十六进制（Win: Alt+小键盘++HEX；Mac: Option+4位HEX）
+        const val MODE_GBK = 2     // Windows GBK 十进制（Alt+小键盘机内码，默认）
+
+        /** 将旧版本残留的 Decimal(0)/Alt+X(3) 平滑迁移回 GBK(2) */
+        fun sanitizeMode(mode: Int): Int = if (mode == MODE_HEX) MODE_HEX else MODE_GBK
 
         private const val KEY_DOWN_MS = 15
         private const val KEY_UP_MS = 15
@@ -312,25 +313,7 @@ class TypingEngine(
     }
 
     private suspend fun typeUnicodeLocked(cp: Int, control: TextOutputControl?) {
-        when (unicodeMode) {
-            MODE_ALTX -> {
-                val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
-                queue(0, 0, CHAR_GAP_MS, control)
-                val u = asciiToHid('U') ?: return
-                queue(u.first, u.second, KEY_DOWN_MS, control)
-                queue(0, 0, CHAR_GAP_MS, control)
-                val plus = asciiToHid('+') ?: return
-                queue(plus.first, plus.second, KEY_DOWN_MS, control)
-                queue(0, 0, CHAR_GAP_MS, control)
-                for (ch in digits) {
-                    val hit = asciiToHid(ch) ?: return
-                    queue(hit.first, hit.second, KEY_DOWN_MS, control)
-                    queue(0, 0, CHAR_GAP_MS, control)
-                }
-                delay(scaled(ALT_PRE_MS))
-                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_X, KEY_DOWN_MS, control)
-                queue(0, 0, ALT_FINAL_MS, control)
-            }
+        when (sanitizeMode(unicodeMode)) {
             MODE_HEX -> {
                 val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
                 queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_KP_PLUS, KEY_DOWN_MS, control)
@@ -343,7 +326,7 @@ class TypingEngine(
                 delay(scaled(ALT_PRE_MS))
                 queue(0, 0, ALT_FINAL_MS, control)
             }
-            MODE_GBK -> {
+            else -> { // MODE_GBK：Alt + 小键盘 GBK 十进制机内码
                 val gbk = gbkValue(cp)
                 val digits = if (gbk != null) gbk.toString() else "0$cp"
                 // 主机回报 NumLock 关闭时，模拟一次完整的 NumLock 按下 + 抬起，再等待 LED 更新
@@ -360,15 +343,6 @@ class TypingEngine(
                     gbkNumLockWarned = true
                     onGbkNumLockWarning?.invoke()
                 }
-                for (ch in digits) {
-                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS, control)
-                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
-                }
-                delay(scaled(ALT_PRE_MS))
-                queue(0, 0, ALT_FINAL_MS, control)
-            }
-            else -> { // MODE_DECIMAL：Alt+0+十进制（必须带前导 0，否则 Windows 按 ANSI 码页取模）
-                val digits = "0$cp"
                 for (ch in digits) {
                     queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS, control)
                     queue(HidKeys.MOD_LEFTALT, 0, 0, control)

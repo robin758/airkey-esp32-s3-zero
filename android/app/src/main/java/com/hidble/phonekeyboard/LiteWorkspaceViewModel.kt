@@ -151,6 +151,7 @@ class LiteWorkspaceViewModel : ViewModel() {
     // 弹窗 / 底部抽屉状态
     var showQuickModeSheet by mutableStateOf(false)
     var showOfflineDeploySheet by mutableStateOf(false)
+    var offlineDeployInitialOptionId by mutableStateOf<String?>(null)
     var addDatedRecordStage by mutableStateOf<RecordStage?>(null)
     var editingCourseGroup by mutableStateOf<Pair<String, CourseNoteGroup>?>(null)
     var templatePickerMode by mutableStateOf<TemplatePickerMode?>(null)

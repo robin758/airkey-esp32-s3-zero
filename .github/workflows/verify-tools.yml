@@ -2,7 +2,7 @@ name: Verify PC Clipboard Scripts
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'feat/**' ]
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'

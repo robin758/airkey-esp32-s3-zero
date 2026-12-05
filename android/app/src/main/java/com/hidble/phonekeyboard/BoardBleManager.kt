@@ -16,7 +16,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
@@ -38,7 +40,10 @@ data class BoardLinkSnapshot(
     val deviceName: String? = null,
     val usbMounted: Boolean? = null,
     val hasClipboardChar: Boolean = false,
-    val clipboardSubscribed: Boolean = false
+    val clipboardSubscribed: Boolean = false,
+    val pcPasteReady: Boolean = false,
+    val pcHelperOs: String? = null,
+    val detectedHostOs: String? = null
 )
 
 /**
@@ -114,6 +119,13 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var connecting = false
     @Volatile private var clipboardSubscribed = false
     @Volatile private var usbMounted: Boolean? = null
+    @Volatile private var pcPasteReady = false
+    @Volatile private var pcHelperOs: String? = null
+    @Volatile private var detectedHostOs: String? = null
+    @Volatile private var syncedSpeed: Int? = null
+    @Volatile private var syncedUmod: Int? = null
+    @Volatile private var syncedAsciiAlt: Boolean? = null
+    @Volatile private var syncedMacHex: Boolean? = null
     @Volatile private var connectedAddress: String? = null
     @Volatile private var connectedDeviceName: String? = null
     @Volatile private var pendingAddress: String? = null
@@ -125,6 +137,7 @@ class BoardBleManager(private val context: Context) {
     private var activeOp: GattOp? = null
     private val gattOpQueue = ArrayDeque<GattOp>()
     private var pendingCommandAck: CompletableDeferred<String>? = null
+    private var pendingAckFilter: ((String) -> Boolean)? = null
     private var pendingConnectResult: CompletableDeferred<Boolean>? = null
 
     private val _state = MutableStateFlow(BoardLinkSnapshot())
@@ -188,7 +201,10 @@ class BoardBleManager(private val context: Context) {
             deviceName = connectedDeviceName,
             usbMounted = if (ready) usbMounted else null,
             hasClipboardChar = ready && clipboardCharacteristic != null,
-            clipboardSubscribed = ready && clipboardSubscribed
+            clipboardSubscribed = ready && clipboardSubscribed,
+            pcPasteReady = ready && pcPasteReady,
+            pcHelperOs = if (ready && pcPasteReady) pcHelperOs else null,
+            detectedHostOs = if (ready) detectedHostOs else null
         )
     }
 
@@ -322,6 +338,9 @@ class BoardBleManager(private val context: Context) {
     fun isClipboardBridgeReady(): Boolean = ready && clipboardSubscribed
     fun hasClipboardCharacteristic(): Boolean = ready && clipboardCharacteristic != null
     fun isUsbMounted(): Boolean? = if (ready) usbMounted else null
+    fun isPcPasteReady(): Boolean = ready && pcPasteReady
+    fun pcHelperOs(): String? = if (ready && pcPasteReady) pcHelperOs else null
+    fun detectedHostOs(): String? = if (ready) detectedHostOs else null
     fun currentAddress(): String? = connectedAddress
     fun currentDeviceName(): String? = connectedDeviceName
 
@@ -403,6 +422,7 @@ class BoardBleManager(private val context: Context) {
             }
             pendingCommandAck?.cancel(CancellationException("Board output stopped"))
             pendingCommandAck = null
+            pendingAckFilter = null
             // 只移除排队中的字符写入，保留可能存在的 CCCD 切换操作
             val retainedDescs = gattOpQueue.filterIsInstance<GattOp.WriteDesc>()
             gattOpQueue.clear()
@@ -438,6 +458,7 @@ class BoardBleManager(private val context: Context) {
                         dropRemainingChunksOfCommandLocked(op.cmdId)
                         pendingCommandAck?.completeExceptionally(IllegalStateException("BLE 写入命令失败"))
                         pendingCommandAck = null
+                        pendingAckFilter = null
                         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 调用返回失败")
                         dispatchError("发送命令失败")
                         continue
@@ -496,14 +517,21 @@ class BoardBleManager(private val context: Context) {
         chunk: ByteArray
     ): Boolean {
         return try {
+            val useNoRsp =
+                (characteristic.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+            val writeType = if (useNoRsp) {
+                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            } else {
+                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 targetGatt.writeCharacteristic(
                     characteristic,
                     chunk,
-                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                    writeType
                 ) == BluetoothStatusCodes.SUCCESS
             } else {
-                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                characteristic.writeType = writeType
                 @Suppress("DEPRECATION")
                 characteristic.value = chunk
                 @Suppress("DEPRECATION")
@@ -595,6 +623,13 @@ class BoardBleManager(private val context: Context) {
         connecting = false
         clipboardSubscribed = false
         usbMounted = null
+        pcPasteReady = false
+        pcHelperOs = null
+        detectedHostOs = null
+        syncedSpeed = null
+        syncedUmod = null
+        syncedAsciiAlt = null
+        syncedMacHex = null
         pendingSubscribeStep = SUB_STEP_NONE
         gattOpBusy = false
         activeOp = null
@@ -604,6 +639,7 @@ class BoardBleManager(private val context: Context) {
         pendingAddress = null
         pendingCommandAck?.cancel(CancellationException(cancelReason))
         pendingCommandAck = null
+        pendingAckFilter = null
     }
 
     /** 必须在 gattLock 内调用 */
@@ -643,7 +679,12 @@ class BoardBleManager(private val context: Context) {
     /** 串行发送单条命令并等待固件返回对应应答（OK / ERR:... / DBG:...） */
     suspend fun sendCommandAwait(command: String, timeoutMs: Long = 15_000): String =
         commandMutex.withLock {
-            awaitSingleCommandAck(command, timeoutMs)
+            val filter: (String) -> Boolean = if (command.equals("DEBUG", ignoreCase = true)) {
+                { it.startsWith("DBG:") || it.startsWith("ERR") }
+            } else {
+                { true }
+            }
+            awaitSingleCommandAck(command, timeoutMs, filter)
         }
 
     /** 串行拆分发送文本，逐条等待固件对应 ACK，消除多行/长块 ACK 错位 */
@@ -659,7 +700,108 @@ class BoardBleManager(private val context: Context) {
             lastResp
         }
 
-    private suspend fun awaitSingleCommandAck(command: String, timeoutMs: Long): String {
+    /** 仅在连接内参数变更时才串行同步，消除每次点击发送前的 4 次 BLE 往返延迟 */
+    suspend fun ensureTypingConfigSynced(
+        speedLevel: Int,
+        unicodeMode: Int,
+        asciiAltEnabled: Boolean,
+        macHexEnabled: Boolean
+    ) {
+        if (syncedSpeed != speedLevel) {
+            val resp = sendCommandAwait("SPEED:$speedLevel")
+            if (resp.startsWith("ERR")) error(resp)
+            syncedSpeed = speedLevel
+        }
+        if (syncedUmod != unicodeMode) {
+            val resp = sendCommandAwait("UMOD:$unicodeMode")
+            if (resp.startsWith("ERR")) error(resp)
+            syncedUmod = unicodeMode
+        }
+        if (syncedAsciiAlt != asciiAltEnabled) {
+            val resp = sendCommandAwait("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}")
+            if (resp.startsWith("ERR")) error(resp)
+            syncedAsciiAlt = asciiAltEnabled
+        }
+        if (syncedMacHex != macHexEnabled) {
+            val resp = sendCommandAwait("MAC_HEX:${if (macHexEnabled) 1 else 0}")
+            if (resp.startsWith("ERR")) error(resp)
+            syncedMacHex = macHexEnabled
+        }
+    }
+
+    fun invalidateConfigSync() {
+        syncedSpeed = null
+        syncedUmod = null
+        syncedAsciiAlt = null
+        syncedMacHex = null
+    }
+
+    /**
+     * 双向 Raw HID 瞬发粘贴：经 BLE 0x1235 高速推送 Base64 分片，板子通过 Raw HID (0xCC) 传给电脑剪贴板
+     * 并自动发硬件 Ctrl+V / Cmd+V；返回 "OK:PASTED" 或 "ERR:PASTE_*"（供上层无感降级打字）。
+     */
+    suspend fun sendInstantPasteAwait(
+        text: String,
+        autoPaste: Boolean = true,
+        timeoutMs: Long = 4500L
+    ): String = commandMutex.withLock {
+        val utf8 = text.toByteArray(Charsets.UTF_8)
+        if (utf8.isEmpty()) return@withLock "OK:PASTED"
+        if (utf8.size > 32 * 1024) return@withLock "ERR:PASTE_TOO_LARGE"
+        val crc = crc16Ccitt(utf8)
+        val beginCmd = String.format(
+            Locale.US,
+            "PASTE_BEGIN:%d:%04X:%d",
+            utf8.size,
+            crc,
+            if (autoPaste) 1 else 0
+        )
+
+        synchronized(gattLock) {
+            if (!ready || cmdCharacteristic == null || gatt == null) {
+                error("外接键盘板未连接")
+            }
+            if (!enqueueSingleCommandLocked(beginCmd)) {
+                error("发送命令失败：开发板未就绪")
+            }
+            // 每片 162 字节（3 的倍数，Base64 恰好 216 字符，加前缀共 227 字节，单包塞入 MTU=247）
+            val rawChunkSize = 162
+            var offset = 0
+            while (offset < utf8.size) {
+                val end = minOf(offset + rawChunkSize, utf8.size)
+                val b64 = Base64.encodeToString(utf8, offset, end - offset, Base64.NO_WRAP)
+                if (!enqueueSingleCommandLocked("PASTE_B64:$b64")) {
+                    error("发送命令失败：开发板未就绪")
+                }
+                offset = end
+            }
+        }
+
+        awaitSingleCommandAck("PASTE_END", timeoutMs) { resp ->
+            resp == "OK:PASTED" || resp.startsWith("ERR")
+        }
+    }
+
+    private fun crc16Ccitt(data: ByteArray): Int {
+        var crc = 0xFFFF
+        for (b in data) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if ((crc and 0x8000) != 0) {
+                    ((crc shl 1) xor 0x1021) and 0xFFFF
+                } else {
+                    (crc shl 1) and 0xFFFF
+                }
+            }
+        }
+        return crc
+    }
+
+    private suspend fun awaitSingleCommandAck(
+        command: String,
+        timeoutMs: Long,
+        accept: (String) -> Boolean = { true }
+    ): String {
         val ack = CompletableDeferred<String>()
         val dispatched: Boolean
         synchronized(gattLock) {
@@ -668,9 +810,11 @@ class BoardBleManager(private val context: Context) {
             }
             pendingCommandAck?.cancel(CancellationException("Superseded"))
             pendingCommandAck = ack
+            pendingAckFilter = accept
             dispatched = enqueueSingleCommandLocked(command)
             if (!dispatched) {
                 pendingCommandAck = null
+                pendingAckFilter = null
             }
         }
         if (!dispatched) error("发送命令失败：开发板未就绪")
@@ -681,7 +825,10 @@ class BoardBleManager(private val context: Context) {
             throw e
         } finally {
             synchronized(gattLock) {
-                if (pendingCommandAck === ack) pendingCommandAck = null
+                if (pendingCommandAck === ack) {
+                    pendingCommandAck = null
+                    pendingAckFilter = null
+                }
             }
         }
     }
@@ -753,10 +900,18 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    fun setSpeed(level: Int) { sendCommand("SPEED:$level") }
-    fun setUnicodeMode(mode: Int) { sendCommand("UMOD:$mode") }
-    fun setAsciiAltInGbk(enabled: Boolean) { sendCommand("ASCII_ALT:${if (enabled) 1 else 0}") }
-    fun setMacHexMode(enabled: Boolean) { sendCommand("MAC_HEX:${if (enabled) 1 else 0}") }
+    fun setSpeed(level: Int) {
+        if (sendCommand("SPEED:$level")) syncedSpeed = level
+    }
+    fun setUnicodeMode(mode: Int) {
+        if (sendCommand("UMOD:$mode")) syncedUmod = mode
+    }
+    fun setAsciiAltInGbk(enabled: Boolean) {
+        if (sendCommand("ASCII_ALT:${if (enabled) 1 else 0}")) syncedAsciiAlt = enabled
+    }
+    fun setMacHexMode(enabled: Boolean) {
+        if (sendCommand("MAC_HEX:${if (enabled) 1 else 0}")) syncedMacHex = enabled
+    }
     fun sendKey(key: String) { sendCommand("KEY:$key") }
     fun sendMod(combo: String) { sendCommand("MOD:$combo") }
 
@@ -765,7 +920,7 @@ class BoardBleManager(private val context: Context) {
         return try {
             bluetoothAdapter?.bondedDevices.orEmpty().filter { d ->
                 val n = try { d.name } catch (_: SecurityException) { null } ?: ""
-                n.contains("ESP32", true) || n.contains("CareKey", true) || n.contains("Keyboard", true)
+                n.contains("ESP32", true) || n.contains("Airkey", true) || n.contains("CareKey", true) || n.contains("Keyboard", true)
             }
         } catch (_: SecurityException) { emptyList() }
     }
@@ -815,8 +970,9 @@ class BoardBleManager(private val context: Context) {
                 return
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                Log.d(TAG, "Connected, requesting MTU")
-                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，请求协商 MTU=247")
+                Log.d(TAG, "Connected, requesting high priority + MTU")
+                runCatching { callbackGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，启用高速连接间隔并请求 MTU=247")
                 if (!callbackGatt.requestMtu(247)) callbackGatt.discoverServices()
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.removeCallbacks(connectionTimeout)
@@ -947,6 +1103,7 @@ class BoardBleManager(private val context: Context) {
                     }
                     pendingCommandAck?.completeExceptionally(IllegalStateException("特征值写入失败 (GATT status=$status)"))
                     pendingCommandAck = null
+                    pendingAckFilter = null
                 }
                 pumpNextGattOpLocked()
             }
@@ -1034,14 +1191,70 @@ class BoardBleManager(private val context: Context) {
                     data.startsWith("STATUS:USB=0") -> {
                         val changed = usbMounted != false
                         usbMounted = false
+                        pcPasteReady = false
+                        pcHelperOs = null
+                        detectedHostOs = null
                         publishState()
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
                         }
                     }
+                    data.startsWith("STATUS:OS=") -> {
+                        val nextOs = when {
+                            data.contains("OS=MAC", ignoreCase = true) -> "MAC"
+                            data.contains("OS=WIN", ignoreCase = true) -> "WIN"
+                            else -> null
+                        }
+                        val changed = detectedHostOs != nextOs
+                        detectedHostOs = nextOs
+                        publishState()
+                        if (changed && nextOs != null) {
+                            val osLabel = if (nextOs == "MAC") "macOS" else "Windows"
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel ($data)")
+                        }
+                    }
+                    data.startsWith("STATUS:PASTE=1") -> {
+                        val nextOs = when {
+                            data.contains("OS=MAC", ignoreCase = true) -> "MAC"
+                            data.contains("OS=WIN", ignoreCase = true) -> "WIN"
+                            else -> null
+                        }
+                        val changed = !pcPasteReady || pcHelperOs != nextOs
+                        pcPasteReady = true
+                        pcHelperOs = nextOs
+                        if (nextOs != null) detectedHostOs = nextOs
+                        publishState()
+                        if (changed) {
+                            val osLabel = when (nextOs) {
+                                "MAC" -> "macOS"
+                                "WIN" -> "Windows"
+                                else -> "PC"
+                            }
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
+                        }
+                    }
+                    data.startsWith("STATUS:PASTE=0") -> {
+                        val changed = pcPasteReady
+                        pcPasteReady = false
+                        pcHelperOs = null
+                        publishState()
+                        if (changed) {
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
+                        }
+                    }
                     data.startsWith("DBG:") -> {
                         if (data.contains("mount=1")) usbMounted = true
                         else if (data.contains("mount=0")) usbMounted = false
+                        when {
+                            data.contains("os=MAC", ignoreCase = true) -> detectedHostOs = "MAC"
+                            data.contains("os=WIN", ignoreCase = true) -> detectedHostOs = "WIN"
+                        }
+                        when {
+                            data.contains("phelp=1/2") -> { pcPasteReady = true; pcHelperOs = "MAC"; detectedHostOs = "MAC" }
+                            data.contains("phelp=1/1") -> { pcPasteReady = true; pcHelperOs = "WIN"; detectedHostOs = "WIN" }
+                            data.contains("phelp=1/") -> { pcPasteReady = true; pcHelperOs = null }
+                            data.contains("phelp=0/") -> { pcPasteReady = false; pcHelperOs = null }
+                        }
                         publishState()
                         LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
                     }
@@ -1058,11 +1271,15 @@ class BoardBleManager(private val context: Context) {
                     synchronized(gattLock) {
                         pendingCommandAck?.cancel(CancellationException("Board output stopped"))
                         pendingCommandAck = null
+                        pendingAckFilter = null
                     }
                 } else if (!data.startsWith("STATUS")) {
                     synchronized(gattLock) {
-                        pendingCommandAck?.also { ack ->
+                        val ack = pendingCommandAck
+                        val filter = pendingAckFilter
+                        if (ack != null && (filter == null || filter(data))) {
                             pendingCommandAck = null
+                            pendingAckFilter = null
                             ack.complete(data)
                         }
                     }
@@ -1147,6 +1364,9 @@ object BoardLink {
     fun isClipboardBridgeReady(): Boolean = manager?.isClipboardBridgeReady() == true
     fun hasClipboardCharacteristic(): Boolean = manager?.hasClipboardCharacteristic() == true
     fun isBoardUsbMounted(): Boolean? = manager?.isUsbMounted()
+    fun isPcPasteReady(): Boolean = manager?.isPcPasteReady() == true
+    fun pcHelperOs(): String? = manager?.pcHelperOs()
+    fun detectedHostOs(): String? = manager?.detectedHostOs()
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =
         manager?.setClipboardReceiveEnabled(enabled) == true
     fun connectedAddress(): String? = manager?.currentAddress()
@@ -1190,6 +1410,16 @@ object BoardLink {
         val m = manager ?: error("外接键盘板未连接")
         if (!m.isConnected()) error("外接键盘板未连接")
         return m.sendCommandAwait(command, timeoutMs)
+    }
+
+    suspend fun sendInstantPasteAwait(
+        text: String,
+        autoPaste: Boolean = true,
+        timeoutMs: Long = 4500L
+    ): String {
+        val m = manager ?: error("外接键盘板未连接")
+        if (!m.isConnected()) error("外接键盘板未连接")
+        return m.sendInstantPasteAwait(text, autoPaste, timeoutMs)
     }
 
     fun stopOutput(): Boolean = manager?.stopOutput() == true

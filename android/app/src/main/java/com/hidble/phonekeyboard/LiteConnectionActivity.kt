@@ -380,7 +380,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         if (hasBridgeService) return true
         val visible = name?.takeIf { it.isNotBlank() }
             ?: runCatching { device.name }.getOrNull().orEmpty()
-        return listOf("ESP32", "CareKey", "Pico", "键盘终端").any { visible.contains(it, ignoreCase = true) }
+        return listOf("ESP32", "Airkey", "CareKey", "Pico", "键盘终端").any { visible.contains(it, ignoreCase = true) }
     }
 
     private fun connectComputer(device: BluetoothDevice) {

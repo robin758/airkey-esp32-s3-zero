@@ -117,8 +117,10 @@ def main() -> None:
     win_txt = build_win_bootstrap(win_raw)
     mac_txt = build_mac_bootstrap(mac_raw)
 
-    win_out.write_text(win_txt, encoding="ascii", newline="\r\n")
-    mac_out.write_text(mac_txt, encoding="ascii", newline="\n")
+    with open(win_out, "w", encoding="ascii", newline="\r\n") as f:
+        f.write(win_txt)
+    with open(mac_out, "w", encoding="ascii", newline="\n") as f:
+        f.write(mac_txt)
 
     print(f"[GEN OK] {win_out.name}: {len(win_txt)} ASCII chars ({len(win_txt.splitlines())} lines)")
     print(f"[GEN OK] {mac_out.name}: {len(mac_txt)} ASCII chars ({len(mac_txt.splitlines())} lines)")

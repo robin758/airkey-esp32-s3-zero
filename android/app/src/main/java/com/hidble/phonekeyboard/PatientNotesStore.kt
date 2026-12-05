@@ -1285,7 +1285,7 @@ object PatientNotesStore {
             appendLine("created: \"$created\"")
             appendLine("updated: \"$updated\"")
             appendLine("tags:")
-            appendLine("  - CareKey")
+            appendLine("  - Airkey")
             appendLine("  - \"$safeDeptTag/$safeDisTag\"")
             appendLine("---")
             appendLine()
@@ -1315,15 +1315,15 @@ object PatientNotesStore {
         val exportedAt = fmt.format(Date())
         return buildString {
             appendLine("---")
-            appendLine("title: \"CareKey 病例汇总\"")
+            appendLine("title: \"Airkey 病例汇总\"")
             appendLine("exported: \"$exportedAt\"")
             appendLine("patient_count: ${patients.size}")
             appendLine("tags:")
-            appendLine("  - CareKey")
+            appendLine("  - Airkey")
             appendLine("  - 病例汇总")
             appendLine("---")
             appendLine()
-            appendLine("# CareKey 病例汇总（共 ${patients.size} 位）")
+            appendLine("# Airkey 病例汇总（共 ${patients.size} 位）")
             appendLine()
             appendLine("> 导出时间：$exportedAt")
             patients.forEachIndexed { idx, p ->
@@ -1411,7 +1411,7 @@ object PatientNotesStore {
 
     fun suggestedMarkdownFileName(patient: PatientRecord?): String {
         val dateStr = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-        if (patient == null) return "CareKey_全部病例_$dateStr.md"
+        if (patient == null) return "Airkey_全部病例_$dateStr.md"
         val dis = ClinicalTemplateStore.findDisease(patient.departmentId, patient.diseaseId)
         val raw = "${patient.displayTitle}_${dis.name}"
         val clean = raw

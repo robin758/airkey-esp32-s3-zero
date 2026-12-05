@@ -48,8 +48,10 @@ object PcClipboardStore {
     private const val HISTORY_FILE_NAME = "carekey_clipboard_history_v1.json"
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
+    private const val KEY_INSTANT_PASTE_ENABLED = "pc_instant_paste_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
     private const val KEY_MAC_HEX_ENABLED = "mac_hex_mode_enabled"
+    private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
@@ -152,6 +154,20 @@ object PcClipboardStore {
         notifyListeners()
     }
 
+    fun isInstantPasteEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_INSTANT_PASTE_ENABLED, true)
+
+    fun setInstantPasteEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_INSTANT_PASTE_ENABLED, enabled)
+            .apply()
+        notifyListeners()
+    }
+
     fun isAsciiAltEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -176,6 +192,20 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_MAC_HEX_ENABLED, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    fun isAutoSwitchEncodingEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_AUTO_SWITCH_ENCODING, true)
+
+    fun setAutoSwitchEncodingEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_AUTO_SWITCH_ENCODING, enabled)
             .apply()
         notifyListeners()
     }
@@ -415,7 +445,7 @@ object PcClipboardStore {
     fun copyToSystemClipboard(context: Context, text: String): Boolean {
         return try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-            cm.setPrimaryClip(ClipData.newPlainText("CareKey PC Clipboard", text))
+            cm.setPrimaryClip(ClipData.newPlainText("Airkey PC Clipboard", text))
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write system clipboard", e)

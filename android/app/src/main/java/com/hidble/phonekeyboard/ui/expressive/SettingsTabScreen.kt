@@ -82,6 +82,9 @@ fun SettingsTabScreen(
     speedLevel: Int,
     asciiAltEnabled: Boolean,
     macHexEnabled: Boolean,
+    autoSwitchEncodingEnabled: Boolean,
+    detectedHostOs: String?,
+    instantPasteEnabled: Boolean,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
     themeMode: Int,
@@ -99,13 +102,15 @@ fun SettingsTabScreen(
     onOpenConnection: () -> Unit,
     onRunDiagnostics: () -> Unit,
     onOpenRuntimeLog: () -> Unit,
-    onSelectUnicodeMode: (Int) -> Unit,
+    onSelectEncodingProfile: (Int, Boolean) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAsciiAlt: (Boolean) -> Unit,
-    onToggleMacHex: (Boolean) -> Unit,
+    onToggleAutoSwitchEncoding: (Boolean) -> Unit,
+    onToggleInstantPaste: (Boolean) -> Unit,
     onToggleReceive: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
     onOpenOfflineScriptDeploy: () -> Unit,
+    onOpenWinHexScript: () -> Unit = onOpenOfflineScriptDeploy,
     onSelectThemeMode: (Int) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectPalette: (String) -> Unit
@@ -147,7 +152,7 @@ fun SettingsTabScreen(
                     color = cs.onSurface
                 )
                 Text(
-                    text = "CareKey Lite · ESP32-S3-Zero 双向键鼠桥接",
+                    text = "Airkey · ESP32-S3-Zero 双向键鼠桥接",
                     style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp)
@@ -336,42 +341,42 @@ fun SettingsTabScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_GBK,
+                    title = "Windows · GBK（十进制）",
+                    subtitle = "医院 HIS / 默认中文 Win 首选，免配置（未开 Beta UTF-8）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_GBK, macHexEnabled) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_HEX && !macHexEnabled,
+                    title = "Windows · Unicode（十六进制）",
+                    subtitle = "全软件通吃、兼容 Beta UTF-8（需先跑注册表脚本并注销/重启）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, false) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OrionSelectableCard(
+                    selected = effectiveMode == TypingEngine.MODE_HEX && macHexEnabled,
+                    title = "macOS · Unicode（十六进制）",
+                    subtitle = "Mac 全软件通吃（Mac 端需选「Unicode 十六进制输入」）",
+                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, true) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenWinHexScript()
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.tertiaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_GBK,
-                        title = "Windows GBK",
-                        subtitle = "医院 HIS 首选",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_HEX,
-                        title = if (macHexEnabled) "macOS 十六进制" else "Win 十六进制",
-                        subtitle = if (macHexEnabled) "Option+4位HEX" else "Alt+小键盘+",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_HEX) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_ALTX,
-                        title = "Alt + X",
-                        subtitle = "Word / 记事本",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_ALTX) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OrionSelectableCard(
-                        selected = unicodeMode == TypingEngine.MODE_DECIMAL,
-                        title = "Unicode 十进制",
-                        subtitle = "RichEdit 备用",
-                        onClick = { onSelectUnicodeMode(TypingEngine.MODE_DECIMAL) },
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = "Win 打中文全出「?」？说明系统开了 Beta UTF-8，点此一键部署注册表脚本改用 Win 十六进制 →",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                     )
                 }
             }
@@ -396,7 +401,7 @@ fun SettingsTabScreen(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "离线释放脚本推荐 7–8 档，医院旧电脑推荐 5 档",
+                            "1000Hz 极速模式：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -426,6 +431,42 @@ fun SettingsTabScreen(
                 )
             }
 
+            val autoSwitchSub = when (detectedHostOs) {
+                "MAC" -> "当前已识别 macOS：自动切为 macOS · Unicode（十六进制），手动切换可临时覆盖"
+                "WIN" -> "当前已识别 Windows：自动切为 Windows · GBK（十进制），手动切换可临时覆盖"
+                else -> "识别到 macOS 自动切「macOS · Unicode（十六进制）」，识别到 Windows 自动切「Windows · GBK（十进制）」"
+            }
+            OrionToggleRow(
+                title = "按电脑系统自动切换编码",
+                subtitle = autoSwitchSub,
+                checked = autoSwitchEncodingEnabled,
+                onCheckedChange = onToggleAutoSwitchEncoding,
+                icon = Icons.Rounded.SyncAlt,
+                iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                iconShape = MaterialShapes.Clover4Leaf.toShape()
+            )
+
+            val instantPasteSub = when {
+                boardState.connected && boardState.pcPasteReady -> {
+                    val osLabel = when (boardState.pcHelperOs) {
+                        "MAC" -> "macOS"
+                        "WIN" -> "Windows"
+                        else -> "电脑"
+                    }
+                    "已检测到 $osLabel 助手在线：点击发送约 0.2 秒整段粘贴；离线自动降级极速打字"
+                }
+                else -> "电脑运行 Airkey 助手后自动整段秒贴；未开助手（如医院裸机）自动走极速键盘打字"
+            }
+            OrionToggleRow(
+                title = "优先瞬发粘贴（整段秒出）",
+                subtitle = instantPasteSub,
+                checked = instantPasteEnabled,
+                onCheckedChange = onToggleInstantPaste,
+                icon = Icons.Rounded.Bolt,
+                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
+                iconShape = MaterialShapes.SoftBurst.toShape()
+            )
+
             OrionToggleRow(
                 title = "防中文输入法截胡 (ASCII_ALT)",
                 subtitle = "GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
@@ -436,15 +477,6 @@ fun SettingsTabScreen(
                 iconShape = MaterialShapes.Gem.toShape()
             )
 
-            OrionToggleRow(
-                title = "十六进制适配 macOS (MAC_HEX)",
-                subtitle = "开启后「十六进制」走 Mac Option+4位HEX；关闭则走 Win 注册表模式",
-                checked = macHexEnabled,
-                onCheckedChange = onToggleMacHex,
-                icon = Icons.Rounded.LaptopMac,
-                iconAccent = ExpressiveAccents.Sky,
-                iconShape = MaterialShapes.Pill.toShape()
-            )
         }
 
         // 分组 3：双向剪贴板与离线工具
@@ -660,7 +692,9 @@ fun SettingsTabScreen(
 
 fun formatSpeedBadge(level: Int): String = when {
     level <= 3 -> "${level}档 · 稳妥"
-    level <= 7 -> "${level}档 · 推荐"
-    level == 8 -> "${level}档 · 稳定上限"
-    else -> "${level}档 · 极速"
+    level <= 5 -> "${level}档 · 兼容推荐"
+    level <= 7 -> "${level}档 · 高速"
+    level == 8 -> "${level}档 · 极速稳定"
+    level == 9 -> "${level}档 · 超速"
+    else -> "${level}档 · 极限极速"
 }

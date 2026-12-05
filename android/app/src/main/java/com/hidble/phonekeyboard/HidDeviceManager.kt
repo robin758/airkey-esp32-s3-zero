@@ -254,7 +254,7 @@ class HidDeviceManager(private val context: Context) {
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 KEYBOARD_NAME,
                 "Android 手机模拟蓝牙键盘",
-                "CareKey",
+                "Airkey",
                 BluetoothHidDevice.SUBCLASS1_KEYBOARD,
                 REPORT_DESCRIPTOR
             )

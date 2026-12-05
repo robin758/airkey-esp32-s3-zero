@@ -97,7 +97,7 @@ object LogStore {
         val dateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         val timeFmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         return buildString {
-            appendLine("=== CareKey Lite 运行诊断日志 ===")
+            appendLine("=== Airkey 运行诊断日志 ===")
             appendLine("导出时间: ${dateFmt.format(Date())}")
             headerPairs.forEach { (k, v) -> appendLine("$k: $v") }
             appendLine("日志条数: ${snapshot.size} / 上限 $MAX_ENTRIES" + if (dropped > 0) "（已自动淘汰较早 $dropped 条）" else "")
@@ -117,7 +117,7 @@ object LogStore {
 
     fun suggestedLogFileName(): String {
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        return "CareKey_Log_$ts.txt"
+        return "Airkey_Log_$ts.txt"
     }
 
     private fun addLocked(channel: LogChannel, level: LogLevel, rawMessage: String) {

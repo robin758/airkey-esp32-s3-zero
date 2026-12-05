@@ -1,6 +1,7 @@
 package com.hidble.phonekeyboard
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -24,10 +25,16 @@ class OutputSessionController(
 ) {
     companion object {
         const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Win.bat"
+        const val ASSET_WIN_HEX_REG = "pc_scripts/Enable_Win_Hex.bat"
         const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Mac.command"
 
-        private const val BOARD_BATCH_MAX_CODEPOINTS = 8
-        private const val BOARD_BATCH_MAX_UTF8_BYTES = 48
+        private const val MAX_INSTANT_PASTE_BYTES = 32 * 1024
+        private const val BOARD_BATCH_FAST_CODEPOINTS = 48
+        private const val BOARD_BATCH_FAST_UTF8_BYTES = 180
+        private const val BOARD_BATCH_MID_CODEPOINTS = 24
+        private const val BOARD_BATCH_MID_UTF8_BYTES = 96
+        private const val BOARD_BATCH_SAFE_CODEPOINTS = 12
+        private const val BOARD_BATCH_SAFE_UTF8_BYTES = 48
     }
 
     var outputProgress by mutableStateOf(OutputProgressState())
@@ -49,12 +56,13 @@ class OutputSessionController(
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
         val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 14.1 KB · 196 行")
+        val winHexSub = describeAssetStats(context, ASSET_WIN_HEX_REG, "约 1.5 KB · 43 行")
         val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 10.7 KB · 154 行")
         return listOf(
             OfflineScriptOption(
                 id = "win",
-                title = "Windows 10/11",
-                subtitle = winSub,
+                title = "Windows 剪贴板助手",
+                subtitle = "$winSub · 瞬发粘贴 + 剪贴板回传",
                 assetPath = ASSET_WIN_BOOTSTRAP,
                 targetFileName = "Deploy_CareKey_Win.bat",
                 steps = listOf(
@@ -65,9 +73,22 @@ class OutputSessionController(
                 )
             ),
             OfflineScriptOption(
+                id = "win_hex_reg",
+                title = "Windows 十六进制注册表（一键开启）",
+                subtitle = "$winHexSub · 免管理员，兼容 Beta UTF-8",
+                assetPath = ASSET_WIN_HEX_REG,
+                targetFileName = "Enable_Win_Hex.bat",
+                steps = listOf(
+                    "将 Windows 电脑切换为【英文输入法】；",
+                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
+                    "点下方「3秒后开始输出」（约 2 秒打完），保存并将 .txt 改名为 Enable_Win_Hex.bat；",
+                    "双击运行写入 EnableHexNumpad=1（无需管理员权限），按提示注销或重启一次 Windows 后即永久生效！"
+                )
+            ),
+            OfflineScriptOption(
                 id = "mac",
-                title = "macOS",
-                subtitle = macSub,
+                title = "macOS 剪贴板助手",
+                subtitle = "$macSub · 瞬发粘贴 + 剪贴板回传",
                 assetPath = ASSET_MAC_BOOTSTRAP,
                 targetFileName = "Deploy_CareKey_Mac.command",
                 steps = listOf(
@@ -106,6 +127,7 @@ class OutputSessionController(
         speedLevel: Int,
         asciiAltEnabled: Boolean,
         macHexEnabled: Boolean,
+        instantPasteEnabled: Boolean = true,
         fallbackDeviceName: String?,
         onNotConnected: () -> Unit,
         onToast: (String, Boolean) -> Unit
@@ -139,10 +161,20 @@ class OutputSessionController(
             else -> fallbackDeviceName
         } ?: terminal.displayName
         val total = text.codePointCount(0, text.length)
+        val canTryInstantPaste = terminal.isBoard &&
+            instantPasteEnabled &&
+            BoardLink.isPcPasteReady() &&
+            text.toByteArray(Charsets.UTF_8).size in 1..MAX_INSTANT_PASTE_BYTES
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档，通道=${if (terminal.isBoard) "ESP32" else "直连HID"}）"
+            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档，通道=${
+                when {
+                    !terminal.isBoard -> "直连HID"
+                    canTryInstantPaste -> "ESP32·瞬发粘贴优先"
+                    else -> "ESP32·极速打字"
+                }
+            }）"
         )
         outputProgress = OutputProgressState(
             active = true,
@@ -175,6 +207,32 @@ class OutputSessionController(
         } else {
             sendJob = scope.launch {
                 try {
+                    if (canTryInstantPaste) {
+                        val t0 = SystemClock.elapsedRealtime()
+                        outputProgress = outputProgress.copy(taskTitle = "瞬发粘贴 · $taskTitle")
+                        val pasteResult = try {
+                            BoardLink.sendInstantPasteAwait(text, autoPaste = true, timeoutMs = 4500L)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            "ERR:${e.message ?: "PASTE_FAIL"}"
+                        }
+                        if (pasteResult == "OK:PASTED") {
+                            val elapsedMs = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                            control.onProgress?.invoke(total, total)
+                            finishOutput(generation, true, "瞬发完成：$total 字（${elapsedMs}ms）")
+                            return@launch
+                        }
+                        if (control.cancelled) throw CancellationException("Output stopped")
+                        if (!BoardLink.isConnected()) error("开发板连接已断开")
+                        LogStore.append(
+                            LogChannel.BOARD_PC,
+                            LogLevel.WARN,
+                            "瞬发粘贴未成功（$pasteResult），自动降级为极速硬件打字"
+                        )
+                        outputProgress = outputProgress.copy(taskTitle = taskTitle)
+                    }
+
                     sendToBoardControlled(
                         context = app,
                         text = text,
@@ -274,6 +332,7 @@ class OutputSessionController(
                 if (modeResp.startsWith("ERR")) error(modeResp)
                 // 离线引导脚本 100% 纯 ASCII，确保释放期间不触发 GBK ASCII_ALT 慢速 Alt 码
                 board.sendCommandAwait("ASCII_ALT:0")
+                board.invalidateConfigSync()
                 disabledAsciiAlt = true
 
                 for ((index, line) in lines.withIndex()) {
@@ -375,8 +434,9 @@ class OutputSessionController(
     }
 
     /**
-     * 小批次发送至 ESP32-S3-Zero（每批最多 8 码点 / 48 UTF-8 字节，遇换行切批）：
-     * 相比逐字 BLE 往返大幅提速（500 字由 500 次 RTT 降至约 65 次），同时保持暂停/急停亚秒级响应与平滑进度条。
+     * 高速分批发送至 ESP32-S3-Zero（随速度档动态调节批次大小，高速档单包可装 48 字 / 180B）：
+     * 配合固件 1000Hz USB HID 轮询 + BLE 高速连接间隔 + 按需配置同步，消除起手卡顿与批次停顿，
+     * 同时保留 STOP 插队急停的毫秒级打断能力。
      */
     private suspend fun sendToBoardControlled(
         context: Context,
@@ -389,19 +449,23 @@ class OutputSessionController(
     ) {
         val board = BoardLink.get(context)
         if (!board.isConnected()) error("当前设备尚未连接")
-        val spdResp = board.sendCommandAwait("SPEED:$speedLevel")
-        if (spdResp.startsWith("ERR")) error(spdResp)
-        val modeResp = board.sendCommandAwait("UMOD:$unicodeMode")
-        if (modeResp.startsWith("ERR")) error(modeResp)
-        val aaltResp = board.sendCommandAwait("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}")
-        if (aaltResp.startsWith("ERR")) error(aaltResp)
-        val mhexResp = board.sendCommandAwait("MAC_HEX:${if (macHexEnabled) 1 else 0}")
-        if (mhexResp.startsWith("ERR")) error(mhexResp)
+        board.ensureTypingConfigSynced(
+            speedLevel = speedLevel,
+            unicodeMode = unicodeMode,
+            asciiAltEnabled = asciiAltEnabled,
+            macHexEnabled = macHexEnabled
+        )
+
+        val (maxCp, maxBytes) = when {
+            speedLevel >= 8 -> BOARD_BATCH_FAST_CODEPOINTS to BOARD_BATCH_FAST_UTF8_BYTES
+            speedLevel >= 5 -> BOARD_BATCH_MID_CODEPOINTS to BOARD_BATCH_MID_UTF8_BYTES
+            else -> BOARD_BATCH_SAFE_CODEPOINTS to BOARD_BATCH_SAFE_UTF8_BYTES
+        }
 
         val codePoints = text.codePoints().toArray()
         val total = codePoints.size
         var idx = 0
-        val sb = StringBuilder(BOARD_BATCH_MAX_CODEPOINTS * 2)
+        val sb = StringBuilder(maxCp * 2)
 
         while (idx < total) {
             control.checkpoint()
@@ -410,7 +474,7 @@ class OutputSessionController(
             sb.setLength(0)
             var batchCpCount = 0
             var batchBytes = 0
-            while (idx < total && batchCpCount < BOARD_BATCH_MAX_CODEPOINTS) {
+            while (idx < total && batchCpCount < maxCp) {
                 val cp = codePoints[idx]
                 if (cp == '\n'.code) {
                     if (batchCpCount == 0) {
@@ -426,7 +490,7 @@ class OutputSessionController(
                     cp <= 0xFFFF -> 3
                     else -> 4
                 }
-                if (batchCpCount > 0 && batchBytes + cpBytes > BOARD_BATCH_MAX_UTF8_BYTES) {
+                if (batchCpCount > 0 && batchBytes + cpBytes > maxBytes) {
                     break
                 }
                 sb.appendCodePoint(cp)
@@ -483,10 +547,8 @@ class OutputSessionController(
             return DebugReportState(raw, "原始响应：$raw", listOf("原始响应" to raw))
         }
         val umodText = when (kv["umod"]) {
-            "0" -> "十进制 (0)"
-            "1" -> "十六进制 / Mac (1)"
-            "2" -> "GBK (2)"
-            "3" -> "Alt+X (3)"
+            "1" -> if (kv["mhex"] == "1") "macOS · Unicode（十六进制） (1)" else "Windows · Unicode（十六进制） (1)"
+            "2" -> "Windows · GBK（十进制） (2)"
             else -> kv["umod"] ?: "-"
         }
         val rows = buildList {
@@ -501,6 +563,24 @@ class OutputSessionController(
             add("Mac 十六进制映射 (MAC_HEX)" to if (kv["mhex"] == "1") "开启" else "关闭")
             add("固件 Profile" to if (kv["bidir"] == "1") "双向 (0x303A:0x4012)" else "纯单向键盘")
             kv["csub"]?.let { add("0x1237 订阅状态" to "$it（Notify/Indicate）") }
+            kv["os"]?.let { os ->
+                val osText = when (os.uppercase(Locale.US)) {
+                    "MAC" -> "macOS"
+                    "WIN" -> "Windows"
+                    else -> os
+                }
+                add("硬件识别宿主机" to osText)
+            }
+            kv["phelp"]?.let { ph ->
+                val text = when (ph) {
+                    "1/2" -> "在线（macOS · Cmd+V 瞬发）"
+                    "1/1" -> "在线（Windows · Ctrl+V 瞬发）"
+                    "1/0" -> "在线（自动匹配系统）"
+                    else -> "未检测到（自动走极速打字）"
+                }
+                add("PC 瞬发粘贴助手" to text)
+            }
+            kv["hz"]?.let { add("固件调度时钟" to "$it Hz") }
             kv["sn"]?.let { add("设备序列号" to it) }
         }
         val formatted = rows.joinToString("\n") { (k, v) -> "• $k：$v" }
