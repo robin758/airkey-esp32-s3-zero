@@ -26,7 +26,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - `tools/` — Windows / macOS 双向剪贴板单文件助手（`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command`）、跨平台纯键盘翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`）与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
 - `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（支持 **4 Tab 临床分块工作台与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，内置三层可编辑临床模板树、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
 - `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、Airkey Android APK 与 PC/离线引导脚本自动化校验）
-- `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 及原版参考脚本
+- `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 与 4 份极简离线模板 `scripts/offline_templates/`（4.9–7.5 KB / 60–89 行）
 
 ## 双固件 Profile 说明
 
@@ -44,18 +44,17 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
    - **命令行刷机**：安装轻量工具 `pip3 install esptool` 后执行 `./scripts/flash_zero.sh <merged.bin路径>`。
 
-## Windows / macOS 双系统中文输入说明
+## Windows / macOS 不同场景使用速查
 
-同一份固件同时支持 Windows 与 macOS，无需重刷，按场景优先选择以下 3 条极简路径：
+同一份固件同时支持 Windows 与 macOS，无需重刷，按实际环境选最省事的路径即可：
 
-1. **首选（双向固件 + 已开剪贴板助手）：瞬发粘贴，完全无视编码**
-   - 电脑运行 `Airkey_Clipboard_Win.bat` 或 `Airkey_Clipboard_Mac.command` 后，手机点击发送会自动通过 Raw HID `0xCC` 写入剪贴板并触发 `Ctrl+V` / `Cmd+V` 整段秒出，彻底绕过系统代码页（GBK / UTF-8）与输入法。
-2. **Windows 默认 GBK 裸机（医院 HIS，无需任何电脑脚本）：`Windows · GBK（十进制）`**
-   - 手机 App 选 **`Windows · GBK（十进制）`**（`UMOD:2`），自动确认小键盘 `NumLock` 通过 `Alt + GBK 机内码` 输出汉字。
-   - 若打中文全出问号 `?`，说明该 Windows 开启了 **Beta UTF-8 (CP65001)**（位于 `控制面板 → 区域 → 管理 → 更改系统区域设置`）：既可关闭 Beta UTF-8 并重启，也可直接切到下方 **「通用 · 钩子翻译」** 彻底免疫编码差异。
-3. **Windows Beta UTF-8 / macOS / 纯键盘零误触：`通用 · 钩子翻译（Win / Mac 零误触）`**
-   - 电脑运行单文件纯键盘翻译钩子（Windows：`tools/windows/Airkey_Hook_Win.bat`，免管理员静默托盘；macOS：`tools/macos/Airkey_Hook_Mac.command`，首次需在「系统设置 → 隐私与安全性 → 辅助功能」勾选终端），手机选 **`通用 · 钩子翻译`**（`UMOD:4`）。
-   - 原理：键盘以 `F19 + Base32(UTF-8 + CRC16) + F20` 纯无修饰键帧发送，电脑端钩子在系统底层静默拦截并直接注入 Unicode 文本——**彻底告别十六进制模式误触 `Alt+D/E/F` 快捷键、无需切换 macOS「Unicode 十六进制输入法」、无视 GBK/UTF-8 与中英文输入法**，且同时兼容 `keyboard_only` 纯键盘固件、`bidirectional_hid` 固件与手机蓝牙直连 HID；无网电脑还可通过手机 App「离线部署电脑脚本」用纯键盘直接键入还原。
+| 使用场景 | 硬件 / 固件要求 | 电脑端准备 | 手机 Airkey 编码设置 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| **① 双向瞬发粘贴（首选）** | `bidirectional_hid` 固件 | 运行剪贴板助手：`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command` | **无需关心编码**（助手在线自动走秒贴） | 约 0.2s 整段秒出，无视 GBK/UTF-8 与输入法；支持 `Ctrl+Alt+C` / `Control+Option+C` 回传剪贴板 |
+| **② Windows 默认 GBK 裸机（老 HIS）** | 任意固件 / 手机蓝牙直连 | **零脚本、免配置** | **`Windows · GBK（十进制）`** | 即插即用；未开 Beta UTF-8、小键盘 NumLock 开启即可；可选 `ASCII_ALT` 防输入法截胡 |
+| **③ Windows 开了 Beta UTF-8（打字全 `?`）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Win.bat`（免管理员驻留托盘） | **`通用 · 钩子翻译`** | 纯键盘 `F19 + Base32(UTF-8+CRC16) + F20`，**零快捷键误触**、无视 GBK/UTF-8 与输入法 |
+| **④ macOS 纯键盘（不开剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Mac.command`（首次勾选终端「辅助功能」） | **`通用 · 钩子翻译`** | **无需切换「Unicode 十六进制输入法」**，保持日常简体拼音直接打字 |
+| **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件） | 切英文输入法，打开记事本（关闭自动换行）或 `cmd` / 终端 | 设置 → **「离线部署电脑脚本」** | 内置 4 份极简纯 ASCII 自校验引导脚本（4.9–7.5 KB / 60–89 行），自带老电脑记事本防卡顿节拍，详情见 [tools/README.md](tools/README.md) |
 
 ## RGB 状态灯说明（GPIO21）
 
@@ -79,6 +78,6 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 - [x] 完成需求整理、硬件兼容性核查、双 App 协议核查与代码审计文档
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
-- [x] 完成双向剪贴板回传全栈开发、CareKey Lite Clinical（三层临床模板树 + 按日期病程 + 透明可配 AI 助手）及全栈 P0/P1/P2 深度审计加固（固件 GAP/GBK/缓冲、Win Overlapped I/O 与 macOS IOKit、Android Keystore 加密与 GATT 队列/ViewModel 拆分/小批次发送）
+- [x] 完成双向剪贴板回传全栈开发、Airkey（原 CareKey Lite Clinical，三层临床模板树 + 按日期病程 + 9 场景透明 AI 助手）、跨平台纯键盘翻译钩子（`UMOD:4`）、极简离线 ASCII 引导部署（~60% 瘦身 + 记事本防卡顿）及全栈深度审计加固
 - [x] 完成云端 GitHub Actions 双 Profile 固件（`keyboard_only` / `bidirectional_hid`）、Airkey Android APK（`v4.2.1`）与 PC 完整脚本/极简离线引导脚本全绿校验，并完成本机 `dist/` 产物 SHA-256 核验
 - [ ] 待完成 ESP32-S3-Zero 真机烧录、Android 手机装包与端到端实测验收
