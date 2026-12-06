@@ -46,6 +46,7 @@ fun LiteWorkspaceDialogsHost(
     effectiveDetectedOs: String?,
     instantPasteEnabled: Boolean,
     singleLineSafeEnabled: Boolean,
+    keyRollingEnabled: Boolean = false,
     phrases: List<String>,
     offlineOptions: List<OfflineScriptOption>,
     outputProgress: OutputProgressState,
@@ -54,6 +55,7 @@ fun LiteWorkspaceDialogsHost(
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
     onToggleSingleLineSafe: (Boolean) -> Unit,
+    onMarkPcGuideCompleted: () -> Unit = {},
     onOpenConnection: () -> Unit,
     onSwitchToTab: (Int) -> Unit,
     onCopyOfflineScriptSource: (OfflineScriptOption) -> Unit,
@@ -81,7 +83,7 @@ fun LiteWorkspaceDialogsHost(
             onToggleSingleLineSafe = onToggleSingleLineSafe,
             onOpenHookScript = {
                 vm.showQuickModeSheet = false
-                vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac_hook" else "win_hook"
+                vm.offlineDeployInitialOptionId = null
                 vm.showOfflineDeploySheet = true
             },
             onDismiss = { vm.showQuickModeSheet = false }
@@ -89,11 +91,31 @@ fun LiteWorkspaceDialogsHost(
     }
 
     if (vm.showOfflineDeploySheet) {
-        OfflineScriptDeploySheet(
+        PcSetupWizardSheet(
             options = offlineOptions,
             speedLevel = speedLevel,
+            boardState = boardState,
+            detectedHostOs = effectiveDetectedOs,
             initialOptionId = vm.offlineDeployInitialOptionId,
+            onTestGbkSample = { onResult ->
+                vm.outputController.sendGbkProbeSample(
+                    context = context,
+                    speedLevel = speedLevel,
+                    restoreUnicodeMode = unicodeMode,
+                    restoreAsciiAltEnabled = asciiAltEnabled,
+                    restoreKeyRollingEnabled = keyRollingEnabled,
+                    onNotConnected = onOpenConnection,
+                    onResult = onResult
+                )
+            },
+            onUseGbkDirectly = {
+                onSelectUnicodeMode(com.hidble.phonekeyboard.TypingEngine.MODE_GBK)
+                vm.showOfflineDeploySheet = false
+                vm.offlineDeployInitialOptionId = null
+                onShowToast("已切为 Windows · GBK，直接发送文字即可", false)
+            },
             onStartDeploy = { opt ->
+                val isHookScript = opt.id == "win_hook" || opt.id == "mac_hook"
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
                 vm.outputController.launchOfflineScriptDeploy(
@@ -102,6 +124,8 @@ fun LiteWorkspaceDialogsHost(
                     unicodeMode = unicodeMode,
                     speedLevel = speedLevel,
                     asciiAltEnabled = asciiAltEnabled,
+                    postDeployUnicodeMode = if (isHookScript) com.hidble.phonekeyboard.TypingEngine.MODE_HOOK else null,
+                    onPostDeployModeApplied = { nextMode -> onSelectUnicodeMode(nextMode) },
                     onNotConnected = onOpenConnection,
                     onBeforeStart = {
                         vm.expandedBlockTarget = null
@@ -114,9 +138,11 @@ fun LiteWorkspaceDialogsHost(
             },
             onCopySource = { opt ->
                 onCopyOfflineScriptSource(opt)
+                onMarkPcGuideCompleted()
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
             },
+            onMarkGuideCompleted = onMarkPcGuideCompleted,
             onDismiss = {
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null

@@ -188,7 +188,7 @@ fun QuickModeSpeedSheet(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Win 打中文全出「?」（开了 UTF-8）或 Mac 不想切输入法？点此一键部署翻译钩子脚本 →",
+                        text = "首次连电脑 / Win 打字变「?」或 Mac 不想切输入法？点此打开适配向导 →",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)

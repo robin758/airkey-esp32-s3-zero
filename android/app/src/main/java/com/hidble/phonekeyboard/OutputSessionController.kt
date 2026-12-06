@@ -289,12 +289,117 @@ class OutputSessionController(
         }
     }
 
+    /**
+     * 供「电脑适配向导」使用的 Windows GBK 一键试打测试：
+     * 强制走纯键盘 GBK 模式（绕过瞬发粘贴），向当前光标发送短测试词「你好Airkey」，
+     * 发送结束后自动恢复开发板原编码偏好，供用户根据肉眼所见判断电脑是否支持 GBK。
+     */
+    fun sendGbkProbeSample(
+        context: Context,
+        speedLevel: Int,
+        restoreUnicodeMode: Int,
+        restoreAsciiAltEnabled: Boolean,
+        restoreKeyRollingEnabled: Boolean,
+        onNotConnected: () -> Unit,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        if (outputControl != null) {
+            onResult(false, "当前已有输出任务在进行，请先暂停或停止")
+            return
+        }
+        val app = context.applicationContext
+        val terminal = OutputRouter.selected(app)
+        if (!OutputRouter.isConnected(app, terminal)) {
+            onResult(false, "请先连接 ESP32-S3-Zero 或电脑蓝牙")
+            onNotConnected()
+            return
+        }
+        if (terminal.isBoard && BoardLink.isConnected() && BoardLink.isBoardUsbMounted() == false) {
+            onResult(false, "开发板 USB 尚未插入电脑，请检查数据线")
+            return
+        }
+
+        val sampleText = "你好Airkey"
+        val generation = ++outputGeneration
+        val control = TextOutputControl()
+        outputControl = control
+        activeOutputIsBoard = terminal.isBoard
+        val probeSpeed = speedLevel.coerceIn(1, 6)
+
+        if (terminal.id == TerminalRegistry.PHONE_HID) {
+            KeyboardRuntime.typeTextControlled(
+                text = sampleText,
+                speed = probeSpeed,
+                control = control,
+                unicodeMode = TypingEngine.MODE_GBK
+            ) { success, message ->
+                scope.launch {
+                    KeyboardRuntime.hidProtocol()?.setUnicodeMode(TypingEngine.sanitizeMode(restoreUnicodeMode))
+                    KeyboardRuntime.hidProtocol()?.setSpeed(speedLevel.coerceIn(1, 10))
+                    if (generation == outputGeneration) {
+                        outputControl = null
+                    }
+                    onResult(
+                        success,
+                        if (success) "已发送「$sampleText」，请查看电脑输入框是否正常显示中文" else message
+                    )
+                }
+            }
+        } else {
+            sendJob = scope.launch {
+                var overrode = false
+                try {
+                    val board = BoardLink.get(app)
+                    if (!board.isConnected()) error("开发板连接已断开")
+                    board.ensureTypingConfigSynced(
+                        speedLevel = probeSpeed,
+                        unicodeMode = TypingEngine.MODE_GBK,
+                        asciiAltEnabled = false,
+                        keyRollingEnabled = false
+                    )
+                    overrode = true
+                    val resp = board.sendTextAwait(sampleText, timeoutMs = 10_000L)
+                    if (resp.startsWith("ERR")) error(resp)
+                    if (generation == outputGeneration) {
+                        outputControl = null
+                        sendJob = null
+                    }
+                    onResult(true, "已发送「$sampleText」，请查看电脑输入框是否正常显示中文")
+                } catch (e: CancellationException) {
+                    if (generation == outputGeneration) {
+                        outputControl = null
+                        sendJob = null
+                    }
+                    onResult(false, "试打已取消")
+                } catch (e: Exception) {
+                    if (generation == outputGeneration) {
+                        outputControl = null
+                        sendJob = null
+                    }
+                    onResult(false, e.message ?: "试打发送失败")
+                } finally {
+                    if (overrode && BoardLink.isConnected()) {
+                        BoardLink.syncAllSettings(
+                            speedLevel = speedLevel.coerceIn(1, 10),
+                            unicodeMode = TypingEngine.sanitizeMode(restoreUnicodeMode),
+                            asciiAltEnabled = restoreAsciiAltEnabled,
+                            keyRollingEnabled = restoreKeyRollingEnabled,
+                            debounceMs = 0L
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun launchOfflineScriptDeploy(
         context: Context,
         option: OfflineScriptOption,
         unicodeMode: Int,
         speedLevel: Int,
         asciiAltEnabled: Boolean,
+        postDeployUnicodeMode: Int? = null,
+        onPostDeployModeApplied: ((Int) -> Unit)? = null,
         onNotConnected: () -> Unit,
         onBeforeStart: () -> Unit,
         onToast: (String, Boolean) -> Unit
@@ -390,7 +495,9 @@ class OutputSessionController(
 
         sendJob = scope.launch {
             var overrodeTypingPrefs = false
+            var deploySucceeded = false
             val restoreMode = TypingEngine.sanitizeMode(unicodeMode)
+            val targetPostMode = postDeployUnicodeMode?.let { TypingEngine.sanitizeMode(it) }
             try {
                 for (sec in 3 downTo 1) {
                     control.checkpoint()
@@ -437,13 +544,18 @@ class OutputSessionController(
                     )
                 }
 
+                deploySucceeded = true
+                if (targetPostMode != null) {
+                    onPostDeployModeApplied?.invoke(targetPostMode)
+                }
+                val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（已自动切为「通用 · 钩子翻译」）" else ""
                 val doneMessage = when (option.autoDeployMode) {
                     OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                        "已自动落盘「下载\\${restoredFile ?: option.targetFileName}」！请在弹出的资源管理器中双击启动"
+                        "已自动落盘「下载\\${restoredFile ?: option.targetFileName}」$modeTip！请在弹出的资源管理器中双击启动"
                     OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
-                        "已自动落盘 ~/Downloads/${restoredFile ?: option.targetFileName}！请在访达中双击启动"
+                        "已自动落盘 ~/Downloads/${restoredFile ?: option.targetFileName}$modeTip！请在访达中双击启动"
                     OfflineAutoDeployMode.NONE ->
-                        "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行"
+                        "脚本释放完成$modeTip！请保存为 ${option.targetFileName} 并双击运行"
                 }
                 finishOutput(generation, true, doneMessage)
             } catch (_: CancellationException) {
@@ -454,8 +566,9 @@ class OutputSessionController(
                 finishOutput(generation, false, error.message ?: "脚本释放失败")
             } finally {
                 if (overrodeTypingPrefs && BoardLink.isConnected()) {
-                    if (restoreMode != TypingEngine.MODE_GBK) {
-                        BoardLink.setUnicodeMode(restoreMode)
+                    val finalMode = if (deploySucceeded && targetPostMode != null) targetPostMode else restoreMode
+                    if (finalMode != TypingEngine.MODE_GBK) {
+                        BoardLink.setUnicodeMode(finalMode)
                     }
                     if (asciiAltEnabled) {
                         BoardLink.setAsciiAltInGbk(true)

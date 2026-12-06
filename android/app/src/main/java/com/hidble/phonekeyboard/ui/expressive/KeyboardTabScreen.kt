@@ -96,6 +96,8 @@ fun KeyboardTabScreen(
     unicodeMode: Int,
     speedLevel: Int,
     isMacHost: Boolean,
+    showFirstUsePcGuide: Boolean = false,
+    detectedHostOs: String? = null,
     phrases: List<String>,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
@@ -128,7 +130,9 @@ fun KeyboardTabScreen(
     onEmergencyStop: () -> Unit,
     onOpenInbox: () -> Unit,
     onCopyLatestClip: () -> Unit,
-    onFillLatestClip: () -> Unit
+    onFillLatestClip: () -> Unit,
+    onOpenPcGuide: () -> Unit = {},
+    onDismissPcGuide: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -165,6 +169,14 @@ fun KeyboardTabScreen(
             onOpenConnection = onOpenConnection,
             onOpenQuickModeSheet = onOpenQuickModeSheet
         )
+
+        if (showFirstUsePcGuide) {
+            FirstUsePcGuideBanner(
+                detectedHostOs = detectedHostOs,
+                onOpenGuide = onOpenPcGuide,
+                onDismiss = onDismissPcGuide
+            )
+        }
 
         // 2. 核心输入工作卡（28dp 大圆角，Orion 柔和 Surface 层级）
         Surface(

@@ -57,6 +57,7 @@ object PcClipboardStore {
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
     private const val KEY_MINIMAL_MODE = "lite_minimal_mode"
+    private const val KEY_PC_GUIDE_COMPLETED = "pc_setup_guide_completed_v1"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
     private const val MAX_CLIP_CHUNKS = 2048
@@ -280,6 +281,21 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_MINIMAL_MODE, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 是否已完成首次使用电脑适配引导（完成后不再自动展示首次轻引导条，但仍可随时从设置手动打开） */
+    fun isPcGuideCompleted(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PC_GUIDE_COMPLETED, false)
+
+    fun setPcGuideCompleted(context: Context, completed: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PC_GUIDE_COMPLETED, completed)
             .apply()
         notifyListeners()
     }

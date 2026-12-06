@@ -166,7 +166,11 @@ fun BlockWorkspaceScreen(
     onEmergencyStop: () -> Unit,
     onOpenInbox: () -> Unit,
     onCopyLatestClip: () -> Unit,
-    onImportLatestClipAsBlock: () -> Unit
+    onImportLatestClipAsBlock: () -> Unit,
+    showFirstUsePcGuide: Boolean = false,
+    detectedHostOs: String? = null,
+    onOpenPcGuide: () -> Unit = {},
+    onDismissPcGuide: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -224,6 +228,16 @@ fun BlockWorkspaceScreen(
                 onOpenConnection = onOpenConnection,
                 onOpenQuickModeSheet = onOpenQuickModeSheet
             )
+        }
+
+        if (showFirstUsePcGuide) {
+            item(key = "first_use_pc_guide") {
+                FirstUsePcGuideBanner(
+                    detectedHostOs = detectedHostOs,
+                    onOpenGuide = onOpenPcGuide,
+                    onDismiss = onDismissPcGuide
+                )
+            }
         }
 
         if (patient == null) {

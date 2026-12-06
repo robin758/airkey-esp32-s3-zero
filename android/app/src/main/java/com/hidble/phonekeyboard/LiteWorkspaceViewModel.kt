@@ -23,6 +23,7 @@ import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.ui.expressive.LiteTabs
+import com.hidble.phonekeyboard.ui.expressive.SettingsSubPage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -147,6 +148,7 @@ class LiteWorkspaceViewModel : ViewModel() {
     var showMinimalFullscreenEditor by mutableStateOf(false)
     var showRuntimeLogScreen by mutableStateOf(false)
     var showAiSettingsScreen by mutableStateOf(false)
+    var settingsSubPage by mutableStateOf<SettingsSubPage?>(null)
 
     // 弹窗 / 底部抽屉状态
     var showQuickModeSheet by mutableStateOf(false)

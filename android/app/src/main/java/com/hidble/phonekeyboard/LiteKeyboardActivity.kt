@@ -185,6 +185,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
     private var paletteId by mutableStateOf(PcClipboardStore.DEFAULT_PALETTE_ID)
     private var dynamicColor by mutableStateOf(false)
+    private var pcGuideCompleted by mutableStateOf(true)
 
     private var phoneHidState by mutableStateOf(KeyboardSnapshot())
     private var rememberedDevice by mutableStateOf<LiteConnectionMemory.Device?>(null)
@@ -319,6 +320,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 applyAutoEncodingForOs(effectiveDetectedOs)
             }
 
+            LaunchedEffect(boardState.pcPasteReady) {
+                if (boardState.pcPasteReady && !pcGuideCompleted) {
+                    markPcGuideCompleted()
+                }
+            }
+
             LaunchedEffect(patientLoadError) {
                 val err = patientLoadError ?: return@LaunchedEffect
                 vm.outputController.customStatusBanner = StatusBannerState(err, StatusTone.WARN)
@@ -370,6 +377,21 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 vm.showStopOutputBackDialog = true
             }
 
+            // 在设置二级子页时按系统返回键退回设置主屏
+            BackHandler(
+                enabled = !outputProgress.active &&
+                    !hasFullscreenOverlay &&
+                    vm.selectedTab == LiteTabs.SETTINGS &&
+                    vm.settingsSubPage != null
+            ) {
+                vm.settingsSubPage = null
+            }
+
+            val showFirstUsePcGuide = !pcGuideCompleted &&
+                !outputProgress.active &&
+                ((boardState.connected && boardState.usbMounted != false && !boardState.pcPasteReady) ||
+                    phoneHidState.connected)
+
             AirkeyExpressiveTheme(
                 themeMode = themeMode,
                 paletteId = paletteId,
@@ -402,6 +424,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
                                         isMacHost = effectiveDetectedOs == "MAC",
+                                        showFirstUsePcGuide = showFirstUsePcGuide,
+                                        detectedHostOs = effectiveDetectedOs,
                                         phrases = phrases,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
@@ -434,7 +458,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onEmergencyStop = { vm.outputController.stopOutput("已急停，所有按键已松开") },
                                         onOpenInbox = { switchToTab(LiteTabs.INBOX) },
                                         onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
-                                        onFillLatestClip = { latestClip?.let { fillTextToInput(it.text) } }
+                                        onFillLatestClip = { latestClip?.let { fillTextToInput(it.text) } },
+                                        onOpenPcGuide = {
+                                            vm.offlineDeployInitialOptionId = null
+                                            vm.showOfflineDeploySheet = true
+                                        },
+                                        onDismissPcGuide = { markPcGuideCompleted() }
                                     )
                                 } else {
                                     val scopedBusyTag = if (vm.aiBatchBusyScope?.patientId == activePatient?.id) {
@@ -612,7 +641,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
                                         onImportLatestClipAsBlock = {
                                             latestClip?.let { importClipboardTextAsNewBlock(it.text) }
-                                        }
+                                        },
+                                        showFirstUsePcGuide = showFirstUsePcGuide,
+                                        detectedHostOs = effectiveDetectedOs,
+                                        onOpenPcGuide = {
+                                            vm.offlineDeployInitialOptionId = null
+                                            vm.showOfflineDeploySheet = true
+                                        },
+                                        onDismissPcGuide = { markPcGuideCompleted() }
                                     )
                                 }
 
@@ -698,6 +734,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         templateDeptCount = departments.size,
                                         templateDiseaseCount = departments.sumOf { it.diseases.size },
                                         aiConfig = aiConfig,
+                                        activeSubPage = vm.settingsSubPage,
+                                        onOpenSubPage = { vm.settingsSubPage = it },
+                                        onCloseSubPage = { vm.settingsSubPage = null },
                                         bottomPadding = dockBottomPadding,
                                         onToggleMinimalMode = { applyMinimalMode(it) },
                                         onOpenTemplateManager = {
@@ -729,6 +768,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         },
                                         onOpenHookScript = {
                                             vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac_hook" else "win_hook"
+                                            vm.showOfflineDeploySheet = true
+                                        },
+                                        onOpenClipboardScript = {
+                                            vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac" else "win"
                                             vm.showOfflineDeploySheet = true
                                         },
                                         onSelectThemeMode = { applyThemeMode(it) },
@@ -1125,6 +1168,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         effectiveDetectedOs = effectiveDetectedOs,
                         instantPasteEnabled = instantPasteEnabled,
                         singleLineSafeEnabled = singleLineSafeEnabled,
+                        keyRollingEnabled = keyRollingEnabled,
                         phrases = phrases,
                         offlineOptions = offlineOptions,
                         outputProgress = outputProgress,
@@ -1133,6 +1177,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                         onToggleInstantPaste = { applyInstantPasteEnabled(it) },
                         onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
+                        onMarkPcGuideCompleted = { markPcGuideCompleted() },
                         onOpenConnection = { openConnectionActivity() },
                         onSwitchToTab = { switchToTab(it) },
                         onCopyOfflineScriptSource = { copyOfflineScriptSource(it) },
@@ -1194,9 +1239,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun switchToTab(tab: Int) {
+        if (tab != LiteTabs.SETTINGS || vm.selectedTab == LiteTabs.SETTINGS) {
+            vm.settingsSubPage = null
+        }
         vm.selectedTab = tab
         if (tab == LiteTabs.INBOX) {
             vm.lastSeenClipId = clipboardItems.firstOrNull()?.id ?: vm.lastSeenClipId
+        }
+    }
+
+    private fun markPcGuideCompleted() {
+        if (!pcGuideCompleted) {
+            pcGuideCompleted = true
+            PcClipboardStore.setPcGuideCompleted(this, true)
         }
     }
 
@@ -1225,6 +1280,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         themeMode = PcClipboardStore.getThemeMode(this)
         paletteId = PcClipboardStore.getPaletteId(this)
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
+        pcGuideCompleted = PcClipboardStore.isPcGuideCompleted(this)
         clipboardItems = PcClipboardStore.allItems()
         clipboardLastError = PcClipboardStore.lastError()
         if (minimalMode && vm.selectedTab == LiteTabs.PATIENTS) {

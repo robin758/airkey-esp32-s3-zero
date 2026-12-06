@@ -1,8 +1,14 @@
 package com.hidble.phonekeyboard.ui.expressive
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -36,6 +43,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Shield
@@ -43,8 +53,10 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -53,7 +65,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +86,16 @@ import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import kotlin.math.roundToInt
+
+enum class SettingsSubPage(
+    val title: String,
+    val subtitle: String
+) {
+    CONNECTION("连接与硬件诊断", "蓝牙双链路、硬件诊断与本次运行日志"),
+    TYPING("打字、编码与速度", "中文输入模式、10 档速度、瞬发粘贴与防误触"),
+    CLIPBOARD("双向剪贴板", "BLE 0x1237 接收控制、自动复制与电脑助手"),
+    APPEARANCE("外观与主题", "明暗模式、Material You 与精选调色板")
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -96,6 +121,9 @@ fun SettingsTabScreen(
     templateDeptCount: Int,
     templateDiseaseCount: Int,
     aiConfig: AiPolishConfig,
+    activeSubPage: SettingsSubPage? = null,
+    onOpenSubPage: (SettingsSubPage) -> Unit = {},
+    onCloseSubPage: () -> Unit = {},
     bottomPadding: PaddingValues,
     onToggleMinimalMode: (Boolean) -> Unit,
     onOpenTemplateManager: () -> Unit,
@@ -114,18 +142,201 @@ fun SettingsTabScreen(
     onToggleAutoCopy: (Boolean) -> Unit,
     onOpenOfflineScriptDeploy: () -> Unit,
     onOpenHookScript: () -> Unit = onOpenOfflineScriptDeploy,
+    onOpenClipboardScript: () -> Unit = onOpenOfflineScriptDeploy,
     onSelectThemeMode: (Int) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectPalette: (String) -> Unit
 ) {
+    AnimatedContent(
+        targetState = activeSubPage,
+        transitionSpec = { fadeIn() togetherWith fadeOut() },
+        label = "settings_sub_page"
+    ) { page ->
+        when (page) {
+            null -> SettingsHomeOverview(
+                boardState = boardState,
+                phoneHidState = phoneHidState,
+                minimalMode = minimalMode,
+                unicodeMode = unicodeMode,
+                speedLevel = speedLevel,
+                detectedHostOs = detectedHostOs,
+                instantPasteEnabled = instantPasteEnabled,
+                receiveEnabled = receiveEnabled,
+                autoCopyEnabled = autoCopyEnabled,
+                themeMode = themeMode,
+                paletteId = paletteId,
+                dynamicColor = dynamicColor,
+                logErrorCount = logErrorCount,
+                templateDeptCount = templateDeptCount,
+                templateDiseaseCount = templateDiseaseCount,
+                aiConfig = aiConfig,
+                bottomPadding = bottomPadding,
+                onOpenSubPage = onOpenSubPage,
+                onToggleMinimalMode = onToggleMinimalMode,
+                onOpenTemplateManager = onOpenTemplateManager,
+                onOpenAiSettings = onOpenAiSettings,
+                onOpenOfflineScriptDeploy = onOpenOfflineScriptDeploy
+            )
+
+            SettingsSubPage.CONNECTION -> SettingsConnectionSubPage(
+                boardState = boardState,
+                phoneHidState = phoneHidState,
+                logCount = logCount,
+                logErrorCount = logErrorCount,
+                bottomPadding = bottomPadding,
+                onBack = onCloseSubPage,
+                onOpenConnection = onOpenConnection,
+                onRunDiagnostics = onRunDiagnostics,
+                onOpenRuntimeLog = onOpenRuntimeLog,
+                onOpenOfflineScriptDeploy = onOpenOfflineScriptDeploy
+            )
+
+            SettingsSubPage.TYPING -> SettingsTypingSubPage(
+                boardState = boardState,
+                unicodeMode = unicodeMode,
+                speedLevel = speedLevel,
+                asciiAltEnabled = asciiAltEnabled,
+                autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+                detectedHostOs = detectedHostOs,
+                instantPasteEnabled = instantPasteEnabled,
+                singleLineSafeEnabled = singleLineSafeEnabled,
+                keyRollingEnabled = keyRollingEnabled,
+                bottomPadding = bottomPadding,
+                onBack = onCloseSubPage,
+                onSelectUnicodeMode = onSelectUnicodeMode,
+                onChangeSpeed = onChangeSpeed,
+                onToggleAsciiAlt = onToggleAsciiAlt,
+                onToggleAutoSwitchEncoding = onToggleAutoSwitchEncoding,
+                onToggleInstantPaste = onToggleInstantPaste,
+                onToggleSingleLineSafe = onToggleSingleLineSafe,
+                onToggleKeyRolling = onToggleKeyRolling,
+                onOpenHookScript = onOpenHookScript
+            )
+
+            SettingsSubPage.CLIPBOARD -> SettingsClipboardSubPage(
+                boardState = boardState,
+                receiveEnabled = receiveEnabled,
+                autoCopyEnabled = autoCopyEnabled,
+                bottomPadding = bottomPadding,
+                onBack = onCloseSubPage,
+                onToggleReceive = onToggleReceive,
+                onToggleAutoCopy = onToggleAutoCopy,
+                onOpenClipboardScript = onOpenClipboardScript
+            )
+
+            SettingsSubPage.APPEARANCE -> SettingsAppearanceSubPage(
+                themeMode = themeMode,
+                paletteId = paletteId,
+                dynamicColor = dynamicColor,
+                bottomPadding = bottomPadding,
+                onBack = onCloseSubPage,
+                onSelectThemeMode = onSelectThemeMode,
+                onToggleDynamicColor = onToggleDynamicColor,
+                onSelectPalette = onSelectPalette
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsHomeOverview(
+    boardState: BoardLinkSnapshot,
+    phoneHidState: KeyboardSnapshot,
+    minimalMode: Boolean,
+    unicodeMode: Int,
+    speedLevel: Int,
+    detectedHostOs: String?,
+    instantPasteEnabled: Boolean,
+    receiveEnabled: Boolean,
+    autoCopyEnabled: Boolean,
+    themeMode: Int,
+    paletteId: String,
+    dynamicColor: Boolean,
+    logErrorCount: Int,
+    templateDeptCount: Int,
+    templateDiseaseCount: Int,
+    aiConfig: AiPolishConfig,
+    bottomPadding: PaddingValues,
+    onOpenSubPage: (SettingsSubPage) -> Unit,
+    onToggleMinimalMode: (Boolean) -> Unit,
+    onOpenTemplateManager: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onOpenOfflineScriptDeploy: () -> Unit
+) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val appVersionLabel = remember(context) {
         val raw = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
-        if (raw.isBlank()) "v4.0" else "v${raw.substringBefore('-')}"
+        if (raw.isBlank()) "v4.3" else "v${raw.substringBefore('-')}"
+    }
+
+    val connSummary = when {
+        boardState.connected -> {
+            val usb = when (boardState.usbMounted) {
+                true -> "USB 已连"
+                false -> "USB 未插"
+                null -> "USB 未知"
+            }
+            "${shortenBoardLabel(boardState.deviceName)} · $usb · ${if (boardState.clipboardSubscribed) "双向就绪" else "单向"}"
+        }
+        phoneHidState.connected -> "直连电脑：${phoneHidState.deviceName ?: "已连接"}"
+        else -> "未连接设备 · 点击连接、诊断或查日志"
+    }
+
+    val typingSummary = remember(unicodeMode, speedLevel, boardState.connected, boardState.pcPasteReady, instantPasteEnabled) {
+        val modeLabel = if (TypingEngine.sanitizeMode(unicodeMode) == TypingEngine.MODE_HOOK) {
+            "钩子翻译"
+        } else {
+            "Win GBK"
+        }
+        val pasteLabel = when {
+            boardState.connected && boardState.pcPasteReady && instantPasteEnabled -> " · 瞬发在线"
+            instantPasteEnabled -> " · 瞬发优先"
+            else -> " · 纯键盘"
+        }
+        "$modeLabel · ${speedLevel}档$pasteLabel"
+    }
+
+    val clipboardSummary = when {
+        !receiveEnabled -> "已关闭接收（纯单向键盘模式）"
+        autoCopyEnabled -> "接收已开启 · 前台自动写入手机剪贴板"
+        else -> "接收已开启 · 仅存至收件箱"
+    }
+
+    val appearanceSummary = remember(themeMode, paletteId, dynamicColor) {
+        val modeName = when (themeMode) {
+            PcClipboardStore.THEME_DUSK -> "暮灰"
+            PcClipboardStore.THEME_DARK -> "深色"
+            PcClipboardStore.THEME_OLED -> "纯黑 OLED"
+            PcClipboardStore.THEME_SYSTEM -> "跟随系统"
+            else -> "浅色"
+        }
+        val palName = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            "壁纸动态取色"
+        } else {
+            ExpressivePalettes.byId(paletteId).name
+        }
+        "$modeName · $palName"
+    }
+
+    val pcGuideSubtitle = when {
+        boardState.connected && boardState.pcPasteReady -> {
+            val osLabel = when (boardState.pcHelperOs) {
+                "MAC" -> "macOS"
+                "WIN" -> "Windows"
+                else -> "电脑"
+            }
+            "已检测到 $osLabel 剪贴板助手在线（如需换新电脑可随时重配）"
+        }
+        detectedHostOs == "MAC" ->
+            "已识别 macOS · 按需一键离线部署剪贴板助手或翻译钩子"
+        detectedHostOs == "WIN" ->
+            "已识别 Windows · 一键试打测 GBK，或按需部署秒贴助手 / 翻译钩子"
+        else ->
+            "换新电脑时：Win 试打测 GBK、Win/Mac 选装剪贴板助手或翻译钩子"
     }
 
     Column(
@@ -139,7 +350,7 @@ fun SettingsTabScreen(
                 top = 14.dp,
                 bottom = bottomPadding.calculateBottomPadding() + 24.dp
             ),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 顶部大标题
         Row(
@@ -161,10 +372,7 @@ fun SettingsTabScreen(
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Surface(
-                shape = CircleShape,
-                color = cs.primaryContainer
-            ) {
+            Surface(shape = CircleShape, color = cs.primaryContainer) {
                 Text(
                     text = appVersionLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -174,11 +382,49 @@ fun SettingsTabScreen(
             }
         }
 
-        // 分组 0：临床模板库与 AI 润色助手（最常用，置顶方便管理）
-        OrionSection(title = "临床模板与 AI 助手") {
+        // 高频置顶卡：电脑适配与离线脚本向导
+        OrionSection(title = "电脑适配与离线部署") {
+            OrionRow(
+                title = "电脑适配向导与脚本部署",
+                subtitle = pcGuideSubtitle,
+                icon = Icons.Rounded.LaptopMac,
+                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Pink,
+                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                onClick = onOpenOfflineScriptDeploy
+            ) {
+                val badgeText = when {
+                    boardState.connected && boardState.pcPasteReady -> "已就绪"
+                    detectedHostOs == "MAC" -> "去配置"
+                    else -> null
+                }
+                if (badgeText != null) {
+                    val isOk = boardState.connected && boardState.pcPasteReady
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isOk) ExpressiveAccents.Safe.copy(alpha = 0.16f) else cs.tertiaryContainer
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isOk) ExpressiveAccents.Safe else cs.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        // 高频核心：临床模板、AI 与工作模式
+        OrionSection(title = "临床与工作模式") {
             OrionRow(
                 title = "临床模板库管理",
-                subtitle = "已存 $templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持增删改、复制衍生与 JSON 备份",
+                subtitle = "$templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持编辑与 JSON 备份",
                 icon = Icons.Rounded.Description,
                 iconAccent = ExpressiveAccents.Teal,
                 iconShape = MaterialShapes.Cookie6Sided.toShape(),
@@ -193,9 +439,9 @@ fun SettingsTabScreen(
             OrionRow(
                 title = "AI 配置",
                 subtitle = if (aiConfig.isConfigured) {
-                    "已配置 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}），管理模型与各场景提示词"
+                    "已配置 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}）"
                 } else {
-                    "配置接口、API Key、模型及全部场景 AI 提示词与规则"
+                    "配置接口、API Key、模型及全部场景提示词"
                 },
                 icon = Icons.Rounded.AutoAwesome,
                 iconAccent = ExpressiveAccents.Indigo,
@@ -224,13 +470,9 @@ fun SettingsTabScreen(
                     tint = cs.onSurfaceVariant
                 )
             }
-        }
-
-        // 分组 1：工作模式（临床分块 vs 极简快速输入，自动持久化记忆）
-        OrionSection(title = "工作模式") {
             OrionToggleRow(
                 title = "极简模式（单框快速输入）",
-                subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置；下次打开自动记住",
+                subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置",
                 checked = minimalMode,
                 onCheckedChange = onToggleMinimalMode,
                 icon = Icons.Rounded.Bolt,
@@ -239,8 +481,162 @@ fun SettingsTabScreen(
             )
         }
 
-        // 分组 1：连接与硬件
-        OrionSection(title = "连接与硬件") {
+        // 4 个带实时摘要的分类二级页
+        OrionSection(title = "设备、输入与外观") {
+            OrionRow(
+                title = SettingsSubPage.CONNECTION.title,
+                subtitle = connSummary,
+                icon = Icons.Rounded.Bluetooth,
+                iconAccent = ExpressiveAccents.Ocean,
+                iconShape = MaterialShapes.Cookie9Sided.toShape(),
+                onClick = { onOpenSubPage(SettingsSubPage.CONNECTION) }
+            ) {
+                if (logErrorCount > 0) {
+                    Surface(shape = CircleShape, color = cs.errorContainer) {
+                        Text(
+                            text = "${logErrorCount}错",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            OrionRow(
+                title = SettingsSubPage.TYPING.title,
+                subtitle = typingSummary,
+                icon = Icons.Rounded.Keyboard,
+                iconAccent = ExpressiveAccents.Indigo,
+                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                onClick = { onOpenSubPage(SettingsSubPage.TYPING) }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            OrionRow(
+                title = SettingsSubPage.CLIPBOARD.title,
+                subtitle = clipboardSummary,
+                icon = Icons.Rounded.SyncAlt,
+                iconAccent = ExpressiveAccents.Teal,
+                iconShape = MaterialShapes.Clover4Leaf.toShape(),
+                onClick = { onOpenSubPage(SettingsSubPage.CLIPBOARD) }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            OrionRow(
+                title = SettingsSubPage.APPEARANCE.title,
+                subtitle = appearanceSummary,
+                icon = Icons.Rounded.Palette,
+                iconAccent = ExpressiveAccents.Purple,
+                iconShape = MaterialShapes.Flower.toShape(),
+                onClick = { onOpenSubPage(SettingsSubPage.APPEARANCE) }
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubPageScaffold(
+    page: SettingsSubPage,
+    bottomPadding: PaddingValues,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = bottomPadding.calculateBottomPadding() + 24.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回设置首页",
+                        tint = cs.onSurface
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = page.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = cs.onSurface
+                )
+                Text(
+                    text = page.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        content()
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsConnectionSubPage(
+    boardState: BoardLinkSnapshot,
+    phoneHidState: KeyboardSnapshot,
+    logCount: Int,
+    logErrorCount: Int,
+    bottomPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenConnection: () -> Unit,
+    onRunDiagnostics: () -> Unit,
+    onOpenRuntimeLog: () -> Unit,
+    onOpenOfflineScriptDeploy: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    SettingsSubPageScaffold(
+        page = SettingsSubPage.CONNECTION,
+        bottomPadding = bottomPadding,
+        onBack = onBack
+    ) {
+        OrionSection(title = "蓝牙与 USB 链路") {
             val connDesc = when {
                 boardState.connected -> {
                     val usb = when (boardState.usbMounted) {
@@ -268,6 +664,23 @@ fun SettingsTabScreen(
                 )
             }
 
+            OrionRow(
+                title = "电脑适配向导与脚本部署",
+                subtitle = "检测 Windows GBK 或一键部署 Win / Mac 离线脚本",
+                icon = Icons.Rounded.Terminal,
+                iconAccent = ExpressiveAccents.Pink,
+                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                onClick = onOpenOfflineScriptDeploy
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        OrionSection(title = "状态排查与日志") {
             OrionRow(
                 title = "硬件状态诊断 (DEBUG)",
                 subtitle = "查询固件 USB 挂载、NumLock/CapsLock、模式与序列号",
@@ -314,10 +727,42 @@ fun SettingsTabScreen(
                 )
             }
         }
+    }
+}
 
-        // 分组 2：输入与打字
-        OrionSection(title = "输入与打字") {
-            // 2×2 中文输入模式选择卡
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsTypingSubPage(
+    boardState: BoardLinkSnapshot,
+    unicodeMode: Int,
+    speedLevel: Int,
+    asciiAltEnabled: Boolean,
+    autoSwitchEncodingEnabled: Boolean,
+    detectedHostOs: String?,
+    instantPasteEnabled: Boolean,
+    singleLineSafeEnabled: Boolean,
+    keyRollingEnabled: Boolean,
+    bottomPadding: PaddingValues,
+    onBack: () -> Unit,
+    onSelectUnicodeMode: (Int) -> Unit,
+    onChangeSpeed: (Int) -> Unit,
+    onToggleAsciiAlt: (Boolean) -> Unit,
+    onToggleAutoSwitchEncoding: (Boolean) -> Unit,
+    onToggleInstantPaste: (Boolean) -> Unit,
+    onToggleSingleLineSafe: (Boolean) -> Unit,
+    onToggleKeyRolling: (Boolean) -> Unit,
+    onOpenHookScript: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    var showAdvanced by rememberSaveable { mutableStateOf(false) }
+
+    SettingsSubPageScaffold(
+        page = SettingsSubPage.TYPING,
+        bottomPadding = bottomPadding,
+        onBack = onBack
+    ) {
+        OrionSection(title = "核心打字与瞬发") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -402,7 +847,7 @@ fun SettingsTabScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Win 打中文全出「?」（开了 UTF-8）或 Mac 不想切输入法？点此一键部署翻译钩子脚本 →",
+                        text = "Win 打中文全出「?」（开了 UTF-8）或 Mac 不想切输入法？点此部署翻译钩子 →",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -410,7 +855,6 @@ fun SettingsTabScreen(
                 }
             }
 
-            // 打字速度滑杆
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -430,7 +874,7 @@ fun SettingsTabScreen(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "1000Hz 卡帧同步：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速（约55–65汉字/秒）",
+                            "1000Hz 卡帧同步：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -460,21 +904,6 @@ fun SettingsTabScreen(
                 )
             }
 
-            val autoSwitchSub = when (detectedHostOs) {
-                "MAC" -> "当前已识别 macOS：自动切为通用 · 钩子翻译，手动切换可临时覆盖"
-                "WIN" -> "当前已识别 Windows：自动切为 Windows · GBK（十进制），手动切换可临时覆盖"
-                else -> "仅在确认宿主机系统（Win LED / PC 助手 / 蓝牙 Mac）时自动切码，未确认时保持当前模式防误切"
-            }
-            OrionToggleRow(
-                title = "按电脑系统自动切换编码",
-                subtitle = autoSwitchSub,
-                checked = autoSwitchEncodingEnabled,
-                onCheckedChange = onToggleAutoSwitchEncoding,
-                icon = Icons.Rounded.SyncAlt,
-                iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                iconShape = MaterialShapes.Clover4Leaf.toShape()
-            )
-
             val instantPasteSub = when {
                 boardState.connected && boardState.pcPasteReady -> {
                     val osLabel = when (boardState.pcHelperOs) {
@@ -482,9 +911,9 @@ fun SettingsTabScreen(
                         "WIN" -> "Windows"
                         else -> "电脑"
                     }
-                    "已检测到 $osLabel 助手在线：点击发送约 0.2 秒整段粘贴；离线自动降级极速打字"
+                    "已检测到 $osLabel 助手在线：点击发送约 0.2 秒整段粘贴；离线自动降级打字"
                 }
-                else -> "电脑运行 Airkey 助手后自动整段秒贴；未开助手（如医院裸机）自动走极速键盘打字"
+                else -> "电脑运行 Airkey 助手后自动整段秒贴；未开助手（如医院裸机）自动走键盘打字"
             }
             OrionToggleRow(
                 title = "优先瞬发粘贴（整段秒出）",
@@ -495,41 +924,108 @@ fun SettingsTabScreen(
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
                 iconShape = MaterialShapes.SoftBurst.toShape()
             )
-
-            OrionToggleRow(
-                title = "单行防回车跳转（浏览器搜索框安全）",
-                subtitle = "开启后发送前自动将换行/制表符转为空格，防止在 Edge 搜索框或单行框中途发 Enter 跳转",
-                checked = singleLineSafeEnabled,
-                onCheckedChange = onToggleSingleLineSafe,
-                icon = Icons.Rounded.Description,
-                iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                iconShape = MaterialShapes.Pill.toShape()
-            )
-
-            OrionToggleRow(
-                title = "防中文输入法截胡 (ASCII_ALT)",
-                subtitle = "GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
-                checked = asciiAltEnabled,
-                onCheckedChange = onToggleAsciiAlt,
-                icon = Icons.Rounded.Shield,
-                iconAccent = ExpressiveAccents.Green,
-                iconShape = MaterialShapes.Gem.toShape()
-            )
-
-            OrionToggleRow(
-                title = "实验性：滚键极速输出 (KEY_ROLL)",
-                subtitle = "默认关闭。相邻不同编码键单帧切换（10档可达 ~75–85 汉字/秒）；仅建议现代 Win/Mac 使用，老旧 HIS 或远程桌面请关闭",
-                checked = keyRollingEnabled,
-                onCheckedChange = onToggleKeyRolling,
-                icon = Icons.Rounded.Speed,
-                iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
-                iconShape = MaterialShapes.SoftBurst.toShape()
-            )
-
         }
 
-        // 分组 3：双向剪贴板与离线工具
-        OrionSection(title = "双向剪贴板与离线工具") {
+        // 默认折叠的进阶与防误触选项
+        val advancedActiveTags = remember(autoSwitchEncodingEnabled, singleLineSafeEnabled, asciiAltEnabled, keyRollingEnabled) {
+            buildList {
+                if (autoSwitchEncodingEnabled) add("自动切码")
+                if (singleLineSafeEnabled) add("单行防回车")
+                if (asciiAltEnabled) add("ASCII_ALT")
+                if (keyRollingEnabled) add("滚键极速")
+            }.joinToString(" · ").ifEmpty { "当前均为默认关闭" }
+        }
+        OrionSection(title = "进阶与防误触微调") {
+            OrionRow(
+                title = if (showAdvanced) "收起进阶选项" else "展开进阶与防误触选项",
+                subtitle = "已开启：$advancedActiveTags",
+                icon = Icons.Rounded.Tune,
+                iconAccent = ExpressiveAccents.Sky,
+                iconShape = MaterialShapes.Pill.toShape(),
+                onClick = { showAdvanced = !showAdvanced }
+            ) {
+                Icon(
+                    imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showAdvanced,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val autoSwitchSub = when (detectedHostOs) {
+                        "MAC" -> "当前已识别 macOS：自动切为通用 · 钩子翻译，手动切换可临时覆盖"
+                        "WIN" -> "当前已识别 Windows：自动切为 Windows · GBK（十进制），手动切换可临时覆盖"
+                        else -> "仅在确认宿主机系统时自动切码，未确认时保持当前模式防误切"
+                    }
+                    OrionToggleRow(
+                        title = "按电脑系统自动切换编码",
+                        subtitle = autoSwitchSub,
+                        checked = autoSwitchEncodingEnabled,
+                        onCheckedChange = onToggleAutoSwitchEncoding,
+                        icon = Icons.Rounded.SyncAlt,
+                        iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                        iconShape = MaterialShapes.Clover4Leaf.toShape()
+                    )
+
+                    OrionToggleRow(
+                        title = "单行防回车跳转（搜索框安全）",
+                        subtitle = "发送前自动将换行/制表符转为空格，防止在 Edge 搜索框或聊天框中途发 Enter 跳转",
+                        checked = singleLineSafeEnabled,
+                        onCheckedChange = onToggleSingleLineSafe,
+                        icon = Icons.Rounded.Description,
+                        iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                        iconShape = MaterialShapes.Pill.toShape()
+                    )
+
+                    OrionToggleRow(
+                        title = "防中文输入法截胡 (ASCII_ALT)",
+                        subtitle = "GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
+                        checked = asciiAltEnabled,
+                        onCheckedChange = onToggleAsciiAlt,
+                        icon = Icons.Rounded.Shield,
+                        iconAccent = ExpressiveAccents.Green,
+                        iconShape = MaterialShapes.Gem.toShape()
+                    )
+
+                    OrionToggleRow(
+                        title = "实验性：滚键极速输出 (KEY_ROLL)",
+                        subtitle = "默认关闭。相邻不同编码键单帧切换（10档可达 ~75–85 汉字/秒）；老旧 HIS 请关闭",
+                        checked = keyRollingEnabled,
+                        onCheckedChange = onToggleKeyRolling,
+                        icon = Icons.Rounded.Speed,
+                        iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
+                        iconShape = MaterialShapes.SoftBurst.toShape()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsClipboardSubPage(
+    boardState: BoardLinkSnapshot,
+    receiveEnabled: Boolean,
+    autoCopyEnabled: Boolean,
+    bottomPadding: PaddingValues,
+    onBack: () -> Unit,
+    onToggleReceive: (Boolean) -> Unit,
+    onToggleAutoCopy: (Boolean) -> Unit,
+    onOpenClipboardScript: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    SettingsSubPageScaffold(
+        page = SettingsSubPage.CLIPBOARD,
+        bottomPadding = bottomPadding,
+        onBack = onBack
+    ) {
+        OrionSection(title = "电脑 → 手机回传") {
             OrionToggleRow(
                 title = "接收电脑剪贴板 (BLE 0x1237)",
                 subtitle = "实时同步订阅/退订板子回传通道，关闭即纯单向键盘模式",
@@ -550,14 +1046,20 @@ fun SettingsTabScreen(
                 iconAccent = ExpressiveAccents.Purple,
                 iconShape = MaterialShapes.Flower.toShape()
             )
+        }
 
+        OrionSection(title = "电脑端助手脚本") {
             OrionRow(
-                title = "离线部署电脑脚本",
-                subtitle = "无网/无 U 盘时，用键盘把内置纯 ASCII 自校验脚本一键打入 Win / Mac",
+                title = "部署电脑双向剪贴板助手",
+                subtitle = if (boardState.connected && boardState.pcPasteReady) {
+                    "当前电脑助手已在线 · 如需在新电脑部署可点此查看步骤"
+                } else {
+                    "支持 Win Ctrl+Alt+C 与 Mac Control+Option+C 一键回传，以及 0.2s 瞬发粘贴"
+                },
                 icon = Icons.Rounded.Terminal,
                 iconAccent = ExpressiveAccents.Pink,
                 iconShape = MaterialShapes.Cookie6Sided.toShape(),
-                onClick = onOpenOfflineScriptDeploy
+                onClick = onOpenClipboardScript
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -566,10 +1068,29 @@ fun SettingsTabScreen(
                 )
             }
         }
+    }
+}
 
-        // 分组 4：外观与调色板（Orion 招牌多主题 + 多调色板）
-        OrionSection(title = "外观与调色板") {
-            // 5 档明暗模式分段胶囊
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun SettingsAppearanceSubPage(
+    themeMode: Int,
+    paletteId: String,
+    dynamicColor: Boolean,
+    bottomPadding: PaddingValues,
+    onBack: () -> Unit,
+    onSelectThemeMode: (Int) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onSelectPalette: (String) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    SettingsSubPageScaffold(
+        page = SettingsSubPage.APPEARANCE,
+        bottomPadding = bottomPadding,
+        onBack = onBack
+    ) {
+        OrionSection(title = "明暗与色彩") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -656,7 +1177,6 @@ fun SettingsTabScreen(
                 )
             }
 
-            // 精选调色板预览球（默认 Ocean 海洋青）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
