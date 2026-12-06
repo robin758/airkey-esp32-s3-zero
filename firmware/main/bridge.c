@@ -88,9 +88,6 @@ static const char *TAG = "AIRKEY_ZERO";
 #ifndef DEFAULT_ASCII_ALT_IN_GBK
 #define DEFAULT_ASCII_ALT_IN_GBK 0
 #endif
-#ifndef DEFAULT_HEX_MODE_FOR_MACOS
-#define DEFAULT_HEX_MODE_FOR_MACOS 1
-#endif
 #ifndef ENABLE_BIDIRECTIONAL_HID
 #define ENABLE_BIDIRECTIONAL_HID 0
 #endif
@@ -210,11 +207,13 @@ static void init_device_name(void)
 #define KEY_KP_ADD 0x57
 #define KEY_KP_0 0x62
 #define KEY_NUMLOCK 0x53
+#define KEY_F19 0x6E
+#define KEY_F20 0x6F
 #define REPORT_ID_KEYBOARD 1u
 
 typedef enum {
-    UNI_MODE_HEX = 1,
-    UNI_MODE_GBK = 2,
+    UNI_MODE_GBK  = 2,
+    UNI_MODE_HOOK = 4,
 } unicode_mode_t;
 
 typedef struct {
@@ -272,7 +271,6 @@ static void handle_paste_end(void);
 static uint8_t s_unicode_mode = UNI_MODE_GBK;
 static uint8_t s_speed = 5;
 static volatile bool s_ascii_alt_in_gbk = (DEFAULT_ASCII_ALT_IN_GBK != 0);
-static volatile bool s_hex_mode_for_macos = (DEFAULT_HEX_MODE_FOR_MACOS != 0);
 static volatile bool s_key_rolling = false; /* 实验性不同位数字滚键（默认关闭） */
 static uint8_t s_prev_ascii_usage = 0;
 
@@ -380,7 +378,8 @@ static void nvs_load_prefs(void)
     }
     uint8_t v = 0;
     if (nvs_get_u8(h, "umod", &v) == ESP_OK) {
-        s_unicode_mode = (v == UNI_MODE_HEX) ? UNI_MODE_HEX : UNI_MODE_GBK;
+        /* 兼容迁移：旧版 HEX(1) 统一平滑迁移至通用钩子翻译(4)，其余回落 GBK(2) */
+        s_unicode_mode = (v == UNI_MODE_HOOK || v == 1u) ? UNI_MODE_HOOK : UNI_MODE_GBK;
     }
     if (nvs_get_u8(h, "speed", &v) == ESP_OK && v >= 1u && v <= 10u) {
         s_speed = v;
@@ -388,16 +387,13 @@ static void nvs_load_prefs(void)
     if (nvs_get_u8(h, "aalt", &v) == ESP_OK && v <= 1u) {
         s_ascii_alt_in_gbk = (v == 1u);
     }
-    if (nvs_get_u8(h, "mhex", &v) == ESP_OK && v <= 1u) {
-        s_hex_mode_for_macos = (v == 1u);
-    }
     if (nvs_get_u8(h, "kroll", &v) == ESP_OK && v <= 1u) {
         s_key_rolling = (v == 1u);
     }
     nvs_close(h);
-    ESP_LOGI(TAG, "NVS prefs loaded: umod=%u speed=%u aalt=%d mhex=%d kroll=%d",
+    ESP_LOGI(TAG, "NVS prefs loaded: umod=%u speed=%u aalt=%d kroll=%d",
              (unsigned)s_unicode_mode, (unsigned)s_speed,
-             (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling);
+             (int)s_ascii_alt_in_gbk, (int)s_key_rolling);
 }
 
 static void nvs_save_prefs(void)
@@ -409,7 +405,6 @@ static void nvs_save_prefs(void)
     nvs_set_u8(h, "umod", s_unicode_mode);
     nvs_set_u8(h, "speed", s_speed);
     nvs_set_u8(h, "aalt", s_ascii_alt_in_gbk ? 1u : 0u);
-    nvs_set_u8(h, "mhex", s_hex_mode_for_macos ? 1u : 0u);
     nvs_set_u8(h, "kroll", s_key_rolling ? 1u : 0u);
     nvs_commit(h);
     nvs_close(h);
@@ -738,7 +733,7 @@ static void usb_keepalive_task(void *arg)
         if (s_initial_status_pending && s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
             s_initial_status_pending = false;
             notify_status_paced("STATUS:READY");
-            notify_status_paced("STATUS:CAPS=TEXTN");
+            notify_status_paced("STATUS:CAPS=TEXTN,HOOK");
             notify_status_paced(tud_mounted() ? "STATUS:USB=1" : "STATUS:USB=0");
             if (tud_mounted()) {
                 if (s_detected_host_os == HOST_OS_MAC) {
@@ -1059,9 +1054,10 @@ static uint8_t key_from_name(const char *name)
     if (!strcasecmp(name, "GRAVE")) return 0x35;
     if (!strcasecmp(name, "LEFTBRACKET")) return 0x2F;
     if (!strcasecmp(name, "RIGHTBRACKET")) return 0x30;
-    if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9') {
+    if ((name[0] == 'F' || name[0] == 'f') && name[1] >= '1' && name[1] <= '9') {
         int n = atoi(name + 1);
         if (n >= 1 && n <= 12) return (uint8_t)(0x3A + (n - 1));
+        if (n >= 13 && n <= 24) return (uint8_t)(0x68 + (n - 13));
     }
     if (!strncasecmp(name, "KP_", 3)) {
         const char *k = name + 3;
@@ -1292,101 +1288,100 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
     release_alt_after_combo();
 }
 
-/* Alt 按住期间独立完成单键按下 + 抬起 + key_up_ms 间隔（用于 Win Hex 的小键盘 '+' 切态键） */
-static bool alt_tap_key_strict(uint8_t usage)
+/* CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, refin=false, refout=false, xorout=0x0000 */
+static uint16_t crc16_ccitt(const uint8_t *data, size_t len)
 {
-    if (s_stop_requested) return false;
-    const speed_profile_t *prof = cur_speed_profile();
-    uint8_t keycode[6] = {0};
-    keycode[0] = usage;
-    if (!hid_send_report(MOD_LALT, keycode)) {
-        s_hid_failed = true;
-        return false;
-    }
-    mark_typing_led(250);
-    delay_after_synced_frame(prof->key_down_ms);
-    if (!hid_send_report(MOD_LALT, NULL)) {
-        s_hid_failed = true;
-        return false;
-    }
-    delay_after_synced_frame(prof->key_up_ms);
-    return true;
-}
-
-/* Alt + 小键盘加号 + 十六进制码点（需要 Windows EnableHexNumpad 和 NumLock）。 */
-static void type_alt_hex(uint32_t codepoint)
-{
-    if (s_stop_requested) return;
-    char digits[12];
-    snprintf(digits, sizeof(digits), "%X", (unsigned)codepoint);
-    if (digits[0] == '\0') return;
-    ensure_num_lock_on();
-    if (s_stop_requested) return;
-    if (!hid_send_report(MOD_LALT, NULL)) {
-        s_hid_failed = true;
-        return;
-    }
-    mark_typing_led(300);
-    delay_after_synced_frame(cur_speed_profile()->key_up_ms);
-    uint8_t prev_usage = 0;
-    /* Win Hex 的 '+' 键独立完整按/抬并补足 key_up_ms 后再进入十六进制位输出，确保 Windows 100% 切入十六进制态 */
-    if (alt_tap_key_strict(KEY_KP_ADD)) {
-        for (const char *p = digits; *p; p++) {
-            if (s_stop_requested) break;
-            uint8_t usage = 0;
-            if (*p >= '0' && *p <= '9') usage = numpad_digit_key(*p);
-            else if (*p >= 'A' && *p <= 'F') usage = (uint8_t)(KEY_A + (*p - 'A'));
-            if (!usage || !alt_hold_key(usage, &prev_usage, p[1] == '\0')) break;
+    uint16_t crc = 0xFFFFu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint16_t)data[i] << 8;
+        for (int b = 0; b < 8; b++) {
+            if (crc & 0x8000u) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021u);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
         }
     }
-    release_alt_after_combo();
+    return crc;
 }
 
-/* 主键盘区十六进制字符 -> USB HID usage（无 Shift，专供 macOS Option+4位十六进制） */
-static uint8_t main_hex_key(char ch)
+/* ---------- 跨平台纯键盘钩子协议（F19 + Base32(UTF-8 + CRC16-BE) + F20） ---------- */
+#define HOOK_CHUNK_MAX_UTF8 48u
+
+static uint8_t hook_b32_to_usage(uint8_t sym)
 {
-    if (ch == '0') return 0x27;
-    if (ch >= '1' && ch <= '9') return (uint8_t)(0x1E + (ch - '1'));
-    if (ch >= 'A' && ch <= 'F') return (uint8_t)(KEY_A + (ch - 'A'));
-    if (ch >= 'a' && ch <= 'f') return (uint8_t)(KEY_A + (ch - 'a'));
-    return 0;
+    /* RFC 4648 Base32: 0..25 -> 'a'..'z' (0x04..0x1D), 26..31 -> '2'..'7' (0x1F..0x24) */
+    if (sym < 26u) return (uint8_t)(KEY_A + sym);
+    return (uint8_t)(0x1Fu + (sym - 26u));
 }
 
-static void type_macos_hex_unit(uint16_t utf16_unit)
+/*
+ * 发送一帧纯键盘翻译钩子数据（Windows / macOS 通用）：
+ *   - 全程不带 Shift/Alt/Ctrl/GUI 修饰键，不做 CapsLock Shift 反转；
+ *   - 帧头 F19 (0x6E)，帧尾 F20 (0x6F)，跨 Windows/macOS 原生物理键码零冲突；
+ *   - 中途遇急停直接中断不发 F20，PC 钩子自动超时丢弃残帧。
+ */
+static void send_hook_utf8_chunk(const uint8_t *utf8, size_t len)
 {
-    if (s_stop_requested) return;
-    char digits[8];
-    snprintf(digits, sizeof(digits), "%04X", (unsigned)utf16_unit);
-    /* macOS Unicode 十六进制输入：按住 Option(Left Alt) + 主键盘 4 位十六进制（不按 NumLock、不加 '+'） */
-    if (!hid_send_report(MOD_LALT, NULL)) {
-        s_hid_failed = true;
-        return;
-    }
-    mark_typing_led(300);
-    delay_after_synced_frame(cur_speed_profile()->key_up_ms);
-    uint8_t prev_usage = 0;
-    for (int i = 0; i < 4; i++) {
-        if (s_stop_requested) break;
-        uint8_t usage = main_hex_key(digits[i]);
-        if (!usage || !alt_hold_key(usage, &prev_usage, i == 3)) break;
-    }
-    release_alt_after_combo();
-}
+    if (!utf8 || len == 0 || len > HOOK_CHUNK_MAX_UTF8 || s_stop_requested) return;
+    uint8_t raw[HOOK_CHUNK_MAX_UTF8 + 2u];
+    memcpy(raw, utf8, len);
+    uint16_t crc = crc16_ccitt(utf8, len);
+    raw[len] = (uint8_t)((crc >> 8) & 0xFFu);
+    raw[len + 1u] = (uint8_t)(crc & 0xFFu);
+    size_t raw_len = len + 2u;
 
-/* macOS Unicode 十六进制输入（支持 BMP 汉字及 UTF-16 代理对字符） */
-static void type_macos_hex(uint32_t codepoint)
-{
-    if (s_stop_requested) return;
-    if (codepoint <= 0xFFFFu) {
-        type_macos_hex_unit((uint16_t)codepoint);
-    } else if (codepoint <= 0x10FFFFu) {
-        uint32_t v = codepoint - 0x10000u;
-        uint16_t high = (uint16_t)(0xD800u + (v >> 10));
-        uint16_t low  = (uint16_t)(0xDC00u + (v & 0x3FFu));
-        type_macos_hex_unit(high);
-        if (!s_stop_requested) {
-            type_macos_hex_unit(low);
+    wait_after_alt_before_plain();
+    s_prev_ascii_usage = 0;
+    hid_press_ascii(0, KEY_F19);
+    if (s_stop_requested || s_hid_failed) return;
+
+    uint32_t bit_buf = 0;
+    int bit_count = 0;
+    for (size_t i = 0; i < raw_len && !s_stop_requested && !s_hid_failed; i++) {
+        bit_buf = (bit_buf << 8) | raw[i];
+        bit_count += 8;
+        while (bit_count >= 5 && !s_stop_requested && !s_hid_failed) {
+            bit_count -= 5;
+            uint8_t sym = (uint8_t)((bit_buf >> bit_count) & 0x1Fu);
+            hid_press_ascii(0, hook_b32_to_usage(sym));
         }
+        bit_buf &= (bit_count > 0) ? ((1u << bit_count) - 1u) : 0u;
+    }
+    if (bit_count > 0 && !s_stop_requested && !s_hid_failed) {
+        uint8_t sym = (uint8_t)((bit_buf << (5 - bit_count)) & 0x1Fu);
+        hid_press_ascii(0, hook_b32_to_usage(sym));
+    }
+    if (s_stop_requested || s_hid_failed) return;
+
+    hid_press_ascii(0, KEY_F20);
+    s_prev_ascii_usage = 0;
+    if (!s_stop_requested) {
+        vTaskDelay(pdMS_TO_TICKS(6));
+    }
+}
+
+static size_t encode_utf8_cp(uint32_t cp, uint8_t out[4])
+{
+    if (cp == 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return 0;
+    if (cp < 0x80u) {
+        out[0] = (uint8_t)cp;
+        return 1;
+    } else if (cp < 0x800u) {
+        out[0] = (uint8_t)(0xC0u | (cp >> 6));
+        out[1] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        return 2;
+    } else if (cp < 0x10000u) {
+        out[0] = (uint8_t)(0xE0u | (cp >> 12));
+        out[1] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[2] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        return 3;
+    } else {
+        out[0] = (uint8_t)(0xF0u | (cp >> 18));
+        out[1] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
+        out[2] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
+        out[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
+        return 4;
     }
 }
 
@@ -1411,6 +1406,14 @@ static uint32_t gbk_clinical_fallback_cp(uint32_t cp)
 static void type_codepoint(uint32_t cp)
 {
     if (cp == 0 || s_stop_requested) return;
+    if (s_unicode_mode == UNI_MODE_HOOK) {
+        uint8_t u8[4];
+        size_t u8_len = encode_utf8_cp(cp, u8);
+        if (u8_len > 0) {
+            send_hook_utf8_chunk(u8, u8_len);
+        }
+        return;
+    }
     if (s_unicode_mode == UNI_MODE_GBK && cp >= 0x80 && gbk_from_unicode(cp) == 0xFFFFu) {
         uint32_t fb = gbk_clinical_fallback_cp(cp);
         if (fb != 0) {
@@ -1443,12 +1446,6 @@ static void type_codepoint(uint32_t cp)
         } else {
             type_alt_numpad_decimal(gbk, false);
         }
-    } else if (s_unicode_mode == UNI_MODE_HEX) {
-        if (s_hex_mode_for_macos) {
-            type_macos_hex(cp);
-        } else {
-            type_alt_hex(cp);
-        }
     } else {
         notify_status("ERR:UNI_MODE_NOT_READY");
     }
@@ -1458,6 +1455,30 @@ static void handle_text(const char *payload)
 {
     const uint8_t *p = (const uint8_t *)payload;
     size_t remain = strlen(payload);
+    if (s_unicode_mode == UNI_MODE_HOOK) {
+        uint8_t chunk[HOOK_CHUNK_MAX_UTF8];
+        size_t chunk_len = 0;
+        while (remain > 0 && !s_stop_requested && !s_hid_failed) {
+            size_t used = 0;
+            uint32_t cp = utf8_next(p, remain, &used);
+            if (cp != 0 && used > 0 && used <= HOOK_CHUNK_MAX_UTF8) {
+                if (chunk_len + used > HOOK_CHUNK_MAX_UTF8) {
+                    send_hook_utf8_chunk(chunk, chunk_len);
+                    chunk_len = 0;
+                    if (s_stop_requested || s_hid_failed) break;
+                }
+                memcpy(chunk + chunk_len, p, used);
+                chunk_len += used;
+            }
+            p += used;
+            remain -= used;
+        }
+        if (chunk_len > 0 && !s_stop_requested && !s_hid_failed) {
+            send_hook_utf8_chunk(chunk, chunk_len);
+        }
+        s_prev_ascii_usage = 0;
+        return;
+    }
     while (remain > 0) {
         if (s_stop_requested) break;
         size_t used = 0;
@@ -1474,6 +1495,48 @@ static void handle_text_escaped(const char *payload)
 {
     const uint8_t *p = (const uint8_t *)payload;
     size_t remain = strlen(payload);
+    if (s_unicode_mode == UNI_MODE_HOOK) {
+        uint8_t chunk[HOOK_CHUNK_MAX_UTF8];
+        size_t chunk_len = 0;
+        while (remain > 0 && !s_stop_requested && !s_hid_failed) {
+            if (p[0] == '\\' && remain >= 2) {
+                char esc = (char)p[1];
+                uint8_t decoded = 0;
+                if (esc == 'n') decoded = '\n';
+                else if (esc == 't') decoded = '\t';
+                else if (esc == '\\') decoded = '\\';
+                if (decoded != 0) {
+                    if (chunk_len + 1u > HOOK_CHUNK_MAX_UTF8) {
+                        send_hook_utf8_chunk(chunk, chunk_len);
+                        chunk_len = 0;
+                        if (s_stop_requested || s_hid_failed) break;
+                    }
+                    chunk[chunk_len++] = decoded;
+                    p += 2;
+                    remain -= 2;
+                    continue;
+                }
+            }
+            size_t used = 0;
+            uint32_t cp = utf8_next(p, remain, &used);
+            if (cp != 0 && used > 0 && used <= HOOK_CHUNK_MAX_UTF8) {
+                if (chunk_len + used > HOOK_CHUNK_MAX_UTF8) {
+                    send_hook_utf8_chunk(chunk, chunk_len);
+                    chunk_len = 0;
+                    if (s_stop_requested || s_hid_failed) break;
+                }
+                memcpy(chunk + chunk_len, p, used);
+                chunk_len += used;
+            }
+            p += used;
+            remain -= used;
+        }
+        if (chunk_len > 0 && !s_stop_requested && !s_hid_failed) {
+            send_hook_utf8_chunk(chunk, chunk_len);
+        }
+        s_prev_ascii_usage = 0;
+        return;
+    }
     while (remain > 0) {
         if (s_stop_requested) break;
         if (p[0] == '\\' && remain >= 2) {
@@ -1603,7 +1666,7 @@ static void handle_command(char *line)
     } else if (!strcasecmp(cmd, "UMOD")) {
         trim_trailing_spaces(arg);
         int mode = atoi(arg);
-        if (mode != UNI_MODE_HEX && mode != UNI_MODE_GBK) { notify_status("ERR:INVALID_MODE"); return; }
+        if (mode != UNI_MODE_GBK && mode != UNI_MODE_HOOK) { notify_status("ERR:INVALID_MODE"); return; }
         if (s_unicode_mode != (uint8_t)mode) {
             s_unicode_mode = (uint8_t)mode;
             nvs_save_prefs();
@@ -1629,14 +1692,7 @@ static void handle_command(char *line)
         }
         notify_status("OK");
     } else if (!strcasecmp(cmd, "MAC_HEX")) {
-        trim_trailing_spaces(arg);
-        int enabled = atoi(arg);
-        if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
-        bool next_val = (enabled == 1);
-        if (s_hex_mode_for_macos != next_val) {
-            s_hex_mode_for_macos = next_val;
-            nvs_save_prefs();
-        }
+        /* 兼容旧版 App 的静默空操作（十六进制模式已由 UMOD:4 跨平台翻译钩子取代） */
         notify_status("OK");
     } else if (!strcasecmp(cmd, "KEY_ROLL")) {
         trim_trailing_spaces(arg);
@@ -1670,23 +1726,23 @@ static void handle_command(char *line)
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = pc_helper_is_online();
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
-                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling,
+                 (int)s_ascii_alt_in_gbk, (int)s_key_rolling,
                  (int)s_clip_notify_en, (int)s_clip_indicate_en,
                  (int)p_on, (unsigned)(p_on ? s_pc_helper_os : 0u),
                  os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
 #else
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
-                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling,
+                 (int)s_ascii_alt_in_gbk, (int)s_key_rolling,
                  os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
 #endif
         notify_status(dbuf);
@@ -1860,23 +1916,6 @@ static TickType_t s_clip_last_rx_tick = 0;
 
 static bool s_deferred_rsp_pending = false;
 static uint8_t s_deferred_rsp[CLIP_USB_FRAME_SIZE];
-
-/* CRC-16/CCITT-FALSE: poly=0x1021, init=0xFFFF, refin=false, refout=false, xorout=0x0000 */
-static uint16_t crc16_ccitt(const uint8_t *data, size_t len)
-{
-    uint16_t crc = 0xFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= (uint16_t)data[i] << 8;
-        for (int b = 0; b < 8; b++) {
-            if (crc & 0x8000u) {
-                crc = (uint16_t)((crc << 1) ^ 0x1021u);
-            } else {
-                crc = (uint16_t)(crc << 1);
-            }
-        }
-    }
-    return crc;
-}
 
 static bool pc_helper_is_online(void)
 {
@@ -2335,11 +2374,7 @@ static void handle_paste_end(void)
     if ((flags & 0x01u) != 0) {
         vTaskDelay(pdMS_TO_TICKS(15));
         uint8_t eff_os = (s_pc_helper_os != PC_HELPER_OS_UNKNOWN) ? s_pc_helper_os : s_detected_host_os;
-        uint8_t mod = (eff_os == HOST_OS_MAC)
-                          ? MOD_LGUI
-                          : ((eff_os == HOST_OS_WIN)
-                                 ? MOD_LCTRL
-                                 : (s_hex_mode_for_macos ? MOD_LGUI : MOD_LCTRL));
+        uint8_t mod = (eff_os == HOST_OS_MAC) ? MOD_LGUI : MOD_LCTRL;
         s_typing_active = true;
         bool pasted = hid_press_paste(mod);
         s_typing_active = false;

@@ -18,7 +18,6 @@ SERIAL_NUMBER="AUTO"
 DEVICE_NAME="Airkey"
 RGB_ORDER_RGB=1
 ASCII_ALT=0
-HEX_MACOS=1
 USE_N8R8=0
 BIDIR_HID=0
 
@@ -43,11 +42,10 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --ascii-alt)       ASCII_ALT=1; shift ;;
-    --no-macos-hex)    HEX_MACOS=0; shift ;;
     --n8r8)            USE_N8R8=1; shift ;;
     --bidirectional)   BIDIR_HID=1; shift ;;
     -h|--help)
-      echo "用法: $0 [--serial AUTO|0001] [--name 蓝牙名] [--rgb-order rgb|grb] [--ascii-alt] [--no-macos-hex] [--n8r8] [--bidirectional]"
+      echo "用法: $0 [--serial AUTO|0001] [--name 蓝牙名] [--rgb-order rgb|grb] [--ascii-alt] [--n8r8] [--bidirectional]"
       exit 0
       ;;
     *)
@@ -99,7 +97,6 @@ idf.py -C "$FIRMWARE_DIR" -B "$BUILD_PROFILE_DIR" \
   "-DBRIDGE_SERIAL_NUMBER=$SERIAL_NUMBER" \
   "-DRGB_LED_COLOR_ORDER_RGB=$RGB_ORDER_RGB" \
   "-DDEFAULT_ASCII_ALT_IN_GBK=$ASCII_ALT" \
-  "-DDEFAULT_HEX_MODE_FOR_MACOS=$HEX_MACOS" \
   "-DENABLE_BIDIRECTIONAL_HID=$BIDIR_HID" \
   build
 

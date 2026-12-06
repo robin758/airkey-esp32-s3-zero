@@ -43,11 +43,6 @@ on:
         required: true
         default: false
         type: boolean
-      hex_mode_for_macos:
-        description: 'Map App Hex mode (UMOD:1) to macOS Option+4-hex Unicode Hex Input'
-        required: true
-        default: true
-        type: boolean
 
 permissions:
   contents: read
@@ -97,7 +92,6 @@ jobs:
           RGB_ORDER="${{ inputs.rgb_order || 'rgb' }}"
           SERIAL_NUMBER="${{ inputs.serial_number || 'AUTO' }}"
           ASCII_ALT_BOOL="${{ inputs.ascii_alt_in_gbk }}"
-          HEX_MACOS_BOOL="${{ inputs.hex_mode_for_macos }}"
 
           if [[ "$RGB_ORDER" == "grb" ]]; then
             RGB_ORDER_RGB=0
@@ -109,12 +103,6 @@ jobs:
             ASCII_ALT=1
           else
             ASCII_ALT=0
-          fi
-
-          if [[ "$HEX_MACOS_BOOL" == "false" ]]; then
-            HEX_MACOS=0
-          else
-            HEX_MACOS=1
           fi
 
           if [[ "$BOARD" == "zero_n8r8" ]]; then
@@ -145,7 +133,6 @@ jobs:
           echo "rgb_order_rgb=$RGB_ORDER_RGB" >> "$GITHUB_OUTPUT"
           echo "serial_number=$SERIAL_NUMBER" >> "$GITHUB_OUTPUT"
           echo "ascii_alt=$ASCII_ALT" >> "$GITHUB_OUTPUT"
-          echo "hex_macos=$HEX_MACOS" >> "$GITHUB_OUTPUT"
           echo "defaults=$DEFAULTS" >> "$GITHUB_OUTPUT"
           echo "flash_size=$FLASH_SIZE" >> "$GITHUB_OUTPUT"
 
@@ -168,7 +155,6 @@ jobs:
             "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \
             "-DRGB_LED_COLOR_ORDER_RGB=${{ steps.opts.outputs.rgb_order_rgb }}" \
             "-DDEFAULT_ASCII_ALT_IN_GBK=${{ steps.opts.outputs.ascii_alt }}" \
-            "-DDEFAULT_HEX_MODE_FOR_MACOS=${{ steps.opts.outputs.hex_macos }}" \
             "-DENABLE_BIDIRECTIONAL_HID=${{ steps.opts.outputs.bidir_hid }}" \
             build
 
@@ -203,7 +189,6 @@ jobs:
             echo "| RGB LED Order | \`${{ steps.opts.outputs.rgb_order }}\` (GPIO21) |"
             echo "| Serial Suffix | \`${{ steps.opts.outputs.serial_number }}\` |"
             echo "| ASCII Alt in GBK | \`${{ steps.opts.outputs.ascii_alt }}\` |"
-            echo "| Hex Mode for macOS | \`${{ steps.opts.outputs.hex_macos }}\` |"
             echo "| Merged Binary | \`$MERGED_NAME\` ($MERGED_SIZE bytes) |"
             echo "| Flash Offset | \`0x0\` |"
             echo "| SHA-256 | \`$MERGED_SHA\` |"
