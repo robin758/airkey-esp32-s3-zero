@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """
-将 tools/windows/Airkey_Clipboard_Win.bat 与 tools/macos/Airkey_Clipboard_Mac.command
-打包为 100% 纯 ASCII、自带 SHA-256 完整性校验的自解压引导脚本，并同步
-tools/windows/Airkey_Enable_Win_Hex.bat（纯 ASCII + CRLF）至 Android assets/pc_scripts/。
+将 Windows / macOS 双向剪贴板助手与纯键盘翻译钩子单文件脚本，打包为 100% 纯 ASCII、
+自带 SHA-256 完整性校验的自解压引导脚本，同步输出至 Android assets/pc_scripts/。
+
+生成清单（共 4 个纯 ASCII 资产）：
+  - Deploy_Airkey_Win.bat         -> 还原 Airkey_Clipboard_Win.bat
+  - Deploy_Airkey_Mac.command     -> 还原 Airkey_Clipboard_Mac.command
+  - Deploy_Airkey_Hook_Win.bat    -> 还原 Airkey_Hook_Win.bat
+  - Deploy_Airkey_Hook_Mac.command -> 还原 Airkey_Hook_Mac.command
 
 设计目的：
-  当目标 Windows/macOS 电脑未联网时，可直接通过 Airkey App + ESP32-S3-Zero
+  当目标 Windows/macOS 电脑未联网或禁 U 盘时，可直接通过 Airkey App（纯键盘模拟）
   将纯 ASCII 引导脚本“敲”进记事本/文本编辑，改名为 .bat 或 .command 后双击，
-  即可自动校验防丢字并还原出完整明文单文件脚本并启动。
+  即可自动校验防丢字并还原出完整单文件脚本并启动。
 """
 
 import base64
@@ -17,10 +22,33 @@ import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WIN_SRC = ROOT / "tools" / "windows" / "Airkey_Clipboard_Win.bat"
-WIN_HEX_SRC = ROOT / "tools" / "windows" / "Airkey_Enable_Win_Hex.bat"
-MAC_SRC = ROOT / "tools" / "macos" / "Airkey_Clipboard_Mac.command"
 OUT_DIR = ROOT / "android" / "app" / "src" / "main" / "assets" / "pc_scripts"
+
+WIN_TARGETS = [
+    (
+        ROOT / "tools" / "windows" / "Airkey_Clipboard_Win.bat",
+        "Airkey_Clipboard_Win.bat",
+        "Deploy_Airkey_Win.bat",
+    ),
+    (
+        ROOT / "tools" / "windows" / "Airkey_Hook_Win.bat",
+        "Airkey_Hook_Win.bat",
+        "Deploy_Airkey_Hook_Win.bat",
+    ),
+]
+
+MAC_TARGETS = [
+    (
+        ROOT / "tools" / "macos" / "Airkey_Clipboard_Mac.command",
+        "Airkey_Clipboard_Mac.command",
+        "Deploy_Airkey_Mac.command",
+    ),
+    (
+        ROOT / "tools" / "macos" / "Airkey_Hook_Mac.command",
+        "Airkey_Hook_Mac.command",
+        "Deploy_Airkey_Hook_Mac.command",
+    ),
+]
 
 
 def encode_payload(raw: bytes) -> tuple[str, str]:
@@ -31,14 +59,14 @@ def encode_payload(raw: bytes) -> tuple[str, str]:
     return sha256, wrapped
 
 
-def build_win_bootstrap(raw: bytes) -> str:
+def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
     sha256, wrapped = encode_payload(raw)
-    # 拆为每行 <= 78 字符的短 PowerShell 语句，避免低速键盘离线部署时单行触发 25s 超时
+    # 拆为每行 <= 78 字符的短 PowerShell 语句，避免低速键盘离线部署时单行触发超时
     lines = [
         "@echo off",
         "setlocal",
         'set "SRC=%~f0"',
-        'set "OUT=%~dp0Airkey_Clipboard_Win.bat"',
+        f'set "OUT=%~dp0{output_filename}"',
         f'set "WANT_SHA={sha256}"',
         'set "P=$ErrorActionPreference=\'Stop\';try{"',
         'set "P=%P%$t=Get-Content -LiteralPath $env:SRC -Raw;"',
@@ -67,17 +95,17 @@ def build_win_bootstrap(raw: bytes) -> str:
         "",
     ]
     out = "\n".join(lines)
-    assert out.isascii(), "Windows bootstrap must be pure ASCII"
+    assert out.isascii(), f"Windows bootstrap for {output_filename} must be pure ASCII"
     return out
 
 
-def build_mac_bootstrap(raw: bytes) -> str:
+def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
     sha256, wrapped = encode_payload(raw)
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         'DIR="$(cd "$(dirname "$0")" && pwd)"',
-        'OUT="$DIR/Airkey_Clipboard_Mac.command"',
+        f'OUT="$DIR/{output_filename}"',
         f'WANT_SHA="{sha256}"',
         'MARK="---AIRKEY_""B64---"',
         'B64_FLAG="-D"',
@@ -104,36 +132,31 @@ def build_mac_bootstrap(raw: bytes) -> str:
         "",
     ]
     out = "\n".join(lines)
-    assert out.isascii(), "macOS bootstrap must be pure ASCII"
+    assert out.isascii(), f"macOS bootstrap for {output_filename} must be pure ASCII"
     return out
 
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    win_raw = WIN_SRC.read_bytes()
-    mac_raw = MAC_SRC.read_bytes()
-    win_hex_txt = WIN_HEX_SRC.read_text(encoding="ascii").replace("\r\n", "\n").replace("\r", "\n")
-    assert win_hex_txt.isascii(), "Windows Hex registry helper must be pure ASCII"
-    if not win_hex_txt.endswith("\n"):
-        win_hex_txt += "\n"
 
-    win_out = OUT_DIR / "Deploy_Airkey_Win.bat"
-    win_hex_out = OUT_DIR / "Airkey_Enable_Win_Hex.bat"
-    mac_out = OUT_DIR / "Deploy_Airkey_Mac.command"
+    for src, target_name, out_name in WIN_TARGETS:
+        raw = src.read_bytes()
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), (
+            f"{src.name} must use CRLF line endings for Windows cmd.exe"
+        )
+        txt = build_win_bootstrap(raw, target_name)
+        out_path = OUT_DIR / out_name
+        with open(out_path, "w", encoding="ascii", newline="\r\n") as f:
+            f.write(txt)
+        print(f"[GEN OK] {out_name}: {len(txt)} ASCII chars ({len(txt.splitlines())} lines) -> {target_name}")
 
-    win_txt = build_win_bootstrap(win_raw)
-    mac_txt = build_mac_bootstrap(mac_raw)
-
-    with open(win_out, "w", encoding="ascii", newline="\r\n") as f:
-        f.write(win_txt)
-    with open(win_hex_out, "w", encoding="ascii", newline="\r\n") as f:
-        f.write(win_hex_txt)
-    with open(mac_out, "w", encoding="ascii", newline="\n") as f:
-        f.write(mac_txt)
-
-    print(f"[GEN OK] {win_out.name}: {len(win_txt)} ASCII chars ({len(win_txt.splitlines())} lines)")
-    print(f"[GEN OK] {win_hex_out.name}: {len(win_hex_txt)} ASCII chars ({len(win_hex_txt.splitlines())} lines)")
-    print(f"[GEN OK] {mac_out.name}: {len(mac_txt)} ASCII chars ({len(mac_txt.splitlines())} lines)")
+    for src, target_name, out_name in MAC_TARGETS:
+        raw = src.read_bytes()
+        txt = build_mac_bootstrap(raw, target_name)
+        out_path = OUT_DIR / out_name
+        with open(out_path, "w", encoding="ascii", newline="\n") as f:
+            f.write(txt)
+        print(f"[GEN OK] {out_name}: {len(txt)} ASCII chars ({len(txt.splitlines())} lines) -> {target_name}")
 
 
 if __name__ == "__main__":

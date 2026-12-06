@@ -1,4 +1,4 @@
-name: Verify PC Clipboard Scripts
+name: Verify PC Scripts
 
 on:
   push:
@@ -24,15 +24,21 @@ jobs:
         shell: cmd
         run: tools\windows\Airkey_Clipboard_Win.bat --self-test
 
-      - name: Verify Windows offline bootstrap and Win Hex helper match byte-for-byte
+      - name: Run Airkey_Hook_Win.bat --self-test in native cmd + PowerShell 5.1
+        shell: cmd
+        run: tools\windows\Airkey_Hook_Win.bat --self-test
+
+      - name: Verify Windows offline bootstraps match byte-for-byte
         shell: cmd
         run: |
           mkdir "%TEMP%\ak_test"
           copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Win.bat"
           call "%TEMP%\ak_test\Deploy_Airkey_Win.bat" --extract-only
           fc /b "%TEMP%\ak_test\Airkey_Clipboard_Win.bat" tools\windows\Airkey_Clipboard_Win.bat >nul
-          fc /b android\app\src\main\assets\pc_scripts\Airkey_Enable_Win_Hex.bat tools\windows\Airkey_Enable_Win_Hex.bat >nul
-          echo [OK] Offline Windows bootstrap and Airkey_Enable_Win_Hex.bat verified byte-for-byte!
+          copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat"
+          call "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat" --extract-only
+          fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" tools\windows\Airkey_Hook_Win.bat >nul
+          echo [OK] Offline Windows clipboard & hook bootstraps verified byte-for-byte!
 
   verify-macos-and-web:
     runs-on: macos-latest
@@ -43,22 +49,44 @@ jobs:
       - name: Run Airkey_Clipboard_Mac.command --self-test
         run: ./tools/macos/Airkey_Clipboard_Mac.command --self-test
 
-      - name: Verify macOS offline bootstrap and synced Android PC script assets
+      - name: Run Airkey_Hook_Mac.command --self-test
+        run: ./tools/macos/Airkey_Hook_Mac.command --self-test
+
+      - name: Verify macOS offline bootstraps and synced Android PC script assets
         run: |
           TMPD="$(mktemp -d)"
-          cp android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command "$TMPD/Deploy_Airkey_Mac.command"
-          chmod +x "$TMPD/Deploy_Airkey_Mac.command"
-          "$TMPD/Deploy_Airkey_Mac.command" --extract-only
-          cmp -s "$TMPD/Airkey_Clipboard_Mac.command" tools/macos/Airkey_Clipboard_Mac.command
-          cmp -s android/app/src/main/assets/pc_scripts/Airkey_Enable_Win_Hex.bat tools/windows/Airkey_Enable_Win_Hex.bat
+          for pair in \
+            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command" \
+            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command"; do
+            boot="${pair%%:*}"
+            target="${pair##*:}"
+            cp "android/app/src/main/assets/pc_scripts/$boot" "$TMPD/$boot"
+            chmod +x "$TMPD/$boot"
+            "$TMPD/$boot" --extract-only
+            cmp -s "$TMPD/$target" "tools/macos/$target"
+          done
           python3 -c '
           from pathlib import Path
-          for p in (Path("tools/windows/Airkey_Enable_Win_Hex.bat"), Path("android/app/src/main/assets/pc_scripts/Airkey_Enable_Win_Hex.bat")):
+          win_boots = [
+              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Win.bat"),
+              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat"),
+          ]
+          mac_boots = [
+              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command"),
+              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Mac.command"),
+          ]
+          for p in win_boots:
               raw = p.read_bytes()
               assert raw.isascii(), f"{p} is not pure ASCII"
               assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF line endings"
+          for p in mac_boots:
+              raw = p.read_bytes()
+              assert raw.isascii(), f"{p} is not pure ASCII"
+          for p in (Path("tools/windows/Airkey_Clipboard_Win.bat"), Path("tools/windows/Airkey_Hook_Win.bat")):
+              raw = p.read_bytes()
+              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF line endings"
           '
-          echo "[OK] Offline macOS bootstrap & Airkey_Enable_Win_Hex.bat (ASCII + CRLF) verified byte-for-byte!"
+          echo "[OK] All 4 offline bootstraps & CRLF checks verified byte-for-byte!"
 
       - name: Verify WebHID HTML CRC16 implementation
         run: |
