@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-06｜全栈更名 Airkey v4.0.0、纯键盘防误触加固、模板页滑底优化与全 9 场景 AI 省 Token 改造（Commits `395a370` + `d7f5077`）
+
+- **全栈更名 Airkey（v4.0.0）与 Win 托盘图标 1:1 复刻**：
+  - 统一 Android 包名 `com.airkey.app`、版本 `4.0.0`、修复 `src/lite/res/values/strings.xml` 变体覆盖导致的旧应用名残留（桌面统一显示 `Airkey`），同步通知图标 `ic_notif_airkey.xml` 与手机蓝牙 HID 名 `Airkey`；
+  - 同步 ESP32 BLE 广播名 `Airkey-<MAC4>`、USB 名称 `Airkey Dual HID` / `Airkey Raw HID`（保留 `carekey` NVS 命名空间与蓝牙过滤兼容），PC 端脚本全面更名为 `Airkey_Clipboard_Win.bat`、`Airkey_Clipboard_Mac.command`、`Airkey_Enable_Win_Hex.bat` 及内置离线包 `Deploy_Airkey_*`，Windows 托盘图标以 GDI+ 32×32 抗锯齿 1:1 复刻 Android 青蓝三元键帽；
+  - 手机直连蓝牙 HID（`TypingEngine.kt` / `HidProtocol.kt` / `KeyboardRuntime.kt`）补齐 macOS 十六进制输入与 Win Hex `NumLock` 检查；精简编码为 3 项并新增纯 ASCII + CRLF 的 `Airkey_Enable_Win_Hex.bat` 注册表脚本及 CI 校验。
+- **纯键盘防误触 / 防乱跳 4 项加固**（`firmware/main/bridge.c` / `TypingEngine.kt` / `SettingsTabScreen.kt` / `ExpressiveSheets.kt`）：
+  - 移除固件在未知 LED 状态下的盲按 `NumLock` 切换，仅明确回报 `OFF` 时单次切换，未知时推送 `STATUS:NUMLOCK=UNKNOWN`；
+  - 收紧宿主机 OS 识别，未收到初始 LED 报告时保持 `UNK` 不盲切 Mac，杜绝 Windows 主机被误切 `Mac Hex` 引发浏览器 `Alt+D/E/F` 快捷键乱跳；
+  - 固件与 `TypingEngine` 补齐连续同键防吞键缓冲、汉字 `Alt` 组合后清空延迟与高档位 `Alt` 释放余量；
+  - App 设置页与快捷抽屉新增持久化「单行防回车跳转」开关，防止搜索框/聊天框中途发 `Enter` 提交跳转。
+- **模板页滑底卡顿优化**（`ClinicalTemplateSheets.kt`）：
+  - `TemplateLibraryScreen` 引入 O(1) 截断预览 `compactTemplatePreview`、轻量卡片 `TemplateBlockItemCard` 与单次布局 `verticalScroll`，隔离 `.imePadding()` 至空白块页签，固定 `AddCourseNoteSheet` 底部按钮，消除滑底冷排版长模板导致的掉帧卡顿。
+- **全 9 场景临床 AI 省 Token 与病历规范精炼化改造**（`PatientNotesStore.kt` / `AiPolishStore.kt` / `AiPolishClient.kt` / `LiteWorkspaceViewModel.kt` / `LiteKeyboardActivity.kt` / `BlockEditorScreen.kt` / `BlockWorkspaceScreen.kt` / `ClinicalTemplateSheets.kt`）：
+  - 对照心血管内科住院病历规范与《病历书写基本规范》，升级全部 9 组默认提示词并附带不覆盖手改内容的一次性 v2 无感迁移；
+  - `PatientNotesStore` 新增精简入院摘要、未编辑空白占位模板过滤、首程精简基线（剔除鉴别诊断与重复诊断依据）、查房原鉴别基线、近期病程与出院精简病程轴；
+  - `AiPolishClient` 剥离模板虚构参考范例、锁定初步诊断时跳过重复输出 `prelim_dx`、修复查房递进鉴别（`ROUND_DDX`）与病程沟通/病情及术前评估（场景 ⑧）路由、消除出院评估/沟通 3 重上下文重叠与 400 字预设底稿回喂，并按 9 场景添加非思考模式安全 `max_tokens` 兜底（推理/思考模型自动跳过防截断）。
+- **分支清理与三端云端 CI 全绿（基于 `feat/airkey-encoding-icon` `d7f5077`，已删除旧分支 `feat/clinical-templates`）**：
+  - `Build Airkey Android APK`（Run `47587982411`，2m27s）：`Airkey-Bidirectional-v4.0.0.apk`（6.0 MB，SHA-256 `40d75fb282f54bff450058a6c206913413951d9fbfcafc50576810ab94111525`）；
+  - `Build ESP32-S3-Zero Firmware`（Run `47587982389`，`keyboard_only` 2m00s / `bidirectional_hid` 1m38s）：双向整包 `81e03454f4b5423ea297d32630176ad68782919b4f6fa0fdb841c8d649d727a3`（818 KB）、纯单向整包 `60b770816b7339e7b4b6a44c7a855ea980be2c8968b0f2ea29b1e27bf088ce7e`（785 KB）；
+  - `Verify PC Clipboard Scripts`（Run `47587982394`）：Win / Mac / WebHID 全绿；产物已拉回本机 `dist/` 并通过 `SHA256SUMS.txt` 校验（待真机实测验收）。
+
+---
+
 ## 2026-12-04｜评估/沟通/出院全闭环 AI 生成、默认开启沟通自动生成开关与预设话术/医嘱底稿（Commits `e0295c7` + `832afea` / `lite24-clinical`）
 
 - **评估与医患沟通一键 AI 闭环 + 9 场景透明 AI 配置**（`ClinicalModels.kt` / `AiPolishStore.kt` / `AiPolishClient.kt` / `LiteWorkspaceViewModel.kt` / `BlockWorkspaceScreen.kt` / `ClinicalTemplateSheets.kt` / `ClinicalQualityGuard.kt`）：

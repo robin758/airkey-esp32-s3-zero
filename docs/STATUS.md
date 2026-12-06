@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-06  
 > 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（基于 `feat/clinical-templates` `20b38e7`，云端最新全绿基线 `395a370` + 本地收尾优化；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端三端全绿基线 `d7f5077`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建全绿（基于 Commit `395a370`；本地 `dist/` 仍为此前 `lite24-clinical` 归档包，本次本地优化尚未推送触发新一轮 CI）：
-> - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `47541591822`（2m04s，`keyboard_only` + `bidirectional_hid`）
-> - Airkey 双向临床版 APK（原 CareKey Lite，按需 `INTERNET` 仅用于用户主动点击 AI 操作，零存储权限）：Actions Run `47541591854`（3m54s）
-> - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47541591809`（19s）
+> 最近一次云端构建全绿（基于 Commit `d7f5077`，产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
+> - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `47587982389`（`keyboard_only` 2m00s + `bidirectional_hid` 1m38s）
+> - Airkey 双向临床版 APK（`com.airkey.app` v4.0.0，应用名 `Airkey`，按需 `INTERNET` 仅用于 AI 操作，零存储权限）：Actions Run `47587982411`（2m27s）
+> - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47587982394`
 
 ---
 
@@ -57,11 +57,10 @@
 ## 3. 当前验证状态（严禁虚报）
 
 - **已在本机与云端 CI 验证**：
-  - GitHub Actions 最近一次全绿（基于 Commit `395a370`，`feat/airkey-encoding-icon`）：
-    - **Build Airkey Android APK**（原 `Build CareKey Lite Android APK`，Run `47541591854`，3m54s）：R8 混淆与资源压缩通过；
-    - **Build ESP32-S3-Zero Firmware**（Run `47541591822`，2m04s）：双 Profile（`keyboard_only` / `bidirectional_hid`，含 1000Hz 与瞬发粘贴/OS 识别）编译通过；
-    - **Verify PC Clipboard Scripts**（Run `47541591809`，19s）：Win/Mac 单文件自检、离线引导脚本字节比对与 WebHID CRC-16 校验全部通过；
-  - 本次优化（手机直连 HID 的 macOS 十六进制支持、全栈更名 Airkey 与包名 `com.airkey.app` / `src/lite` 应用名修复、纯键盘防误触/防乱跳 4 项加固、`Airkey_Enable_Win_Hex.bat` CRLF 与同步校验、模板页滑底卡顿优化、全 9 场景 AI 省 Token 与规范精炼改造）：已完成本地静态与脚本自检，即将推送触发三端云端 CI 复验。
+  - GitHub Actions 最近一次三端全绿（基于 Commit `d7f5077`，`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
+    - **Build Airkey Android APK**（Run `47587982411`，2m27s）：产出 `Airkey-Bidirectional-v4.0.0.apk`（6.0 MB，SHA-256 `40d75fb282f54bff450058a6c206913413951d9fbfcafc50576810ab94111525`），已验二进制包名 `com.airkey.app`、版本 `4.0.0`、应用名 `Airkey` 及 3 份内置离线 PC 脚本；
+    - **Build ESP32-S3-Zero Firmware**（Run `47587982389`，`keyboard_only` 2m00s / `bidirectional_hid` 1m38s）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（818 KB，SHA-256 `81e03454f4b5423ea297d32630176ad68782919b4f6fa0fdb841c8d649d727a3`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（785 KB，SHA-256 `60b770816b7339e7b4b6a44c7a855ea980be2c8968b0f2ea29b1e27bf088ce7e`）；
+    - **Verify PC Clipboard Scripts**（Run `47587982394`）：原生 Windows `cmd` + PS 5.1 C# 5.0 自检、`Deploy_Airkey_Win.bat` / `Airkey_Enable_Win_Hex.bat`（ASCII+CRLF）与 `Deploy_Airkey_Mac.command` 字节比对、macOS IOKit 自检及 WebHID CRC-16 校验全部通过。
 - **实测问题排查与已知环境限制（2026-12-05 新增）**：
   - **Windows 10 传统记事本中文无法显示（GBK 全 `?` / 旧版 Alt+X 乱码 / 十进制变字母）**：经核查 `firmware/main/bridge.c`、`gbk_table.c` 与 Windows 输入机制，十进制变字母（`codepoint % 256`）反证了固件 HID 键盘、`Left Alt`、小键盘数字与 `NumLock` 均工作正常；问题源于 Windows 10 系统与记事本特性（故已移除 `Alt+X` 与十进制模式）：
     1. **GBK 全变问号 `?`** 为系统代码页/输入法未按 CP936 解析双字节 GBK Alt 码所致：① 关闭「区域 → 管理 → 更改系统区域设置」里的 **Beta UTF-8 (CP65001)** 并确认非 Unicode 语言为 **中文(简体，中国)**（需重启）；② 或直接运行 `Airkey_Enable_Win_Hex.bat`（写入 `EnableHexNumpad=1`，注销/重启一次）改用 **Windows · Unicode（十六进制）**（兼容 Beta UTF-8）；③ 开启 Win10 2004+ 微软拼音「常规 → 兼容性（使用以前版本的微软拼音输入法）」并保持中文输入法而非独立 `ENG` 键盘布局；④ 双向固件下运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴可直接绕过 Alt 码限制。
@@ -75,7 +74,7 @@
 
 1. **刷机与装 App**：
    - 将最新 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子（或本地 `./scripts/flash_zero.sh`）；
-   - 安装最新 `lite24-clinical` APK，核验双链路状态药丸、评估/沟通/出院/其他套用模板零闪退、评估/沟通/其他按日期多次新建折叠卡片、入院/出院评估一键 AI 生成、入院/出院沟通默认开启自动 AI 生成开关与其他沟通预设话术底稿、出院「入院时情况」自动预填首程病例特点与一键重同步、出院诊疗经过 AI 汇总与出院情况医嘱预设底稿、模板块可选 AI 角色与上下文绑定、编辑器当前 AI 规则条一键直达 9 场景配置、纯 M3 日历与时钟选择器及 Obsidian `.md` 导出。
+   - 安装最新 `Airkey-Bidirectional-v4.0.0.apk`（`com.airkey.app`，独立安装不冲突），核验双链路状态药丸、模板页滑底流畅度、全 9 场景精简 AI 输出、评估/沟通/出院/其他按日期折叠卡片、单行防回车跳转开关与 Obsidian `.md` 导出。
 3. **单向打字、控制键与硬件运维验证（手机 → 电脑）**：
    - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）、2 分钟静默空闲自动息灯与操作唤醒，以及拔插重启后 NVS 偏好（模式/速度/`ASCII_ALT`/`MAC_HEX`）断电记忆；
    - 验证小批次加速发字、暂停/急停与返回键拦截、快捷微键（ESP32 与手机直连 HID 均生效），以及设置页「硬件状态诊断（DEBUG）」输出；
