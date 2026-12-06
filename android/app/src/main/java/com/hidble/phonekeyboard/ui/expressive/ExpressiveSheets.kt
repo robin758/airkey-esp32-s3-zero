@@ -94,6 +94,7 @@ fun QuickModeSpeedSheet(
     singleLineSafeEnabled: Boolean = false,
     pcPasteReady: Boolean = false,
     pcHelperOs: String? = null,
+    boardHookUnsupported: Boolean = false,
     onSelectUnicodeMode: (Int) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit = {},
@@ -155,10 +156,28 @@ fun QuickModeSpeedSheet(
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_HOOK,
                     title = "通用 · 钩子翻译（Win / Mac 零误触）",
-                    subtitle = "跨 Win UTF-8 与 macOS 免切输入法，零快捷键误触（电脑需运行翻译钩子）",
+                    subtitle = if (boardHookUnsupported) {
+                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用瞬发粘贴"
+                    } else {
+                        "跨 Win UTF-8 与 macOS 免切输入法，零快捷键误触（电脑需运行翻译钩子）"
+                    },
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (boardHookUnsupported && effectiveMode == TypingEngine.MODE_HOOK) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.errorContainer.copy(alpha = 0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "提示：已连接的开发板固件较旧暂不支持钩子翻译，请刷写最新固件或改用双向瞬发粘贴。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

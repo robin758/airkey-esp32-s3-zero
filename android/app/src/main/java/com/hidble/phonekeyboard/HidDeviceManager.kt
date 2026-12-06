@@ -66,10 +66,10 @@ class HidDeviceManager(private val context: Context) {
             0x95.toByte(), 0x06,          //   Report Count (6)
             0x75, 0x08,          //   Report Size (8)
             0x15, 0x00,          //   Logical Minimum (0)
-            0x25, 0x65,          //   Logical Maximum (101)
+            0x25, 0x73,          //   Logical Maximum (115, covers F13..F24 incl. F19=0x6E/F20=0x6F)
             0x05, 0x07,          //   Usage Page (Keyboard)
             0x19, 0x00,          //   Usage Minimum (0)
-            0x29, 0x65,          //   Usage Maximum (101)
+            0x29, 0x73,          //   Usage Maximum (115, covers F13..F24)
             0x81.toByte(), 0x00, //   Input (Data, Array) - key codes
             0xC0.toByte()        // End Collection
         )

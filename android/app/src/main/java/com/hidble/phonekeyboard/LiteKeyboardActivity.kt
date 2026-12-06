@@ -293,6 +293,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 effectiveDetectedOs,
                 autoSwitchEncodingEnabled,
                 boardState.connected,
+                boardState.supportsHookMode,
                 phoneHidState.connected
             ) {
                 val anyConnected = boardState.connected || phoneHidState.connected
@@ -302,6 +303,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 }
                 if (!autoSwitchEncodingEnabled) return@LaunchedEffect
                 if (lastAutoAppliedOs == effectiveDetectedOs) return@LaunchedEffect
+                if (effectiveDetectedOs == "MAC" && boardState.connected && boardState.supportsHookMode == false) {
+                    lastAutoAppliedOs = effectiveDetectedOs
+                    LogStore.append(
+                        LogChannel.PHONE_BOARD,
+                        LogLevel.WARN,
+                        "已识别 macOS，但当前开发板固件较旧不支持 UMOD:4 钩子翻译，已跳过自动切码"
+                    )
+                    if (!(boardState.pcPasteReady && instantPasteEnabled)) {
+                        showToast("已识别 macOS，当前开发板固件较旧暂不支持钩子翻译，建议更新固件", true)
+                    }
+                    return@LaunchedEffect
+                }
                 lastAutoAppliedOs = effectiveDetectedOs
                 applyAutoEncodingForOs(effectiveDetectedOs)
             }

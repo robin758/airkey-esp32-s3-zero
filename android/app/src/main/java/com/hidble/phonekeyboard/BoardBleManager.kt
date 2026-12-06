@@ -49,7 +49,8 @@ data class BoardLinkSnapshot(
     val clipboardSubscribed: Boolean = false,
     val pcPasteReady: Boolean = false,
     val pcHelperOs: String? = null,
-    val detectedHostOs: String? = null
+    val detectedHostOs: String? = null,
+    val supportsHookMode: Boolean? = null
 )
 
 /**
@@ -147,7 +148,7 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var pcHelperOs: String? = null
     @Volatile private var detectedHostOs: String? = null
     @Volatile private var supportsTextEscaped = false
-    @Volatile private var supportsHookMode = false
+    @Volatile private var supportsHookMode: Boolean? = null
     @Volatile private var syncedSpeed: Int? = null
     @Volatile private var syncedUmod: Int? = null
     @Volatile private var syncedAsciiAlt: Boolean? = null
@@ -234,7 +235,8 @@ class BoardBleManager(private val context: Context) {
             clipboardSubscribed = ready && clipboardSubscribed,
             pcPasteReady = ready && pcPasteReady,
             pcHelperOs = if (ready && pcPasteReady) pcHelperOs else null,
-            detectedHostOs = if (ready) detectedHostOs else null
+            detectedHostOs = if (ready) detectedHostOs else null,
+            supportsHookMode = if (ready) supportsHookMode else null
         )
     }
 
@@ -373,6 +375,7 @@ class BoardBleManager(private val context: Context) {
     fun pcHelperOs(): String? = if (ready && pcPasteReady) pcHelperOs else null
     fun detectedHostOs(): String? = if (ready) detectedHostOs else null
     fun supportsTextEscaped(): Boolean = ready && supportsTextEscaped
+    fun supportsHookMode(): Boolean? = if (ready) supportsHookMode else null
     fun currentAddress(): String? = connectedAddress
     fun currentDeviceName(): String? = connectedDeviceName
 
@@ -657,7 +660,7 @@ class BoardBleManager(private val context: Context) {
         pcHelperOs = null
         detectedHostOs = null
         supportsTextEscaped = false
-        supportsHookMode = false
+        supportsHookMode = null
         syncedSpeed = null
         syncedUmod = null
         syncedAsciiAlt = null
@@ -1023,6 +1026,11 @@ class BoardBleManager(private val context: Context) {
     /**
      * 双向 Raw HID 瞬发粘贴：经 BLE 0x1235 高速推送 Base64 分片，板子通过 Raw HID (0xCC) 传给电脑剪贴板
      * 并自动发硬件 Ctrl+V / Cmd+V；返回 "OK:PASTED" 或 "ERR:PASTE_*"（供上层无感降级打字）。
+     *
+     * 加固项：
+     * - 根据载荷大小与实际协商 MTU 动态放宽等待超时，避免接近 32 KB 或低 MTU 机型误判超时；
+     * - 超时或取消时自动剔除队列中尚未发出的 PASTE_B64 / PASTE_END 残留（保留正在发出的单条行尾防粘连），
+     *   避免降级打字时被旧粘贴包堵塞或滞后触发粘贴。
      */
     suspend fun sendInstantPasteAwait(
         text: String,
@@ -1041,28 +1049,76 @@ class BoardBleManager(private val context: Context) {
             if (autoPaste) 1 else 0
         )
 
+        val enqueuedCmdIds = HashSet<Long>()
+        val entry = PendingAck(CompletableDeferred()) { resp ->
+            resp == "OK:PASTED" || resp.startsWith("ERR")
+        }
+        var totalGattPackets = 0
+        val currentMtu: Int
+
         synchronized(gattLock) {
             if (!ready || cmdCharacteristic == null || gatt == null) {
                 error("外接键盘板未连接")
             }
-            if (!enqueueSingleCommandLocked(beginCmd)) {
-                error("发送命令失败：开发板未就绪")
+            currentMtu = mtu
+            cancelAllPendingAcksLocked("Superseded")
+            pendingCommandAcks.addLast(entry)
+
+            fun enqueuePasteLine(line: String) {
+                val pair = enqueueSingleCommandDeferredPumpLocked(line)
+                    ?: run {
+                        pendingCommandAcks.remove(entry)
+                        error("发送命令失败：开发板未就绪")
+                    }
+                enqueuedCmdIds += pair.first
+                totalGattPackets += pair.second
             }
+
+            enqueuePasteLine(beginCmd)
             // 每片 162 字节（3 的倍数，Base64 恰好 216 字符，加前缀共 227 字节，单包塞入 MTU=247）
             val rawChunkSize = 162
             var offset = 0
             while (offset < utf8.size) {
                 val end = minOf(offset + rawChunkSize, utf8.size)
                 val b64 = Base64.encodeToString(utf8, offset, end - offset, Base64.NO_WRAP)
-                if (!enqueueSingleCommandLocked("PASTE_B64:$b64")) {
-                    error("发送命令失败：开发板未就绪")
-                }
+                enqueuePasteLine("PASTE_B64:$b64")
                 offset = end
             }
+            enqueuePasteLine("PASTE_END")
+            pumpNextGattOpLocked()
         }
 
-        awaitSingleCommandAck("PASTE_END", timeoutMs) { resp ->
-            resp == "OK:PASTED" || resp.startsWith("ERR")
+        val estimatedBleMs = totalGattPackets * 20L
+        val estimatedUsbAndPcMs = 2600L + (utf8.size / 12L)
+        val effectiveTimeoutMs = maxOf(
+            timeoutMs,
+            (estimatedBleMs + estimatedUsbAndPcMs).coerceIn(4500L, 25_000L)
+        )
+
+        var completedNormally = false
+        try {
+            val resp = withTimeout(effectiveTimeoutMs) { entry.deferred.await() }
+            completedNormally = true
+            resp
+        } catch (e: TimeoutCancellationException) {
+            LogStore.append(
+                LogChannel.PHONE_BOARD,
+                LogLevel.WARN,
+                "瞬发粘贴等待超时 (${effectiveTimeoutMs}ms，${utf8.size}B，MTU=$currentMtu，共${totalGattPackets}包)，已清理残留分片"
+            )
+            throw e
+        } finally {
+            synchronized(gattLock) {
+                pendingCommandAcks.remove(entry)
+                if (!completedNormally && enqueuedCmdIds.isNotEmpty()) {
+                    val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
+                    val kept = gattOpQueue.filterNot { op ->
+                        op is GattOp.WriteChar && op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
+                    }
+                    gattOpQueue.clear()
+                    kept.forEach { gattOpQueue.addLast(it) }
+                }
+            }
         }
     }
 
@@ -1112,22 +1168,30 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    /** 必须在 gattLock 内调用 */
-    private fun enqueueSingleCommandLocked(command: String): Boolean {
-        val currentGatt = gatt ?: return false
-        val characteristic = cmdCharacteristic ?: return false
-        if (!ready) return false
+    /** 必须在 gattLock 内调用：仅入队不立即触发 pump，返回 (cmdId, packetCount) 供批量入队调用方统计与清理 */
+    private fun enqueueSingleCommandDeferredPumpLocked(command: String): Pair<Long, Int>? {
+        val currentGatt = gatt ?: return null
+        val characteristic = cmdCharacteristic ?: return null
+        if (!ready) return null
         val payload = (command + "\n").toByteArray(Charsets.UTF_8)
         val chunkSize = (mtu - 3).coerceIn(20, 244)
         val id = cmdSeq.getAndIncrement()
         var offset = 0
+        var packets = 0
         while (offset < payload.size) {
             val end = minOf(offset + chunkSize, payload.size)
             gattOpQueue.addLast(
                 GattOp.WriteChar(currentGatt, characteristic, payload.copyOfRange(offset, end), id)
             )
             offset = end
+            packets++
         }
+        return id to packets
+    }
+
+    /** 必须在 gattLock 内调用 */
+    private fun enqueueSingleCommandLocked(command: String): Boolean {
+        if (enqueueSingleCommandDeferredPumpLocked(command) == null) return false
         pumpNextGattOpLocked()
         return true
     }
@@ -1492,6 +1556,9 @@ class BoardBleManager(private val context: Context) {
                     data.startsWith("STATUS:USB=1") -> {
                         val changed = usbMounted != true
                         usbMounted = true
+                        if (supportsHookMode == null) {
+                            supportsHookMode = false
+                        }
                         publishState()
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
@@ -1503,15 +1570,17 @@ class BoardBleManager(private val context: Context) {
                         pcPasteReady = false
                         pcHelperOs = null
                         detectedHostOs = null
+                        if (supportsHookMode == null) {
+                            supportsHookMode = false
+                        }
                         publishState()
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
                         }
                     }
                     data.startsWith("STATUS:CAPS=") -> {
-                        if (data.contains("HOOK", ignoreCase = true)) {
-                            supportsHookMode = true
-                        }
+                        val hasHook = data.contains("HOOK", ignoreCase = true)
+                        supportsHookMode = hasHook
                         if (data.contains("TEXTN", ignoreCase = true) && !supportsTextEscaped) {
                             supportsTextEscaped = true
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
@@ -1520,6 +1589,7 @@ class BoardBleManager(private val context: Context) {
                                 scheduleConfigSync(keyRollingEnabled = pendingRoll)
                             }
                         }
+                        publishState()
                     }
                     data.startsWith("STATUS:NUMLOCK=UNKNOWN") -> {
                         LogStore.append(
@@ -1589,6 +1659,8 @@ class BoardBleManager(private val context: Context) {
                         }
                         if (data.contains("HOOK", ignoreCase = true) && data.contains("caps=", ignoreCase = true)) {
                             supportsHookMode = true
+                        } else if (supportsHookMode == null) {
+                            supportsHookMode = false
                         }
                         publishState()
                         LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
@@ -1703,6 +1775,7 @@ object BoardLink {
     fun pcHelperOs(): String? = manager?.pcHelperOs()
     fun detectedHostOs(): String? = manager?.detectedHostOs()
     fun supportsTextEscaped(): Boolean = manager?.supportsTextEscaped() == true
+    fun supportsHookMode(): Boolean? = manager?.supportsHookMode()
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =
         manager?.setClipboardReceiveEnabled(enabled) == true
     fun connectedAddress(): String? = manager?.currentAddress()

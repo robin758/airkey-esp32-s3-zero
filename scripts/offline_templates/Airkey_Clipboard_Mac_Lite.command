@@ -8,7 +8,7 @@ done
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKCM###
-import ctypes,os,select,subprocess,sys,time
+import ctypes,fcntl,os,select,subprocess,sys,time
 from collections import deque
 VID,PID,UP=0x303A,0x4012,0xFF00
 CB=ctypes.CFUNCTYPE(None,ctypes.c_void_p,ctypes.c_int32,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint8),ctypes.c_long)
@@ -217,6 +217,9 @@ def main():
   try:
    with Hid() as h:ok,m=h.send(tx);print(m);return 0 if ok else 1
   except Exception as e:print(e,file=sys.stderr);return 2
+ lk=open("/tmp/airkey_clipboard_mac.lock","w")
+ try:fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ except OSError:lk.close();print("Airkey macOS Sync already running.",flush=True);return 0
  hk=HK();hok=hk.open();ax=axok()
  print("Airkey macOS Sync Ready ([Ctrl+Opt+C] global send, [s] send clip, [q] quit).",flush=True)
  if hok and not ax:print("Tip: Cmd+C then Ctrl+Opt+C to send (or enable Accessibility for Terminal for 1-step copy+send).",flush=True)
@@ -263,5 +266,7 @@ def main():
    try:h.hello(0)
    except:pass
    h.close()
+  try:lk.close()
+  except:pass
  return 0
 if __name__=="__main__":raise SystemExit(main())

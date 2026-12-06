@@ -73,6 +73,7 @@ fun LiteWorkspaceDialogsHost(
             singleLineSafeEnabled = singleLineSafeEnabled,
             pcPasteReady = boardState.pcPasteReady,
             pcHelperOs = boardState.pcHelperOs,
+            boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false,
             onSelectUnicodeMode = onSelectUnicodeMode,
             onChangeSpeed = onChangeSpeed,
             onToggleAutoSwitchEncoding = onToggleAutoSwitchEncoding,

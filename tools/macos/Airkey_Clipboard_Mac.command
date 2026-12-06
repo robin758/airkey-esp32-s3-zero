@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import fcntl
 import os
 import select
 import subprocess
@@ -723,12 +724,12 @@ class MacGlobalHotkey:
             st_h = c.InstallEventHandler(target, self._cb, 1, ctypes.byref(spec), None, ctypes.byref(self._handler_ref))
             if st_h != 0:
                 return False, f"InstallEventHandler 失败 ({st_h})"
+            self.carbon = c
             hk_id = _EventHotKeyID(0x414B4350, 1)  # 'AKCP'
             st_r = c.RegisterEventHotKey(self.KVK_ANSI_C, self.MOD_CTRL_OPT, hk_id, target, 0, ctypes.byref(self._hk_ref))
             if st_r != 0:
                 self.close()
                 return False, f"Control+Option+C 可能已被其他软件占用 (err={st_r})"
-            self.carbon = c
             self.active = True
             return True, "Control+Option+C 全局热键已就绪"
         except Exception as e:
@@ -883,6 +884,19 @@ def run_self_test() -> int:
 
 
 def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
+    lock_file = None
+    try:
+        lock_file = open("/tmp/airkey_clipboard_mac.lock", "w", encoding="utf-8")
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        if lock_file is not None:
+            try:
+                lock_file.close()
+            except Exception:
+                pass
+        print("[INFO] Airkey macOS 双向助手已在运行，无需重复打开。", flush=True)
+        return 0
+
     hk = MacGlobalHotkey()
     hk_ok, hk_msg = hk.open()
     ax_trusted = is_accessibility_trusted()
@@ -1038,6 +1052,15 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
     finally:
         hk.close()
         close_hid(send_offline=True)
+        if lock_file is not None:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                lock_file.close()
+            except Exception:
+                pass
     return 0
 
 
