@@ -83,7 +83,7 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
         'set "P=%P%$t=Get-Content -LiteralPath $env:F -Raw;"',
         'set "P=%P%$b=($t -split (\'---AK\'+\'B64---\'),2)[1] -replace \'\\s\',\'\';"',
         'set "P=%P%$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String($b));"',
-        'set "P=%P%$ds=New-Object IO.Compression.DeflateStream($ms,0);"',
+        'set "P=%P%$cm=[IO.Compression.CompressionMode]0;$ds=New-Object IO.Compression.DeflateStream($ms,$cm);"',
         'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);$r=$os.ToArray();"',
         'set "P=%P%$s=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r));"',
         'set "P=%P%if(($s -replace \'-\',\'\').ToLower() -ne $env:H){throw \'SHA mismatch\'};"',
