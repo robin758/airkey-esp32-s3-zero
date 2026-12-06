@@ -78,13 +78,13 @@
 
 如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机上的 **Airkey App** 通过 ESP32-S3-Zero 模拟键盘，将内置的 **4 个极简纯 ASCII 自校验引导脚本**（已较完整版瘦身约 60%，仅 4.9–7.5 KB / 60–89 行，且部署过程自带老电脑记事本防卡顿喘息；即使手机当前处于「钩子翻译」模式，部署期间也会自动切回明文 ASCII 并在结束后恢复）一键键入电脑：
 
-1. 在电脑端将输入法切换为**英文状态**，打开空白纯文本文档：
-   - Windows：打开记事本并**取消勾选「格式 → 自动换行」**（老旧电脑更推荐直接打开 `cmd` 运行 `copy con Desktop\Deploy_Airkey_Win.bat` 或 `Deploy_Airkey_Hook_Win.bat`，零界面重绘开销，打完按 `Ctrl+Z` 回车保存）；
-   - macOS：**推荐**打开「终端」执行 `cat > ~/Desktop/Deploy_Airkey_Hook_Mac.command`（或 `Deploy_Airkey_Mac.command`，打完按 `Ctrl+D` 保存）；若用「文本编辑」，除 `Shift+Cmd+T` 切纯文本外，还需在「编辑 → 替换」取消勾选 **智能引号** 与 **智能破折号**；
+1. 在电脑端将输入法切换为**英文状态（ABC）**：
+   - **Windows**：打开空白记事本并**取消勾选「格式 → 自动换行」**（老旧电脑更推荐直接打开 `cmd` 运行 `copy con Desktop\Deploy_Airkey_Win.bat` 或 `Deploy_Airkey_Hook_Win.bat`，零界面重绘开销，打完按 `Ctrl+Z` 回车保存）；
+   - **macOS（零手敲全自动）**：按 `Cmd + 空格` 搜「终端」打开一个**空白终端窗口**即可，**不用自己敲任何命令**（手机输出时会自动包入单引号 Heredoc、`mkdir -p ~/Downloads`、SHA-256 校验解包、`chmod +x`、删除临时 `Deploy_*` 文件并调用 `open -R` 弹出访达定位）；
 2. 在手机 App 进入设置 → **「离线部署电脑脚本」**（或在编码设置底部点「一键部署翻译钩子脚本」），选择对应脚本：
    - `Deploy_Airkey_Win.bat`（约 7.5 KB / 89 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Clipboard_Win.bat`
-   - `Deploy_Airkey_Mac.command`（约 5.3 KB / 63 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Clipboard_Mac.command`
+   - `Deploy_Airkey_Mac.command`（约 5.3 KB / 63 行）→ 自动落盘至 `~/Downloads/Airkey_Clipboard_Mac.command` 并弹访达定位
    - `Deploy_Airkey_Hook_Win.bat`（约 5.0 KB / 62 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Hook_Win.bat`
-   - `Deploy_Airkey_Hook_Mac.command`（约 4.9 KB / 60 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Hook_Mac.command`
-3. 确认后有 **3 秒倒计时**，趁此将光标点入空白文档，手机自动高速键入（可随时急停）；
-4. 键入完成后保存改名并双击运行（macOS 终端首次运行前执行一次 `chmod +x ~/Desktop/Deploy_Airkey_*.command`）。
+   - `Deploy_Airkey_Hook_Mac.command`（约 4.9 KB / 60 行）→ 自动落盘至 `~/Downloads/Airkey_Hook_Mac.command` 并弹访达定位
+3. 确认后有 **3 秒倒计时**，趁此将光标点入空白记事本（Win）或空白终端窗口（Mac），手机自动键入（可随时急停）；
+4. **Windows** 键入完成后保存改名为 `.bat` 双击运行；**macOS** 键入完成后会自动校验落盘到「下载」文件夹并弹出访达高亮目标 `.command` 文件，直接双击即可启动（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。

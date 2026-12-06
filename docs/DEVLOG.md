@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-06（续五）｜macOS 离线部署「空白终端免手敲」一键自动落盘 `~/Downloads`（Commit `cfd3ed2` / `v4.2.2`）
+
+- **真机使用痛点**：此前 macOS 离线部署需要用户手动在终端敲 `cat > ~/Desktop/Deploy_Airkey_Mac.command`、按 `Ctrl+D`、再敲 `chmod +x` 并落盘桌面，既容易拼错路径（如漏写 `Downloads` 的 `s`），又不如 Windows 右键新建记事本直观。
+- **零手敲全自动终端落盘方案（`OutputSessionController.kt` + `ExpressiveSheets.kt` + `build.gradle`）**：
+  - 保留 `android/app/src/main/assets/pc_scripts/Deploy_Airkey_*.command` 纯净源码不动（「复制源码」与 CI 测试零影响），同时保持 Windows 记事本改 `.bat` 习惯不变；
+  - `OfflineScriptOption` 新增可选字段 `autoTerminalRestoredFileName`（`mac` → `Airkey_Clipboard_Mac.command`，`mac_hook` → `Airkey_Hook_Mac.command`）；
+  - `launchOfflineScriptDeploy()` 在输出 macOS 脚本时自动在头尾包裹单条复合 Heredoc 命令：
+    1. `d="$HOME/Downloads"; f="$d/Deploy_Airkey_*.command"; o="$d/Airkey_*.command"`（纯变量赋值，零磁盘 I/O）；
+    2. `mkdir -p "$d" && cat << 'EOF_AK' >| "$f" && bash "$f" --extract-only && rm -f "$f" && open -R "$o"`；
+    3. 紧接 60–63 行纯 ASCII 脚本并以 `EOF_AK` 结束；
+  - **关键细节**：整条 `mkdir && cat << 'EOF_AK' >| "$f" && bash --extract-only && rm -f && open -R` 在单一复合命令中声明，`EOF_AK` 回车之后**没有任何后续按键**，因此即便目标 Mac 首次触发「终端想访问下载文件夹」系统授权弹窗也不会吞掉任何按键；校验失败时 `&&` 短路保留 `[FAIL] SHA mismatch` 且不弹访达；校验成功后自动删掉临时 `Deploy_*`、赋予 `+x`、弹出访达定位到 `~/Downloads` 中的最终脚本，由用户自主双击启动；
+  - `android/app/build.gradle` 按修订号递增至 `versionName "4.2.2"` / `versionCode 40049`。
+- **验证与云端构建**：
+  - 本机实测：在真实交互式 `/bin/zsh -f -i` 与 `/bin/bash --norc --noprofile -i` PTY 环境中对 `Deploy_Airkey_Mac.command` 与 `Deploy_Airkey_Hook_Mac.command` 共 4 组完整跑通（还原文件字节数与可执行权限通过、临时文件自动清理）；
+  - 真机刷写：已对本机接入的 Waveshare ESP32-S3-Zero 清空旧固件并刷入 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（`verify OK (digest matched)`）；
+  - `Build Airkey Android APK`（Commit `cfd3ed2`，Run `47663752076`，4m8s）：产出 `Airkey-Bidirectional-v4.2.2.apk`（`versionCode 40049`，6.0 MB，SHA-256 `0a06a5d01abf657479c95179d7cda9a0b5fd1a53188670afea5a2a6e9e471852`），已拉回本机 `dist/` 并经 `shasum -a 256 -c` 校验 `OK`（固件与 PC 脚本本次未改动，沿用全绿 Run `47657447983` / `47660690371`；待手机装包实测端到端部署）。
+
+---
+
 ## 2026-12-06（续四）｜离线 ASCII 引导脚本极致精简（~60% 瘦身）与老电脑记事本防卡顿节拍（Commits `ef0c8b0` + `50281cb` + `c28212f` + `e36a9bc` / `v4.2.1`）
 
 - **真机反馈背景**：在配置较老的 Windows 电脑上通过记事本离线接收 `Deploy_Airkey_Win.bat`（原 18.2 KB / 249 行）时，传到一半出现卡顿并等待较久才输完。根因系 ① 离线脚本体积过大（打包了 `--self-test`、GDI+ 手绘图标与长文案）且 ② 经典 Win32 记事本在高频 `2-in-flight` 连续灌字与自动换行状态下易发生 UI 重绘队列积压。
