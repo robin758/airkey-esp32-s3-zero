@@ -2,7 +2,7 @@
 
 > 文档状态：**阶段 1–3 开发与云端构建已完成，待阶段 0 & 4 真机联调**  
 > 更新日期：2026-12-02  
-> 适用项目：`carekey-esp32-s3-zero`（Waveshare ESP32-S3-Zero）
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero）
 
 ---
 

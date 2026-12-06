@@ -34,7 +34,7 @@ Windows 和 macOS 各自**只需拷贝唯一 1 个自包含脚本**，纯明文�
    - 将「输入」设为 **快捷指令输入**（选中文字时直接传给脚本，连辅助功能模拟按键权限都不需要！）；
    - 脚本内容只填这唯一一行（替换为你的实际路径）：
      ```bash
-     "/你的路径/carekey-esp32-s3-zero/tools/macos/Airkey_Clipboard_Mac.command"
+     "/你的路径/airkey-esp32-s3-zero/tools/macos/Airkey_Clipboard_Mac.command"
      ```
 4. 以后在任意应用里选中文字按 **`Control + Option + C`**，立刻发送到手机并弹右上角通知！
 

@@ -1,6 +1,6 @@
 # 项目开发日志（Development Log）
 
-> 项目：`carekey-esp32-s3-zero`（Waveshare ESP32-S3-Zero 蓝牙 ↔ USB HID 键盘 / 双向剪贴板桥接）  
+> 项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero 蓝牙 ↔ USB HID 键盘 / 双向剪贴板桥接）  
 > 原则：如实记录每次架构决策、实现变更、踩坑复盘与构建验证状态；未执行真机实测的内容绝不标注为已真机通过。
 
 ---

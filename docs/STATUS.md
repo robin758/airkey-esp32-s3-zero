@@ -1,7 +1,7 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
 > 更新日期：2026-12-06  
-> 公开仓库：`https://github.com/robin758/carekey-esp32-s3-zero`  
+> 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
 > 当前开发分支：`feat/airkey-encoding-icon`（云端三端全绿基线 `d7f5077`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（基于 Commit `d7f5077`，产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
