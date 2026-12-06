@@ -46,24 +46,15 @@
 - `Airkey_Clipboard_Win.bat --self-test`：离线编译与协议自检。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
-> Vendor Raw HID (`UsagePage 0xFF00`) 在 macOS 下**无需** U 盘权限，也**无需**「输入监控」权限。
+> Vendor Raw HID (`UsagePage 0xFF00`) 与 Carbon `RegisterEventHotKey` 在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
 
-#### 绑定全局快捷键 `Control + Option + C`（一次配置，30 秒完成）
-1. 打开 macOS 自带的 **快捷指令（Shortcuts）** App，点右上角 `+` 新建快捷指令，命名为 `复制到手机`；
-2. 点击右上角 **ⓘ（快捷指令详情）**：
-   - 勾选 **用作快速操作**；
-   - 在 **添加键盘快捷键** 里录入 **`Control + Option + C`**；
-   - 勾选「接收」并选择 **文本**（或保留默认「任意」）；
-3. 右侧搜索拖入操作 **运行 Shell 脚本（Run Shell Script）**：
-   - 将「输入」设为 **快捷指令输入**；
-   - 脚本内容只填这唯一一行（替换为你的实际路径）：
-     ```bash
-     "/你的路径/airkey-esp32-s3-zero/tools/macos/Airkey_Clipboard_Mac.command"
-     ```
-4. 以后在任意应用里选中文字按 **`Control + Option + C`**，立刻发送到手机并弹右上角通知！
-
-#### 直接双击监听 / 调试
-- 在 Finder 直接双击 **`Airkey_Clipboard_Mac.command`**，可自动监听手机瞬发粘贴并打开简洁测试菜单。
+#### 开箱即用（双击即双向）
+1. 在 Finder 直接双击 **`Airkey_Clipboard_Mac.command`**，终端打印 `[ONLINE]` 即就绪（窗口保持打开或最小化均可）；
+2. **手机 → Mac**：手机点击发送，约 0.1~0.3 秒自动写入剪贴板并硬件触发 `Cmd+V` 整段秒贴；
+3. **Mac → 手机（内置原生全局快捷键 `Control + Option + C`）**：
+   - **免权限默认模式**：在任意软件先 `Cmd + C` 复制，再按 **`Control + Option + C`** 即可秒传到手机并弹右上角通知；
+   - **可选 1 步直传**：若希望选中文字免按 `Cmd + C` 直接按 `Control + Option + C` 自动复制并发送，在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次当前终端 App 后重开脚本即可；
+   - 终端窗口内也支持输入 `s` 回车发送剪贴板、`p` 回车检测状态、`w` 回车开关 `Cmd+C` 自动发送、`q` 回车退出（仍向下兼容「快捷指令」管道调用）。
 
 ---
 
@@ -74,17 +65,22 @@
 
 ---
 
-## 四、无网 / 无 U 盘电脑离线部署（通过手机 App 键盘一键键入）
+## 四、无网 / 无 U 盘电脑离线部署（双端免手敲命令，自动存进「下载」文件夹）
 
-如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机上的 **Airkey App** 通过 ESP32-S3-Zero 模拟键盘，将内置的 **4 个极简纯 ASCII 自校验引导脚本**（已较完整版瘦身约 60%，仅 4.9–7.5 KB / 60–89 行，且部署过程自带老电脑记事本防卡顿喘息；即使手机当前处于「钩子翻译」模式，部署期间也会自动切回明文 ASCII 并在结束后恢复）一键键入电脑：
+如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机 **Airkey App**（设置 → **「离线部署电脑脚本」**）通过 ESP32-S3-Zero 模拟键盘一键部署。全套 4 份极简纯 ASCII 自校验脚本仅 4.9–7.5 KB，部署期间 App 会自动临时切回明文 ASCII（结束后自动恢复你原本的编码模式），**Windows 与 macOS 均无需手敲任何命令、无需新建记事本改后缀、不污染桌面**，全部自动校验 SHA-256 后落盘至系统 **「下载」文件夹**并弹窗定位：
 
-1. 在电脑端将输入法切换为**英文状态（ABC）**：
-   - **Windows**：打开空白记事本并**取消勾选「格式 → 自动换行」**（老旧电脑更推荐直接打开 `cmd` 运行 `copy con Desktop\Deploy_Airkey_Win.bat` 或 `Deploy_Airkey_Hook_Win.bat`，零界面重绘开销，打完按 `Ctrl+Z` 回车保存）；
-   - **macOS（零手敲全自动）**：按 `Cmd + 空格` 搜「终端」打开一个**空白终端窗口**即可，**不用自己敲任何命令**（手机输出时会自动包入单引号 Heredoc、`mkdir -p ~/Downloads`、SHA-256 校验解包、`chmod +x`、删除临时 `Deploy_*` 文件并调用 `open -R` 弹出访达定位）；
-2. 在手机 App 进入设置 → **「离线部署电脑脚本」**（或在编码设置底部点「一键部署翻译钩子脚本」），选择对应脚本：
-   - `Deploy_Airkey_Win.bat`（约 7.5 KB / 89 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Clipboard_Win.bat`
-   - `Deploy_Airkey_Mac.command`（约 5.3 KB / 63 行）→ 自动落盘至 `~/Downloads/Airkey_Clipboard_Mac.command` 并弹访达定位
-   - `Deploy_Airkey_Hook_Win.bat`（约 5.0 KB / 62 行）→ 自动校验 SHA-256 还原极简离线版 `Airkey_Hook_Win.bat`
-   - `Deploy_Airkey_Hook_Mac.command`（约 4.9 KB / 60 行）→ 自动落盘至 `~/Downloads/Airkey_Hook_Mac.command` 并弹访达定位
-3. 确认后有 **3 秒倒计时**，趁此将光标点入空白记事本（Win）或空白终端窗口（Mac），手机自动键入（可随时急停）；
-4. **Windows** 键入完成后保存改名为 `.bat` 双击运行；**macOS** 键入完成后会自动校验落盘到「下载」文件夹并弹出访达高亮目标 `.command` 文件，直接双击即可启动（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
+### 1. Windows 10 / 11 详细部署步骤（空白 `cmd` 零手敲，防老旧电脑卡顿）
+1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳电脑 USB 口，把 Windows 输入法切到 **纯英文状态**（任务栏右下角显示「英」或「ENG」）；
+2. **开空白黑框**：按键盘 **`Win + R`** 打开「运行」，输入 **`cmd`** 后按回车，弹出一个空白黑色命令提示符窗口（**什么命令都不用自己打，不用敲 `copy con` 也不用按 `Ctrl+Z`**）；
+3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `Windows 双向剪贴板助手`（需双向固件）或 `Windows 纯键盘翻译钩子`（任意固件适用），点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下黑框内部**激活光标（注意不要按住拖拽选中文字），随后放开鼠标键盘；
+4. **等待自动校验落盘**：手机会先自动敲入 12 行接收命令并停顿约 **2 秒**等待老旧电脑拉起 PowerShell（属正常现象），随后高速传输纯 Base64 载荷并自动结束；校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留任何临时文件），并自动弹出文件资源管理器高亮选中它；
+5. **双击启动**：直接在弹出的资源管理器里**双击**该 `.bat` 文件即可静默驻留右下角托盘使用。
+
+### 2. macOS 详细部署步骤（空白「终端」零手敲）
+1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳 Mac USB 口，将输入法切换为 **英文 ABC**（屏幕右上角菜单栏显示「ABC」或「U.S.」）；
+2. **开空白终端**：按 **`Cmd + 空格`** 打开聚焦搜索，输入 **`终端`**（或 `Terminal`）按回车，打开一个空白终端窗口（**什么命令都不用自己打**）；
+3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `macOS 双向剪贴板助手` 或 `macOS 纯键盘翻译钩子`，点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下空白终端窗口**让光标落进去，随后放开鼠标键盘；
+4. **等待自动校验落盘**：传输结束瞬间会自动校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予可执行权限 `+x`、删除临时文件并自动弹出访达高亮选中它（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
+5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
+
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份纯净自解压脚本（`Deploy_Airkey_Win.bat` 7.5 KB / `Deploy_Airkey_Mac.command` 6.9 KB / `Deploy_Airkey_Hook_Win.bat` 5.0 KB / `Deploy_Airkey_Hook_Mac.command` 4.9 KB）。

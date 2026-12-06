@@ -5,6 +5,27 @@
 
 ---
 
+## 2026-12-06（续六）｜macOS 原生全局 `Control+Option+C` 热键与 Windows 空白 `cmd` 免手敲自动落盘「下载」（Commit `a7d2829` / `v4.2.3`）
+
+- **真机实测与反馈**：
+  - 已在真实 ESP32-S3-Zero + Mac + Android 环境下跑通「手机 → Mac 瞬发粘贴」与「Mac 终端输入 `s` 回车回传手机」双向链路；
+  - 真机体验暴露两项摩擦点：① macOS 剪贴板助手此前依赖手动配置「快捷指令」，双击后按 `Control+Option+C` 无响应；② Windows 离线部署提示在 `cmd` 手敲 `copy con` + `Ctrl+Z` 依然繁琐，且用户希望离线部署步骤指引更详尽清晰。
+- **macOS 原生全局 `Control + Option + C` 热键（`tools/macos/Airkey_Clipboard_Mac.command` + `scripts/offline_templates/Airkey_Clipboard_Mac_Lite.command`）**：
+  - 接入 macOS 原生 `Carbon.framework` `RegisterEventHotKey`（`kVK_ANSI_C=8`, `controlKey|optionKey=0x1800`）+ `InstallEventHandler` + 非阻塞 `ReceiveNextEvent` 轮询，零第三方依赖、免配「快捷指令」、免系统权限弹窗即可在任意前台应用全局响应 `Control + Option + C`；
+  - 触发时自动检测 `AXIsProcessTrusted()`：若终端已授权「辅助功能」，先等待物理 Control/Option 释放（最长 0.35s，防止合成 `Ctrl+Opt+Cmd+C` 串键）再经 `CGEventPost` 注入纯净 `Cmd+C` 自动复制选中文字并发送；若未授权，直接发送当前剪贴板且不弹系统权限打扰，并经非阻塞 `osascript` 发送右上角系统通知；
+  - 重新生成 `Deploy_Airkey_Mac.command`（`6,861` ASCII 字符 / `80` 行，仍较旧版精简超 50%）。
+- **Windows 空白 `cmd` 免手敲两阶段自动落盘「下载」与详尽指引（`OutputSessionController.kt` + `ExpressiveSheets.kt` + `build.gradle`）**：
+  - 新增 `OfflineAutoDeployMode`（`WIN_CMD_DOWNLOADS` / `MAC_TERMINAL_DOWNLOADS`），Windows 离线部署时 `buildWinCmdAutoDeployPlan()` 从内置 `Deploy_Airkey*_Win.bat` 动态提取 SHA-256 与纯 Base64 载荷，先向空白 `cmd` 发送 12 行短 `set` + `powershell -NoP -Ep Bypass` `[Console]::In.ReadLine()` 接收器（零 `!` 规避延迟扩展、零记事本重绘卡顿），自动可中断停顿 **2.2 秒** 等老旧电脑拉起 PowerShell，随后仅发送纯 Base64 行 + `EOF_AK`；
+  - 自动 Deflate 解压 + SHA-256 校验，直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat` / `Airkey_Hook_Win.bat`（无临时 `Deploy_*` 文件、无隐藏 `.txt` 改名坑），并调用 `Start-Process explorer ('/select,'+[char]34+$env:O+[char]34)` 弹出资源管理器高亮选中，由用户自主双击启动；
+  - 全面重写 4 项脚本的详尽分步部署指引（覆盖输入法检查、唤出空白 `cmd`/`终端`、倒计时单击聚焦与勿拖拽提醒、PowerShell 2 秒停顿说明、首次 Mac 访问「下载」弹窗处理及启动后快捷键用法）；
+  - `android/app/build.gradle` 递增至 `versionName "4.2.3"` / `versionCode 40050`。
+- **云端 CI 升级与验证结果**：
+  - `.github/workflows/verify-tools.yml` 新增 `Simulate Windows blank cmd zero-typing auto-deploy into Downloads` 步骤（在 `windows-latest` 实跑 `cmd.exe` 12 行 `stage1` + 管道喂入 `stage2` Base64 + `EOF_AK`，逐字节核对落盘文件与模板一致）及 macOS `CarbonHotKey` 校验；
+  - `Verify PC Clipboard Scripts`（Commit `a7d2829`，Run `47666847150`）：全绿（Win 20s / Mac 11s）；
+  - `Build Airkey Android APK`（Commit `a7d2829`，Run `47666847078`，4m3s）：产出 `Airkey-Bidirectional-v4.2.3.apk`（`versionCode 40050`，6.1 MB，SHA-256 `0b11c2700192c758e86e16232d6a16a44b52e0b57a0f10c6c7cb20951b056923`），已拉回本机 `dist/` 并经 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-06（续五）｜macOS 离线部署「空白终端免手敲」一键自动落盘 `~/Downloads`（Commit `cfd3ed2` / `v4.2.2`）
 
 - **真机使用痛点**：此前 macOS 离线部署需要用户手动在终端敲 `cat > ~/Desktop/Deploy_Airkey_Mac.command`、按 `Ctrl+D`、再敲 `chmod +x` 并落盘桌面，既容易拼错路径（如漏写 `Downloads` 的 `s`），又不如 Windows 右键新建记事本直观。
