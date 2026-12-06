@@ -38,7 +38,7 @@ jobs:
           copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat"
           call "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat" --extract-only
           fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" tools\windows\Airkey_Hook_Win.bat >nul
-          echo [OK] Offline Windows clipboard & hook bootstraps verified byte-for-byte!
+          echo [OK] Offline Windows clipboard and hook bootstraps verified byte-for-byte!
 
   verify-macos-and-web:
     runs-on: macos-latest
