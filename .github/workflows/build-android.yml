@@ -50,7 +50,13 @@ jobs:
             exit 1
           fi
 
-          APK_NAME="Airkey-Bidirectional-v4.0.0.apk"
+          APP_VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' android/app/build.gradle | head -n 1)
+          if [[ -z "$APP_VERSION" ]]; then
+            echo "ERROR: Could not parse versionName from android/app/build.gradle" >&2
+            exit 1
+          fi
+
+          APK_NAME="Airkey-Bidirectional-v${APP_VERSION}.apk"
           cp "$APK_SRC" "$OUT_DIR/$APK_NAME"
 
           (
@@ -67,6 +73,7 @@ jobs:
             echo "| Field | Value |"
             echo "| :--- | :--- |"
             echo "| APK File | \`$APK_NAME\` ($APK_SIZE bytes) |"
+            echo "| Version | \`$APP_VERSION\` |"
             echo "| Package ID | \`com.airkey.app\` |"
             echo "| BLE Clipboard UUID | \`0x1237\` (Indicate/Notify + CRC-16/CCITT-FALSE) |"
             echo "| SHA-256 | \`$APK_SHA\` |"
