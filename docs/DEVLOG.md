@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-06（续七）｜直连蓝牙 HID 补齐 F19/F20 描述符上限、瞬发粘贴动态超时/队列清理、旧固件 HOOK 提示与 Mac 单实例锁（Commit `bd3e781` / `v4.2.4`）
+
+- **问题根因与修复要点**：
+  1. **手机直连蓝牙 HID 钩子定界键超界（`HidDeviceManager.kt`）**：此前标准键盘 `REPORT_DESCRIPTOR` 将 `Logical Maximum` / `Usage Maximum` 设为 `0x65`（101），导致 `MODE_HOOK` 帧头/帧尾 `KEY_F19 (0x6E)` / `KEY_F20 (0x6F)` 超出描述符声明上限，在 Windows/macOS 标准 HID 解析器中易被静默丢弃；现已提升两处上限至 `0x73`（115，覆盖 `F13–F24` 且保持合法单字节有符号正值）；
+  2. **大文本 / 低 MTU 瞬发粘贴超时与残留队列清理（`BoardBleManager.kt`）**：`sendInstantPasteAwait()` 原固定 `4500ms` 超时且失败后未清理 `gattOpQueue` 中未发出的 `PASTE_B64`/`PASTE_END` 分片；现改用按字节数与协商 `MTU` 动态计算超时（`4.5s–25s`），将 `PASTE_BEGIN`/`PASTE_B64`/`PASTE_END` 与 `PendingAck` 在同一 `gattLock` 块原子入队，并在超时/取消/异常退出时剔除队列中尚未开始发送的后续 `PASTE_*` 残留（保留正在发出的单条行尾防粘连），彻底避免降级打字时被堵塞或滞后触发粘贴；
+  3. **固件 `HOOK` 能力状态透出与旧固件前置提示（`BoardBleManager.kt` / `SettingsTabScreen.kt` / `ExpressiveSheets.kt` / `LiteWorkspaceDialogs.kt` / `LiteKeyboardActivity.kt`）**：在 `BoardLinkSnapshot` 新增 `supportsHookMode: Boolean?`（由 `STATUS:CAPS`、`STATUS:USB` 与 `DBG:` 推导，避免刚连上时误报闪烁）；在设置页与快捷参数抽屉对不支持 `HOOK` 的旧固件前置温和提示，且自动识别 macOS 时不再对明确不支持 `HOOK` 的旧固件盲切 `UMOD:4`；
+  4. **macOS 剪贴板助手资源清理与单实例保护（`tools/macos/Airkey_Clipboard_Mac.command` / `scripts/offline_templates/Airkey_Clipboard_Mac_Lite.command` / `Deploy_Airkey_Mac.command`）**：修复完整版 `MacGlobalHotkey.open()` 在 `RegisterEventHotKey` 失败路径下因 `self.carbon` 尚未赋值导致已安装 `InstallEventHandler` 未释放的泄漏；为完整版 `run_listen()` 与离线精简版长驻模式补齐 `/tmp/airkey_clipboard_mac.lock` 非阻塞单实例文件锁（不阻塞 `--self-test` 及快捷指令管道单次调用），并重新生成 `Deploy_Airkey_Mac.command`（`6,986` ASCII 字符 / `81` 行）；
+  5. **语义化版本递增（`android/app/build.gradle`）**：按问题修复递增修订号至 `versionName "4.2.4"` / `versionCode 40051`。
+- **本机与云端 CI 验证结果**：
+  - 本机实测：`scripts/gen_android_bootstrap_assets.py` 重打 4 份纯 ASCII 离线资产通过；完整版 `Airkey_Clipboard_Mac.command --self-test`、`Airkey_Hook_Mac.command --self-test`、离线解压逐字节比对、完整版与精简版单实例文件锁（含不阻塞 `--self-test`）及 `Carbon RegisterEventHotKey` 注册与清理全部通过；
+  - `Verify PC Scripts`（Commit `bd3e781`，Run `47669214240`）：全绿（Win 23s / Mac 7s）；
+  - `Build Airkey Android APK`（Commit `bd3e781`，Run `47669214219`，3m24s）：产出 `Airkey-Bidirectional-v4.2.4.apk`（`versionCode 40051`，6.1 MB，SHA-256 `5268d196b42dfb3a6ca42942e208b1ac64082111935085762076ce5b01f96172`），已拉回本机 `dist/airkey-bidirectional-apk/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（固件本次未改动，沿用全绿 Run `47657447983`；真机联调待装包实测）。
+
+---
+
 ## 2026-12-06（续六）｜macOS 原生全局 `Control+Option+C` 热键与 Windows 空白 `cmd` 免手敲自动落盘「下载」（Commit `a7d2829` / `v4.2.3`）
 
 - **真机实测与反馈**：

@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build Airkey Android APK**：按 `build.gradle` 版本号动态产出 `Airkey-Bidirectional-v<versionName>.apk`（当前 `v4.2.3`，包名 `com.airkey.app`，约 6.1 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首程/评估/沟通/出院全闭环一键 AI 生成与首程病例特点自动引用、9 场景精简透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关、2-in-Flight 流水线与 `TEXTN:` 多行流式传输、极简 2 项编码（GBK + 跨平台翻译钩子）、按系统自动切换编码、单行防回车跳转、实验性滚键极速开关、瞬发粘贴优先与 4 项极简纯 ASCII 离线脚本部署（Win 空白 `cmd` + Mac 空白终端均 0 手敲自动落盘「下载」并弹窗定位），同时兼容单向与双向固件）。
+   - **Build Airkey Android APK**：按 `build.gradle` 版本号动态产出 `Airkey-Bidirectional-v<versionName>.apk`（当前 `v4.2.4`，包名 `com.airkey.app`，约 6.1 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首程/评估/沟通/出院全闭环一键 AI 生成与首程病例特点自动引用、9 场景精简透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关、2-in-Flight 流水线与 `TEXTN:` 多行流式传输、极简 2 项编码（GBK + 跨平台翻译钩子，含旧固件前置提示与直连蓝牙 HID F13–F24 完整支持）、按系统自动切换编码、单行防回车跳转、实验性滚键极速开关、动态超时瞬发粘贴优先与 4 项极简纯 ASCII 离线脚本部署（Win 空白 `cmd` + Mac 空白终端均 0 手敲自动落盘「下载」并弹窗定位），同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -79,5 +79,5 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [x] 完成需求整理、硬件兼容性核查、双 App 协议核查与代码审计文档
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
 - [x] 完成双向剪贴板回传全栈开发、Airkey（原 CareKey Lite Clinical，三层临床模板树 + 按日期病程 + 9 场景透明 AI 助手）、跨平台纯键盘翻译钩子（`UMOD:4`）、极简离线 ASCII 引导部署（~60% 瘦身 + 记事本防卡顿）及全栈深度审计加固
-- [x] 完成云端 GitHub Actions 双 Profile 固件（`keyboard_only` / `bidirectional_hid`）、Airkey Android APK（`v4.2.3`）与 PC 完整脚本/极简离线引导脚本（含 Win 空白 `cmd` 自动落盘与 Mac 原生 `Control+Option+C` 热键）全绿校验，完成本机 `dist/` 产物 SHA-256 核验与 ESP32-S3-Zero 双向固件真机刷入（已实测手机↔Mac 瞬发粘贴与剪贴板回传）
-- [ ] 待完成 Android `v4.2.3` 装包后的 Mac 原生全局热键、Win 空白 `cmd` 自动部署与跨平台钩子真机验收
+- [x] 完成云端 GitHub Actions 双 Profile 固件（`keyboard_only` / `bidirectional_hid`）、Airkey Android APK（`v4.2.4`）与 PC 完整脚本/极简离线引导脚本（含 Win 空白 `cmd` 自动落盘与 Mac 原生 `Control+Option+C` 热键、单实例锁）全绿校验，完成本机 `dist/` 产物 SHA-256 核验与 ESP32-S3-Zero 双向固件真机刷入（已实测手机↔Mac 瞬发粘贴与剪贴板回传）
+- [ ] 待完成 Android `v4.2.4` 装包后的 Mac 原生全局热键、Win 空白 `cmd` 自动部署、直连蓝牙 HID 钩子与跨平台钩子真机验收

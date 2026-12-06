@@ -2,7 +2,7 @@
 
 > 文档状态：**阶段 1–5 全部开发与云端 CI 验证已完成，待真机端到端验收**  
 > 更新日期：2026-12-06  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.2.1**）
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.2.4**）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 512KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN 2-in-Flight / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.2.1\n(Orion M3 Expressive · 临床分块 + 极简模式)"]
+    PHONE["Android 手机 · Airkey v4.2.4\n(Orion M3 Expressive · 临床分块 + 极简模式)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -82,7 +82,7 @@ flowchart LR
 - **阶段 3 · Android Airkey（Orion Material 3 Expressive）客户端**：[x] 已完成
   - 4 Tab 临床分块工作台（三层临床模板树、病程/评估/沟通/其他 4 栏目按日期时间轴、9 场景透明 AI 配置、Obsidian `.md` 导出）+ 持久化 3 Tab 极简模式；
   - `BoardBleManager` 串行队列 + `commandMutex` 差量配置同步与防抖 + 2-in-Flight 流水线 + `OutputSessionController` 瞬发粘贴优先与老电脑记事本 60ms 喘息离线部署；
-  - 全栈更名 Airkey，编码极简为 2 项（`Windows · GBK` + `通用 · 钩子翻译`），当前版本 `v4.2.1`（`versionCode 40048`）。
+  - 全栈更名 Airkey，编码极简为 2 项（`Windows · GBK` + `通用 · 钩子翻译`），当前版本 `v4.2.4`（`versionCode 40051`）。
 - **阶段 4 · 端到端真机联调与验收**：[ ] 待真机实测
   - 按 [STATUS.md](STATUS.md) 第 4 节与 [REQUIREMENTS.md](REQUIREMENTS.md) 第 4 节清单，在 ESP32-S3-Zero 真机、Android 手机、老旧 Windows（GBK / Beta UTF-8）与 macOS 上完成全链路实机验收。
 

@@ -1,7 +1,7 @@
 # 需求说明书
 
 > 更新日期：2026-12-06  
-> 适用项目：`airkey-esp32-s3-zero`（当前版本：Android **Airkey v4.2.1** + ESP32-S3-Zero 双 Profile 固件）
+> 适用项目：`airkey-esp32-s3-zero`（当前版本：Android **Airkey v4.2.4** + ESP32-S3-Zero 双 Profile 固件）
 
 ## 1. 使用背景与痛点
 
