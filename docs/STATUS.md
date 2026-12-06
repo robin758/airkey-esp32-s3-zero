@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-06  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端三端全绿基线 `d7f5077`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `6877b43`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建全绿（基于 Commit `d7f5077`，产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
-> - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `47587982389`（`keyboard_only` 2m00s + `bidirectional_hid` 1m38s）
-> - Airkey 双向临床版 APK（`com.airkey.app` v4.0.0，应用名 `Airkey`，按需 `INTERNET` 仅用于 AI 操作，零存储权限）：Actions Run `47587982411`（2m27s）
-> - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47587982394`
+> 最近一次云端构建全绿（基于 Commit `6877b43`，产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
+> - 固件双 Profile（ESP-IDF `v5.2.2`）：Actions Run `47630620978`（`keyboard_only` + `bidirectional_hid`）
+> - Airkey 双向临床版 APK（`com.airkey.app` v4.0.0，应用名 `Airkey`，按需 `INTERNET` 仅用于 AI 操作，零存储权限）：Actions Run `47630620946`（3m37s）
+> - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47589369434`（PC 脚本无变动沿用全绿校验）
 
 ---
 
@@ -45,7 +45,8 @@
     - **编码精简为 3 项 + Win Hex 注册表脚本 + 手机直连 HID 补齐 Mac 十六进制**：移除易出错的 `Decimal(0)` / `Alt+X(3)` 并平滑迁移至 `GBK(2)`，UI 精简为 `Windows · GBK（十进制）`、`Windows · Unicode（十六进制）`、`macOS · Unicode（十六进制）` 三选一，新增 `tools/windows/Airkey_Enable_Win_Hex.bat` / 内置 `Airkey_Enable_Win_Hex.bat`（纯 ASCII + CRLF，免管理员写入 `EnableHexNumpad=1`）；`TypingEngine.kt` / `HidProtocol.kt` / `KeyboardRuntime.kt` 补齐手机直连蓝牙 HID 的 `macOS Option + 4位主键盘 HEX`（含 UTF-16 代理对）与 Win Hex `NumLock` 检查；
     - **全栈更名 Airkey & Win 托盘图标同步**：修复 `src/lite` 变体覆盖导致安装后仍显示旧名的问题，统一桌面应用名为 `Airkey`、包名 `com.airkey.app`（版本 `4.0.0`，APK `Airkey-Bidirectional-v4.0.0.apk`）、手机蓝牙 HID 名 `Airkey`、ESP32 BLE 广播名 `Airkey-<MAC后4位>`、双向 USB 名 `Airkey Dual HID` / `Airkey Raw HID`（蓝牙过滤仍兼容 `CareKey`/`ESP32`/`键盘终端`，NVS 保留 `"carekey"` 命名空间防老硬件丢配置），PC 脚本与 WebHID 页面全线更名为 `Airkey_*`，Windows 托盘图标以 GDI+ 32×32 抗锯齿 1:1 复刻 Android 青蓝渐变三元几何键帽图标；
     - **模板页滑底流畅度优化**：`TemplateLibraryScreen` 引入 O(1) 截断预览（`compactTemplatePreview`）、轻量卡片 `TemplateBlockItemCard` 与单次布局 `verticalScroll`，隔离 `.imePadding()` 至空白块页签并固定 `AddCourseNoteSheet` 底部提交栏，消除滑到底部冷排版长模板造成的掉帧卡顿；
-    - **全 9 场景临床 AI 省 Token 与精炼化改造**：`PatientNotesStore` 新增精简入院摘要、未编辑占位模板过滤、首程精简基线（去鉴别/去重复依据）、查房原鉴别基线、近期病程与出院精简病程轴；`AiPolishClient` 剥离模板虚构参考范例、锁定初步诊断时免重复生成 `prelim_dx`、补齐查房递进鉴别与结果回报/病情变化沟通/术前评估路由、消除出院评估/沟通 3 重上下文重叠与 400 字预设底稿回喂，并按 9 场景加非思考模式安全 `max_tokens` 兜底；`AiPolishStore` 升级全部 9 组默认提示词对齐病历书写规范并附带不覆盖手改内容的一次性 v2 迁移。
+    - **全 9 场景临床 AI 省 Token 与精炼化改造**：`PatientNotesStore` 新增精简入院摘要、未编辑占位模板过滤、首程精简基线（去鉴别/去重复依据）、查房原鉴别基线、近期病程与出院精简病程轴；`AiPolishClient` 剥离模板虚构参考范例、锁定初步诊断时免重复生成 `prelim_dx`、补齐查房递进鉴别与结果回报/病情变化沟通/术前评估路由、消除出院评估/沟通 3 重上下文重叠与 400 字预设底稿回喂，并按 9 场景加非思考模式安全 `max_tokens` 兜底；`AiPolishStore` 升级全部 9 组默认提示词对齐病历书写规范并附带不覆盖手改内容的一次性 v2 迁移；
+    - **纯硬件键盘极速卡帧与 BLE 流水线升级（`6877b43`）**：固件实现 `tud_hid_report_complete_cb` 1ms USB 帧完成事件同步、消除汉字末位重复等待、新增 `hid_press_ascii` 英数快通道、重标定 6–10 档（1–5 档老 HIS 节奏零改动，10 档标准按/抬约 55–65 汉字/秒）、新增内嵌换行/Tab 的 `TEXTN:` 指令（`STATUS:CAPS=TEXTN`）与默认关闭的实验性不同位滚键 `KEY_ROLL:0|1`（NVS `"kroll"` 持久化，10 档可达 ~75–85 汉字/秒）；Android 端 `BoardBleManager` 升级 FIFO ACK 队列与 2-in-Flight BLE 滑动窗口流水线（正文与离线脚本部署均消除批间/换行往返停顿并兼容旧固件），设置页新增默认关闭的「实验性：滚键极速输出 (KEY_ROLL)」开关。
 - [x] **真机反馈临床工作流/UI 升级 + 全栈 P0/P1/P2 深度审计修复与加固（`lite22-clinical`，云端 3 条 CI 已全绿）**：
   - **真机临床与 UI 精修**：彻底根治「评估/沟通/出院/其他」点「套用模板」因重复 ID 导致的闪退（迁移双层去重 + `itemsIndexed` 组合键）；升级首次病程诊疗计划、查房 5 块（增设「辅助检查」独立块）、日常病程 3 块默认底稿并启动无损自动迁移；实现入院/首程初步诊断自动同步与一键导入、查房一键导入首程诊断与鉴别、独立「依诊断生成诊断依据（场景 ⑤）」与「查房/日常病程分析计划生成（场景 ⑦）」；AI 配置页仅留 DeepSeek 预设并透明展示全部 7 场景触发入口/自动上下文/回填目标，修复标题截断；日期/时间选择器升级为纯 Compose Material 3 日历与 24h 时钟；
   - **固件**：移除重复注册 `ble_gap_event_listener_register` 修复 GAP/Indication 双触发竞态；限制 `MAX_CONNECTIONS=1`；超长行 `discard_until_eol` 丢弃残片；GBK 临床上下标安全降级（`SpO₂`/`kg/m²`/`•`/NBSP）；收紧 `STOP` 独立包识别、`REPORT_ID_KEYBOARD` 与 `strtok_r`；
@@ -57,10 +58,10 @@
 ## 3. 当前验证状态（严禁虚报）
 
 - **已在本机与云端 CI 验证**：
-  - GitHub Actions 最近一次三端全绿（基于 Commit `d7f5077`，`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Run `47587982411`，2m27s）：产出 `Airkey-Bidirectional-v4.0.0.apk`（6.0 MB，SHA-256 `40d75fb282f54bff450058a6c206913413951d9fbfcafc50576810ab94111525`），已验二进制包名 `com.airkey.app`、版本 `4.0.0`、应用名 `Airkey` 及 3 份内置离线 PC 脚本；
-    - **Build ESP32-S3-Zero Firmware**（Run `47587982389`，`keyboard_only` 2m00s / `bidirectional_hid` 1m38s）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（818 KB，SHA-256 `81e03454f4b5423ea297d32630176ad68782919b4f6fa0fdb841c8d649d727a3`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（785 KB，SHA-256 `60b770816b7339e7b4b6a44c7a855ea980be2c8968b0f2ea29b1e27bf088ce7e`）；
-    - **Verify PC Clipboard Scripts**（Run `47587982394`）：原生 Windows `cmd` + PS 5.1 C# 5.0 自检、`Deploy_Airkey_Win.bat` / `Airkey_Enable_Win_Hex.bat`（ASCII+CRLF）与 `Deploy_Airkey_Mac.command` 字节比对、macOS IOKit 自检及 WebHID CRC-16 校验全部通过。
+  - GitHub Actions 最近一次全绿（基于 Commit `6877b43`，`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
+    - **Build Airkey Android APK**（Run `47630620946`，3m37s）：产出 `Airkey-Bidirectional-v4.0.0.apk`（SHA-256 `1c5d183da1aca9888dbad82a8e577972a51d456c6a11ed116fa09f76026ae3b5`）；
+    - **Build ESP32-S3-Zero Firmware**（Run `47630620978`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `c1a82386db812a1cab4bc09922c393cf30e43de74aade500e6081cfbc8eed1c3`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（SHA-256 `d0b6b2c0e16b4a3ba4673d995a99c55b378c1e411ff5f61567bb22ef2e8470ef`）；
+    - **Verify PC Clipboard Scripts**（Run `47589369434`，基于 `947d6c7`，PC 脚本本次未改动）：Win / Mac / WebHID 全绿。
 - **实测问题排查与已知环境限制（2026-12-05 新增）**：
   - **Windows 10 传统记事本中文无法显示（GBK 全 `?` / 旧版 Alt+X 乱码 / 十进制变字母）**：经核查 `firmware/main/bridge.c`、`gbk_table.c` 与 Windows 输入机制，十进制变字母（`codepoint % 256`）反证了固件 HID 键盘、`Left Alt`、小键盘数字与 `NumLock` 均工作正常；问题源于 Windows 10 系统与记事本特性（故已移除 `Alt+X` 与十进制模式）：
     1. **GBK 全变问号 `?`** 为系统代码页/输入法未按 CP936 解析双字节 GBK Alt 码所致：① 关闭「区域 → 管理 → 更改系统区域设置」里的 **Beta UTF-8 (CP65001)** 并确认非 Unicode 语言为 **中文(简体，中国)**（需重启）；② 或直接运行 `Airkey_Enable_Win_Hex.bat`（写入 `EnableHexNumpad=1`，注销/重启一次）改用 **Windows · Unicode（十六进制）**（兼容 Beta UTF-8）；③ 开启 Win10 2004+ 微软拼音「常规 → 兼容性（使用以前版本的微软拼音输入法）」并保持中文输入法而非独立 `ENG` 键盘布局；④ 双向固件下运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴可直接绕过 Alt 码限制。

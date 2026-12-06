@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-06（续）｜纯硬件键盘极速升级：USB 1ms 卡帧同步、TEXTN 多行 BLE 流水线、ASCII 快通道与实验性滚键开关（Commit `6877b43`）
+
+- **固件侧提速与精确卡帧**（`firmware/main/bridge.c`）：
+  - 实现 `tud_hid_report_complete_cb(instance == 0)` + `s_hid_tx_done_sem` 二值信号量（兼容 ISR/任务上下文，`STOP` 同步唤醒），将键盘报告提交精确对齐到主机 1ms USB SOF 帧，消除 `vTaskDelay` 盲等抖动与丢帧风险；
+  - `alt_hold_key(..., is_last)` 消除汉字末位编码抬起后的双重等待；新增 `hid_press_ascii()` 在 ≥5 档省去连续不同 ASCII 键的额外 `char_gap`（相邻同键保留防吞键间隔，中转英/回车完整保留 `wait_after_alt_before_plain()`）；
+  - 保持 1～5 档老旧 HIS 稳健区总耗时零退化，重标定 6～10 档（8 档 ~34–38 汉字/秒，10 档标准按/抬 ~55–65 汉字/秒、英文 450+ 字/秒）；
+  - 新增 `TEXTN:` 转义多行指令（支持 `\n` / `\t` / `\\`，并在 BLE 订阅与 `DEBUG` 上报 `STATUS:CAPS=TEXTN`）与默认关闭的实验性不同位数字滚键指令 `KEY_ROLL:0|1`（NVS `"kroll"` 持久化，Win Hex 的 `+` 键保持独立按/抬确保模式切入稳定，10 档可达 ~75–85 汉字/秒）。
+- **Android 侧 2-in-Flight 流水线与设置项**（`BoardBleManager.kt` / `OutputSessionController.kt` / `PcClipboardStore.kt` / `SettingsTabScreen.kt` / `LiteKeyboardActivity.kt`）：
+  - `BoardBleManager` 将单一 `pendingCommandAck` 升级为线程安全 FIFO 队列 `pendingCommandAcks`，新增 `streamCommandsPipelined(maxInFlight = 2)`，在 ESP32 键入第 `i` 批时将第 `i+1` 批预喂入 512 KB PSRAM 缓冲，彻底消除批间与换行 BLE 往返停顿；保留暂停排空与 `STOP` 毫秒级急停；
+  - 正文发送与离线脚本部署（3～4 行合包）均在检测到 `STATUS:CAPS=TEXTN` 时启用 `TEXTN:` + 2-in-Flight，连旧固件自动无感回落 `TEXT:` + `KEY:ENTER` 并跳过不支持的 `KEY_ROLL`；
+  - 设置页「打字与编码」新增默认关闭的 **「实验性：滚键极速输出 (KEY_ROLL)」** 开关并接入硬件诊断显示与日志头导出。
+- **云端构建与产物校验（基于 `feat/airkey-encoding-icon` `6877b43`，全部一次全绿并拉回 `dist/`）**：
+  - `Build ESP32-S3-Zero Firmware`（Run `47630620978`）：双向整包 `c1a82386db812a1cab4bc09922c393cf30e43de74aade500e6081cfbc8eed1c3`、纯单向整包 `d0b6b2c0e16b4a3ba4673d995a99c55b378c1e411ff5f61567bb22ef2e8470ef`；
+  - `Build Airkey Android APK`（Run `47630620946`，3m37s）：`Airkey-Bidirectional-v4.0.0.apk`（SHA-256 `1c5d183da1aca9888dbad82a8e577972a51d456c6a11ed116fa09f76026ae3b5`）；
+  - `Verify PC Clipboard Scripts`（Run `47589369434`，PC 脚本未改动沿用全绿）；以上产物均已本地 `shasum -a 256 -c` 校验通过（待真机刷固件与实测验收）。
+
+---
+
 ## 2026-12-06｜全栈更名 Airkey v4.0.0、纯键盘防误触加固、模板页滑底优化与全 9 场景 AI 省 Token 改造（Commits `395a370` + `d7f5077`）
 
 - **全栈更名 Airkey（v4.0.0）与 Win 托盘图标 1:1 复刻**：
