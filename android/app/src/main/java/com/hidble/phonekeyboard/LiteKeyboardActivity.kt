@@ -23,25 +23,21 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -53,34 +49,19 @@ import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
-import com.hidble.phonekeyboard.ui.expressive.AddCourseNoteSheet
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
-import com.hidble.phonekeyboard.ui.expressive.BlockTitleSheet
-import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
 import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
-import com.hidble.phonekeyboard.ui.expressive.ClearInboxConfirmDialog
-import com.hidble.phonekeyboard.ui.expressive.ClipboardDetailSheet
-import com.hidble.phonekeyboard.ui.expressive.ConfirmDangerDialog
-import com.hidble.phonekeyboard.ui.expressive.CreateDocCategorySheet
-import com.hidble.phonekeyboard.ui.expressive.DebugDiagnosticsSheet
-import com.hidble.phonekeyboard.ui.expressive.DepartmentEditSheet
-import com.hidble.phonekeyboard.ui.expressive.DiseaseEditSheet
-import com.hidble.phonekeyboard.ui.expressive.EditBlockTemplateSheet
-import com.hidble.phonekeyboard.ui.expressive.EditCourseMetaSheet
+import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
 import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
 import com.hidble.phonekeyboard.ui.expressive.InboxTabScreen
 import com.hidble.phonekeyboard.ui.expressive.KeyboardTabScreen
 import com.hidble.phonekeyboard.ui.expressive.LiteTabs
+import com.hidble.phonekeyboard.ui.expressive.LiteWorkspaceDialogsHost
 import com.hidble.phonekeyboard.ui.expressive.MinimalImmersiveEditorScreen
-import com.hidble.phonekeyboard.ui.expressive.OfflineScriptDeploySheet
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
 import com.hidble.phonekeyboard.ui.expressive.OrionFloatingPillDock
 import com.hidble.phonekeyboard.ui.expressive.PatientDetailScreen
-import com.hidble.phonekeyboard.ui.expressive.PatientMetaSheet
 import com.hidble.phonekeyboard.ui.expressive.PatientsTabScreen
-import com.hidble.phonekeyboard.ui.expressive.PhraseEditorSheet
-import com.hidble.phonekeyboard.ui.expressive.QuickModeSpeedSheet
-import com.hidble.phonekeyboard.ui.expressive.QuickPatientSwitcherSheet
 import com.hidble.phonekeyboard.ui.expressive.RuntimeLogScreen
 import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
@@ -302,7 +283,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
             val departments by ClinicalTemplateStore.departments.collectAsState()
             val templateLoadError by ClinicalTemplateStore.loadError.collectAsState()
             val aiConfig by AiPolishStore.config.collectAsState()
-            val runtimeLogs by LogStore.entries.collectAsState()
 
             val effectiveDetectedOs = when {
                 boardState.connected -> boardState.detectedHostOs ?: boardState.pcHelperOs
@@ -683,66 +663,69 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     onOpenSettings = { switchToTab(LiteTabs.SETTINGS) }
                                 )
 
-                                else -> SettingsTabScreen(
-                                    boardState = boardState,
-                                    phoneHidState = phoneHidState,
-                                    minimalMode = minimalMode,
-                                    unicodeMode = unicodeMode,
-                                    speedLevel = speedLevel,
-                                    asciiAltEnabled = asciiAltEnabled,
-                                    macHexEnabled = macHexEnabled,
-                                    autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
-                                    detectedHostOs = effectiveDetectedOs,
-                                    instantPasteEnabled = instantPasteEnabled,
-                                    singleLineSafeEnabled = singleLineSafeEnabled,
-                                    keyRollingEnabled = keyRollingEnabled,
-                                    receiveEnabled = receiveEnabled,
-                                    autoCopyEnabled = autoCopyEnabled,
-                                    themeMode = themeMode,
-                                    paletteId = paletteId,
-                                    dynamicColor = dynamicColor,
-                                    logCount = runtimeLogs.size,
-                                    logErrorCount = runtimeLogs.count { it.level == LogLevel.ERROR },
-                                    templateDeptCount = departments.size,
-                                    templateDiseaseCount = departments.sumOf { it.diseases.size },
-                                    aiConfig = aiConfig,
-                                    bottomPadding = dockBottomPadding,
-                                    onToggleMinimalMode = { applyMinimalMode(it) },
-                                    onOpenTemplateManager = {
-                                        vm.openTemplatePicker(
-                                            mode = TemplatePickerMode.MANAGE,
-                                            seedDeptId = activePatient?.departmentId,
-                                            seedDiseaseId = activePatient?.diseaseId,
-                                            preferredStage = null
-                                        )
-                                    },
-                                    onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
-                                    onOpenConnection = { openConnectionActivity() },
-                                    onRunDiagnostics = {
-                                        vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
-                                    },
-                                    onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
-                                    onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
-                                    onChangeSpeed = { applySpeed(it) },
-                                    onToggleAsciiAlt = { applyAsciiAlt(it) },
-                                    onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
-                                    onToggleInstantPaste = { applyInstantPasteEnabled(it) },
-                                    onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
-                                    onToggleKeyRolling = { applyKeyRollingEnabled(it) },
-                                    onToggleReceive = { applyReceiveEnabled(it) },
-                                    onToggleAutoCopy = { applyAutoCopyEnabled(it) },
-                                    onOpenOfflineScriptDeploy = {
-                                        vm.offlineDeployInitialOptionId = null
-                                        vm.showOfflineDeploySheet = true
-                                    },
-                                    onOpenWinHexScript = {
-                                        vm.offlineDeployInitialOptionId = "win_hex_reg"
-                                        vm.showOfflineDeploySheet = true
-                                    },
-                                    onSelectThemeMode = { applyThemeMode(it) },
-                                    onToggleDynamicColor = { applyDynamicColor(it) },
-                                    onSelectPalette = { applyPalette(it) }
-                                )
+                                else -> {
+                                    val runtimeLogs by LogStore.entries.collectAsState()
+                                    SettingsTabScreen(
+                                        boardState = boardState,
+                                        phoneHidState = phoneHidState,
+                                        minimalMode = minimalMode,
+                                        unicodeMode = unicodeMode,
+                                        speedLevel = speedLevel,
+                                        asciiAltEnabled = asciiAltEnabled,
+                                        macHexEnabled = macHexEnabled,
+                                        autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+                                        detectedHostOs = effectiveDetectedOs,
+                                        instantPasteEnabled = instantPasteEnabled,
+                                        singleLineSafeEnabled = singleLineSafeEnabled,
+                                        keyRollingEnabled = keyRollingEnabled,
+                                        receiveEnabled = receiveEnabled,
+                                        autoCopyEnabled = autoCopyEnabled,
+                                        themeMode = themeMode,
+                                        paletteId = paletteId,
+                                        dynamicColor = dynamicColor,
+                                        logCount = runtimeLogs.size,
+                                        logErrorCount = runtimeLogs.count { it.level == LogLevel.ERROR },
+                                        templateDeptCount = departments.size,
+                                        templateDiseaseCount = departments.sumOf { it.diseases.size },
+                                        aiConfig = aiConfig,
+                                        bottomPadding = dockBottomPadding,
+                                        onToggleMinimalMode = { applyMinimalMode(it) },
+                                        onOpenTemplateManager = {
+                                            vm.openTemplatePicker(
+                                                mode = TemplatePickerMode.MANAGE,
+                                                seedDeptId = activePatient?.departmentId,
+                                                seedDiseaseId = activePatient?.diseaseId,
+                                                preferredStage = null
+                                            )
+                                        },
+                                        onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                                        onOpenConnection = { openConnectionActivity() },
+                                        onRunDiagnostics = {
+                                            vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
+                                        },
+                                        onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
+                                        onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
+                                        onChangeSpeed = { applySpeed(it) },
+                                        onToggleAsciiAlt = { applyAsciiAlt(it) },
+                                        onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
+                                        onToggleInstantPaste = { applyInstantPasteEnabled(it) },
+                                        onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
+                                        onToggleKeyRolling = { applyKeyRollingEnabled(it) },
+                                        onToggleReceive = { applyReceiveEnabled(it) },
+                                        onToggleAutoCopy = { applyAutoCopyEnabled(it) },
+                                        onOpenOfflineScriptDeploy = {
+                                            vm.offlineDeployInitialOptionId = null
+                                            vm.showOfflineDeploySheet = true
+                                        },
+                                        onOpenWinHexScript = {
+                                            vm.offlineDeployInitialOptionId = "win_hex_reg"
+                                            vm.showOfflineDeploySheet = true
+                                        },
+                                        onSelectThemeMode = { applyThemeMode(it) },
+                                        onToggleDynamicColor = { applyDynamicColor(it) },
+                                        onSelectPalette = { applyPalette(it) }
+                                    )
+                                }
                             }
                         }
 
@@ -809,67 +792,44 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 ?: ClinicalTemplateStore.findDisease(expDept.id, expPatient.diseaseId)
                             val deptDisLabel = "${expDept.name} · ${expDis.name}"
                             val isCardiology = expDept.id == ClinicalTemplateCatalog.DEPT_CARDIO_ID
-                            val prelimDxContext = PatientNotesStore.findFirstCoursePrelimDx(expPatient, expBlock.courseGroupId)
-                            val omitAdmPrelimDx = prelimDxContext.isNotBlank() && expBlock.sectionKey in setOf(
-                                SectionKeys.DX_BASIS,
-                                SectionKeys.DDX,
-                                SectionKeys.ROUND_DDX
-                            )
-                            val admContextSummary = PatientNotesStore.buildCompactAdmissionContextSummary(
-                                patient = expPatient,
-                                includePrelimDx = !omitAdmPrelimDx
-                            )
-                            val hasRealFirstCourse = PatientNotesStore.hasSubstantiveFirstCourse(expPatient)
-                            val firstCourseContext = if (hasRealFirstCourse) {
-                                PatientNotesStore.buildFirstCourseContextSummary(expPatient)
-                            } else ""
-                            val firstCourseDdxContext = if (hasRealFirstCourse) {
-                                PatientNotesStore.buildFirstCourseDdxBaselineSummary(expPatient)
-                            } else ""
-                            val currentCourseFindings = if (expBlock.stage.isDatedMultiRecord) {
-                                PatientNotesStore.buildCurrentCourseFindingsSummary(
-                                    patient = expPatient,
-                                    courseGroupId = expBlock.courseGroupId,
-                                    excludeBlockId = expBlock.id,
-                                    stage = expBlock.stage
-                                )
-                            } else ""
-                            val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(expPatient)
-                            val recentCoursesSummary = PatientNotesStore.buildRecentCoursesSummary(expPatient)
-                            val dischargeRecordSummary = PatientNotesStore.buildDischargeRecordSummary(
-                                patient = expPatient,
-                                excludeBlockId = expBlock.id
-                            )
-                            val hasDischargeCourse = PatientNotesStore.hasFilledDischargeCourse(expPatient)
-                            val (quickImportLabel, quickImportText) = when {
-                                expBlock.stage == RecordStage.COURSE &&
-                                    (expBlock.sectionKey == SectionKeys.PRELIM_DX || expBlock.title == "初步诊断") ->
-                                    "同步入院初步诊断" to PatientNotesStore.findAdmissionPrelimDx(expPatient)
-                                expBlock.sectionKey == SectionKeys.ROUND_ANALYSIS ||
-                                    (expBlock.stage == RecordStage.COURSE && expBlock.title.contains("病情分析") && expBlock.title.contains("依据")) ->
-                                    "从首程导入诊断与依据" to PatientNotesStore.buildFirstCourseAnalysisImportText(expPatient)
-                                expBlock.sectionKey == SectionKeys.ROUND_DDX ||
-                                    (expBlock.stage == RecordStage.COURSE && expBlock.title.contains("鉴别诊断") && !expBlock.courseTitle.contains("首次病程")) ->
-                                    "从首程导入鉴别诊断" to PatientNotesStore.findFirstCourseDdxImportText(expPatient)
-                                expBlock.sectionKey == SectionKeys.DISCHARGE_ADMIT ||
-                                    (expBlock.stage == RecordStage.DISCHARGE && expBlock.title.contains("入院时情况")) ->
-                                    "从首程导入病例特点" to PatientNotesStore.findFirstCourseCaseSummary(expPatient)
-                                else -> null to ""
+                            // 仅在非当前块或当前块空/非空状态变化时刷新轻量上下文就绪标志，逐字输入零重建
+                            val editorContextKey = remember(expPatient, expBlock.id) {
+                                buildList {
+                                    add(expPatient.id)
+                                    add(expPatient.note)
+                                    add(expPatient.admissionRawCapture)
+                                    add(expBlock.id)
+                                    add(expBlock.title)
+                                    add(expBlock.stage)
+                                    add(expBlock.sectionKey)
+                                    add(expBlock.courseGroupId)
+                                    add(expBlock.courseTitle)
+                                    add(expBlock.content.isNotBlank())
+                                    expPatient.blocks.forEach { b ->
+                                        if (b.id != expBlock.id) {
+                                            add(b.id)
+                                            add(b.updatedAtMs)
+                                        }
+                                    }
+                                }
+                            }
+                            val ctxPresence = remember(editorContextKey) {
+                                PatientNotesStore.computeBlockEditorContextPresence(expPatient, expBlock)
                             }
                             ExpandedBlockEditorScreen(
                                 patientTitle = expPatient.displayTitle,
                                 deptDiseaseLabel = deptDisLabel,
                                 block = expBlock,
                                 isCardiology = isCardiology,
-                                hasAdmissionContext = admContextSummary.isNotBlank(),
-                                hasPrelimDxContext = prelimDxContext.isNotBlank(),
-                                hasFirstCourseContext = hasRealFirstCourse,
-                                hasSameGroupContext = currentCourseFindings.isNotBlank(),
-                                hasAllCoursesContext = allCoursesSummary.isNotBlank() || recentCoursesSummary.isNotBlank(),
-                                hasDischargeRecordContext = dischargeRecordSummary.isNotBlank(),
-                                hasDischargeCourseContext = hasDischargeCourse,
-                                quickImportLabel = quickImportLabel,
-                                quickImportText = quickImportText,
+                                hasAdmissionContext = ctxPresence.hasAdmission,
+                                hasPrelimDxContext = ctxPresence.hasPrelimDx,
+                                hasFirstCourseContext = ctxPresence.hasFirstCourse,
+                                hasSameGroupContext = ctxPresence.hasSameGroup,
+                                hasAllCoursesContext = ctxPresence.hasAllCourses,
+                                hasDischargeRecordContext = ctxPresence.hasDischargeRecord,
+                                hasDischargeCourseContext = ctxPresence.hasDischargeCourse,
+                                quickImportLabel = ctxPresence.quickImportLabel,
+                                quickImportText = ctxPresence.quickImportText,
                                 onQuickImportMissing = {
                                     showToast("尚未在入院或首次病程中录入对应内容，请先完善后再导入", false)
                                 },
@@ -899,29 +859,37 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     )
                                 },
                                 onAiPolish = { draftText, qcItems ->
+                                    val latestPatient = PatientNotesStore.state.value.patients
+                                        .firstOrNull { it.id == expPatient.id } ?: expPatient
+                                    val latestBlock = latestPatient.blocks
+                                        .firstOrNull { it.id == expBlock.id } ?: expBlock
+                                    val aiPayload = PatientNotesStore.buildBlockAiContextPayload(
+                                        patient = latestPatient,
+                                        block = latestBlock
+                                    )
                                     vm.startAiPolishForBlock(
                                         context = this@LiteKeyboardActivity,
-                                        patientId = expPatient.id,
-                                        blockId = expBlock.id,
+                                        patientId = latestPatient.id,
+                                        blockId = latestBlock.id,
                                         deptDiseaseLabel = deptDisLabel,
-                                        blockTitle = expBlock.title,
-                                        templateHint = expBlock.templateHint,
+                                        blockTitle = latestBlock.title,
+                                        templateHint = latestBlock.templateHint,
                                         qcItems = qcItems,
                                         rawDraft = draftText,
-                                        stage = expBlock.stage,
-                                        sectionKey = expBlock.sectionKey,
-                                        aiSceneMode = expBlock.aiSceneMode,
-                                        aiContextFlags = expBlock.aiContextFlags,
-                                        admissionContext = admContextSummary,
-                                        prelimDxContext = prelimDxContext,
-                                        firstCourseContext = firstCourseContext,
-                                        firstCourseDdxContext = firstCourseDdxContext,
-                                        currentCourseFindings = currentCourseFindings,
-                                        allCoursesContext = allCoursesSummary,
-                                        recentCoursesContext = recentCoursesSummary,
-                                        dischargeRecordContext = dischargeRecordSummary,
-                                        hasDischargeCourse = hasDischargeCourse,
-                                        courseTitle = expBlock.courseTitle,
+                                        stage = latestBlock.stage,
+                                        sectionKey = latestBlock.sectionKey,
+                                        aiSceneMode = latestBlock.aiSceneMode,
+                                        aiContextFlags = latestBlock.aiContextFlags,
+                                        admissionContext = aiPayload.admissionContext,
+                                        prelimDxContext = aiPayload.prelimDxContext,
+                                        firstCourseContext = aiPayload.firstCourseContext,
+                                        firstCourseDdxContext = aiPayload.firstCourseDdxContext,
+                                        currentCourseFindings = aiPayload.currentCourseFindings,
+                                        allCoursesContext = aiPayload.allCoursesContext,
+                                        recentCoursesContext = aiPayload.recentCoursesContext,
+                                        dischargeRecordContext = aiPayload.dischargeRecordContext,
+                                        hasDischargeCourse = aiPayload.hasDischargeCourse,
+                                        courseTitle = latestBlock.courseTitle,
                                         onToast = showToast
                                     )
                                 },
@@ -1084,6 +1052,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
                         // 第五层：运行诊断日志全屏页
                         if (vm.showRuntimeLogScreen) {
+                            val runtimeLogs by LogStore.entries.collectAsState()
                             RuntimeLogScreen(
                                 entries = runtimeLogs,
                                 onCopyLog = {
@@ -1131,696 +1100,41 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     }
 
                     // ==================== 底部抽屉与确认对话框 ====================
-
-                    if (vm.showQuickModeSheet) {
-                        QuickModeSpeedSheet(
-                            unicodeMode = unicodeMode,
-                            speedLevel = speedLevel,
-                            macHexEnabled = macHexEnabled,
-                            autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
-                            detectedHostOs = effectiveDetectedOs,
-                            instantPasteEnabled = instantPasteEnabled,
-                            singleLineSafeEnabled = singleLineSafeEnabled,
-                            pcPasteReady = boardState.pcPasteReady,
-                            pcHelperOs = boardState.pcHelperOs,
-                            onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
-                            onChangeSpeed = { applySpeed(it) },
-                            onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
-                            onToggleInstantPaste = { applyInstantPasteEnabled(it) },
-                            onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
-                            onOpenWinHexScript = {
-                                vm.showQuickModeSheet = false
-                                vm.offlineDeployInitialOptionId = "win_hex_reg"
-                                vm.showOfflineDeploySheet = true
-                            },
-                            onDismiss = { vm.showQuickModeSheet = false }
-                        )
-                    }
-
-                    if (vm.showOfflineDeploySheet) {
-                        OfflineScriptDeploySheet(
-                            options = offlineOptions,
-                            speedLevel = speedLevel,
-                            initialOptionId = vm.offlineDeployInitialOptionId,
-                            onStartDeploy = { opt ->
-                                vm.showOfflineDeploySheet = false
-                                vm.offlineDeployInitialOptionId = null
-                                vm.outputController.launchOfflineScriptDeploy(
-                                    context = this@LiteKeyboardActivity,
-                                    option = opt,
-                                    unicodeMode = unicodeMode,
-                                    speedLevel = speedLevel,
-                                    asciiAltEnabled = asciiAltEnabled,
-                                    onNotConnected = { openConnectionActivity() },
-                                    onBeforeStart = {
-                                        vm.expandedBlockTarget = null
-                                        vm.inspectingPatientId = null
-                                        vm.showMinimalFullscreenEditor = false
-                                        switchToTab(LiteTabs.INPUT)
-                                    },
-                                    onToast = showToast
-                                )
-                            },
-                            onCopySource = { opt ->
-                                copyOfflineScriptSource(opt)
-                                vm.showOfflineDeploySheet = false
-                                vm.offlineDeployInitialOptionId = null
-                            },
-                            onDismiss = {
-                                vm.showOfflineDeploySheet = false
-                                vm.offlineDeployInitialOptionId = null
-                            }
-                        )
-                    }
-
-                    vm.outputController.debugReportState?.let { report ->
-                        DebugDiagnosticsSheet(
-                            report = report,
-                            onCopyReport = {
-                                PcClipboardStore.copyToSystemClipboard(
-                                    this@LiteKeyboardActivity,
-                                    "${report.formattedText}\n\nRAW: ${report.raw}"
-                                )
-                                showToast("已复制硬件诊断报告", false)
-                            },
-                            onDismiss = { vm.outputController.debugReportState = null }
-                        )
-                    }
-
-                    vm.inspectingClipItem?.let { item ->
-                        ClipboardDetailSheet(
-                            item = item,
-                            fillLabel = if (minimalMode) "填入输入" else "存为新块",
-                            onCopy = {
-                                copyItemToClipboard(item)
-                                vm.inspectingClipItem = null
-                            },
-                            onFill = {
-                                vm.inspectingClipItem = null
-                                handleInboxFillAction(item)
-                            },
-                            onDelete = {
-                                PcClipboardStore.deleteItem(this@LiteKeyboardActivity, item.id)
-                                vm.inspectingClipItem = null
-                                showToast("已删除记录", false)
-                            },
-                            onDismiss = { vm.inspectingClipItem = null }
-                        )
-                    }
-
-                    vm.phraseEditorIndex?.let { idx ->
-                        PhraseEditorSheet(
-                            editingIndex = idx,
-                            initialText = if (idx >= 0) phrases.getOrNull(idx).orEmpty() else "",
-                            onSave = { saved ->
-                                val next = phrases.toMutableList()
-                                if (idx in next.indices) next[idx] = saved else next.add(saved)
-                                savePhrases(next)
-                                vm.phraseEditorIndex = null
-                                showToast("常用语已保存", false)
-                            },
-                            onDelete = if (idx in phrases.indices) {
-                                {
-                                    val next = phrases.toMutableList()
-                                    next.removeAt(idx)
-                                    savePhrases(next)
-                                    vm.phraseEditorIndex = null
-                                    showToast("常用语已删除", false)
-                                }
-                            } else null,
-                            onDismiss = { vm.phraseEditorIndex = null }
-                        )
-                    }
-
-                    if (vm.showPatientSwitcher) {
-                        QuickPatientSwitcherSheet(
-                            patients = patientState.patients,
-                            departments = departments,
-                            activePatientId = activePatient?.id.orEmpty(),
-                            onSelect = { chosen ->
-                                PatientNotesStore.selectPatient(this@LiteKeyboardActivity, chosen.id)
-                                vm.expandedCourseGroupId = null
-                                vm.showPatientSwitcher = false
-                            },
-                            onEditPatient = { target ->
-                                vm.showPatientSwitcher = false
-                                vm.patientMetaSheetMode = PatientMetaMode.Edit(target)
-                            },
-                            onCreateNew = {
-                                vm.showPatientSwitcher = false
-                                vm.patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
-                            },
-                            onDismiss = { vm.showPatientSwitcher = false }
-                        )
-                    }
-
-                    vm.templateSubSheet?.let { sub ->
-                        when (sub) {
-                            is TemplateSubSheet.EditDepartment -> DepartmentEditSheet(
-                                editingDept = sub.dept,
-                                departments = departments,
-                                onConfirmCreate = { name, cloneFromId ->
-                                    val created = ClinicalTemplateStore.createDepartment(
-                                        context = this@LiteKeyboardActivity,
-                                        name = name,
-                                        cloneFromDepartmentId = cloneFromId
-                                    )
-                                    vm.pickerDeptId = created.id
-                                    val firstDis = created.diseases.firstOrNull { it.isGeneral } ?: created.diseases.firstOrNull()
-                                    vm.pickerDiseaseId = firstDis?.id.orEmpty()
-                                    vm.pickerCategoryId = firstDis?.categories?.firstOrNull()?.id.orEmpty()
-                                    vm.templateSubSheet = null
-                                    showToast("已创建科室「${created.name}」", false)
-                                },
-                                onConfirmRename = { deptId, newName ->
-                                    ClinicalTemplateStore.renameDepartment(this@LiteKeyboardActivity, deptId, newName)
-                                    vm.templateSubSheet = null
-                                    showToast("科室已更名为「$newName」", false)
-                                },
-                                onDismiss = { vm.templateSubSheet = null }
-                            )
-
-                            is TemplateSubSheet.EditDisease -> DiseaseEditSheet(
-                                targetDept = sub.dept,
-                                editingDisease = sub.disease,
-                                allDepartments = departments,
-                                onConfirmCreate = { name, cloneDeptId, cloneDiseaseId ->
-                                    val created = ClinicalTemplateStore.createDisease(
-                                        context = this@LiteKeyboardActivity,
-                                        targetDeptId = sub.dept.id,
-                                        diseaseName = name,
-                                        cloneFromDeptId = cloneDeptId,
-                                        cloneFromDiseaseId = cloneDiseaseId
-                                    )
-                                    vm.pickerDeptId = sub.dept.id
-                                    vm.pickerDiseaseId = created.id
-                                    vm.pickerCategoryId = created.categories.firstOrNull()?.id.orEmpty()
-                                    vm.templateSubSheet = null
-                                    showToast("已新增疾病谱「${created.name}」", false)
-                                },
-                                onConfirmRename = { newName ->
-                                    val target = sub.disease
-                                    if (target != null) {
-                                        ClinicalTemplateStore.renameDisease(
-                                            this@LiteKeyboardActivity,
-                                            sub.dept.id,
-                                            target.id,
-                                            newName
-                                        )
-                                        showToast("疾病谱已更名为「$newName」", false)
-                                    }
-                                    vm.templateSubSheet = null
-                                },
-                                onDismiss = { vm.templateSubSheet = null }
-                            )
-
-                            is TemplateSubSheet.EditCategory -> CreateDocCategorySheet(
-                                deptName = sub.dept.name,
-                                diseaseName = sub.disease.name,
-                                editingCategory = sub.editingCategory,
-                                onConfirm = { title, deadlineHint, stage ->
-                                    val existing = sub.editingCategory
-                                    if (existing == null) {
-                                        val created = ClinicalTemplateStore.createDocCategory(
-                                            context = this@LiteKeyboardActivity,
-                                            deptId = sub.dept.id,
-                                            diseaseId = sub.disease.id,
-                                            title = title,
-                                            deadlineHint = deadlineHint,
-                                            stage = stage
-                                        )
-                                        vm.pickerCategoryId = created.id
-                                        showToast("已新增文书分类「${created.title}」", false)
-                                    } else {
-                                        ClinicalTemplateStore.renameDocCategory(
-                                            context = this@LiteKeyboardActivity,
-                                            deptId = sub.dept.id,
-                                            diseaseId = sub.disease.id,
-                                            categoryId = existing.id,
-                                            newTitle = title,
-                                            newDeadlineHint = deadlineHint
-                                        )
-                                        showToast("文书分类已更名为「$title」", false)
-                                    }
-                                    vm.templateSubSheet = null
-                                },
-                                onDismiss = { vm.templateSubSheet = null }
-                            )
-
-                            is TemplateSubSheet.EditBlock -> EditBlockTemplateSheet(
-                                categoryTitle = sub.category.title,
-                                defaultStage = sub.category.stage,
-                                editingBlock = sub.block,
-                                onSave = { title, stage, promptText, prefillContent, aiSceneMode, aiContextFlags ->
-                                    ClinicalTemplateStore.upsertBlockTemplate(
-                                        context = this@LiteKeyboardActivity,
-                                        deptId = sub.dept.id,
-                                        diseaseId = sub.disease.id,
-                                        categoryId = sub.category.id,
-                                        blockId = sub.block?.id,
-                                        title = title,
-                                        stage = stage,
-                                        promptText = promptText,
-                                        prefillContent = prefillContent,
-                                        aiSceneMode = aiSceneMode,
-                                        aiContextFlags = aiContextFlags
-                                    )
-                                    vm.templateSubSheet = null
-                                    showToast("模板块「$title」已保存", false)
-                                },
-                                onDelete = sub.block?.let { existing ->
-                                    {
-                                        ClinicalTemplateStore.deleteBlockTemplate(
-                                            context = this@LiteKeyboardActivity,
-                                            deptId = sub.dept.id,
-                                            diseaseId = sub.disease.id,
-                                            categoryId = sub.category.id,
-                                            blockId = existing.id
-                                        )
-                                        vm.templateSubSheet = null
-                                        showToast("已删除模板块「${existing.title}」", false)
-                                    }
-                                },
-                                onDismiss = { vm.templateSubSheet = null }
-                            )
-                        }
-                    }
-
-                    val addStage = vm.addDatedRecordStage
-                    if (addStage != null && activePatient != null && activeDisease != null) {
-                        AddCourseNoteSheet(
-                            patient = activePatient,
-                            disease = activeDisease,
-                            stage = addStage,
-                            suggestedPreset = PatientNotesStore.nextSuggestedPresetForStage(activePatient, activeDisease, addStage),
-                            initialAutoAiComm = AiPolishStore.isAutoAiCommEnabled(this@LiteKeyboardActivity),
-                            onAutoAiCommPrefChange = { enabled ->
-                                AiPolishStore.setAutoAiCommEnabled(this@LiteKeyboardActivity, enabled)
-                            },
-                            onConfirm = { recordDate, recordTitle, templates, customTitles, autoAiGenerate ->
-                                val (newGroupId, created) = PatientNotesStore.addDatedNoteGroup(
-                                    context = this@LiteKeyboardActivity,
-                                    patientId = activePatient.id,
-                                    stage = addStage,
-                                    recordDate = recordDate,
-                                    recordTitle = recordTitle,
-                                    templates = templates,
-                                    customTitles = customTitles
-                                )
-                                vm.addDatedRecordStage = null
-                                vm.selectedWorkspaceStage = addStage
-                                if (autoAiGenerate && activeDept != null) {
-                                    vm.expandedCourseGroupId = newGroupId
-                                    vm.triggerAutoAiForNewCommGroup(
-                                        context = this@LiteKeyboardActivity,
-                                        patientId = activePatient.id,
-                                        deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
-                                        groupId = newGroupId,
-                                        onToast = showToast
-                                    )
-                                } else {
-                                    vm.expandedCourseGroupId = null
-                                    showToast("已添加${addStage.recordNoun}「$recordTitle」（${created.size} 块），点击折叠卡片即可展开录入", false)
-                                }
-                            },
-                            onDismiss = { vm.addDatedRecordStage = null }
-                        )
-                    }
-
-                    vm.editingCourseGroup?.let { (pid, grp) ->
-                        EditCourseMetaSheet(
-                            group = grp,
-                            onConfirm = { newDate, newTitle ->
-                                PatientNotesStore.updateCourseMeta(
-                                    context = this@LiteKeyboardActivity,
-                                    patientId = pid,
-                                    courseGroupId = grp.groupId,
-                                    newDate = newDate,
-                                    newTitle = newTitle,
-                                    stage = grp.stage
-                                )
-                                vm.editingCourseGroup = null
-                                showToast("${grp.stage.recordNoun}日期与标题已更新", false)
-                            },
-                            onDismiss = { vm.editingCourseGroup = null }
-                        )
-                    }
-
-                    vm.blockTitleSheetMode?.let { mode ->
-                        BlockTitleSheet(
-                            isRename = mode is BlockTitleMode.Rename,
-                            initialTitle = (mode as? BlockTitleMode.Rename)?.currentTitle.orEmpty(),
-                            initialStage = when (mode) {
-                                is BlockTitleMode.Add -> mode.defaultStage
-                                is BlockTitleMode.Rename -> mode.currentStage
-                            },
-                            lockedToCourseTitle = (mode as? BlockTitleMode.Add)?.courseTitle?.takeIf { it.isNotBlank() },
-                            onConfirm = { newTitle, newStage ->
-                                when (mode) {
-                                    is BlockTitleMode.Add -> {
-                                        val created = PatientNotesStore.addBlock(
-                                            context = this@LiteKeyboardActivity,
-                                            patientId = mode.patientId,
-                                            title = newTitle,
-                                            stage = newStage,
-                                            courseGroupId = mode.courseGroupId,
-                                            courseDate = mode.courseDate,
-                                            courseTitle = mode.courseTitle
-                                        )
-                                        if (created.stage.isDatedMultiRecord && created.courseGroupId.isNotBlank()) {
-                                            vm.expandedCourseGroupId = created.courseGroupId
-                                        }
-                                        vm.blockTitleSheetMode = null
-                                        vm.expandedBlockTarget = mode.patientId to created.id
-                                    }
-                                    is BlockTitleMode.Rename -> {
-                                        PatientNotesStore.updateBlock(
-                                            context = this@LiteKeyboardActivity,
-                                            patientId = mode.patientId,
-                                            blockId = mode.blockId,
-                                            title = newTitle,
-                                            stage = newStage
-                                        )
-                                        vm.blockTitleSheetMode = null
-                                        showToast("信息块已更新", false)
-                                    }
-                                }
-                            },
-                            onDismiss = { vm.blockTitleSheetMode = null }
-                        )
-                    }
-
-                    vm.patientMetaSheetMode?.let { mode ->
-                        val (sugCode, sugBed) = if (mode is PatientMetaMode.Create) {
-                            PatientNotesStore.nextSuggestedIdentity(this@LiteKeyboardActivity)
-                        } else {
-                            "" to ""
-                        }
-                        PatientMetaSheet(
-                            editingPatient = (mode as? PatientMetaMode.Edit)?.patient,
-                            departments = departments,
-                            suggestedCode = sugCode,
-                            suggestedBed = sugBed,
-                            onConfirm = { code, bed, note, deptId, diseaseId ->
-                                when (mode) {
-                                    is PatientMetaMode.Create -> {
-                                        val created = PatientNotesStore.createPatient(
-                                            context = this@LiteKeyboardActivity,
-                                            code = code,
-                                            bedNumber = bed,
-                                            note = note,
-                                            departmentId = deptId,
-                                            diseaseId = diseaseId,
-                                            allowBlankBed = true
-                                        )
-                                        vm.patientMetaSheetMode = null
-                                        vm.selectedWorkspaceStage = null
-                                        vm.expandedCourseGroupId = null
-                                        showToast("已新建「${created.displayTitle}」", false)
-                                        if (mode.switchToInputAfter) {
-                                            switchToTab(LiteTabs.INPUT)
-                                        }
-                                    }
-                                    is PatientMetaMode.Edit -> {
-                                        PatientNotesStore.updatePatientMeta(
-                                            context = this@LiteKeyboardActivity,
-                                            patientId = mode.patient.id,
-                                            code = code,
-                                            bedNumber = bed,
-                                            note = note,
-                                            departmentId = deptId,
-                                            diseaseId = diseaseId
-                                        )
-                                        vm.patientMetaSheetMode = null
-                                        showToast("患者信息已更新", false)
-                                    }
-                                }
-                            },
-                            onDismiss = { vm.patientMetaSheetMode = null }
-                        )
-                    }
-
-                    vm.pendingDangerAction?.let { action ->
-                        when (action) {
-                            is DangerAction.DeleteBlock -> ConfirmDangerDialog(
-                                title = "删除信息块「${action.block.title}」",
-                                message = "该块包含 ${action.block.content.length} 字，删除后不可恢复，确定删除？",
-                                confirmLabel = "删除",
-                                onConfirm = {
-                                    PatientNotesStore.deleteBlock(this@LiteKeyboardActivity, action.patientId, action.block.id)
-                                    vm.onBlocksRemoved(action.patientId, setOf(action.block.id))
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除信息块", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-
-                            is DangerAction.DeleteCourseGroup -> {
-                                val noun = action.group.stage.recordNoun
-                                ConfirmDangerDialog(
-                                    title = "删除${noun}「${action.group.title}」",
-                                    message = "将连同本次${noun}（${action.group.dateText}）下全部 ${action.group.blocks.size} 个分块（共 ${action.group.totalChars} 字）一起删除，确定继续？",
-                                    confirmLabel = "删除${noun}",
-                                    onConfirm = {
-                                        PatientNotesStore.deleteCourseGroup(
-                                            this@LiteKeyboardActivity,
-                                            action.patientId,
-                                            action.group.groupId
-                                        )
-                                        if (vm.expandedCourseGroupId == action.group.groupId) {
-                                            vm.expandedCourseGroupId = null
-                                        }
-                                        vm.onBlocksRemoved(action.patientId, action.group.blocks.map { it.id }.toSet())
-                                        vm.pendingDangerAction = null
-                                        showToast("已删除本次${noun}记录", false)
-                                    },
-                                    onDismiss = { vm.pendingDangerAction = null }
-                                )
-                            }
-
-                            is DangerAction.DeletePatient -> ConfirmDangerDialog(
-                                title = "删除患者「${action.patient.displayTitle}」",
-                                message = "将连同其下全部 ${action.patient.blocks.size} 个信息块（共 ${action.patient.totalChars} 字）永久删除，确定继续？",
-                                confirmLabel = "删除患者",
-                                onConfirm = {
-                                    PatientNotesStore.deletePatient(this@LiteKeyboardActivity, action.patient.id)
-                                    vm.onPatientRemoved(action.patient.id)
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除患者记录", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-
-                            DangerAction.ClearAllPatients -> ConfirmDangerDialog(
-                                title = "清空全部患者档案",
-                                message = "确定清空本机全部患者与分块资料？建议先点击导出 .md 备份。",
-                                confirmLabel = "清空全部",
-                                onConfirm = {
-                                    PatientNotesStore.clearAllPatients(this@LiteKeyboardActivity)
-                                    vm.onAllPatientsCleared()
-                                    vm.pendingDangerAction = null
-                                    showToast("已清空全部患者档案", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-
-                            is DangerAction.DeleteDepartment -> ConfirmDangerDialog(
-                                title = "删除科室「${action.dept.name}」",
-                                message = "将连同该科室下的全部疾病谱与模板一起删除（不影响已录入的患者病历），确定删除？",
-                                confirmLabel = "删除科室",
-                                onConfirm = {
-                                    ClinicalTemplateStore.deleteDepartment(this@LiteKeyboardActivity, action.dept.id)
-                                    vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除科室「${action.dept.name}」", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-
-                            is DangerAction.DeleteDisease -> ConfirmDangerDialog(
-                                title = "删除疾病谱「${action.disease.name}」",
-                                message = "将从「${action.dept.name}」中删除该疾病谱模板（不影响已录入的患者病历），确定删除？",
-                                confirmLabel = "删除病种",
-                                onConfirm = {
-                                    ClinicalTemplateStore.deleteDisease(this@LiteKeyboardActivity, action.dept.id, action.disease.id)
-                                    vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除疾病谱「${action.disease.name}」", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-
-                            is DangerAction.DeleteDocCategory -> ConfirmDangerDialog(
-                                title = "删除文书分类「${action.category.title}」",
-                                message = "将从「${action.disease.name}」中删除该文书分类及其下模板块，确定删除？",
-                                confirmLabel = "删除分类",
-                                onConfirm = {
-                                    ClinicalTemplateStore.deleteDocCategory(
-                                        this@LiteKeyboardActivity,
-                                        action.dept.id,
-                                        action.disease.id,
-                                        action.category.id
-                                    )
-                                    vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-                                    vm.pendingDangerAction = null
-                                    showToast("已删除文书分类「${action.category.title}」", false)
-                                },
-                                onDismiss = { vm.pendingDangerAction = null }
-                            )
-                        }
-                    }
-
-                    vm.pendingAiFillConfirm?.let { req ->
-                        when (req) {
-                            is PendingAiFillConfirm.GroupSingleBlockGenerate -> {
-                                AlertDialog(
-                                    onDismissRequest = { vm.pendingAiFillConfirm = null },
-                                    title = { Text("「${req.group.title}」已有手改正文") },
-                                    text = {
-                                        Text("当前已录入 ${req.targetBlock.content.length} 字，为防误覆盖，是否依据最新病历重新生成并替换？（支持一键撤销还原）")
-                                    },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            vm.pendingAiFillConfirm = null
-                                            vm.executeGroupSingleBlockAiGenerate(
-                                                this@LiteKeyboardActivity,
-                                                req.patientId,
-                                                req.deptDiseaseLabel,
-                                                req.group,
-                                                req.targetBlock,
-                                                onToast = showToast
-                                            )
-                                        }) {
-                                            Text("覆盖重生成", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                                        }
-                                    },
-                                    dismissButton = {
-                                        TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
-                                            Text("取消")
-                                        }
-                                    }
-                                )
-                            }
-
-                            is PendingAiFillConfirm.AdmissionParse,
-                            is PendingAiFillConfirm.FirstCourseGenerate -> {
-                                val (titleText, bodyText) = when (req) {
-                                    is PendingAiFillConfirm.AdmissionParse ->
-                                        "已有 ${req.filledCount} 个入院分块包含正文" to
-                                            "为避免覆盖您已手改的内容，可选择「仅填空白块」，或「覆盖全部重填」（支持增量一键撤销）。"
-                                    is PendingAiFillConfirm.FirstCourseGenerate ->
-                                        "首程已有 ${req.filledCount} 个核心分块包含正文" to
-                                            "可选择「仅填空白块」保护已有文字，或「覆盖全部重填」（优先对齐入院初步诊断、不改诊疗计划，支持增量一键撤销）。"
-                                    else -> "" to ""
-                                }
-                                AlertDialog(
-                                    onDismissRequest = { vm.pendingAiFillConfirm = null },
-                                    title = { Text(titleText) },
-                                    text = { Text(bodyText) },
-                                    confirmButton = {
-                                        TextButton(onClick = {
-                                            vm.pendingAiFillConfirm = null
-                                            when (req) {
-                                                is PendingAiFillConfirm.AdmissionParse ->
-                                                    vm.executeAdmissionAiParse(
-                                                        this@LiteKeyboardActivity,
-                                                        req.patientId,
-                                                        req.deptDiseaseLabel,
-                                                        req.rawCapture,
-                                                        req.templates,
-                                                        overwriteExisting = false,
-                                                        onToast = showToast
-                                                    )
-                                                is PendingAiFillConfirm.FirstCourseGenerate ->
-                                                    vm.executeFirstCourseAiGenerate(
-                                                        this@LiteKeyboardActivity,
-                                                        req.patientId,
-                                                        req.deptDiseaseLabel,
-                                                        req.group,
-                                                        req.admissionSummary,
-                                                        overwriteExisting = false,
-                                                        onToast = showToast
-                                                    )
-                                                else -> Unit
-                                            }
-                                        }) {
-                                            Text("仅填空白块", fontWeight = FontWeight.Bold)
-                                        }
-                                    },
-                                    dismissButton = {
-                                        Row {
-                                            TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
-                                                Text("取消")
-                                            }
-                                            TextButton(onClick = {
-                                                vm.pendingAiFillConfirm = null
-                                                when (req) {
-                                                    is PendingAiFillConfirm.AdmissionParse ->
-                                                        vm.executeAdmissionAiParse(
-                                                            this@LiteKeyboardActivity,
-                                                            req.patientId,
-                                                            req.deptDiseaseLabel,
-                                                            req.rawCapture,
-                                                            req.templates,
-                                                            overwriteExisting = true,
-                                                            onToast = showToast
-                                                        )
-                                                    is PendingAiFillConfirm.FirstCourseGenerate ->
-                                                        vm.executeFirstCourseAiGenerate(
-                                                            this@LiteKeyboardActivity,
-                                                            req.patientId,
-                                                            req.deptDiseaseLabel,
-                                                            req.group,
-                                                            req.admissionSummary,
-                                                            overwriteExisting = true,
-                                                            onToast = showToast
-                                                        )
-                                                    else -> Unit
-                                                }
-                                            }) {
-                                                Text("覆盖重填", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    if (vm.showClearInboxConfirm) {
-                        ClearInboxConfirmDialog(
-                            onConfirm = {
-                                PcClipboardStore.clearHistory(this@LiteKeyboardActivity)
-                                vm.showClearInboxConfirm = false
-                                showToast("已清空历史记录", false)
-                            },
-                            onDismiss = { vm.showClearInboxConfirm = false }
-                        )
-                    }
-
-                    if (vm.showStopOutputBackDialog) {
-                        AlertDialog(
-                            onDismissRequest = { vm.showStopOutputBackDialog = false },
-                            title = { Text("正在向电脑输入中") },
-                            text = {
-                                Text("当前已输入 ${outputProgress.sent}/${outputProgress.total} ${outputProgress.unitLabel}，退出应用会中止传输。确定急停并退出？")
-                            },
-                            confirmButton = {
-                                TextButton(onClick = {
-                                    vm.showStopOutputBackDialog = false
-                                    vm.outputController.stopOutput("已急停并退出")
-                                    finish()
-                                }) {
-                                    Text("急停并退出", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { vm.showStopOutputBackDialog = false }) {
-                                    Text("继续输入")
-                                }
-                            }
-                        )
-                    }
+                    LiteWorkspaceDialogsHost(
+                        context = this@LiteKeyboardActivity,
+                        vm = vm,
+                        boardState = boardState,
+                        patientState = patientState,
+                        activePatient = activePatient,
+                        activeDept = activeDept,
+                        activeDisease = activeDisease,
+                        departments = departments,
+                        minimalMode = minimalMode,
+                        unicodeMode = unicodeMode,
+                        speedLevel = speedLevel,
+                        asciiAltEnabled = asciiAltEnabled,
+                        macHexEnabled = macHexEnabled,
+                        autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+                        effectiveDetectedOs = effectiveDetectedOs,
+                        instantPasteEnabled = instantPasteEnabled,
+                        singleLineSafeEnabled = singleLineSafeEnabled,
+                        phrases = phrases,
+                        offlineOptions = offlineOptions,
+                        outputProgress = outputProgress,
+                        onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
+                        onChangeSpeed = { applySpeed(it) },
+                        onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
+                        onToggleInstantPaste = { applyInstantPasteEnabled(it) },
+                        onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
+                        onOpenConnection = { openConnectionActivity() },
+                        onSwitchToTab = { switchToTab(it) },
+                        onCopyOfflineScriptSource = { copyOfflineScriptSource(it) },
+                        onCopyClipboardItem = { copyItemToClipboard(it) },
+                        onHandleInboxFill = { handleInboxFillAction(it) },
+                        onSavePhrases = { savePhrases(it) },
+                        onShowToast = showToast,
+                        onFinishActivity = { finish() }
+                    )
                 }
             }
         }
@@ -1844,7 +1158,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val board = BoardLink.get(this)
         if (board.isConnected()) {
             TerminalRegistry.select(this, TerminalRegistry.byId(TerminalRegistry.ESP32_S3))
-            OutputRouter.applySettingsToBoard(this)
         }
         maybeSilentReconnectBoard()
     }
@@ -2447,7 +1760,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
             silentReconnecting = false
             if (ok) {
                 TerminalRegistry.select(this@LiteKeyboardActivity, TerminalRegistry.byId(TerminalRegistry.ESP32_S3))
-                OutputRouter.applySettingsToBoard(this@LiteKeyboardActivity)
             }
         }
     }

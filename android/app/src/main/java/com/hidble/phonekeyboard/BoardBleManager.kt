@@ -24,11 +24,17 @@ import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -106,8 +112,28 @@ class BoardBleManager(private val context: Context) {
     private val bluetoothAdapter = bluetoothManager.adapter
     private val handler = Handler(Looper.getMainLooper())
     private val gattLock = Any()
+    private val configLock = Any()
+    private val configScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val commandMutex = Mutex()
     private val cmdSeq = AtomicLong(1L)
+
+    private data class DesiredConfigSnapshot(
+        val speed: Int?,
+        val umod: Int?,
+        val asciiAlt: Boolean?,
+        val macHex: Boolean?,
+        val keyRolling: Boolean?
+    )
+
+    // 以下配置同步状态均在 configLock 下读写（与 gattLock 严格独立不嵌套，杜绝死锁）
+    private var desiredSpeed: Int? = null
+    private var desiredUmod: Int? = null
+    private var desiredAsciiAlt: Boolean? = null
+    private var desiredMacHex: Boolean? = null
+    private var desiredKeyRolling: Boolean? = null
+    private var configSyncDirty = false
+    private var configSyncNotBeforeMs = 0L
+    private var configSyncJob: Job? = null
 
     @Volatile private var gatt: BluetoothGatt? = null
     @Volatile private var cmdCharacteristic: BluetoothGattCharacteristic? = null
@@ -325,6 +351,7 @@ class BoardBleManager(private val context: Context) {
             resetConnectionFieldsLocked("Board disconnected")
             completeConnectWaiterLocked(false)
         }
+        resetDesiredConfigSync()
         PcClipboardStore.resetAssembler()
         try {
             oldGatt?.disconnect()
@@ -586,6 +613,7 @@ class BoardBleManager(private val context: Context) {
             resetConnectionFieldsLocked("Board connection failed: $message")
             completeConnectWaiterLocked(false)
         }
+        resetDesiredConfigSync()
         PcClipboardStore.resetAssembler()
         try {
             failedGatt?.disconnect()
@@ -606,6 +634,7 @@ class BoardBleManager(private val context: Context) {
             resetConnectionFieldsLocked("Board connection closed")
             completeConnectWaiterLocked(false)
         }
+        resetDesiredConfigSync()
         PcClipboardStore.resetAssembler()
         try {
             oldGatt?.disconnect()
@@ -726,37 +755,186 @@ class BoardBleManager(private val context: Context) {
         macHexEnabled: Boolean,
         keyRollingEnabled: Boolean = false
     ) {
-        if (syncedSpeed != speedLevel) {
-            val resp = sendCommandAwait("SPEED:$speedLevel")
-            if (resp.startsWith("ERR")) error(resp)
+        val safeSpeed = speedLevel.coerceIn(1, 10)
+        val safeMode = TypingEngine.sanitizeMode(unicodeMode)
+        synchronized(configLock) {
+            desiredSpeed = safeSpeed
+            desiredUmod = safeMode
+            desiredAsciiAlt = asciiAltEnabled
+            desiredMacHex = macHexEnabled
+            desiredKeyRolling = keyRollingEnabled
+        }
+        commandMutex.withLock {
+            syncConfigLocked(
+                speedLevel = safeSpeed,
+                unicodeMode = safeMode,
+                asciiAltEnabled = asciiAltEnabled,
+                macHexEnabled = macHexEnabled,
+                keyRollingEnabled = keyRollingEnabled,
+                throwOnError = true
+            )
+        }
+    }
+
+    /** 必须在 commandMutex 锁内调用，直接走 awaitSingleCommandAck 严禁重入 sendCommandAwait */
+    private suspend fun syncConfigLocked(
+        speedLevel: Int? = null,
+        unicodeMode: Int? = null,
+        asciiAltEnabled: Boolean? = null,
+        macHexEnabled: Boolean? = null,
+        keyRollingEnabled: Boolean? = null,
+        throwOnError: Boolean = false
+    ) {
+        if (!ready) return
+        if (speedLevel != null && syncedSpeed != speedLevel) {
+            val resp = awaitSingleCommandAck("SPEED:$speedLevel", 5_000L)
+            if (resp.startsWith("ERR")) {
+                if (throwOnError) error(resp) else return
+            }
             syncedSpeed = speedLevel
         }
-        if (syncedUmod != unicodeMode) {
-            val resp = sendCommandAwait("UMOD:$unicodeMode")
-            if (resp.startsWith("ERR")) error(resp)
+        if (unicodeMode != null && syncedUmod != unicodeMode) {
+            val resp = awaitSingleCommandAck("UMOD:$unicodeMode", 5_000L)
+            if (resp.startsWith("ERR")) {
+                if (throwOnError) error(resp) else return
+            }
             syncedUmod = unicodeMode
         }
-        if (syncedAsciiAlt != asciiAltEnabled) {
-            val resp = sendCommandAwait("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}")
-            if (resp.startsWith("ERR")) error(resp)
+        if (asciiAltEnabled != null && syncedAsciiAlt != asciiAltEnabled) {
+            val resp = awaitSingleCommandAck("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}", 5_000L)
+            if (resp.startsWith("ERR")) {
+                if (throwOnError) error(resp) else return
+            }
             syncedAsciiAlt = asciiAltEnabled
         }
-        if (syncedMacHex != macHexEnabled) {
-            val resp = sendCommandAwait("MAC_HEX:${if (macHexEnabled) 1 else 0}")
-            if (resp.startsWith("ERR")) error(resp)
+        if (macHexEnabled != null && syncedMacHex != macHexEnabled) {
+            val resp = awaitSingleCommandAck("MAC_HEX:${if (macHexEnabled) 1 else 0}", 5_000L)
+            if (resp.startsWith("ERR")) {
+                if (throwOnError) error(resp) else return
+            }
             syncedMacHex = macHexEnabled
         }
         // 新固件（supportsTextEscaped）或用户显式开启滚键时同步 KEY_ROLL；旧固件返回 INVALID_CMD 时静默降级不中断打字
-        if (syncedKeyRolling != keyRollingEnabled && (supportsTextEscaped || keyRollingEnabled)) {
-            val resp = sendCommandAwait("KEY_ROLL:${if (keyRollingEnabled) 1 else 0}")
+        if (keyRollingEnabled != null && syncedKeyRolling != keyRollingEnabled &&
+            (supportsTextEscaped || keyRollingEnabled)
+        ) {
+            val resp = awaitSingleCommandAck("KEY_ROLL:${if (keyRollingEnabled) 1 else 0}", 5_000L)
             if (resp.startsWith("ERR:INVALID_CMD")) {
                 syncedKeyRolling = false
             } else if (resp.startsWith("ERR")) {
-                error(resp)
+                if (throwOnError) error(resp) else return
             } else {
                 syncedKeyRolling = keyRollingEnabled
             }
         }
+    }
+
+    /** 将零散/高频配置变更合并并经 commandMutex 串行同步，彻底避免孤儿 OK 污染流水线 ACK 及滑杆频写 Flash */
+    private fun scheduleConfigSync(
+        speedLevel: Int? = null,
+        unicodeMode: Int? = null,
+        asciiAltEnabled: Boolean? = null,
+        macHexEnabled: Boolean? = null,
+        keyRollingEnabled: Boolean? = null,
+        debounceMs: Long = 0L
+    ) {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(configLock) {
+            speedLevel?.let { desiredSpeed = it.coerceIn(1, 10) }
+            unicodeMode?.let { desiredUmod = TypingEngine.sanitizeMode(it) }
+            asciiAltEnabled?.let { desiredAsciiAlt = it }
+            macHexEnabled?.let { desiredMacHex = it }
+            keyRollingEnabled?.let { desiredKeyRolling = it }
+            if (!ready) return
+            configSyncDirty = true
+            val safeDebounce = debounceMs.coerceAtLeast(0L)
+            if (safeDebounce > 0L) {
+                configSyncNotBeforeMs = now + safeDebounce
+            } else if (configSyncNotBeforeMs > now) {
+                configSyncNotBeforeMs = now
+            }
+            if (configSyncJob != null) return
+            configSyncJob = configScope.launch {
+                drainDesiredConfigLoop()
+            }
+        }
+    }
+
+    private suspend fun drainDesiredConfigLoop() {
+        val myJob = currentCoroutineContext()[Job]
+        try {
+            while (true) {
+                val waitMs: Long
+                val snapshot: DesiredConfigSnapshot?
+                synchronized(configLock) {
+                    if (!ready || !configSyncDirty) {
+                        configSyncDirty = false
+                        if (configSyncJob === myJob) configSyncJob = null
+                        return
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (now < configSyncNotBeforeMs) {
+                        waitMs = configSyncNotBeforeMs - now
+                        snapshot = null
+                    } else {
+                        waitMs = 0L
+                        configSyncDirty = false
+                        snapshot = DesiredConfigSnapshot(
+                            speed = desiredSpeed,
+                            umod = desiredUmod,
+                            asciiAlt = desiredAsciiAlt,
+                            macHex = desiredMacHex,
+                            keyRolling = desiredKeyRolling
+                        )
+                    }
+                }
+                if (waitMs > 0L) {
+                    delay(waitMs)
+                    continue
+                }
+                val cfg = snapshot ?: continue
+                try {
+                    commandMutex.withLock {
+                        if (!ready) return
+                        syncConfigLocked(
+                            speedLevel = cfg.speed,
+                            unicodeMode = cfg.umod,
+                            asciiAltEnabled = cfg.asciiAlt,
+                            macHexEnabled = cfg.macHex,
+                            keyRollingEnabled = cfg.keyRolling,
+                            throwOnError = false
+                        )
+                    }
+                } catch (_: CancellationException) {
+                    return
+                } catch (e: Exception) {
+                    Log.w(TAG, "Deferred config sync skipped: ${e.message}")
+                    return
+                }
+            }
+        } finally {
+            synchronized(configLock) {
+                if (configSyncJob === myJob) {
+                    configSyncJob = null
+                }
+            }
+        }
+    }
+
+    private fun resetDesiredConfigSync() {
+        val toCancel: Job?
+        synchronized(configLock) {
+            toCancel = configSyncJob
+            configSyncJob = null
+            configSyncDirty = false
+            configSyncNotBeforeMs = 0L
+            desiredSpeed = null
+            desiredUmod = null
+            desiredAsciiAlt = null
+            desiredMacHex = null
+            desiredKeyRolling = null
+        }
+        toCancel?.cancel()
     }
 
     fun invalidateConfigSync() {
@@ -1009,25 +1187,56 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    fun setSpeed(level: Int) {
-        if (sendCommand("SPEED:$level")) syncedSpeed = level
+    fun setSpeed(level: Int, debounceMs: Long = 180L) {
+        scheduleConfigSync(speedLevel = level, debounceMs = debounceMs)
     }
     fun setUnicodeMode(mode: Int) {
-        if (sendCommand("UMOD:$mode")) syncedUmod = mode
+        scheduleConfigSync(unicodeMode = mode)
     }
     fun setAsciiAltInGbk(enabled: Boolean) {
-        if (sendCommand("ASCII_ALT:${if (enabled) 1 else 0}")) syncedAsciiAlt = enabled
+        scheduleConfigSync(asciiAltEnabled = enabled)
     }
     fun setMacHexMode(enabled: Boolean) {
-        if (sendCommand("MAC_HEX:${if (enabled) 1 else 0}")) syncedMacHex = enabled
+        scheduleConfigSync(macHexEnabled = enabled)
     }
     fun setKeyRolling(enabled: Boolean) {
-        if (supportsTextEscaped || enabled) {
-            if (sendCommand("KEY_ROLL:${if (enabled) 1 else 0}")) syncedKeyRolling = enabled
+        scheduleConfigSync(keyRollingEnabled = enabled)
+    }
+    fun syncAllSettings(
+        speedLevel: Int,
+        unicodeMode: Int,
+        asciiAltEnabled: Boolean,
+        macHexEnabled: Boolean,
+        keyRollingEnabled: Boolean,
+        debounceMs: Long = 100L
+    ) {
+        scheduleConfigSync(
+            speedLevel = speedLevel,
+            unicodeMode = unicodeMode,
+            asciiAltEnabled = asciiAltEnabled,
+            macHexEnabled = macHexEnabled,
+            keyRollingEnabled = keyRollingEnabled,
+            debounceMs = debounceMs
+        )
+    }
+    fun sendKey(key: String) {
+        if (!ready) {
+            dispatchError("外接键盘板未连接")
+            return
+        }
+        configScope.launch {
+            runCatching { sendCommandAwait("KEY:$key", timeoutMs = 5_000L) }
         }
     }
-    fun sendKey(key: String) { sendCommand("KEY:$key") }
-    fun sendMod(combo: String) { sendCommand("MOD:$combo") }
+    fun sendMod(combo: String) {
+        if (!ready) {
+            dispatchError("外接键盘板未连接")
+            return
+        }
+        configScope.launch {
+            runCatching { sendCommandAwait("MOD:$combo", timeoutMs = 5_000L) }
+        }
+    }
 
     /** 手机系统蓝牙里已配对的外接键盘板（扫不到广播时的兜底） */
     fun bondedBoardDevices(): List<BluetoothDevice> {
@@ -1098,6 +1307,7 @@ class BoardBleManager(private val context: Context) {
                     resetConnectionFieldsLocked("Board disconnected (status=$status)")
                     completeConnectWaiterLocked(false)
                 }
+                resetDesiredConfigSync()
                 PcClipboardStore.resetAssembler()
                 runCatching { callbackGatt.close() }
                 publishState()
@@ -1315,6 +1525,10 @@ class BoardBleManager(private val context: Context) {
                         if (data.contains("TEXTN", ignoreCase = true) && !supportsTextEscaped) {
                             supportsTextEscaped = true
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
+                            val pendingRoll = synchronized(configLock) { desiredKeyRolling }
+                            if (pendingRoll != null && syncedKeyRolling != pendingRoll) {
+                                scheduleConfigSync(keyRollingEnabled = pendingRoll)
+                            }
                         }
                     }
                     data.startsWith("STATUS:NUMLOCK=UNKNOWN") -> {
@@ -1552,11 +1766,28 @@ object BoardLink {
     }
 
     fun stopOutput(): Boolean = manager?.stopOutput() == true
-    fun setSpeed(level: Int) { manager?.takeIf { it.isConnected() }?.setSpeed(level) }
+    fun setSpeed(level: Int, debounceMs: Long = 180L) { manager?.takeIf { it.isConnected() }?.setSpeed(level, debounceMs) }
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }
     fun setAsciiAltInGbk(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setAsciiAltInGbk(enabled) }
     fun setMacHexMode(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setMacHexMode(enabled) }
     fun setKeyRolling(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setKeyRolling(enabled) }
+    fun syncAllSettings(
+        speedLevel: Int,
+        unicodeMode: Int,
+        asciiAltEnabled: Boolean,
+        macHexEnabled: Boolean,
+        keyRollingEnabled: Boolean,
+        debounceMs: Long = 100L
+    ) {
+        manager?.takeIf { it.isConnected() }?.syncAllSettings(
+            speedLevel = speedLevel,
+            unicodeMode = unicodeMode,
+            asciiAltEnabled = asciiAltEnabled,
+            macHexEnabled = macHexEnabled,
+            keyRollingEnabled = keyRollingEnabled,
+            debounceMs = debounceMs
+        )
+    }
     fun sendKey(key: String) { manager?.takeIf { it.isConnected() }?.sendKey(key) }
     fun sendMod(combo: String) { manager?.takeIf { it.isConnected() }?.sendMod(combo) }
 }

@@ -25,6 +25,32 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+/** 编辑器规则提示条专用的轻量上下文就绪快照（不含大字符串，避免每敲一字重算全患者摘要） */
+data class BlockEditorContextPresence(
+    val hasAdmission: Boolean,
+    val hasPrelimDx: Boolean,
+    val hasFirstCourse: Boolean,
+    val hasSameGroup: Boolean,
+    val hasAllCourses: Boolean,
+    val hasDischargeRecord: Boolean,
+    val hasDischargeCourse: Boolean,
+    val quickImportLabel: String?,
+    val quickImportText: String
+)
+
+/** 点击「AI」按钮时才按需惰性构建的完整上下文载荷 */
+data class BlockAiContextPayload(
+    val admissionContext: String,
+    val prelimDxContext: String,
+    val firstCourseContext: String,
+    val firstCourseDdxContext: String,
+    val currentCourseFindings: String,
+    val allCoursesContext: String,
+    val recentCoursesContext: String,
+    val dischargeRecordContext: String,
+    val hasDischargeCourse: Boolean
+)
+
 /** 批量 AI 写回的增量撤销补丁：只回滚本次实际修改/新增的分块，绝不抹除后续手改的其他分块或新增病程 */
 data class BatchUndoPatch(
     val patientId: String,
@@ -900,6 +926,128 @@ object PatientNotesStore {
             parts += "【首次病程 · 原鉴别诊断（供递进更新，严禁照搬）】\n$origDdx"
         }
         return parts.joinToString("\n\n")
+    }
+
+    /** 轻量计算编辑器规则提示条所需的上下文就绪标志与快捷导入文本，避免逐字输入时反复构建整份病历大字符串 */
+    fun computeBlockEditorContextPresence(
+        patient: PatientRecord,
+        block: PatientBlock
+    ): BlockEditorContextPresence {
+        val prelimDx = findFirstCoursePrelimDx(patient, block.courseGroupId)
+        val hasPrelimDx = prelimDx.isNotBlank()
+        val omitAdmPrelimDx = hasPrelimDx && block.sectionKey in setOf(
+            SectionKeys.DX_BASIS,
+            SectionKeys.DDX,
+            SectionKeys.ROUND_DDX
+        )
+        val hasAdmission = patient.note.isNotBlank() ||
+            patient.admissionRawCapture.isNotBlank() ||
+            patient.blocks.any { b ->
+                if (b.stage != RecordStage.ADMISSION || b.content.isBlank()) return@any false
+                if (!omitAdmPrelimDx) return@any true
+                !(b.sectionKey == SectionKeys.PRELIM_DX ||
+                    b.title == "初步诊断" ||
+                    b.title.contains("初步诊断") ||
+                    b.title.contains("入院诊断"))
+            }
+        val firstGroupId = findFirstCourseGroup(patient)?.groupId
+        val hasFirstCourse = hasSubstantiveFirstCourse(patient)
+        val hasSameGroup = block.stage.isDatedMultiRecord &&
+            block.courseGroupId.isNotBlank() &&
+            patient.blocks.any { b ->
+                b.stage == block.stage &&
+                    b.id != block.id &&
+                    effectiveGroupKey(b) == block.courseGroupId &&
+                    b.content.isNotBlank() &&
+                    !isUneditedPlaceholderDraft(b)
+            }
+        val hasAllCourses = patient.blocks.any { b ->
+            b.stage == RecordStage.COURSE &&
+                b.content.isNotBlank() &&
+                !isUneditedPlaceholderDraft(b) &&
+                !isDdxBlock(b) &&
+                !(firstGroupId != null && effectiveGroupKey(b) == firstGroupId && isDxBasisBlock(b))
+        }
+        val hasDischargeRecord = patient.blocks.any { b ->
+            b.stage == RecordStage.DISCHARGE &&
+                b.id != block.id &&
+                b.sectionKey != SectionKeys.HEALTH_EDU &&
+                b.content.isNotBlank() &&
+                !isUneditedPlaceholderDraft(b)
+        }
+        val hasDischargeCourse = hasFilledDischargeCourse(patient)
+        val (quickImportLabel, quickImportText) = when {
+            block.stage == RecordStage.COURSE &&
+                (block.sectionKey == SectionKeys.PRELIM_DX || block.title == "初步诊断") ->
+                "同步入院初步诊断" to findAdmissionPrelimDx(patient)
+            block.sectionKey == SectionKeys.ROUND_ANALYSIS ||
+                (block.stage == RecordStage.COURSE && block.title.contains("病情分析") && block.title.contains("依据")) ->
+                "从首程导入诊断与依据" to buildFirstCourseAnalysisImportText(patient)
+            block.sectionKey == SectionKeys.ROUND_DDX ||
+                (block.stage == RecordStage.COURSE && block.title.contains("鉴别诊断") && !block.courseTitle.contains("首次病程")) ->
+                "从首程导入鉴别诊断" to findFirstCourseDdxImportText(patient)
+            block.sectionKey == SectionKeys.DISCHARGE_ADMIT ||
+                (block.stage == RecordStage.DISCHARGE && block.title.contains("入院时情况")) ->
+                "从首程导入病例特点" to findFirstCourseCaseSummary(patient)
+            else -> null to ""
+        }
+        return BlockEditorContextPresence(
+            hasAdmission = hasAdmission,
+            hasPrelimDx = hasPrelimDx,
+            hasFirstCourse = hasFirstCourse,
+            hasSameGroup = hasSameGroup,
+            hasAllCourses = hasAllCourses,
+            hasDischargeRecord = hasDischargeRecord,
+            hasDischargeCourse = hasDischargeCourse,
+            quickImportLabel = quickImportLabel,
+            quickImportText = quickImportText
+        )
+    }
+
+    /** 仅在点击「AI」按钮时按需惰性构建完整上下文文本载荷 */
+    fun buildBlockAiContextPayload(
+        patient: PatientRecord,
+        block: PatientBlock
+    ): BlockAiContextPayload {
+        val prelimDxContext = findFirstCoursePrelimDx(patient, block.courseGroupId)
+        val omitAdmPrelimDx = prelimDxContext.isNotBlank() && block.sectionKey in setOf(
+            SectionKeys.DX_BASIS,
+            SectionKeys.DDX,
+            SectionKeys.ROUND_DDX
+        )
+        val admContextSummary = buildCompactAdmissionContextSummary(
+            patient = patient,
+            includePrelimDx = !omitAdmPrelimDx
+        )
+        val hasRealFirstCourse = hasSubstantiveFirstCourse(patient)
+        val firstCourseContext = if (hasRealFirstCourse) buildFirstCourseContextSummary(patient) else ""
+        val firstCourseDdxContext = if (hasRealFirstCourse) buildFirstCourseDdxBaselineSummary(patient) else ""
+        val currentCourseFindings = if (block.stage.isDatedMultiRecord) {
+            buildCurrentCourseFindingsSummary(
+                patient = patient,
+                courseGroupId = block.courseGroupId,
+                excludeBlockId = block.id,
+                stage = block.stage
+            )
+        } else ""
+        val allCoursesSummary = buildAllCoursesTimelineSummary(patient)
+        val recentCoursesSummary = buildRecentCoursesSummary(patient)
+        val dischargeRecordSummary = buildDischargeRecordSummary(
+            patient = patient,
+            excludeBlockId = block.id
+        )
+        val hasDischargeCourse = hasFilledDischargeCourse(patient)
+        return BlockAiContextPayload(
+            admissionContext = admContextSummary,
+            prelimDxContext = prelimDxContext,
+            firstCourseContext = firstCourseContext,
+            firstCourseDdxContext = firstCourseDdxContext,
+            currentCourseFindings = currentCourseFindings,
+            allCoursesContext = allCoursesSummary,
+            recentCoursesContext = recentCoursesSummary,
+            dischargeRecordContext = dischargeRecordSummary,
+            hasDischargeCourse = hasDischargeCourse
+        )
     }
 
     /** 提取当前单次病程/评估/沟通/其他记录中已录入的同组其他模块（跳过未编辑空白占位草稿），供 AI 结合参考 */
