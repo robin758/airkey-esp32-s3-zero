@@ -254,11 +254,14 @@ static volatile uint8_t s_pc_helper_os = PC_HELPER_OS_UNKNOWN;
 static volatile TickType_t s_pc_helper_expire_tick = 0;
 #endif
 static volatile uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+static volatile bool s_initial_status_pending = false;
+static TaskHandle_t s_keepalive_task = NULL;
 
 static void notify_status(const char *msg);
 static void start_advertising(void);
 #if ENABLE_BIDIRECTIONAL_HID
 static bool pc_helper_is_online(void);
+static const char *paste_state_msg(void);
 static void notify_paste_state(void);
 static void paste_reset_rx(void);
 static void handle_paste_begin(const char *arg);
@@ -458,16 +461,34 @@ static bool rb_pop(uint8_t *out)
 }
 
 /* ---------- 通知手机 ---------- */
-static void notify_status(const char *msg)
+static bool notify_status_once(const char *msg)
 {
     uint16_t conn = s_conn_handle;
-    if (conn == BLE_HS_CONN_HANDLE_NONE || s_status_val_handle == 0 || !msg) return;
+    if (conn == BLE_HS_CONN_HANDLE_NONE || s_status_val_handle == 0 || !msg) return false;
     struct os_mbuf *om = ble_hs_mbuf_from_flat(msg, strlen(msg));
-    if (!om) return;
+    if (!om) return false;
     int rc = ble_gatts_notify_custom(conn, s_status_val_handle, om);
     if (rc != 0) {
-        ESP_LOGD(TAG, "notify failed rc=%d", rc);
+        ESP_LOGD(TAG, "notify failed rc=%d msg=%s", rc, msg);
+        return false;
     }
+    return true;
+}
+
+static void notify_status(const char *msg)
+{
+    (void)notify_status_once(msg);
+}
+
+/* 任务上下文专用的节拍化通知（遇 NimBLE mbuf 瞬时紧张短重试，避免连发多条 STATUS 丢包） */
+static void notify_status_paced(const char *msg)
+{
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (s_conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
+        if (notify_status_once(msg)) break;
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+    vTaskDelay(pdMS_TO_TICKS(15));
 }
 
 static const char *host_os_label(uint8_t os)
@@ -714,6 +735,23 @@ static void usb_keepalive_task(void *arg)
     TickType_t last_keepalive = xTaskGetTickCount();
 
     while (1) {
+        if (s_initial_status_pending && s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+            s_initial_status_pending = false;
+            notify_status_paced("STATUS:READY");
+            notify_status_paced("STATUS:CAPS=TEXTN");
+            notify_status_paced(tud_mounted() ? "STATUS:USB=1" : "STATUS:USB=0");
+            if (tud_mounted()) {
+                if (s_detected_host_os == HOST_OS_MAC) {
+                    notify_status_paced("STATUS:OS=MAC");
+                } else if (s_detected_host_os == HOST_OS_WIN) {
+                    notify_status_paced("STATUS:OS=WIN");
+                }
+            }
+#if ENABLE_BIDIRECTIONAL_HID
+            notify_status_paced(paste_state_msg());
+#endif
+        }
+
         bool now_mounted = tud_mounted();
         if (prev_mounted != now_mounted) {
             ESP_LOGI(TAG, "USB mount state changed: %d -> %d", (int)prev_mounted, (int)now_mounted);
@@ -808,7 +846,7 @@ static void usb_keepalive_task(void *arg)
             xSemaphoreGive(s_hid_mtx);
         }
 
-        vTaskDelay(pdMS_TO_TICKS(WATCHDOG_POLL_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WATCHDOG_POLL_MS));
     }
 }
 
@@ -1057,14 +1095,35 @@ static uint8_t modifiers_from_string(const char *name)
     return 0;
 }
 
-/* UTF-8 -> 码点；失败返回 0 并 *consumed=1 */
+/* UTF-8 -> 码点；遇到截断、过长编码、代理区或非法续字节时安全跳过 1 字节并返回 0 */
 static uint32_t utf8_next(const uint8_t *s, size_t len, size_t *consumed)
 {
+    if (!s || len == 0) { *consumed = 0; return 0; }
     uint8_t c = s[0];
-    if (c < 0x80) { *consumed = 1; return c; }
-    if ((c & 0xE0) == 0xC0 && len >= 2) { *consumed = 2; return ((c & 0x1F) << 6) | (s[1] & 0x3F); }
-    if ((c & 0xF0) == 0xE0 && len >= 3) { *consumed = 3; return ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F); }
-    if ((c & 0xF8) == 0xF0 && len >= 4) { *consumed = 4; return ((c & 0x07) << 18) | ((s[1] & 0x3F) << 12) | ((s[2] & 0x3F) << 6) | (s[3] & 0x3F); }
+    if (c < 0x80u) { *consumed = 1; return c; }
+    if ((c & 0xE0u) == 0xC0u && len >= 2 && (s[1] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(c & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
+        if (cp >= 0x80u) { *consumed = 2; return cp; }
+    } else if ((c & 0xF0u) == 0xE0u && len >= 3 &&
+               (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) |
+                      ((uint32_t)(s[1] & 0x3Fu) << 6) |
+                      (uint32_t)(s[2] & 0x3Fu);
+        if (cp >= 0x800u && !(cp >= 0xD800u && cp <= 0xDFFFu)) {
+            *consumed = 3;
+            return cp;
+        }
+    } else if ((c & 0xF8u) == 0xF0u && len >= 4 &&
+               (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u && (s[3] & 0xC0u) == 0x80u) {
+        uint32_t cp = ((uint32_t)(c & 0x07u) << 18) |
+                      ((uint32_t)(s[1] & 0x3Fu) << 12) |
+                      ((uint32_t)(s[2] & 0x3Fu) << 6) |
+                      (uint32_t)(s[3] & 0x3Fu);
+        if (cp >= 0x10000u && cp <= 0x10FFFFu) {
+            *consumed = 4;
+            return cp;
+        }
+    }
     *consumed = 1;
     return 0;
 }
@@ -1233,6 +1292,27 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
     release_alt_after_combo();
 }
 
+/* Alt 按住期间独立完成单键按下 + 抬起 + key_up_ms 间隔（用于 Win Hex 的小键盘 '+' 切态键） */
+static bool alt_tap_key_strict(uint8_t usage)
+{
+    if (s_stop_requested) return false;
+    const speed_profile_t *prof = cur_speed_profile();
+    uint8_t keycode[6] = {0};
+    keycode[0] = usage;
+    if (!hid_send_report(MOD_LALT, keycode)) {
+        s_hid_failed = true;
+        return false;
+    }
+    mark_typing_led(250);
+    delay_after_synced_frame(prof->key_down_ms);
+    if (!hid_send_report(MOD_LALT, NULL)) {
+        s_hid_failed = true;
+        return false;
+    }
+    delay_after_synced_frame(prof->key_up_ms);
+    return true;
+}
+
 /* Alt + 小键盘加号 + 十六进制码点（需要 Windows EnableHexNumpad 和 NumLock）。 */
 static void type_alt_hex(uint32_t codepoint)
 {
@@ -1249,8 +1329,8 @@ static void type_alt_hex(uint32_t codepoint)
     mark_typing_led(300);
     delay_after_synced_frame(cur_speed_profile()->key_up_ms);
     uint8_t prev_usage = 0;
-    /* Win Hex 的 '+' 键独立完整按/抬后再进入十六进制滚键，确保 Windows 100% 切入十六进制态 */
-    if (alt_hold_key(KEY_KP_ADD, &prev_usage, true)) {
+    /* Win Hex 的 '+' 键独立完整按/抬并补足 key_up_ms 后再进入十六进制位输出，确保 Windows 100% 切入十六进制态 */
+    if (alt_tap_key_strict(KEY_KP_ADD)) {
         for (const char *p = digits; *p; p++) {
             if (s_stop_requested) break;
             uint8_t usage = 0;
@@ -1804,19 +1884,19 @@ static bool pc_helper_is_online(void)
     return tick_before(xTaskGetTickCount(), s_pc_helper_expire_tick);
 }
 
-static void notify_paste_state(void)
+static const char *paste_state_msg(void)
 {
     if (pc_helper_is_online()) {
-        if (s_pc_helper_os == PC_HELPER_OS_MAC) {
-            notify_status("STATUS:PASTE=1,OS=MAC");
-        } else if (s_pc_helper_os == PC_HELPER_OS_WIN) {
-            notify_status("STATUS:PASTE=1,OS=WIN");
-        } else {
-            notify_status("STATUS:PASTE=1");
-        }
-    } else {
-        notify_status("STATUS:PASTE=0");
+        if (s_pc_helper_os == PC_HELPER_OS_MAC) return "STATUS:PASTE=1,OS=MAC";
+        if (s_pc_helper_os == PC_HELPER_OS_WIN) return "STATUS:PASTE=1,OS=WIN";
+        return "STATUS:PASTE=1";
     }
+    return "STATUS:PASTE=0";
+}
+
+static void notify_paste_state(void)
+{
+    notify_status(paste_state_msg());
 }
 
 static uint8_t clip_status_flags(void)
@@ -2497,6 +2577,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->disconnect.conn.conn_handle == s_conn_handle) {
             s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
         }
+        s_initial_status_pending = false;
 #if ENABLE_BIDIRECTIONAL_HID
         s_clip_notify_en = false;
         s_clip_indicate_en = false;
@@ -2513,13 +2594,11 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         mark_activity();
         if (event->subscribe.attr_handle == s_status_val_handle && event->subscribe.cur_notify) {
             s_conn_handle = event->subscribe.conn_handle;
-            notify_status("STATUS:READY");
-            notify_status("STATUS:CAPS=TEXTN");
-            notify_usb_state();
-            notify_host_os_state();
-#if ENABLE_BIDIRECTIONAL_HID
-            notify_paste_state();
-#endif
+            /* 交由 usb_keepalive_task 节拍化顺序补发初始 STATUS，避免 GAP 回调中突击连发多包丢帧 */
+            s_initial_status_pending = true;
+            if (s_keepalive_task) {
+                xTaskNotifyGive(s_keepalive_task);
+            }
             ESP_LOGI(TAG, "phone subscribed status char, handle=%d", s_conn_handle);
         }
 #if ENABLE_BIDIRECTIONAL_HID
@@ -2849,7 +2928,7 @@ void app_main(void)
     /* 4) 命令解析 + 急停 + 保活 + 双向回传 + 状态灯任务 */
     xTaskCreate(data_task, "data_task", 4096, NULL, 5, NULL);
     xTaskCreate(safety_task, "safety_task", 3072, NULL, 6, NULL);
-    xTaskCreate(usb_keepalive_task, "usb_keepalive", 3072, NULL, 4, NULL);
+    xTaskCreate(usb_keepalive_task, "usb_keepalive", 3072, NULL, 4, &s_keepalive_task);
 #if ENABLE_BIDIRECTIONAL_HID
     xTaskCreate(clip_tx_task, "clip_tx", 4096, NULL, 5, NULL);
 #endif
