@@ -18,7 +18,7 @@
   - 设置页「打字与编码」新增默认关闭的 **「实验性：滚键极速输出 (KEY_ROLL)」** 开关并接入硬件诊断显示与日志头导出。
 - **云端构建与产物校验（基于 `feat/airkey-encoding-icon` `6877b43`，全部一次全绿并拉回 `dist/`）**：
   - `Build ESP32-S3-Zero Firmware`（Run `47630620978`）：双向整包 `c1a82386db812a1cab4bc09922c393cf30e43de74aade500e6081cfbc8eed1c3`、纯单向整包 `d0b6b2c0e16b4a3ba4673d995a99c55b378c1e411ff5f61567bb22ef2e8470ef`；
-  - `Build Airkey Android APK`（Run `47630620946`，3m37s）：`Airkey-Bidirectional-v4.0.0.apk`（SHA-256 `1c5d183da1aca9888dbad82a8e577972a51d456c6a11ed116fa09f76026ae3b5`）；
+  - `Build Airkey Android APK`（Commit `16192f8` 升版至 `v4.1.0` / `versionCode 40045` 并改为 CI 动态解析 `build.gradle` 命名 APK，Run `47651756686`，3m17s）：`Airkey-Bidirectional-v4.1.0.apk`（6.0 MB，SHA-256 `685365f5066bb4238ec78f48c782fe333a95c069af932631af6242fcfe7e33c0`）；
   - `Verify PC Clipboard Scripts`（Run `47589369434`，PC 脚本未改动沿用全绿）；以上产物均已本地 `shasum -a 256 -c` 校验通过（待真机刷固件与实测验收）。
 
 ---
