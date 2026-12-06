@@ -945,7 +945,6 @@ fun TopDualLinkBar(
     dualLink: DualLinkDisplay,
     unicodeMode: Int,
     speedLevel: Int,
-    macHexEnabled: Boolean,
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
     modifier: Modifier = Modifier
@@ -953,8 +952,8 @@ fun TopDualLinkBar(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val modeShort = when (TypingEngine.sanitizeMode(unicodeMode)) {
-        TypingEngine.MODE_HEX -> if (macHexEnabled) "Mac·Hex" else "Win·Hex"
-        else -> "Win·GBK"
+        TypingEngine.MODE_HOOK -> "钩子"
+        else -> "GBK"
     }
 
     Row(

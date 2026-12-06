@@ -63,7 +63,6 @@ import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.ReceivedClipboardItem
-import com.hidble.phonekeyboard.TypingEngine
 
 data class OutputProgressState(
     val active: Boolean = false,
@@ -96,7 +95,7 @@ fun KeyboardTabScreen(
     autoCopyEnabled: Boolean,
     unicodeMode: Int,
     speedLevel: Int,
-    macHexEnabled: Boolean,
+    isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
@@ -133,7 +132,7 @@ fun KeyboardTabScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
+    val isMacShortcut = isMacHost
     val inputLocked = outputProgress.active || aiPolishing
 
     val dualLink = resolveDualLinkDisplay(
@@ -163,7 +162,6 @@ fun KeyboardTabScreen(
             dualLink = dualLink,
             unicodeMode = unicodeMode,
             speedLevel = speedLevel,
-            macHexEnabled = macHexEnabled,
             onOpenConnection = onOpenConnection,
             onOpenQuickModeSheet = onOpenQuickModeSheet
         )

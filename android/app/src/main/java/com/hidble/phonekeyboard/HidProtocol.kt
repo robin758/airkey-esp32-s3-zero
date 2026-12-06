@@ -40,11 +40,6 @@ class HidProtocol(private val engine: TypingEngine) {
         engine.unicodeMode = TypingEngine.sanitizeMode(mode)
     }
 
-    /** 设置十六进制模式是否按 macOS Option+4位HEX 发送（与固件 MAC_HEX 一致） */
-    fun setMacHexEnabled(enabled: Boolean) {
-        engine.macHexEnabled = enabled
-    }
-
     /** 设置输入速度 1=最慢 .. 10=最快（默认 5） */
     fun setSpeed(level: Int) {
         engine.speedLevel = level

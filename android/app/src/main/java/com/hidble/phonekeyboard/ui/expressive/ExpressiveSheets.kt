@@ -80,19 +80,18 @@ data class DebugReportState(
 fun QuickModeSpeedSheet(
     unicodeMode: Int,
     speedLevel: Int,
-    macHexEnabled: Boolean,
     autoSwitchEncodingEnabled: Boolean = true,
     detectedHostOs: String? = null,
     instantPasteEnabled: Boolean = true,
     singleLineSafeEnabled: Boolean = false,
     pcPasteReady: Boolean = false,
     pcHelperOs: String? = null,
-    onSelectEncodingProfile: (Int, Boolean) -> Unit,
+    onSelectUnicodeMode: (Int) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit = {},
     onToggleInstantPaste: (Boolean) -> Unit = {},
     onToggleSingleLineSafe: (Boolean) -> Unit = {},
-    onOpenWinHexScript: () -> Unit = {},
+    onOpenHookScript: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -124,38 +123,45 @@ fun QuickModeSpeedSheet(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
+                if (pcPasteReady && instantPasteEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Safe.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "双向瞬发粘贴已就绪：发送时自动绕过键盘编码（下方仅用于纯键盘打字）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ExpressiveAccents.Safe,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_GBK,
                     title = "Windows · GBK（十进制）",
-                    subtitle = "医院 HIS / 默认中文 Win 首选，免配置（未开 Beta UTF-8）",
-                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_GBK, macHexEnabled) },
+                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用（未开 Beta UTF-8）",
+                    onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OrionSelectableCard(
-                    selected = effectiveMode == TypingEngine.MODE_HEX && !macHexEnabled,
-                    title = "Windows · Unicode（十六进制）",
-                    subtitle = "全软件通吃、兼容 Beta UTF-8（需先跑注册表脚本并注销/重启）",
-                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, false) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OrionSelectableCard(
-                    selected = effectiveMode == TypingEngine.MODE_HEX && macHexEnabled,
-                    title = "macOS · Unicode（十六进制）",
-                    subtitle = "Mac 全软件通吃（Mac 端需选「Unicode 十六进制输入」）",
-                    onClick = { onSelectEncodingProfile(TypingEngine.MODE_HEX, true) },
+                    selected = effectiveMode == TypingEngine.MODE_HOOK,
+                    title = "通用 · 钩子翻译（Win / Mac 零误触）",
+                    subtitle = "跨 Win UTF-8 与 macOS 免切输入法，零快捷键误触（电脑需运行翻译钩子）",
+                    onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenWinHexScript()
+                        onOpenHookScript()
                     },
                     shape = RoundedCornerShape(16.dp),
                     color = cs.tertiaryContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Win 打中文全出「?」？说明系统开了 Beta UTF-8，点此一键部署注册表脚本改用 Win 十六进制 →",
+                        text = "Win 打中文全出「?」（开了 UTF-8）或 Mac 不想切输入法？点此一键部署翻译钩子脚本 →",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -224,7 +230,7 @@ fun QuickModeSpeedSheet(
                             )
                             Text(
                                 text = when (detectedHostOs) {
-                                    "MAC" -> "已识别 macOS · 自动切为 macOS · Unicode（十六进制）"
+                                    "MAC" -> "已识别 macOS · 自动切为通用 · 钩子翻译"
                                     "WIN" -> "已识别 Windows · 自动切为 Windows · GBK（十进制）"
                                     else -> "确认宿主机系统时自动切码，未确认时保持当前模式不误切"
                                 },

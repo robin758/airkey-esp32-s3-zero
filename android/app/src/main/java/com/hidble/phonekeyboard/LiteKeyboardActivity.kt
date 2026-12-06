@@ -175,7 +175,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var unicodeMode by mutableIntStateOf(TypingEngine.MODE_GBK)
     private var speedLevel by mutableIntStateOf(5)
     private var asciiAltEnabled by mutableStateOf(false)
-    private var macHexEnabled by mutableStateOf(true)
     private var autoSwitchEncodingEnabled by mutableStateOf(true)
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
     private var instantPasteEnabled by mutableStateOf(true)
@@ -389,7 +388,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         autoCopyEnabled = autoCopyEnabled,
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
-                                        macHexEnabled = macHexEnabled,
+                                        isMacHost = effectiveDetectedOs == "MAC",
                                         phrases = phrases,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
@@ -452,7 +451,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         autoCopyEnabled = autoCopyEnabled,
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
-                                        macHexEnabled = macHexEnabled,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
                                         aiConfigured = aiConfig.isConfigured,
@@ -672,7 +670,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
                                         asciiAltEnabled = asciiAltEnabled,
-                                        macHexEnabled = macHexEnabled,
                                         autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
                                         detectedHostOs = effectiveDetectedOs,
                                         instantPasteEnabled = instantPasteEnabled,
@@ -704,7 +701,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
                                         },
                                         onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
-                                        onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
+                                        onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
                                         onChangeSpeed = { applySpeed(it) },
                                         onToggleAsciiAlt = { applyAsciiAlt(it) },
                                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
@@ -717,8 +714,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             vm.offlineDeployInitialOptionId = null
                                             vm.showOfflineDeploySheet = true
                                         },
-                                        onOpenWinHexScript = {
-                                            vm.offlineDeployInitialOptionId = "win_hex_reg"
+                                        onOpenHookScript = {
+                                            vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac_hook" else "win_hook"
                                             vm.showOfflineDeploySheet = true
                                         },
                                         onSelectThemeMode = { applyThemeMode(it) },
@@ -833,8 +830,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onQuickImportMissing = {
                                     showToast("尚未在入院或首次病程中录入对应内容，请先完善后再导入", false)
                                 },
-                                unicodeMode = unicodeMode,
-                                macHexEnabled = macHexEnabled,
+                                isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
                                 outputProgress = outputProgress,
                                 aiConfigured = aiConfig.isConfigured,
@@ -1020,8 +1016,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             MinimalImmersiveEditorScreen(
                                 textValue = vm.textValue,
                                 onTextChange = { vm.onManualQuickTextChange(it) },
-                                unicodeMode = unicodeMode,
-                                macHexEnabled = macHexEnabled,
+                                isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
                                 outputProgress = outputProgress,
                                 aiConfigured = aiConfig.isConfigured,
@@ -1113,7 +1108,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         unicodeMode = unicodeMode,
                         speedLevel = speedLevel,
                         asciiAltEnabled = asciiAltEnabled,
-                        macHexEnabled = macHexEnabled,
                         autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
                         effectiveDetectedOs = effectiveDetectedOs,
                         instantPasteEnabled = instantPasteEnabled,
@@ -1121,7 +1115,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         phrases = phrases,
                         offlineOptions = offlineOptions,
                         outputProgress = outputProgress,
-                        onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
+                        onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
                         onChangeSpeed = { applySpeed(it) },
                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                         onToggleInstantPaste = { applyInstantPasteEnabled(it) },
@@ -1211,7 +1205,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         receiveEnabled = PcClipboardStore.isReceiveEnabled(this)
         autoCopyEnabled = PcClipboardStore.isAutoCopyEnabled(this)
         asciiAltEnabled = PcClipboardStore.isAsciiAltEnabled(this)
-        macHexEnabled = PcClipboardStore.isMacHexEnabled(this)
         autoSwitchEncodingEnabled = PcClipboardStore.isAutoSwitchEncodingEnabled(this)
         instantPasteEnabled = PcClipboardStore.isInstantPasteEnabled(this)
         singleLineSafeEnabled = PcClipboardStore.isSingleLineSafeEnabled(this)
@@ -1275,18 +1268,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
-    private fun applyEncodingProfile(mode: Int, macHex: Boolean) {
+    private fun applyUnicodeMode(mode: Int) {
         val safeMode = TypingEngine.sanitizeMode(mode)
         unicodeMode = safeMode
         prefs.edit().putInt(KEY_UNICODE_MODE, safeMode).apply()
-        if (safeMode == TypingEngine.MODE_HEX) {
-            if (macHexEnabled != macHex) {
-                macHexEnabled = macHex
-                PcClipboardStore.setMacHexEnabled(this, macHex)
-                BoardLink.setMacHexMode(macHex)
-            }
-            KeyboardRuntime.hidProtocol()?.setMacHexEnabled(macHex)
-        }
         KeyboardRuntime.hidProtocol()?.setUnicodeMode(safeMode)
         BoardLink.setUnicodeMode(safeMode)
     }
@@ -1316,7 +1301,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             lastAutoAppliedOs = null
         }
         showToast(
-            if (enabled) "已开启按电脑系统自动切换编码（Mac→Unicode十六进制，Win→GBK十进制）"
+            if (enabled) "已开启按电脑系统自动切换编码（Mac→通用钩子翻译，Win→GBK十进制）"
             else "已关闭自动切换编码，将保持当前手动模式",
             false
         )
@@ -1347,18 +1332,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun applyAutoEncodingForOs(os: String) {
         when (os) {
             "MAC" -> {
-                if (unicodeMode == TypingEngine.MODE_HEX && macHexEnabled) return
-                applyEncodingProfile(TypingEngine.MODE_HEX, true)
+                if (unicodeMode == TypingEngine.MODE_HOOK) return
+                applyUnicodeMode(TypingEngine.MODE_HOOK)
                 LogStore.append(
                     LogChannel.PHONE_BOARD,
                     LogLevel.OK,
-                    "已识别 macOS，自动切为 macOS · Unicode（十六进制） (UMOD=1, MAC_HEX=1)"
+                    "已识别 macOS，自动切为通用 · 钩子翻译 (UMOD=4)"
                 )
-                showToast("已识别 macOS，自动切为 macOS · Unicode（十六进制）", false)
+                showToast("已识别 macOS，自动切为通用 · 钩子翻译", false)
             }
             "WIN" -> {
                 if (unicodeMode == TypingEngine.MODE_GBK) return
-                applyEncodingProfile(TypingEngine.MODE_GBK, macHexEnabled)
+                applyUnicodeMode(TypingEngine.MODE_GBK)
                 LogStore.append(
                     LogChannel.PHONE_BOARD,
                     LogLevel.OK,
@@ -1495,7 +1480,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             null -> "未知 / 待连接"
         }
         val modeName = when (TypingEngine.sanitizeMode(unicodeMode)) {
-            TypingEngine.MODE_HEX -> if (macHexEnabled) "macOS·Unicode(十六进制)" else "Windows·Unicode(十六进制)"
+            TypingEngine.MODE_HOOK -> "通用·钩子翻译(F19/F20)"
             else -> "Windows·GBK(十进制)"
         }
         val headers = listOf(
@@ -1503,7 +1488,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
             "手机↔硬件" to bleSummary,
             "硬件↔电脑" to usbSummary,
-            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · KEY_ROLL=${if (keyRollingEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
+            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · KEY_ROLL=${if (keyRollingEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0}"
         )
         return LogStore.formatForExport(headers)
     }
@@ -1553,7 +1538,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
             unicodeMode = unicodeMode,
             speedLevel = speedLevel,
             asciiAltEnabled = asciiAltEnabled,
-            macHexEnabled = macHexEnabled,
             keyRollingEnabled = keyRollingEnabled,
             instantPasteEnabled = instantPasteEnabled,
             singleLineSafeEnabled = singleLineSafeEnabled,

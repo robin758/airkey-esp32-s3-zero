@@ -50,7 +50,6 @@ object PcClipboardStore {
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
     private const val KEY_INSTANT_PASTE_ENABLED = "pc_instant_paste_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
-    private const val KEY_MAC_HEX_ENABLED = "mac_hex_mode_enabled"
     private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
     private const val KEY_SINGLE_LINE_SAFE = "single_line_safe_enabled"
     private const val KEY_KEY_ROLLING = "key_rolling_enabled"
@@ -180,20 +179,6 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ASCII_ALT_ENABLED, enabled)
-            .apply()
-        notifyListeners()
-    }
-
-    fun isMacHexEnabled(context: Context): Boolean =
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_MAC_HEX_ENABLED, true)
-
-    fun setMacHexEnabled(context: Context, enabled: Boolean) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_MAC_HEX_ENABLED, enabled)
             .apply()
         notifyListeners()
     }

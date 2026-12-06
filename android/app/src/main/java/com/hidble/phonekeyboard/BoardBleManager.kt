@@ -121,7 +121,6 @@ class BoardBleManager(private val context: Context) {
         val speed: Int?,
         val umod: Int?,
         val asciiAlt: Boolean?,
-        val macHex: Boolean?,
         val keyRolling: Boolean?
     )
 
@@ -129,7 +128,6 @@ class BoardBleManager(private val context: Context) {
     private var desiredSpeed: Int? = null
     private var desiredUmod: Int? = null
     private var desiredAsciiAlt: Boolean? = null
-    private var desiredMacHex: Boolean? = null
     private var desiredKeyRolling: Boolean? = null
     private var configSyncDirty = false
     private var configSyncNotBeforeMs = 0L
@@ -149,10 +147,10 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var pcHelperOs: String? = null
     @Volatile private var detectedHostOs: String? = null
     @Volatile private var supportsTextEscaped = false
+    @Volatile private var supportsHookMode = false
     @Volatile private var syncedSpeed: Int? = null
     @Volatile private var syncedUmod: Int? = null
     @Volatile private var syncedAsciiAlt: Boolean? = null
-    @Volatile private var syncedMacHex: Boolean? = null
     @Volatile private var syncedKeyRolling: Boolean? = null
     @Volatile private var connectedAddress: String? = null
     @Volatile private var connectedDeviceName: String? = null
@@ -659,10 +657,10 @@ class BoardBleManager(private val context: Context) {
         pcHelperOs = null
         detectedHostOs = null
         supportsTextEscaped = false
+        supportsHookMode = false
         syncedSpeed = null
         syncedUmod = null
         syncedAsciiAlt = null
-        syncedMacHex = null
         syncedKeyRolling = null
         pendingSubscribeStep = SUB_STEP_NONE
         gattOpBusy = false
@@ -752,7 +750,6 @@ class BoardBleManager(private val context: Context) {
         speedLevel: Int,
         unicodeMode: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean,
         keyRollingEnabled: Boolean = false
     ) {
         val safeSpeed = speedLevel.coerceIn(1, 10)
@@ -761,7 +758,6 @@ class BoardBleManager(private val context: Context) {
             desiredSpeed = safeSpeed
             desiredUmod = safeMode
             desiredAsciiAlt = asciiAltEnabled
-            desiredMacHex = macHexEnabled
             desiredKeyRolling = keyRollingEnabled
         }
         commandMutex.withLock {
@@ -769,7 +765,6 @@ class BoardBleManager(private val context: Context) {
                 speedLevel = safeSpeed,
                 unicodeMode = safeMode,
                 asciiAltEnabled = asciiAltEnabled,
-                macHexEnabled = macHexEnabled,
                 keyRollingEnabled = keyRollingEnabled,
                 throwOnError = true
             )
@@ -781,7 +776,6 @@ class BoardBleManager(private val context: Context) {
         speedLevel: Int? = null,
         unicodeMode: Int? = null,
         asciiAltEnabled: Boolean? = null,
-        macHexEnabled: Boolean? = null,
         keyRollingEnabled: Boolean? = null,
         throwOnError: Boolean = false
     ) {
@@ -796,7 +790,14 @@ class BoardBleManager(private val context: Context) {
         if (unicodeMode != null && syncedUmod != unicodeMode) {
             val resp = awaitSingleCommandAck("UMOD:$unicodeMode", 5_000L)
             if (resp.startsWith("ERR")) {
-                if (throwOnError) error(resp) else return
+                if (throwOnError) {
+                    if (unicodeMode == TypingEngine.MODE_HOOK && resp.startsWith("ERR:INVALID_MODE")) {
+                        error("当前开发板固件暂不支持「钩子翻译」模式，请刷写最新固件或改用 Windows GBK / 双向瞬发粘贴")
+                    }
+                    error(resp)
+                } else {
+                    return
+                }
             }
             syncedUmod = unicodeMode
         }
@@ -806,13 +807,6 @@ class BoardBleManager(private val context: Context) {
                 if (throwOnError) error(resp) else return
             }
             syncedAsciiAlt = asciiAltEnabled
-        }
-        if (macHexEnabled != null && syncedMacHex != macHexEnabled) {
-            val resp = awaitSingleCommandAck("MAC_HEX:${if (macHexEnabled) 1 else 0}", 5_000L)
-            if (resp.startsWith("ERR")) {
-                if (throwOnError) error(resp) else return
-            }
-            syncedMacHex = macHexEnabled
         }
         // 新固件（supportsTextEscaped）或用户显式开启滚键时同步 KEY_ROLL；旧固件返回 INVALID_CMD 时静默降级不中断打字
         if (keyRollingEnabled != null && syncedKeyRolling != keyRollingEnabled &&
@@ -834,7 +828,6 @@ class BoardBleManager(private val context: Context) {
         speedLevel: Int? = null,
         unicodeMode: Int? = null,
         asciiAltEnabled: Boolean? = null,
-        macHexEnabled: Boolean? = null,
         keyRollingEnabled: Boolean? = null,
         debounceMs: Long = 0L
     ) {
@@ -843,7 +836,6 @@ class BoardBleManager(private val context: Context) {
             speedLevel?.let { desiredSpeed = it.coerceIn(1, 10) }
             unicodeMode?.let { desiredUmod = TypingEngine.sanitizeMode(it) }
             asciiAltEnabled?.let { desiredAsciiAlt = it }
-            macHexEnabled?.let { desiredMacHex = it }
             keyRollingEnabled?.let { desiredKeyRolling = it }
             if (!ready) return
             configSyncDirty = true
@@ -883,7 +875,6 @@ class BoardBleManager(private val context: Context) {
                             speed = desiredSpeed,
                             umod = desiredUmod,
                             asciiAlt = desiredAsciiAlt,
-                            macHex = desiredMacHex,
                             keyRolling = desiredKeyRolling
                         )
                     }
@@ -900,7 +891,6 @@ class BoardBleManager(private val context: Context) {
                             speedLevel = cfg.speed,
                             unicodeMode = cfg.umod,
                             asciiAltEnabled = cfg.asciiAlt,
-                            macHexEnabled = cfg.macHex,
                             keyRollingEnabled = cfg.keyRolling,
                             throwOnError = false
                         )
@@ -931,7 +921,6 @@ class BoardBleManager(private val context: Context) {
             desiredSpeed = null
             desiredUmod = null
             desiredAsciiAlt = null
-            desiredMacHex = null
             desiredKeyRolling = null
         }
         toCancel?.cancel()
@@ -941,7 +930,6 @@ class BoardBleManager(private val context: Context) {
         syncedSpeed = null
         syncedUmod = null
         syncedAsciiAlt = null
-        syncedMacHex = null
         syncedKeyRolling = null
     }
 
@@ -1196,9 +1184,6 @@ class BoardBleManager(private val context: Context) {
     fun setAsciiAltInGbk(enabled: Boolean) {
         scheduleConfigSync(asciiAltEnabled = enabled)
     }
-    fun setMacHexMode(enabled: Boolean) {
-        scheduleConfigSync(macHexEnabled = enabled)
-    }
     fun setKeyRolling(enabled: Boolean) {
         scheduleConfigSync(keyRollingEnabled = enabled)
     }
@@ -1206,7 +1191,6 @@ class BoardBleManager(private val context: Context) {
         speedLevel: Int,
         unicodeMode: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean,
         keyRollingEnabled: Boolean,
         debounceMs: Long = 100L
     ) {
@@ -1214,7 +1198,6 @@ class BoardBleManager(private val context: Context) {
             speedLevel = speedLevel,
             unicodeMode = unicodeMode,
             asciiAltEnabled = asciiAltEnabled,
-            macHexEnabled = macHexEnabled,
             keyRollingEnabled = keyRollingEnabled,
             debounceMs = debounceMs
         )
@@ -1522,6 +1505,9 @@ class BoardBleManager(private val context: Context) {
                         }
                     }
                     data.startsWith("STATUS:CAPS=") -> {
+                        if (data.contains("HOOK", ignoreCase = true)) {
+                            supportsHookMode = true
+                        }
                         if (data.contains("TEXTN", ignoreCase = true) && !supportsTextEscaped) {
                             supportsTextEscaped = true
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
@@ -1596,6 +1582,9 @@ class BoardBleManager(private val context: Context) {
                         }
                         if (data.contains("caps=TEXTN", ignoreCase = true)) {
                             supportsTextEscaped = true
+                        }
+                        if (data.contains("HOOK", ignoreCase = true) && data.contains("caps=", ignoreCase = true)) {
+                            supportsHookMode = true
                         }
                         publishState()
                         LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
@@ -1769,13 +1758,11 @@ object BoardLink {
     fun setSpeed(level: Int, debounceMs: Long = 180L) { manager?.takeIf { it.isConnected() }?.setSpeed(level, debounceMs) }
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }
     fun setAsciiAltInGbk(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setAsciiAltInGbk(enabled) }
-    fun setMacHexMode(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setMacHexMode(enabled) }
     fun setKeyRolling(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setKeyRolling(enabled) }
     fun syncAllSettings(
         speedLevel: Int,
         unicodeMode: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean,
         keyRollingEnabled: Boolean,
         debounceMs: Long = 100L
     ) {
@@ -1783,7 +1770,6 @@ object BoardLink {
             speedLevel = speedLevel,
             unicodeMode = unicodeMode,
             asciiAltEnabled = asciiAltEnabled,
-            macHexEnabled = macHexEnabled,
             keyRollingEnabled = keyRollingEnabled,
             debounceMs = debounceMs
         )

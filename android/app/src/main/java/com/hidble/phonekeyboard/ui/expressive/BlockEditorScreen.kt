@@ -80,7 +80,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.PatientBlock
-import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
@@ -109,8 +108,7 @@ fun ExpandedBlockEditorScreen(
     quickImportLabel: String? = null,
     quickImportText: String = "",
     onQuickImportMissing: (() -> Unit)? = null,
-    unicodeMode: Int,
-    macHexEnabled: Boolean,
+    isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
@@ -248,8 +246,7 @@ fun ExpandedBlockEditorScreen(
         quickImportLabel = quickImportLabel,
         quickImportText = quickImportText,
         onQuickImportMissing = onQuickImportMissing,
-        unicodeMode = unicodeMode,
-        macHexEnabled = macHexEnabled,
+        isMacHost = isMacHost,
         phrases = phrases,
         outputProgress = outputProgress,
         aiConfigured = aiConfigured,
@@ -282,8 +279,7 @@ fun ExpandedBlockEditorScreen(
 fun MinimalImmersiveEditorScreen(
     textValue: TextFieldValue,
     onTextChange: (TextFieldValue) -> Unit,
-    unicodeMode: Int,
-    macHexEnabled: Boolean,
+    isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
@@ -326,8 +322,7 @@ fun MinimalImmersiveEditorScreen(
         quickImportLabel = null,
         quickImportText = "",
         onQuickImportMissing = null,
-        unicodeMode = unicodeMode,
-        macHexEnabled = macHexEnabled,
+        isMacHost = isMacHost,
         phrases = phrases,
         outputProgress = outputProgress,
         aiConfigured = aiConfigured,
@@ -375,8 +370,7 @@ private fun ImmersiveTextEditorCore(
     quickImportLabel: String?,
     quickImportText: String,
     onQuickImportMissing: (() -> Unit)?,
-    unicodeMode: Int,
-    macHexEnabled: Boolean,
+    isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
@@ -404,7 +398,7 @@ private fun ImmersiveTextEditorCore(
 
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val isMacShortcut = unicodeMode == TypingEngine.MODE_HEX && macHexEnabled
+    val isMacShortcut = isMacHost
     val imeVisible = WindowInsets.isImeVisible
     val editorLocked = outputProgress.active || aiPolishing
 

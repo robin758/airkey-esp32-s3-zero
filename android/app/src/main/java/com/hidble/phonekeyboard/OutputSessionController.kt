@@ -25,8 +25,9 @@ class OutputSessionController(
 ) {
     companion object {
         const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Win.bat"
-        const val ASSET_WIN_HEX_REG = "pc_scripts/Airkey_Enable_Win_Hex.bat"
         const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Mac.command"
+        const val ASSET_WIN_HOOK_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Hook_Win.bat"
+        const val ASSET_MAC_HOOK_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Hook_Mac.command"
 
         private const val MAX_INSTANT_PASTE_BYTES = 32 * 1024
         private const val BOARD_BATCH_FAST_CODEPOINTS = 48
@@ -55,14 +56,15 @@ class OutputSessionController(
     private var activeOutputIsBoard = false
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
-        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 14.1 KB · 196 行")
-        val winHexSub = describeAssetStats(context, ASSET_WIN_HEX_REG, "约 1.5 KB · 47 行")
-        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 10.7 KB · 154 行")
+        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 18.2 KB · 249 行")
+        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 13.8 KB · 194 行")
+        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 12.3 KB · 173 行")
+        val macHookSub = describeAssetStats(context, ASSET_MAC_HOOK_BOOTSTRAP, "约 11.4 KB · 163 行")
         return listOf(
             OfflineScriptOption(
                 id = "win",
-                title = "Windows 剪贴板助手",
-                subtitle = "$winSub · 瞬发粘贴 + 剪贴板回传",
+                title = "Windows 双向剪贴板助手",
+                subtitle = "$winSub · 瞬发粘贴（免编码）+ 剪贴板回传",
                 assetPath = ASSET_WIN_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Win.bat",
                 steps = listOf(
@@ -73,22 +75,9 @@ class OutputSessionController(
                 )
             ),
             OfflineScriptOption(
-                id = "win_hex_reg",
-                title = "Windows 十六进制注册表（一键开启）",
-                subtitle = "$winHexSub · 免管理员，兼容 Beta UTF-8",
-                assetPath = ASSET_WIN_HEX_REG,
-                targetFileName = "Airkey_Enable_Win_Hex.bat",
-                steps = listOf(
-                    "将 Windows 电脑切换为【英文输入法】；",
-                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
-                    "点下方「3秒后开始输出」（约 2 秒打完），保存并将 .txt 改名为 Airkey_Enable_Win_Hex.bat；",
-                    "双击运行写入 EnableHexNumpad=1（无需管理员权限），按提示注销或重启一次 Windows 后即永久生效！"
-                )
-            ),
-            OfflineScriptOption(
                 id = "mac",
-                title = "macOS 剪贴板助手",
-                subtitle = "$macSub · 瞬发粘贴 + 剪贴板回传",
+                title = "macOS 双向剪贴板助手",
+                subtitle = "$macSub · 瞬发粘贴（免编码）+ 剪贴板回传",
                 assetPath = ASSET_MAC_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Mac.command",
                 steps = listOf(
@@ -96,6 +85,32 @@ class OutputSessionController(
                     "强烈建议在终端运行 cat > ~/Desktop/Deploy_Airkey_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
                     "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_Airkey_Mac.command；",
                     "双击运行，自动校验 SHA-256 并在同目录还原出 Airkey_Clipboard_Mac.command！"
+                )
+            ),
+            OfflineScriptOption(
+                id = "win_hook",
+                title = "Windows 纯键盘翻译钩子（抗 UTF-8）",
+                subtitle = "$winHookSub · 免管理员，F19/F20 零误触，兼容纯键盘固件",
+                assetPath = ASSET_WIN_HOOK_BOOTSTRAP,
+                targetFileName = "Deploy_Airkey_Hook_Win.bat",
+                steps = listOf(
+                    "将 Windows 电脑切换为【英文输入法】；",
+                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
+                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Hook_Win.bat；",
+                    "双击运行还原 Airkey_Hook_Win.bat 并驻留托盘，手机选「通用 · 钩子翻译」即可无视 GBK/UTF-8 与输入法零误触打字！"
+                )
+            ),
+            OfflineScriptOption(
+                id = "mac_hook",
+                title = "macOS 纯键盘翻译钩子（免切输入法）",
+                subtitle = "$macHookSub · F19/F20 零误触，无需 Unicode 十六进制输入法",
+                assetPath = ASSET_MAC_HOOK_BOOTSTRAP,
+                targetFileName = "Deploy_Airkey_Hook_Mac.command",
+                steps = listOf(
+                    "将 Mac 切换为【英文输入法】；",
+                    "在终端运行 cat > ~/Desktop/Deploy_Airkey_Hook_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
+                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_Airkey_Hook_Mac.command；",
+                    "双击运行并在「系统设置 → 隐私与安全性 → 辅助功能」勾选终端，手机选「通用 · 钩子翻译」即可直接打中文！"
                 )
             )
         )
@@ -126,7 +141,6 @@ class OutputSessionController(
         unicodeMode: Int,
         speedLevel: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean,
         keyRollingEnabled: Boolean = false,
         instantPasteEnabled: Boolean = true,
         singleLineSafeEnabled: Boolean = false,
@@ -208,8 +222,7 @@ class OutputSessionController(
                 text = text,
                 speed = speedLevel,
                 control = control,
-                unicodeMode = unicodeMode,
-                macHexEnabled = macHexEnabled
+                unicodeMode = unicodeMode
             ) { success, message ->
                 scope.launch { finishOutput(generation, success, message) }
             }
@@ -249,7 +262,6 @@ class OutputSessionController(
                         unicodeMode = unicodeMode,
                         speedLevel = speedLevel,
                         asciiAltEnabled = asciiAltEnabled,
-                        macHexEnabled = macHexEnabled,
                         keyRollingEnabled = keyRollingEnabled
                     )
                     finishOutput(generation, true, "发送完成：$total / $total 字")
@@ -324,7 +336,8 @@ class OutputSessionController(
         }
 
         sendJob = scope.launch {
-            var disabledAsciiAlt = false
+            var overrodeTypingPrefs = false
+            val restoreMode = TypingEngine.sanitizeMode(unicodeMode)
             try {
                 for (sec in 3 downTo 1) {
                     control.checkpoint()
@@ -338,12 +351,12 @@ class OutputSessionController(
                 if (!board.isConnected()) error("开发板连接已断开")
                 val spdResp = board.sendCommandAwait("SPEED:$speedLevel")
                 if (spdResp.startsWith("ERR")) error(spdResp)
-                val modeResp = board.sendCommandAwait("UMOD:$unicodeMode")
+                // 离线引导脚本 100% 纯 ASCII：强制切回直打明文态（UMOD:2 + ASCII_ALT:0），避免钩子模式或 Alt 码干扰记事本/终端释放
+                val modeResp = board.sendCommandAwait("UMOD:${TypingEngine.MODE_GBK}")
                 if (modeResp.startsWith("ERR")) error(modeResp)
-                // 离线引导脚本 100% 纯 ASCII，确保释放期间不触发 GBK ASCII_ALT 慢速 Alt 码
                 board.sendCommandAwait("ASCII_ALT:0")
                 board.invalidateConfigSync()
-                disabledAsciiAlt = true
+                overrodeTypingPrefs = true
 
                 if (board.supportsTextEscaped()) {
                     // 新固件支持 TEXTN: 内嵌换行 + 2-in-flight 流水线：每批合包至 ~260 ASCII 字节，消除 498 次行间往返停顿
@@ -398,8 +411,13 @@ class OutputSessionController(
             } catch (error: Exception) {
                 finishOutput(generation, false, error.message ?: "脚本释放失败")
             } finally {
-                if (disabledAsciiAlt && asciiAltEnabled && BoardLink.isConnected()) {
-                    BoardLink.setAsciiAltInGbk(true)
+                if (overrodeTypingPrefs && BoardLink.isConnected()) {
+                    if (restoreMode != TypingEngine.MODE_GBK) {
+                        BoardLink.setUnicodeMode(restoreMode)
+                    }
+                    if (asciiAltEnabled) {
+                        BoardLink.setAsciiAltInGbk(true)
+                    }
                 }
             }
         }
@@ -506,7 +524,6 @@ class OutputSessionController(
         unicodeMode: Int,
         speedLevel: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean,
         keyRollingEnabled: Boolean = false
     ) {
         val board = BoardLink.get(context)
@@ -515,7 +532,6 @@ class OutputSessionController(
             speedLevel = speedLevel,
             unicodeMode = unicodeMode,
             asciiAltEnabled = asciiAltEnabled,
-            macHexEnabled = macHexEnabled,
             keyRollingEnabled = keyRollingEnabled
         )
 
@@ -654,8 +670,9 @@ class OutputSessionController(
             return DebugReportState(raw, "原始响应：$raw", listOf("原始响应" to raw))
         }
         val umodText = when (kv["umod"]) {
-            "1" -> if (kv["mhex"] == "1") "macOS · Unicode（十六进制） (1)" else "Windows · Unicode（十六进制） (1)"
             "2" -> "Windows · GBK（十进制） (2)"
+            "4" -> "通用 · 钩子翻译（Win/Mac 零误触） (4)"
+            "1" -> "旧版十六进制 (1 · 建议升级固件)"
             else -> kv["umod"] ?: "-"
         }
         val rows = buildList {
@@ -667,7 +684,6 @@ class OutputSessionController(
             add("主机 CapsLock" to "${kv["cl"] ?: "-"}（已知/开启）")
             add("中文模式 / 速度" to "$umodText · ${kv["spd"] ?: "-"} 档")
             add("防输入法截胡 (ASCII_ALT)" to if (kv["aalt"] == "1") "开启" else "关闭")
-            add("Mac 十六进制映射 (MAC_HEX)" to if (kv["mhex"] == "1") "开启" else "关闭")
             kv["kroll"]?.let { add("滚键极速模式 (实验性)" to if (it == "1") "开启" else "关闭") }
             kv["caps"]?.let { add("流式协议能力" to it) }
             add("固件 Profile" to if (kv["bidir"] == "1") "双向 (0x303A:0x4012)" else "纯单向键盘")

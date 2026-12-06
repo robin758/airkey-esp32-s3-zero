@@ -121,7 +121,6 @@ fun BlockWorkspaceScreen(
     autoCopyEnabled: Boolean,
     unicodeMode: Int,
     speedLevel: Int,
-    macHexEnabled: Boolean,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
     aiConfigured: Boolean,
@@ -222,7 +221,6 @@ fun BlockWorkspaceScreen(
                 dualLink = dualLink,
                 unicodeMode = unicodeMode,
                 speedLevel = speedLevel,
-                macHexEnabled = macHexEnabled,
                 onOpenConnection = onOpenConnection,
                 onOpenQuickModeSheet = onOpenQuickModeSheet
             )

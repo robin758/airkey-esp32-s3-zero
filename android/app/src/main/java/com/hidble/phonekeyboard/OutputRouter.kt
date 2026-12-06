@@ -75,16 +75,13 @@ object OutputRouter {
         val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
         val mode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
         val asciiAlt = PcClipboardStore.isAsciiAltEnabled(context)
-        val macHex = PcClipboardStore.isMacHexEnabled(context)
         val keyRolling = PcClipboardStore.isKeyRollingEnabled(context)
         KeyboardRuntime.hidProtocol()?.setSpeed(speed)
         KeyboardRuntime.hidProtocol()?.setUnicodeMode(mode)
-        KeyboardRuntime.hidProtocol()?.setMacHexEnabled(macHex)
         BoardLink.syncAllSettings(
             speedLevel = speed,
             unicodeMode = mode,
             asciiAltEnabled = asciiAlt,
-            macHexEnabled = macHex,
             keyRollingEnabled = keyRolling
         )
     }

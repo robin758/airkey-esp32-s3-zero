@@ -42,7 +42,6 @@ fun LiteWorkspaceDialogsHost(
     unicodeMode: Int,
     speedLevel: Int,
     asciiAltEnabled: Boolean,
-    macHexEnabled: Boolean,
     autoSwitchEncodingEnabled: Boolean,
     effectiveDetectedOs: String?,
     instantPasteEnabled: Boolean,
@@ -50,7 +49,7 @@ fun LiteWorkspaceDialogsHost(
     phrases: List<String>,
     offlineOptions: List<OfflineScriptOption>,
     outputProgress: OutputProgressState,
-    onSelectEncodingProfile: (Int, Boolean) -> Unit,
+    onSelectUnicodeMode: (Int) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
@@ -68,21 +67,20 @@ fun LiteWorkspaceDialogsHost(
         QuickModeSpeedSheet(
             unicodeMode = unicodeMode,
             speedLevel = speedLevel,
-            macHexEnabled = macHexEnabled,
             autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
             detectedHostOs = effectiveDetectedOs,
             instantPasteEnabled = instantPasteEnabled,
             singleLineSafeEnabled = singleLineSafeEnabled,
             pcPasteReady = boardState.pcPasteReady,
             pcHelperOs = boardState.pcHelperOs,
-            onSelectEncodingProfile = onSelectEncodingProfile,
+            onSelectUnicodeMode = onSelectUnicodeMode,
             onChangeSpeed = onChangeSpeed,
             onToggleAutoSwitchEncoding = onToggleAutoSwitchEncoding,
             onToggleInstantPaste = onToggleInstantPaste,
             onToggleSingleLineSafe = onToggleSingleLineSafe,
-            onOpenWinHexScript = {
+            onOpenHookScript = {
                 vm.showQuickModeSheet = false
-                vm.offlineDeployInitialOptionId = "win_hex_reg"
+                vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac_hook" else "win_hook"
                 vm.showOfflineDeploySheet = true
             },
             onDismiss = { vm.showQuickModeSheet = false }
