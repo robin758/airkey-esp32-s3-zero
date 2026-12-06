@@ -434,9 +434,13 @@ fun OfflineScriptDeploySheet(
                                     color = cs.onSurface
                                 )
                                 Text(
-                                    text = if (speedLevel < 7) "提示：当前 ${speedLevel} 档，建议调至 7–8 档释放更快" else "当前 ${speedLevel} 档，适合高速稳定释放",
+                                    text = when {
+                                        speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑记事本建议调至 6–8 档更稳"
+                                        speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快（已含防卡顿喘息）"
+                                        else -> "当前 ${speedLevel} 档，已开启极简包 + 记事本防卡顿节拍"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (speedLevel < 7) ExpressiveAccents.Caution else ExpressiveAccents.Safe
+                                    color = if (speedLevel in 5..8) ExpressiveAccents.Safe else ExpressiveAccents.Caution
                                 )
                             }
                         }

@@ -56,27 +56,27 @@ class OutputSessionController(
     private var activeOutputIsBoard = false
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
-        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 18.2 KB · 249 行")
-        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 13.8 KB · 194 行")
-        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 12.3 KB · 173 行")
-        val macHookSub = describeAssetStats(context, ASSET_MAC_HOOK_BOOTSTRAP, "约 11.4 KB · 163 行")
+        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 7.5 KB · 89 行")
+        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 5.3 KB · 63 行")
+        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 4.9 KB · 62 行")
+        val macHookSub = describeAssetStats(context, ASSET_MAC_HOOK_BOOTSTRAP, "约 4.9 KB · 60 行")
         return listOf(
             OfflineScriptOption(
                 id = "win",
-                title = "Windows 双向剪贴板助手",
-                subtitle = "$winSub · 瞬发粘贴（免编码）+ 剪贴板回传",
+                title = "Windows 双向剪贴板助手（极简离线版）",
+                subtitle = "$winSub · 瞬发粘贴（免编码）+ Ctrl+Alt+C 回传",
                 assetPath = ASSET_WIN_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Win.bat",
                 steps = listOf(
                     "将 Windows 电脑切换为【英文输入法】；",
-                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
+                    "打开空白记事本并取消勾选「格式 → 自动换行」（老旧电脑更推荐在 cmd 输入 copy con Desktop\\Deploy_Airkey_Win.bat 回车接收，零卡顿，打完按 Ctrl+Z 回车保存）；",
                     "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Win.bat；",
-                    "双击运行，自动校验 SHA-256 并在同目录还原出 Airkey_Clipboard_Win.bat！"
+                    "双击运行，自动校验 SHA-256 还原 Airkey_Clipboard_Win.bat 并常驻托盘！"
                 )
             ),
             OfflineScriptOption(
                 id = "mac",
-                title = "macOS 双向剪贴板助手",
+                title = "macOS 双向剪贴板助手（极简离线版）",
                 subtitle = "$macSub · 瞬发粘贴（免编码）+ 剪贴板回传",
                 assetPath = ASSET_MAC_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Mac.command",
@@ -89,21 +89,21 @@ class OutputSessionController(
             ),
             OfflineScriptOption(
                 id = "win_hook",
-                title = "Windows 纯键盘翻译钩子（抗 UTF-8）",
-                subtitle = "$winHookSub · 免管理员，F19/F20 零误触，兼容纯键盘固件",
+                title = "Windows 纯键盘翻译钩子（极简离线版）",
+                subtitle = "$winHookSub · 免管理员，F19/F20 零误触，抗 UTF-8",
                 assetPath = ASSET_WIN_HOOK_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Hook_Win.bat",
                 steps = listOf(
                     "将 Windows 电脑切换为【英文输入法】；",
-                    "桌面新建文本文档并打开，鼠标点进空白编辑区；",
+                    "打开空白记事本并取消勾选「格式 → 自动换行」（老旧电脑也可在 cmd 输入 copy con Desktop\\Deploy_Airkey_Hook_Win.bat 回车接收，打完按 Ctrl+Z 回车保存）；",
                     "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Hook_Win.bat；",
-                    "双击运行还原 Airkey_Hook_Win.bat 并驻留托盘，手机选「通用 · 钩子翻译」即可无视 GBK/UTF-8 与输入法零误触打字！"
+                    "双击运行还原 Airkey_Hook_Win.bat 并常驻托盘，手机选「通用 · 钩子翻译」即可无视 GBK/UTF-8 与输入法零误触打字！"
                 )
             ),
             OfflineScriptOption(
                 id = "mac_hook",
-                title = "macOS 纯键盘翻译钩子（免切输入法）",
-                subtitle = "$macHookSub · F19/F20 零误触，无需 Unicode 十六进制输入法",
+                title = "macOS 纯键盘翻译钩子（极简离线版）",
+                subtitle = "$macHookSub · F19/F20 零误触，无需切换输入法",
                 assetPath = ASSET_MAC_HOOK_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Hook_Mac.command",
                 steps = listOf(
@@ -359,14 +359,14 @@ class OutputSessionController(
                 overrodeTypingPrefs = true
 
                 if (board.supportsTextEscaped()) {
-                    // 新固件支持 TEXTN: 内嵌换行 + 2-in-flight 流水线：每批合包至 ~260 ASCII 字节，消除 498 次行间往返停顿
+                    // 老旧电脑记事本防卡死节拍：每批 ≤ 2 行（约 190 ASCII 字符）、单批在途并在批间留 60ms 给 Win32 记事本排空 UI 队列
                     val commands = mutableListOf<String>()
                     val endLines = mutableListOf<Int>()
-                    val batchSb = StringBuilder(300)
+                    val batchSb = StringBuilder(220)
                     var linesInBatch = 0
                     for ((index, line) in lines.withIndex()) {
                         val escaped = escapeForTextN(line) + "\\n"
-                        if (linesInBatch > 0 && (batchSb.length + escaped.length > 260 || linesInBatch >= 4)) {
+                        if (linesInBatch > 0 && (batchSb.length + escaped.length > 200 || linesInBatch >= 2)) {
                             commands += "TEXTN:$batchSb"
                             endLines += index
                             batchSb.setLength(0)
@@ -381,8 +381,9 @@ class OutputSessionController(
                     }
                     board.streamCommandsPipelined(
                         commands = commands,
-                        maxInFlight = if (speedLevel >= 4) 2 else 1,
+                        maxInFlight = 1,
                         timeoutMs = 25_000L,
+                        interBatchDelayMs = 60L,
                         isPaused = { control.paused },
                         isCancelled = { control.cancelled },
                         onPauseWait = { control.checkpoint() },
@@ -401,6 +402,7 @@ class OutputSessionController(
                         val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
                         if (enterResp.startsWith("ERR")) error(enterResp)
                         control.onProgress?.invoke(index + 1, lines.size)
+                        if ((index + 1) % 2 == 0) delay(50L)
                     }
                 }
                 finishOutput(generation, true, "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行")

@@ -942,6 +942,7 @@ class BoardBleManager(private val context: Context) {
         commands: List<String>,
         maxInFlight: Int = 2,
         timeoutMs: Long = 25_000L,
+        interBatchDelayMs: Long = 0L,
         isPaused: () -> Boolean = { false },
         isCancelled: () -> Boolean = { false },
         onPauseWait: suspend () -> Unit = {},
@@ -1001,6 +1002,9 @@ class BoardBleManager(private val context: Context) {
                     }
                     if (resp.startsWith("ERR")) error(resp)
                     onCommandAck(idx)
+                    if (interBatchDelayMs > 0L && (nextSendIdx < commands.size || inFlight.isNotEmpty()) && !isCancelled()) {
+                        delay(interBatchDelayMs)
+                    }
                 }
             }
         } finally {
