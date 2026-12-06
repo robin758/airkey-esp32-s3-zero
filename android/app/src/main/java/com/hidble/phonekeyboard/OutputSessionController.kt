@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.hidble.phonekeyboard.ui.expressive.DebugReportState
+import com.hidble.phonekeyboard.ui.expressive.OfflineAutoDeployMode
 import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
 import com.hidble.phonekeyboard.ui.expressive.OutputProgressState
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
@@ -57,62 +58,72 @@ class OutputSessionController(
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
         val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 7.5 KB · 89 行")
-        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 5.3 KB · 63 行")
-        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 4.9 KB · 62 行")
+        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 6.9 KB · 80 行")
+        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 5.0 KB · 62 行")
         val macHookSub = describeAssetStats(context, ASSET_MAC_HOOK_BOOTSTRAP, "约 4.9 KB · 60 行")
         return listOf(
             OfflineScriptOption(
                 id = "win",
                 title = "Windows 双向剪贴板助手（极简离线版）",
-                subtitle = "$winSub · 瞬发粘贴（免编码）+ Ctrl+Alt+C 回传",
+                subtitle = "$winSub · 空白 cmd 免手敲，自动存到「下载」",
                 assetPath = ASSET_WIN_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Win.bat",
+                autoDeployMode = OfflineAutoDeployMode.WIN_CMD_DOWNLOADS,
+                restoredFileName = "Airkey_Clipboard_Win.bat",
                 steps = listOf(
-                    "将 Windows 电脑切换为【英文输入法】；",
-                    "打开空白记事本并取消勾选「格式 → 自动换行」（老旧电脑更推荐在 cmd 输入 copy con Desktop\\Deploy_Airkey_Win.bat 回车接收，零卡顿，打完按 Ctrl+Z 回车保存）；",
-                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Win.bat；",
-                    "双击运行，自动校验 SHA-256 还原 Airkey_Clipboard_Win.bat 并常驻托盘！"
+                    "确认开发板已插稳 Windows 电脑 USB 口（双向固件），并将电脑输入法切换为【纯英文状态】（右下角显示「英」或「ENG」）；",
+                    "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲 copy con、Ctrl+Z 或新建记事本改后缀）；",
+                    "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下黑框激活光标（不要拖拽选中文字），随后放开鼠标键盘坐等完成；",
+                    "传输前半段会自动停顿约 2 秒等待老旧电脑拉起 PowerShell，属正常现象；完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Clipboard_Win.bat，同时弹出资源管理器高亮选中；",
+                    "直接双击 Airkey_Clipboard_Win.bat 静默驻留右下角托盘：手机发字自动 0.2s 瞬发粘贴（免编码），电脑选中文字按 Ctrl+Alt+C 即可秒传回手机！"
                 )
             ),
             OfflineScriptOption(
                 id = "mac",
                 title = "macOS 双向剪贴板助手（极简离线版）",
-                subtitle = "$macSub · 免手敲命令，自动存到「下载」",
+                subtitle = "$macSub · 空白终端免手敲，内置 Ctrl+Opt+C 全局回传",
                 assetPath = ASSET_MAC_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Mac.command",
-                autoTerminalRestoredFileName = "Airkey_Clipboard_Mac.command",
+                autoDeployMode = OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS,
+                restoredFileName = "Airkey_Clipboard_Mac.command",
                 steps = listOf(
-                    "将 Mac 切换为【英文输入法（ABC）】；",
-                    "按 Cmd+空格 搜「终端」打开一个空白终端窗口（不用自己敲任何命令）；",
-                    "点下方「3秒后开始输出」，点击一下空白终端窗口坐等自动完成；",
-                    "手机会自动写入 ~/Downloads、校验还原 Airkey_Clipboard_Mac.command、清理临时文件并弹出访达定位，双击即可启动！"
+                    "确认开发板已插稳 Mac USB 口（双向固件），并将 Mac 输入法切换为【英文 ABC】（屏幕右上角菜单栏显示「ABC」或「U.S.」）；",
+                    "按 Cmd + 空格 打开聚焦搜索，输入「终端」或 Terminal 并回车，打开一个空白终端窗口（什么命令都不用自己敲）；",
+                    "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下空白终端窗口让光标落进去，随后放开鼠标键盘坐等自动输入完成；",
+                    "传输结束瞬间会自动校验 SHA-256、在「下载」文件夹生成 Airkey_Clipboard_Mac.command、清理临时文件并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点「好」即可，不会丢字）；",
+                    "在访达中双击 Airkey_Clipboard_Mac.command 启动（终端显示 [ONLINE] 即就绪，最小化不影响）：手机发字自动瞬发粘贴，Mac 任意软件按 Control + Option + C 即可秒传回手机（免权模式先 Cmd+C 再按 Control+Option+C；若给终端勾选一次「隐私与安全性 → 辅助功能」还可选中一键直传）。"
                 )
             ),
             OfflineScriptOption(
                 id = "win_hook",
                 title = "Windows 纯键盘翻译钩子（极简离线版）",
-                subtitle = "$winHookSub · 免管理员，F19/F20 零误触，抗 UTF-8",
+                subtitle = "$winHookSub · 空白 cmd 免手敲，免管理员抗 UTF-8",
                 assetPath = ASSET_WIN_HOOK_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Hook_Win.bat",
+                autoDeployMode = OfflineAutoDeployMode.WIN_CMD_DOWNLOADS,
+                restoredFileName = "Airkey_Hook_Win.bat",
                 steps = listOf(
-                    "将 Windows 电脑切换为【英文输入法】；",
-                    "打开空白记事本并取消勾选「格式 → 自动换行」（老旧电脑也可在 cmd 输入 copy con Desktop\\Deploy_Airkey_Hook_Win.bat 回车接收，打完按 Ctrl+Z 回车保存）；",
-                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Hook_Win.bat；",
-                    "双击运行还原 Airkey_Hook_Win.bat 并常驻托盘，手机选「通用 · 钩子翻译」即可无视 GBK/UTF-8 与输入法零误触打字！"
+                    "适用场景：Windows 开了 Beta UTF-8 导致 GBK 打字变问号，或使用纯单向键盘固件/手机直连蓝牙 HID 时防快捷键误触；先将电脑切换为【纯英文输入法】；",
+                    "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲命令或改文件后缀）；",
+                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途自动停顿约 2 秒等 PowerShell 启动，属正常现象）；",
+                    "完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Hook_Win.bat，同时弹出资源管理器高亮选中；",
+                    "双击 Airkey_Hook_Win.bat 启动（免管理员权限，静默驻留右下角托盘），并将手机编码模式切为「通用 · 钩子翻译」，之后无论 GBK/UTF-8 或中英文输入法都可直接零误触打字！"
                 )
             ),
             OfflineScriptOption(
                 id = "mac_hook",
                 title = "macOS 纯键盘翻译钩子（极简离线版）",
-                subtitle = "$macHookSub · 免手敲命令，自动存到「下载」",
+                subtitle = "$macHookSub · 空白终端免手敲，免切 Mac 输入法",
                 assetPath = ASSET_MAC_HOOK_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Hook_Mac.command",
-                autoTerminalRestoredFileName = "Airkey_Hook_Mac.command",
+                autoDeployMode = OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS,
+                restoredFileName = "Airkey_Hook_Mac.command",
                 steps = listOf(
-                    "将 Mac 切换为【英文输入法（ABC）】；",
-                    "按 Cmd+空格 搜「终端」打开一个空白终端窗口（不用自己敲任何命令）；",
-                    "点下方「3秒后开始输出」，点击一下空白终端窗口坐等自动完成；",
-                    "自动校验还原 ~/Downloads/Airkey_Hook_Mac.command 并弹出访达定位；双击启动后在「隐私与安全性 → 辅助功能」勾选终端，手机选「通用 · 钩子翻译」即可！"
+                    "适用场景：使用纯单向键盘固件、手机直连蓝牙 HID，或不开双向剪贴板助手时在 Mac 免切输入法直接打中文；先将 Mac 切换为【英文 ABC】输入法；",
+                    "按 Cmd + 空格 搜「终端」或 Terminal 回车，打开一个空白终端窗口（什么命令都不用自己敲）；",
+                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下空白终端窗口让光标落进去，随后放开鼠标键盘等待自动输入完成；",
+                    "传输结束会自动校验 SHA-256、在「下载」文件夹生成 Airkey_Hook_Mac.command、删临时文件并弹出访达定位（首次若弹窗询问访问「下载」文件夹点「好」即可）；",
+                    "双击 Airkey_Hook_Mac.command 启动，首次按提示前往「系统设置 → 隐私与安全性 → 辅助功能」勾选当前终端 App（勾选后自动开始监听），手机切为「通用 · 钩子翻译」即可保持日常简体拼音直接打中文！"
                 )
             )
         )
@@ -305,24 +316,51 @@ class OutputSessionController(
             return
         }
         val scriptLines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
-        val restoredMacFile = option.autoTerminalRestoredFileName
-        // macOS 空白终端免手敲部署：整条 heredoc + 校验解包 + 删临时文件 + 访达定位在单条复合语句中声明，
-        // 直到 EOF_AK 回车后才访问 ~/Downloads，避免首次触发 macOS 文件夹权限弹窗时吞掉后续按键。
-        val lines = if (restoredMacFile != null) {
-            buildList(scriptLines.size + 3) {
-                add("d=\"\$HOME/Downloads\"; f=\"\$d/${option.targetFileName}\"; o=\"\$d/$restoredMacFile\"")
-                add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
-                addAll(scriptLines)
-                add("EOF_AK")
+        val restoredFile = option.restoredFileName
+        // 离线免手敲部署分阶段构造：
+        // - macOS 空白终端：整条 heredoc + 校验解包 + 删临时文件 + 访达定位在单条复合语句中声明，直到 EOF_AK 回车后才触盘；
+        // - Windows 空白 cmd：先发 12 行短 set + powershell ReadLine() 接收器，停顿 2.2s 等老旧电脑拉起 PowerShell 后，
+        //   再仅发送纯 Base64 载荷 + EOF_AK，免临时文件、免记事本卡顿、直接落盘「下载」并弹出资源管理器高亮选中。
+        val stage1Lines: List<String>
+        val stage2Lines: List<String>
+        val stagePauseMs: Long
+        when (option.autoDeployMode) {
+            OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
+                val finalName = restoredFile ?: option.targetFileName
+                stage1Lines = buildList(scriptLines.size + 3) {
+                    add("d=\"\$HOME/Downloads\"; f=\"\$d/${option.targetFileName}\"; o=\"\$d/$finalName\"")
+                    add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
+                    addAll(scriptLines)
+                    add("EOF_AK")
+                }
+                stage2Lines = emptyList()
+                stagePauseMs = 0L
             }
-        } else {
-            scriptLines
+            OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
+                val finalName = restoredFile ?: option.targetFileName
+                val winCmdPlan = buildWinCmdAutoDeployPlan(scriptLines, finalName)
+                if (winCmdPlan != null) {
+                    stage1Lines = winCmdPlan.first
+                    stage2Lines = winCmdPlan.second
+                    stagePauseMs = 2200L
+                } else {
+                    stage1Lines = scriptLines
+                    stage2Lines = emptyList()
+                    stagePauseMs = 0L
+                }
+            }
+            OfflineAutoDeployMode.NONE -> {
+                stage1Lines = scriptLines
+                stage2Lines = emptyList()
+                stagePauseMs = 0L
+            }
         }
+        val totalLines = stage1Lines.size + stage2Lines.size
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始离线部署脚本：${restoredMacFile ?: option.targetFileName}（共 ${lines.size} 行，速度 ${speedLevel} 档）"
+            "开始离线部署脚本：${restoredFile ?: option.targetFileName}（共 $totalLines 行，速度 ${speedLevel} 档）"
         )
 
         val generation = ++outputGeneration
@@ -335,8 +373,8 @@ class OutputSessionController(
             paused = false,
             countdownSec = 3,
             sent = 0,
-            total = lines.size,
-            taskTitle = if (restoredMacFile != null) "自动部署 $restoredMacFile" else "释放 ${option.targetFileName}",
+            total = totalLines,
+            taskTitle = if (restoredFile != null) "自动部署 $restoredFile" else "释放 ${option.targetFileName}",
             unitLabel = "行",
             deviceLabel = targetDevice
         )
@@ -373,57 +411,39 @@ class OutputSessionController(
                 board.invalidateConfigSync()
                 overrodeTypingPrefs = true
 
-                if (board.supportsTextEscaped()) {
-                    // 老旧电脑记事本防卡死节拍：每批 ≤ 2 行（约 190 ASCII 字符）、单批在途并在批间留 60ms 给 Win32 记事本排空 UI 队列
-                    val commands = mutableListOf<String>()
-                    val endLines = mutableListOf<Int>()
-                    val batchSb = StringBuilder(220)
-                    var linesInBatch = 0
-                    for ((index, line) in lines.withIndex()) {
-                        val escaped = escapeForTextN(line) + "\\n"
-                        if (linesInBatch > 0 && (batchSb.length + escaped.length > 200 || linesInBatch >= 2)) {
-                            commands += "TEXTN:$batchSb"
-                            endLines += index
-                            batchSb.setLength(0)
-                            linesInBatch = 0
+                sendOfflineLinesChunked(
+                    board = board,
+                    lines = stage1Lines,
+                    sentOffset = 0,
+                    totalLines = totalLines,
+                    control = control
+                )
+                if (stage2Lines.isNotEmpty()) {
+                    if (stagePauseMs > 0L) {
+                        var waited = 0L
+                        while (waited < stagePauseMs) {
+                            control.checkpoint()
+                            if (control.cancelled) throw CancellationException("Output stopped")
+                            delay(100L)
+                            waited += 100L
                         }
-                        batchSb.append(escaped)
-                        linesInBatch++
                     }
-                    if (batchSb.isNotEmpty()) {
-                        commands += "TEXTN:$batchSb"
-                        endLines += lines.size
-                    }
-                    board.streamCommandsPipelined(
-                        commands = commands,
-                        maxInFlight = 1,
-                        timeoutMs = 25_000L,
-                        interBatchDelayMs = 60L,
-                        isPaused = { control.paused },
-                        isCancelled = { control.cancelled },
-                        onPauseWait = { control.checkpoint() },
-                        onCommandAck = { completedIdx ->
-                            control.onProgress?.invoke(endLines[completedIdx], lines.size)
-                        }
+                    sendOfflineLinesChunked(
+                        board = board,
+                        lines = stage2Lines,
+                        sentOffset = stage1Lines.size,
+                        totalLines = totalLines,
+                        control = control
                     )
-                } else {
-                    for ((index, line) in lines.withIndex()) {
-                        control.checkpoint()
-                        if (control.cancelled) throw CancellationException("Output stopped")
-                        if (line.isNotEmpty()) {
-                            val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
-                            if (resp.startsWith("ERR")) error(resp)
-                        }
-                        val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
-                        if (enterResp.startsWith("ERR")) error(enterResp)
-                        control.onProgress?.invoke(index + 1, lines.size)
-                        if ((index + 1) % 2 == 0) delay(50L)
-                    }
                 }
-                val doneMessage = if (restoredMacFile != null) {
-                    "已自动落盘 ~/Downloads/$restoredMacFile！请在访达中双击启动"
-                } else {
-                    "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行"
+
+                val doneMessage = when (option.autoDeployMode) {
+                    OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
+                        "已自动落盘「下载\\${restoredFile ?: option.targetFileName}」！请在弹出的资源管理器中双击启动"
+                    OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
+                        "已自动落盘 ~/Downloads/${restoredFile ?: option.targetFileName}！请在访达中双击启动"
+                    OfflineAutoDeployMode.NONE ->
+                        "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行"
                 }
                 finishOutput(generation, true, doneMessage)
             } catch (_: CancellationException) {
@@ -530,6 +550,101 @@ class OutputSessionController(
             }
         }
         return sb.toString()
+    }
+
+    /**
+     * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与纯 Base64 载荷，生成空白 cmd 免手敲两阶段指令：
+     * - stage1：12 行短 cmd set + powershell ReadLine() 接收器；
+     * - stage2：纯 Base64 行 + EOF_AK（无临时 Deploy_*.bat 文件，直接落盘 %USERPROFILE%\Downloads 并弹出资源管理器定位）。
+     */
+    private fun buildWinCmdAutoDeployPlan(
+        scriptLines: List<String>,
+        restoredFileName: String
+    ): Pair<List<String>, List<String>>? {
+        val hashLine = scriptLines.firstOrNull { it.startsWith("set \"H=") && it.endsWith("\"") } ?: return null
+        val sha256 = hashLine.removePrefix("set \"H=").removeSuffix("\"").trim()
+        if (sha256.length != 64) return null
+        val markerIdx = scriptLines.indexOf("---AKB64---")
+        if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
+        val b64Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+        if (b64Lines.isEmpty()) return null
+
+        val stage1 = listOf(
+            "set \"D=%USERPROFILE%\\Downloads\"",
+            "set \"O=%D%\\$restoredFileName\"",
+            "set \"H=$sha256\"",
+            "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim() -ne 'EOF_AK'){\$b+=\$x.Trim()};\"",
+            "set \"P=%P%\$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String(\$b));\"",
+            "set \"P=%P%\$cm=[IO.Compression.CompressionMode]0;\$ds=New-Object IO.Compression.DeflateStream(\$ms,\$cm);\"",
+            "set \"P=%P%\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
+            "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
+            "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
+            "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)\"",
+            "set \"P=%P%}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
+            "powershell -NoP -Ep Bypass -C \"%P%\""
+        )
+        val stage2 = buildList(b64Lines.size + 1) {
+            addAll(b64Lines)
+            add("EOF_AK")
+        }
+        return stage1 to stage2
+    }
+
+    /** 离线脚本防卡顿分批发送（每批 ≤ 2 行、单批在途、批间留 60ms 喘息，兼容新旧固件）。 */
+    private suspend fun sendOfflineLinesChunked(
+        board: BoardBleManager,
+        lines: List<String>,
+        sentOffset: Int,
+        totalLines: Int,
+        control: TextOutputControl
+    ) {
+        if (lines.isEmpty()) return
+        if (board.supportsTextEscaped()) {
+            val commands = mutableListOf<String>()
+            val endLines = mutableListOf<Int>()
+            val batchSb = StringBuilder(220)
+            var linesInBatch = 0
+            for ((index, line) in lines.withIndex()) {
+                val escaped = escapeForTextN(line) + "\\n"
+                if (linesInBatch > 0 && (batchSb.length + escaped.length > 200 || linesInBatch >= 2)) {
+                    commands += "TEXTN:$batchSb"
+                    endLines += sentOffset + index
+                    batchSb.setLength(0)
+                    linesInBatch = 0
+                }
+                batchSb.append(escaped)
+                linesInBatch++
+            }
+            if (batchSb.isNotEmpty()) {
+                commands += "TEXTN:$batchSb"
+                endLines += sentOffset + lines.size
+            }
+            board.streamCommandsPipelined(
+                commands = commands,
+                maxInFlight = 1,
+                timeoutMs = 25_000L,
+                interBatchDelayMs = 60L,
+                isPaused = { control.paused },
+                isCancelled = { control.cancelled },
+                onPauseWait = { control.checkpoint() },
+                onCommandAck = { completedIdx ->
+                    control.onProgress?.invoke(endLines[completedIdx], totalLines)
+                }
+            )
+        } else {
+            for ((index, line) in lines.withIndex()) {
+                control.checkpoint()
+                if (control.cancelled) throw CancellationException("Output stopped")
+                if (line.isNotEmpty()) {
+                    val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
+                    if (resp.startsWith("ERR")) error(resp)
+                }
+                val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
+                if (enterResp.startsWith("ERR")) error(enterResp)
+                control.onProgress?.invoke(sentOffset + index + 1, totalLines)
+                if ((index + 1) % 2 == 0) delay(50L)
+            }
+        }
     }
 
     /**

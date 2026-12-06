@@ -60,6 +60,12 @@ import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
 import kotlin.math.roundToInt
 
+enum class OfflineAutoDeployMode {
+    NONE,
+    WIN_CMD_DOWNLOADS,
+    MAC_TERMINAL_DOWNLOADS
+}
+
 data class OfflineScriptOption(
     val id: String,
     val title: String,
@@ -67,7 +73,8 @@ data class OfflineScriptOption(
     val assetPath: String,
     val targetFileName: String,
     val steps: List<String>,
-    val autoTerminalRestoredFileName: String? = null
+    val autoDeployMode: OfflineAutoDeployMode = OfflineAutoDeployMode.NONE,
+    val restoredFileName: String? = null
 )
 
 data class DebugReportState(
@@ -384,7 +391,7 @@ fun OfflineScriptDeploySheet(
         ) {
             OrionSheetHeader(
                 title = "离线部署电脑脚本",
-                subtitle = "100% 纯 ASCII 自校验引导脚本，防记事本乱码与丢字",
+                subtitle = "100% 纯 ASCII 自校验 · 空白终端/cmd 免手敲自动落盘「下载」",
                 icon = Icons.Rounded.Terminal,
                 accent = ExpressiveAccents.Pink
             )
@@ -430,26 +437,33 @@ fun OfflineScriptDeploySheet(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (current.autoTerminalRestoredFileName != null) {
-                                        "自动落盘：~/Downloads/${current.autoTerminalRestoredFileName}"
-                                    } else {
-                                        "目标文件：${current.targetFileName}"
+                                    text = when (current.autoDeployMode) {
+                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
+                                            "自动落盘：下载\\${current.restoredFileName ?: current.targetFileName}"
+                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
+                                            "自动落盘：~/Downloads/${current.restoredFileName ?: current.targetFileName}"
+                                        OfflineAutoDeployMode.NONE ->
+                                            "目标文件：${current.targetFileName}"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = cs.onSurface
                                 )
                                 Text(
-                                    text = if (current.autoTerminalRestoredFileName != null) {
-                                        when {
-                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，终端自动写入建议 6–8 档防丢键"
+                                    text = when (current.autoDeployMode) {
+                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
+                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白 cmd 自动写入建议调至 6–8 档防丢键"
                                             speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
-                                            else -> "当前 ${speedLevel} 档，免手敲命令，自动校验落盘到「下载」并定位文件"
+                                            else -> "当前 ${speedLevel} 档，空白 cmd 免手敲，自动落盘「下载」并弹窗定位"
                                         }
-                                    } else {
-                                        when {
-                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑记事本建议调至 6–8 档更稳"
-                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快（已含防卡顿喘息）"
-                                            else -> "当前 ${speedLevel} 档，已开启极简包 + 记事本防卡顿节拍"
+                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
+                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白终端自动写入建议调至 6–8 档防丢键"
+                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
+                                            else -> "当前 ${speedLevel} 档，空白终端免手敲，自动落盘「下载」并弹出访达定位"
+                                        }
+                                        OfflineAutoDeployMode.NONE -> when {
+                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑建议调至 6–8 档更稳"
+                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快"
+                                            else -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
                                         }
                                     },
                                     style = MaterialTheme.typography.labelSmall,

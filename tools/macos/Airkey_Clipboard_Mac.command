@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Airkey ESP32-S3-Zero macOS 单文件双向剪贴板脚本（纯系统 python3 + IOKit，零第三方依赖）
+# Airkey ESP32-S3-Zero macOS 单文件双向剪贴板脚本（纯系统 python3 + IOKit + Carbon 热键，零第三方依赖）
 #
 # 用法：
-#   1. 在 macOS 自带「快捷指令 Shortcuts」里新建「运行 Shell 脚本」，填入本文件绝对路径，
-#      并绑定全局快捷键 Control+Option+C：
-#      触发后自动复制当前选中文字并发送到手机（未选中则发送当前剪贴板）。
-#   2. 在 Finder 直接双击本文件：自动检测板子状态并打开简洁测试菜单。
+#   1. 在 Finder 直接双击本文件：自动开启【手机 → Mac 瞬发粘贴】与原生全局快捷键【Control + Option + C → 发送到手机】；
+#      无需配置「快捷指令」，且免「输入监控/辅助功能」权限即可响应热键（若为终端勾选一次辅助功能，还可选中文字免按 Cmd+C 直接传）。
+#   2. 仍兼容 macOS「快捷指令 Shortcuts」管道调用（无终端运行时自动发送选中文本或剪贴板）。
 
 PY_BIN=""
 for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" /usr/bin/python3; do
@@ -589,11 +588,198 @@ def simulate_cmd_c(notify_on: bool = False) -> bool:
     return True
 
 
-def notify(title: str, message: str, enabled: bool = True):
+class _EventHotKeyID(ctypes.Structure):
+    _fields_ = [("signature", ctypes.c_uint32), ("id", ctypes.c_uint32)]
+
+
+class _EventTypeSpec(ctypes.Structure):
+    _fields_ = [("eventClass", ctypes.c_uint32), ("eventKind", ctypes.c_uint32)]
+
+
+_CarbonEventHandler = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+
+
+def is_accessibility_trusted() -> bool:
+    try:
+        appserv = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        appserv.AXIsProcessTrusted.argtypes = []
+        appserv.AXIsProcessTrusted.restype = ctypes.c_bool
+        return bool(appserv.AXIsProcessTrusted())
+    except Exception:
+        return False
+
+
+def post_clean_cmd_c() -> bool:
+    """在已具备辅助功能权限时，等待物理 Control/Option 松开后注入纯净 Cmd+C。"""
+    try:
+        cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        cg.CGEventSourceFlagsState.argtypes = [ctypes.c_int32]
+        cg.CGEventSourceFlagsState.restype = ctypes.c_uint64
+        cg.CGEventSourceCreate.argtypes = [ctypes.c_int32]
+        cg.CGEventSourceCreate.restype = ctypes.c_void_p
+        cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+        cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+        cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+
+        # 等待用户松开触发热键的 Control (0x40000) / Option (0x80000)，最长 0.35s
+        dl = time.monotonic() + 0.35
+        while time.monotonic() < dl:
+            if (cg.CGEventSourceFlagsState(0) & 0x000C0000) == 0:
+                break
+            time.sleep(0.015)
+
+        src = cg.CGEventSourceCreate(1)  # kCGEventSourceStateHIDSystemState
+        try:
+            for down in (True, False):
+                ev = cg.CGEventCreateKeyboardEvent(src, 8, down)  # kVK_ANSI_C = 8
+                if ev:
+                    cg.CGEventSetFlags(ev, 0x00100000)  # kCGEventFlagMaskCommand
+                    cg.CGEventPost(0, ev)  # kCGHIDEventTap
+                    cf.CFRelease(ev)
+        finally:
+            if src:
+                cf.CFRelease(src)
+        time.sleep(0.14)
+        return True
+    except Exception:
+        return False
+
+
+class MacGlobalHotkey:
+    """macOS 原生 Carbon RegisterEventHotKey（免辅助功能/输入监控权限全局注册 Control+Option+C）。"""
+
+    KVK_ANSI_C = 8
+    MOD_CTRL_OPT = 0x1000 | 0x0800  # controlKey | optionKey
+    EVENT_CLASS_KEYBOARD = 0x6B657962  # 'keyb'
+    EVENT_HOTKEY_PRESSED = 6
+
+    def __init__(self):
+        self.carbon = None
+        self.active = False
+        self._disp = None
+        self._hk_ref = ctypes.c_void_p()
+        self._handler_ref = ctypes.c_void_p()
+        self._fired = False
+        self._cb = _CarbonEventHandler(self._on_event)
+
+    def _on_event(self, _next, _evt, _ud):
+        self._fired = True
+        return 0
+
+    def open(self) -> tuple[bool, str]:
+        try:
+            c = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+            c.GetApplicationEventTarget.argtypes = []
+            c.GetApplicationEventTarget.restype = ctypes.c_void_p
+            c.GetEventDispatcherTarget.argtypes = []
+            c.GetEventDispatcherTarget.restype = ctypes.c_void_p
+            c.RegisterEventHotKey.argtypes = [
+                ctypes.c_uint32,
+                ctypes.c_uint32,
+                _EventHotKeyID,
+                ctypes.c_void_p,
+                ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            c.RegisterEventHotKey.restype = ctypes.c_int32
+            c.UnregisterEventHotKey.argtypes = [ctypes.c_void_p]
+            c.UnregisterEventHotKey.restype = ctypes.c_int32
+            c.InstallEventHandler.argtypes = [
+                ctypes.c_void_p,
+                _CarbonEventHandler,
+                ctypes.c_uint32,
+                ctypes.POINTER(_EventTypeSpec),
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            c.InstallEventHandler.restype = ctypes.c_int32
+            c.RemoveEventHandler.argtypes = [ctypes.c_void_p]
+            c.RemoveEventHandler.restype = ctypes.c_int32
+            c.ReceiveNextEvent.argtypes = [
+                ctypes.c_uint32,
+                ctypes.POINTER(_EventTypeSpec),
+                ctypes.c_double,
+                ctypes.c_bool,
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            c.ReceiveNextEvent.restype = ctypes.c_int32
+            c.GetEventClass.argtypes = [ctypes.c_void_p]
+            c.GetEventClass.restype = ctypes.c_uint32
+            c.GetEventKind.argtypes = [ctypes.c_void_p]
+            c.GetEventKind.restype = ctypes.c_uint32
+            c.SendEventToEventTarget.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            c.SendEventToEventTarget.restype = ctypes.c_int32
+            c.ReleaseEvent.argtypes = [ctypes.c_void_p]
+            c.ReleaseEvent.restype = None
+
+            target = c.GetApplicationEventTarget()
+            self._disp = c.GetEventDispatcherTarget()
+            if not target or not self._disp:
+                return False, "WindowServer 不可用"
+            spec = _EventTypeSpec(self.EVENT_CLASS_KEYBOARD, self.EVENT_HOTKEY_PRESSED)
+            st_h = c.InstallEventHandler(target, self._cb, 1, ctypes.byref(spec), None, ctypes.byref(self._handler_ref))
+            if st_h != 0:
+                return False, f"InstallEventHandler 失败 ({st_h})"
+            hk_id = _EventHotKeyID(0x414B4350, 1)  # 'AKCP'
+            st_r = c.RegisterEventHotKey(self.KVK_ANSI_C, self.MOD_CTRL_OPT, hk_id, target, 0, ctypes.byref(self._hk_ref))
+            if st_r != 0:
+                self.close()
+                return False, f"Control+Option+C 可能已被其他软件占用 (err={st_r})"
+            self.carbon = c
+            self.active = True
+            return True, "Control+Option+C 全局热键已就绪"
+        except Exception as e:
+            return False, str(e)
+
+    def poll(self) -> bool:
+        if not self.active or self.carbon is None:
+            return False
+        evt = ctypes.c_void_p()
+        c = self.carbon
+        while c.ReceiveNextEvent(0, None, 0.0, True, ctypes.byref(evt)) == 0 and evt.value:
+            if c.GetEventClass(evt) == self.EVENT_CLASS_KEYBOARD and c.GetEventKind(evt) == self.EVENT_HOTKEY_PRESSED:
+                self._fired = True
+            c.SendEventToEventTarget(evt, self._disp)
+            c.ReleaseEvent(evt)
+        if self._fired:
+            self._fired = False
+            return True
+        return False
+
+    def close(self):
+        c = self.carbon
+        if c is not None:
+            if self._hk_ref.value:
+                try:
+                    c.UnregisterEventHotKey(self._hk_ref)
+                except Exception:
+                    pass
+                self._hk_ref = ctypes.c_void_p()
+            if self._handler_ref.value:
+                try:
+                    c.RemoveEventHandler(self._handler_ref)
+                except Exception:
+                    pass
+                self._handler_ref = ctypes.c_void_p()
+        self.active = False
+        self.carbon = None
+
+
+def notify(title: str, message: str, enabled: bool = True, nonblocking: bool = False):
     if not enabled:
         return
     script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
-    subprocess.run(["osascript", "-e", script, title, message], capture_output=True, check=False)
+    cmd = ["osascript", "-e", script, title, message]
+    if nonblocking:
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+    else:
+        subprocess.run(cmd, capture_output=True, check=False)
 
 
 def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
@@ -685,29 +871,45 @@ def run_self_test() -> int:
 
     api = _MacIOKit()
     assert api.iokit.IOHIDManagerCreate is not None
-    print(f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, paste-push OK, IOKit OK.")
+    hk = MacGlobalHotkey()
+    hk_ok, hk_msg = hk.open()
+    if hk_ok:
+        hk.close()
+    print(
+        f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, "
+        f"paste-push OK, IOKit OK, CarbonHotKey={'OK' if hk_ok else 'SKIP(' + hk_msg + ')'}."
+    )
     return 0
 
 
 def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
-    script_path = os.environ.get("AIRKEY_SCRIPT_PATH", "Airkey_Clipboard_Mac.command")
+    hk = MacGlobalHotkey()
+    hk_ok, hk_msg = hk.open()
+    ax_trusted = is_accessibility_trusted()
     print("=" * 66)
-    print("  Airkey ESP32-S3-Zero macOS 双向瞬发助手（手机秒贴 + 剪贴板回传）")
+    print("  Airkey ESP32-S3-Zero macOS 双向瞬发助手（手机秒贴 + 全局热键回传）")
     print("=" * 66)
     if interactive:
-        print("已自动开启【手机 → Mac 瞬发粘贴】监听（保持本窗口打开即可，最小化不影响）：")
-        print("  • 手机点击发送 → 约 0.1~0.3 秒整段秒贴进当前光标（免辅助功能权限）")
-        print("  • 快捷键配置：在「快捷指令」里新建「运行 Shell 脚本」，填入：")
-        print(f'    "{script_path}"')
+        print("已自动开启双向模式（保持本窗口打开即可，最小化不影响）：")
+        print("  • 手机 → Mac：手机点击发送 → 约 0.1~0.3 秒整段秒贴进当前光标")
+        if hk_ok:
+            if ax_trusted:
+                print("  • Mac → 手机：任意窗口选中文字直接按【Control + Option + C】自动复制并秒传手机")
+            else:
+                print("  • Mac → 手机：先 Cmd+C 复制，再在任意窗口按【Control + Option + C】秒传手机（免权限）")
+                print("    （提示：若想省去先按 Cmd+C，在「隐私与安全性 → 辅助功能」勾选终端后重开即可）")
+        else:
+            print(f"  • [WARN] 全局快捷键未启用：{hk_msg}（仍可用终端 [s] 或 [w] 发送）")
         print("  • 控制台命令（输入字母回车）：[s] 发剪贴板给手机  [p] 检测状态  [w] 开关Cmd+C自动发  [q] 退出")
         print("-" * 66)
     else:
-        print("已启动后台监听模式（按 Ctrl+C 退出）...")
+        print(f"已启动后台监听模式（热键：{hk_msg}，按 Ctrl+C 退出）...")
 
     hid: AirkeyMacHid | None = None
     asm = PastePushAssembler()
     last_hb = 0.0
     last_connect_try = 0.0
+    last_hk_ts = 0.0
     watch_enabled = False
     last_clip = read_clipboard()
     last_pasted_text = ""
@@ -783,12 +985,25 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                             last_clip = cur
                             ok, msg = hid.send_text(cur)
                             print(f"[{'OK' if ok else 'FAIL'}] Cmd+C 自动发送：{msg}", flush=True)
-                            notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on)
+                            notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
                 except Exception as e:
                     print(f"[WARN] USB 连接中断，等待重新插回板子... ({e})", flush=True)
                     close_hid(send_offline=False)
                     disconnected_announced = True
                     last_connect_try = now
+
+            if hk.poll() and (now - last_hk_ts >= 0.35):
+                last_hk_ts = now
+                if hid is None:
+                    print("[WARN] 快捷键触发：ESP32-S3-Zero 未连接，无法发送", flush=True)
+                    notify("Airkey 未连接", "请先插入双向固件 ESP32-S3-Zero", notify_on, nonblocking=True)
+                else:
+                    if is_accessibility_trusted():
+                        post_clean_cmd_c()
+                    txt = read_clipboard()
+                    ok, msg = hid.send_text(txt)
+                    print(f"[{'OK' if ok else 'FAIL'}] Control+Option+C：{msg}", flush=True)
+                    notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
 
             if interactive:
                 try:
@@ -821,6 +1036,7 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
     except KeyboardInterrupt:
         print("\n已停止 Airkey 助手。")
     finally:
+        hk.close()
         close_hid(send_offline=True)
     return 0
 

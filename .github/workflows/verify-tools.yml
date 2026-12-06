@@ -41,6 +41,74 @@ jobs:
           fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" scripts\offline_templates\Airkey_Hook_Win_Lite.bat >nul
           echo [OK] Offline Windows lite bootstraps extracted and matched templates byte-for-byte!
 
+      - name: Simulate Windows blank cmd zero-typing auto-deploy into Downloads
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $fakeProfile = Join-Path $env:TEMP "ak_cmd_profile"
+          if (Test-Path $fakeProfile) { Remove-Item $fakeProfile -Recurse -Force }
+          New-Item -ItemType Directory -Path $fakeProfile | Out-Null
+
+          $cases = @(
+            @{ Boot = "android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat"; Out = "Airkey_Clipboard_Win.bat"; Tpl = "scripts\offline_templates\Airkey_Clipboard_Win_Lite.bat" },
+            @{ Boot = "android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat"; Out = "Airkey_Hook_Win.bat"; Tpl = "scripts\offline_templates\Airkey_Hook_Win_Lite.bat" }
+          )
+          foreach ($c in $cases) {
+            $lines = (Get-Content -LiteralPath $c.Boot -Raw -Encoding Ascii) -replace "`r`n", "`n" -split "`n"
+            $hLine = $lines | Where-Object { $_ -like 'set "H=*' } | Select-Object -First 1
+            $sha = $hLine.Substring(7, $hLine.Length - 8).Trim()
+            $mIdx = [Array]::IndexOf($lines, "---AKB64---")
+            $b64 = $lines[($mIdx + 1)..($lines.Length - 1)] | Where-Object { $_.Trim().Length -gt 0 }
+
+            # Exact stage1 + stage2 lines emitted by Android OutputSessionController.buildWinCmdAutoDeployPlan()
+            $stage1 = @(
+              'set "D=%USERPROFILE%\Downloads"',
+              ('set "O=%D%\' + $c.Out + '"'),
+              ('set "H=' + $sha + '"'),
+              'set "P=try{$b='''';while(($x=[Console]::In.ReadLine()) -ne $null -and $x.Trim() -ne ''EOF_AK''){$b+=$x.Trim()};"',
+              'set "P=%P%$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String($b));"',
+              'set "P=%P%$cm=[IO.Compression.CompressionMode]0;$ds=New-Object IO.Compression.DeflateStream($ms,$cm);"',
+              'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);$r=$os.ToArray();"',
+              'set "P=%P%$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r)) -replace ''-'','''').ToLower();"',
+              'set "P=%P%if($s -ne $env:H){throw ''SHA mismatch''};if(-not (Test-Path $env:D)){md $env:D|Out-Null};"',
+              'set "P=%P%[IO.File]::WriteAllBytes($env:O,$r);Write-Host (''[OK] ''+$env:O);Start-Process explorer (''/select,''+[char]34+$env:O+[char]34)"',
+              'set "P=%P%}catch{Write-Host (''[FAIL] ''+$_.Exception.Message);exit 1}"',
+              'powershell -NoP -Ep Bypass -C "%P%"'
+            )
+            $stage1Path = Join-Path $fakeProfile ("stage1_" + $c.Out + ".cmd")
+            [IO.File]::WriteAllLines($stage1Path, $stage1, [Text.Encoding]::ASCII)
+            $stage2 = $b64 + @('EOF_AK')
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = "cmd.exe"
+            $psi.Arguments = '/Q /C "' + $stage1Path + '"'
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.EnvironmentVariables["USERPROFILE"] = $fakeProfile
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $outTask = $proc.StandardOutput.ReadToEndAsync()
+            $errTask = $proc.StandardError.ReadToEndAsync()
+            foreach ($ln in $stage2) { $proc.StandardInput.WriteLine($ln) }
+            $proc.StandardInput.Close()
+            $proc.WaitForExit()
+            $stdout = $outTask.Result
+            $stderr = $errTask.Result
+            if ($proc.ExitCode -ne 0) {
+              throw "cmd auto-deploy failed for $($c.Out): rc=$($proc.ExitCode) out=$stdout err=$stderr"
+            }
+            $outPath = Join-Path (Join-Path $fakeProfile "Downloads") $c.Out
+            if (-not (Test-Path $outPath)) { throw "Missing output file: $outPath (out=$stdout)" }
+            $gotBytes = [IO.File]::ReadAllBytes($outPath)
+            $expBytes = [IO.File]::ReadAllBytes((Resolve-Path $c.Tpl).Path)
+            if ($gotBytes.Length -ne $expBytes.Length) { throw "Size mismatch for $($c.Out)" }
+            for ($i = 0; $i -lt $gotBytes.Length; $i++) {
+              if ($gotBytes[$i] -ne $expBytes[$i]) { throw "Byte mismatch at $i for $($c.Out)" }
+            }
+            Write-Host "[OK] Blank cmd auto-deploy verified byte-for-byte -> Downloads\$($c.Out) ($($gotBytes.Length)B)" -ForegroundColor Green
+          }
+
       - name: Compile and runtime-test extracted Windows offline lite C# scripts in PowerShell 5.1
         shell: powershell
         run: |
@@ -164,6 +232,11 @@ jobs:
           ef = bytearray(64); ef[0]=0xCC; ef[1]=3; ef[2]=9; ef[3]=1; ef[4]=crc&255; ef[5]=crc>>8
           assert asm.feed(bytes(ef)) == ("OK", 9, sample)
           assert ns["IO"]().i.IOHIDManagerCreate is not None
+          hk = ns["HK"]()
+          if hk.open():
+              assert hk.poll() is False
+              hk.close()
+              assert hk.on is False
 
           # 2. Runtime test extracted macOS Hook Lite
           hook_p = tdp / "Airkey_Hook_Mac.command"
