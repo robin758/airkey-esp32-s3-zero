@@ -53,7 +53,7 @@ jobs:
           Add-Type -TypeDefinition $clipCs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")
           $crc = [AKC.H]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"))
           if ($crc -ne 0x29B1) { throw "AKC CRC mismatch: $crc" }
-          $sample = ("患者男，BP 120/80，SpO2 98%。`n" * 6)
+          $sample = (([char]0x60A3) + ([char]0x8005) + " BP 120/80 SpO2 98%" + ([char]0x3002) + "`n") * 6
           $u8 = [System.Text.Encoding]::UTF8.GetBytes($sample)
           $scrc = [AKC.H]::Crc($u8)
           $asm = New-Object AKC.A
@@ -83,7 +83,7 @@ jobs:
           $hcrc = [AKH.C]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"), 0, 9)
           if ($hcrc -ne 0x29B1) { throw "AKH CRC mismatch" }
           # Encode sample in PS using RFC4648 Base32 + CRC16-BE, feed through AKH.F FSM and decode with AKH.C.Dec
-          $txt = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。`n第一行`tTab对齐`nEmoji😀测试!"
+          $txt = ([char]0x60A3) + ([char]0x8005) + "62; SpO" + ([char]0x2082) + " 98%, kg/m" + ([char]0x00B2) + "`nLine1`tTab`nEmoji" + [char]::ConvertFromUtf32(0x1F600) + "!"
           $tu8 = [System.Text.Encoding]::UTF8.GetBytes($txt)
           $tcrc = [AKH.C]::Crc($tu8, 0, $tu8.Length)
           $full = New-Object byte[] ($tu8.Length + 2)
