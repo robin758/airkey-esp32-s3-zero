@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-06（续三）｜跨平台纯键盘「翻译钩子」与极简 2 项编码方案（Commits `e3e7515` + `639bc74` + `145a994` + `9695836` / `v4.2.0`）
+
+- **架构决策与痛点根治（方案 B · 极简 2 项编码）**：
+  - 针对纯键盘模式下 Windows 开启 16 进制 Unicode（`Alt+小键盘++A~F`）在浏览器/HIS/Office 中反复误触 `Alt+D/E/F` 快捷键、开启 Beta UTF-8 后 GBK Alt 码失效，以及 macOS 十六进制需要切输入法的问题，正式设计并落地统一跨平台纯键盘 **Airkey Hook Protocol v1**：`[F19 (0x6E)] + Base32(UTF-8 字节 || CRC16-CCITT-FALSE 2B 大端) + [F20 (0x6F)]`（选用 `F19/F20` 因实测 macOS `HIToolbox/Events.h` 不含 `kVK_F21..F24`；载荷仅用 32 个无 Shift 键 `a–z` + `2–7`，全程无任何修饰键、免疫 CapsLock 与中英文输入法）；
+  - 彻底移除 Windows/macOS 十六进制编码路径与 `Airkey_Enable_Win_Hex.bat`，编码设置极简收敛为 **2 项**：① `Windows · GBK（十进制）`（`UMOD:2`，默认中文 Win 零脚本裸机）；② `通用 · 钩子翻译（Win / Mac 零误触）`（`UMOD:4`，同时抗 Win UTF-8 与免切 macOS 输入法，并同时兼容 `keyboard_only` 纯键盘固件、`bidirectional_hid` 固件与手机蓝牙直连 HID）；双向剪贴板瞬发粘贴在线时 UI 提示自动绕过编码。
+- **PC 端双平台零依赖单文件翻译钩子与 4 项纯 ASCII 离线部署（`e3e7515` / `9695836`）**：
+  - 新增 `tools/windows/Airkey_Hook_Win.bat`（CRLF，免管理员，PowerShell 5.1 + C# 5.0 `WH_KEYBOARD_LL` 低级键盘钩子 + 独立后台线程 `SendInput(KEYEVENTF_UNICODE)` + 40B/28B 完整 `INPUT` 联合体 + `dwExtraInfo=0x414B484B` 防回环 + 吞键表对称屏蔽 KeyUp + `\n`→`VK_RETURN`/`\t`→`VK_TAB`/代理对处理 + `Esc`/1.5s 超时安全阀 + 32×32 GDI+ Airkey 托盘图标 + `--self-test`）；
+  - 新增 `tools/macos/Airkey_Hook_Mac.command`（纯系统 `python3` + `ctypes` 调 `CoreGraphics CGEventTap` + 核对自 macOS SDK 的 32 个物理 ANSI 键码表 + `CGEventKeyboardSetUnicodeString` ≤16 `UniChar` 码点安全分片 + `kCGEventSourceUserData` 防回环 + 超时自动重新启用 Tap + 首次自动弹窗并轮询等待「辅助功能」授权 + `--self-test`）；
+  - 更新 `scripts/gen_android_bootstrap_assets.py` 与 `.github/workflows/verify-tools.yml`：自动打包全部 4 个纯 ASCII 带 SHA-256 校验的离线引导脚本至 `android/app/src/main/assets/pc_scripts/`（`Deploy_Airkey_Win.bat` / `Deploy_Airkey_Mac.command` / `Deploy_Airkey_Hook_Win.bat` 173 行 / `Deploy_Airkey_Hook_Mac.command` 163 行），CI 在 `windows-latest` 与 `macos-latest` 自动执行 4 份脚本自检与逐字节还原验证（踩坑修复：`cmd` 中未转义 `&` 导致最后一行 `echo` 报错，提交 `9695836` 改为 `and` 后全绿）。
+- **ESP32-S3-Zero 固件与手机直连蓝牙 HID 实现 `UMOD:4`（`639bc74` / `145a994`）**：
+  - `firmware/main/bridge.c`：将 `crc16_ccitt()` 移出 `#if ENABLE_BIDIRECTIONAL_HID` 供双 Profile 共享，新增 `KEY_F19`/`KEY_F20`、`UNI_MODE_HOOK = 4` 与按 48 字节码点边界分片的 `send_hook_utf8_chunk()`（打字不反转 CapsLock Shift、遇急停立即终止不发 `F20`），上报 `STATUS:CAPS=TEXTN,HOOK`；NVS 旧值 `1` 平滑迁移至 `4`，保留 `MAC_HEX` 静默回 `"OK"` 兼容旧 App，同步清理 `CMakeLists.txt` / `build-firmware.yml` / `build_zero.sh` 中废弃的 `DEFAULT_HEX_MODE_FOR_MACOS`；本机用 `clang` 实测 C 编码器与 Python 钩子解码器逐字节一致；
+  - `TypingEngine.kt` / `HidProtocol.kt` / `KeyboardRuntime.kt`：补齐手机直连蓝牙 HID 的 `MODE_HOOK = 4` 完整帧发送与 `KEY_F19`/`KEY_F20` 支持。
+- **Android 端精简 UI、离线部署防冲突保护与 `v4.2.0` 升版（`145a994`）**：
+  - `SettingsTabScreen.kt` / `ExpressiveSheets.kt` / `ExpressiveComponents.kt` / `LiteKeyboardActivity.kt` / `LiteWorkspaceDialogs.kt` / `OutputSessionController.kt` / `BoardBleManager.kt` / `OutputRouter.kt` / `PcClipboardStore.kt`：移除 `macHexEnabled` 全链路状态与 3 选 1 卡片，界面精简为 2 张编码卡片 + 瞬发粘贴就绪提示条 + 一键部署翻译钩子直达入口；快捷组合键 `⌘A/⌘Z` 改为按实际识别的宿主机系统（`effectiveDetectedOs == "MAC"`）判断；系统自动切码改为 `MAC → 通用·钩子翻译`、`WIN → Windows·GBK`；关键防呆修复：`launchOfflineScriptDeploy` 在释放纯 ASCII 引导脚本期间强制下发 `UMOD:2` + `ASCII_ALT:0` 并在结束后恢复原编码，确保已切到钩子模式时仍可正常把脚本打进记事本/终端；
+  - `android/app/build.gradle` 按语义化新特性递增至 `versionName "4.2.0"` / `versionCode 40047`。
+- **云端三端 CI 全绿与本地 `dist/` SHA-256 核验**：
+  - `Verify PC Scripts`（Commit `9695836`，Run `47657767444`）：Windows & macOS 双钩子 + 双剪贴板助手 + 4 个离线引导脚本逐字节校验全绿；
+  - `Build ESP32-S3-Zero Firmware`（Commit `639bc74` / `145a994`，Run `47657447983`）：双向整包 `5d129b8cc722174bb991dcabb6e55614b10af5929b02d972e34bc3aa943b6076`、纯单向整包 `f870db62ea7dc5d6c0bc4bf32987f7864e2a97bec46068f12408435de9ebcae7`；
+  - `Build Airkey Android APK`（Commit `145a994`，Run `47657447928`，2m56s）：`Airkey-Bidirectional-v4.2.0.apk`（6.1 MB，SHA-256 `ea3b08502f410e9c4bf407593111e8cf45ae9bd39a43b3437bad1369d423045a`）；以上产物均已拉回本地 `dist/` 并经 `shasum -a 256 -c` 校验 `OK`（待真机刷固件、装包与 Win/Mac 端到端实测验收）。
+
+---
+
 ## 2026-12-06（续二）｜全栈稳定性加固（BLE 串行配置防 ACK 错位 / 固件节拍状态回报与 Win Hex `+` 键修复）、编辑页性能优化与超大 UI 文件拆分（Commits `510bc01` + `aa0b127` / `v4.1.1`）
 
 - **固件稳定性加固**（`firmware/main/bridge.c`）：
