@@ -127,6 +127,7 @@ class OutputSessionController(
         speedLevel: Int,
         asciiAltEnabled: Boolean,
         macHexEnabled: Boolean,
+        keyRollingEnabled: Boolean = false,
         instantPasteEnabled: Boolean = true,
         singleLineSafeEnabled: Boolean = false,
         fallbackDeviceName: String?,
@@ -174,7 +175,7 @@ class OutputSessionController(
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档${if (singleLineSafeEnabled) "，单行防回车" else ""}，通道=${
+            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档${if (keyRollingEnabled && terminal.isBoard) "，滚键" else ""}${if (singleLineSafeEnabled) "，单行防回车" else ""}，通道=${
                 when {
                     !terminal.isBoard -> "直连HID"
                     canTryInstantPaste -> "ESP32·瞬发粘贴优先"
@@ -248,7 +249,8 @@ class OutputSessionController(
                         unicodeMode = unicodeMode,
                         speedLevel = speedLevel,
                         asciiAltEnabled = asciiAltEnabled,
-                        macHexEnabled = macHexEnabled
+                        macHexEnabled = macHexEnabled,
+                        keyRollingEnabled = keyRollingEnabled
                     )
                     finishOutput(generation, true, "发送完成：$total / $total 字")
                 } catch (_: CancellationException) {
@@ -343,16 +345,50 @@ class OutputSessionController(
                 board.invalidateConfigSync()
                 disabledAsciiAlt = true
 
-                for ((index, line) in lines.withIndex()) {
-                    control.checkpoint()
-                    if (control.cancelled) throw CancellationException("Output stopped")
-                    if (line.isNotEmpty()) {
-                        val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
-                        if (resp.startsWith("ERR")) error(resp)
+                if (board.supportsTextEscaped()) {
+                    // 新固件支持 TEXTN: 内嵌换行 + 2-in-flight 流水线：每批合包至 ~260 ASCII 字节，消除 498 次行间往返停顿
+                    val commands = mutableListOf<String>()
+                    val endLines = mutableListOf<Int>()
+                    val batchSb = StringBuilder(300)
+                    var linesInBatch = 0
+                    for ((index, line) in lines.withIndex()) {
+                        val escaped = escapeForTextN(line) + "\\n"
+                        if (linesInBatch > 0 && (batchSb.length + escaped.length > 260 || linesInBatch >= 4)) {
+                            commands += "TEXTN:$batchSb"
+                            endLines += index
+                            batchSb.setLength(0)
+                            linesInBatch = 0
+                        }
+                        batchSb.append(escaped)
+                        linesInBatch++
                     }
-                    val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
-                    if (enterResp.startsWith("ERR")) error(enterResp)
-                    control.onProgress?.invoke(index + 1, lines.size)
+                    if (batchSb.isNotEmpty()) {
+                        commands += "TEXTN:$batchSb"
+                        endLines += lines.size
+                    }
+                    board.streamCommandsPipelined(
+                        commands = commands,
+                        maxInFlight = if (speedLevel >= 4) 2 else 1,
+                        timeoutMs = 25_000L,
+                        isPaused = { control.paused },
+                        isCancelled = { control.cancelled },
+                        onPauseWait = { control.checkpoint() },
+                        onCommandAck = { completedIdx ->
+                            control.onProgress?.invoke(endLines[completedIdx], lines.size)
+                        }
+                    )
+                } else {
+                    for ((index, line) in lines.withIndex()) {
+                        control.checkpoint()
+                        if (control.cancelled) throw CancellationException("Output stopped")
+                        if (line.isNotEmpty()) {
+                            val resp = board.sendCommandAwait("TEXT:$line", timeoutMs = 25_000)
+                            if (resp.startsWith("ERR")) error(resp)
+                        }
+                        val enterResp = board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
+                        if (enterResp.startsWith("ERR")) error(enterResp)
+                        control.onProgress?.invoke(index + 1, lines.size)
+                    }
                 }
                 finishOutput(generation, true, "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行")
             } catch (_: CancellationException) {
@@ -441,10 +477,27 @@ class OutputSessionController(
         }
     }
 
+    /** 将纯文本转为固件 TEXTN: 转义载荷（仅转义 \\ / \n / \t，UTF-8 中文零膨胀） */
+    private fun escapeForTextN(raw: String): String {
+        val sb = StringBuilder(raw.length + 8)
+        for (i in raw.indices) {
+            when (val ch = raw[i]) {
+                '\\' -> sb.append("\\\\")
+                '\n' -> sb.append("\\n")
+                '\t' -> sb.append("\\t")
+                '\r' -> {}
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
     /**
-     * 高速分批发送至 ESP32-S3-Zero（随速度档动态调节批次大小，高速档单包可装 48 字 / 180B）：
-     * 配合固件 1000Hz USB HID 轮询 + BLE 高速连接间隔 + 按需配置同步，消除起手卡顿与批次停顿，
-     * 同时保留 STOP 插队急停的毫秒级打断能力。
+     * 高速流式分批发送至 ESP32-S3-Zero：
+     * - 固件支持 TEXTN: 时将多行换行/Tab 直接内嵌于单条指令并启用 2-in-flight BLE 滑动窗口预喂，
+     *   配合固件 1000Hz TinyUSB 帧完成事件同步，彻底消灭批间与换行往返停顿；
+     * - 连接未升级旧固件时自动无感回退 TEXT: + KEY:ENTER，100% 向下兼容；
+     * - 暂停立即停止预喂、STOP 仍具备毫秒级清缓冲急停能力。
      */
     private suspend fun sendToBoardControlled(
         context: Context,
@@ -453,7 +506,8 @@ class OutputSessionController(
         unicodeMode: Int,
         speedLevel: Int,
         asciiAltEnabled: Boolean,
-        macHexEnabled: Boolean
+        macHexEnabled: Boolean,
+        keyRollingEnabled: Boolean = false
     ) {
         val board = BoardLink.get(context)
         if (!board.isConnected()) error("当前设备尚未连接")
@@ -461,7 +515,8 @@ class OutputSessionController(
             speedLevel = speedLevel,
             unicodeMode = unicodeMode,
             asciiAltEnabled = asciiAltEnabled,
-            macHexEnabled = macHexEnabled
+            macHexEnabled = macHexEnabled,
+            keyRollingEnabled = keyRollingEnabled
         )
 
         val (maxCp, maxBytes) = when {
@@ -472,50 +527,94 @@ class OutputSessionController(
 
         val codePoints = text.codePoints().toArray()
         val total = codePoints.size
-        var idx = 0
-        val sb = StringBuilder(maxCp * 2)
+        val commands = mutableListOf<String>()
+        val progressMarks = mutableListOf<Int>()
+        val useEscapedText = board.supportsTextEscaped()
 
-        while (idx < total) {
-            control.checkpoint()
-            if (control.cancelled) throw CancellationException("Output stopped")
-
-            sb.setLength(0)
-            var batchCpCount = 0
-            var batchBytes = 0
-            while (idx < total && batchCpCount < maxCp) {
-                val cp = codePoints[idx]
-                if (cp == '\n'.code) {
-                    if (batchCpCount == 0) {
-                        sb.append('\n')
-                        batchCpCount = 1
-                        idx++
+        if (useEscapedText) {
+            var idx = 0
+            val sb = StringBuilder(maxCp * 2)
+            while (idx < total) {
+                sb.setLength(0)
+                var batchCpCount = 0
+                var batchBytes = 0
+                while (idx < total && batchCpCount < maxCp) {
+                    val cp = codePoints[idx]
+                    val pieceBytes = when (cp) {
+                        '\\'.code, '\n'.code, '\t'.code -> 2
+                        else -> when {
+                            cp <= 0x7F -> 1
+                            cp <= 0x7FF -> 2
+                            cp <= 0xFFFF -> 3
+                            else -> 4
+                        }
                     }
-                    break
+                    if (batchCpCount > 0 && batchBytes + pieceBytes > maxBytes) {
+                        break
+                    }
+                    when (cp) {
+                        '\\'.code -> sb.append("\\\\")
+                        '\n'.code -> sb.append("\\n")
+                        '\t'.code -> sb.append("\\t")
+                        else -> sb.appendCodePoint(cp)
+                    }
+                    batchBytes += pieceBytes
+                    batchCpCount++
+                    idx++
                 }
-                val cpBytes = when {
-                    cp <= 0x7F -> 1
-                    cp <= 0x7FF -> 2
-                    cp <= 0xFFFF -> 3
-                    else -> 4
+                if (batchCpCount > 0) {
+                    commands += "TEXTN:$sb"
+                    progressMarks += idx
                 }
-                if (batchCpCount > 0 && batchBytes + cpBytes > maxBytes) {
-                    break
-                }
-                sb.appendCodePoint(cp)
-                batchBytes += cpBytes
-                batchCpCount++
-                idx++
             }
-
-            val chunk = sb.toString()
-            val resp = if (chunk == "\n") {
-                board.sendCommandAwait("KEY:ENTER", timeoutMs = 15_000)
-            } else {
-                board.sendTextAwait(chunk, timeoutMs = 25_000)
+        } else {
+            var idx = 0
+            val sb = StringBuilder(maxCp * 2)
+            while (idx < total) {
+                sb.setLength(0)
+                var batchCpCount = 0
+                var batchBytes = 0
+                while (idx < total && batchCpCount < maxCp) {
+                    val cp = codePoints[idx]
+                    if (cp == '\n'.code) {
+                        if (batchCpCount == 0) {
+                            sb.append('\n')
+                            batchCpCount = 1
+                            idx++
+                        }
+                        break
+                    }
+                    val cpBytes = when {
+                        cp <= 0x7F -> 1
+                        cp <= 0x7FF -> 2
+                        cp <= 0xFFFF -> 3
+                        else -> 4
+                    }
+                    if (batchCpCount > 0 && batchBytes + cpBytes > maxBytes) {
+                        break
+                    }
+                    sb.appendCodePoint(cp)
+                    batchBytes += cpBytes
+                    batchCpCount++
+                    idx++
+                }
+                val chunk = sb.toString()
+                commands += if (chunk == "\n") "KEY:ENTER" else "TEXT:$chunk"
+                progressMarks += idx
             }
-            if (resp.startsWith("ERR")) error(resp)
-            control.onProgress?.invoke(idx, total)
         }
+
+        board.streamCommandsPipelined(
+            commands = commands,
+            maxInFlight = if (speedLevel >= 4) 2 else 1,
+            timeoutMs = 25_000L,
+            isPaused = { control.paused },
+            isCancelled = { control.cancelled },
+            onPauseWait = { control.checkpoint() },
+            onCommandAck = { completedIdx ->
+                control.onProgress?.invoke(progressMarks[completedIdx], total)
+            }
+        )
     }
 
     private fun finishOutput(generation: Int, success: Boolean, message: String) {
@@ -569,6 +668,8 @@ class OutputSessionController(
             add("中文模式 / 速度" to "$umodText · ${kv["spd"] ?: "-"} 档")
             add("防输入法截胡 (ASCII_ALT)" to if (kv["aalt"] == "1") "开启" else "关闭")
             add("Mac 十六进制映射 (MAC_HEX)" to if (kv["mhex"] == "1") "开启" else "关闭")
+            kv["kroll"]?.let { add("滚键极速模式 (实验性)" to if (it == "1") "开启" else "关闭") }
+            kv["caps"]?.let { add("流式协议能力" to it) }
             add("固件 Profile" to if (kv["bidir"] == "1") "双向 (0x303A:0x4012)" else "纯单向键盘")
             kv["csub"]?.let { add("0x1237 订阅状态" to "$it（Notify/Indicate）") }
             kv["os"]?.let { os ->

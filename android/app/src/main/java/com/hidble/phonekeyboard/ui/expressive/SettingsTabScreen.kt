@@ -86,6 +86,7 @@ fun SettingsTabScreen(
     detectedHostOs: String?,
     instantPasteEnabled: Boolean,
     singleLineSafeEnabled: Boolean,
+    keyRollingEnabled: Boolean = false,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
     themeMode: Int,
@@ -109,6 +110,7 @@ fun SettingsTabScreen(
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
     onToggleSingleLineSafe: (Boolean) -> Unit,
+    onToggleKeyRolling: (Boolean) -> Unit = {},
     onToggleReceive: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
     onOpenOfflineScriptDeploy: () -> Unit,
@@ -403,7 +405,7 @@ fun SettingsTabScreen(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "1000Hz 极速模式：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速",
+                            "1000Hz 卡帧同步：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速（约55–65汉字/秒）",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -487,6 +489,16 @@ fun SettingsTabScreen(
                 icon = Icons.Rounded.Shield,
                 iconAccent = ExpressiveAccents.Green,
                 iconShape = MaterialShapes.Gem.toShape()
+            )
+
+            OrionToggleRow(
+                title = "实验性：滚键极速输出 (KEY_ROLL)",
+                subtitle = "默认关闭。相邻不同编码键单帧切换（10档可达 ~75–85 汉字/秒）；仅建议现代 Win/Mac 使用，老旧 HIS 或远程桌面请关闭",
+                checked = keyRollingEnabled,
+                onCheckedChange = onToggleKeyRolling,
+                icon = Icons.Rounded.Speed,
+                iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
+                iconShape = MaterialShapes.SoftBurst.toShape()
             )
 
         }

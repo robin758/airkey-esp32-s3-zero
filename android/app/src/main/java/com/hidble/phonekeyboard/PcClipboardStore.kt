@@ -53,6 +53,7 @@ object PcClipboardStore {
     private const val KEY_MAC_HEX_ENABLED = "mac_hex_mode_enabled"
     private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
     private const val KEY_SINGLE_LINE_SAFE = "single_line_safe_enabled"
+    private const val KEY_KEY_ROLLING = "key_rolling_enabled"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
@@ -221,6 +222,21 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SINGLE_LINE_SAFE, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 实验性不同位数字滚键开关（默认关闭，仅建议现代 Win/Mac 7–10 档开启） */
+    fun isKeyRollingEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_KEY_ROLLING, false)
+
+    fun setKeyRollingEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_KEY_ROLLING, enabled)
             .apply()
         notifyListeners()
     }

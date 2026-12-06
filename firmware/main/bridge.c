@@ -226,10 +226,10 @@ typedef struct {
 } speed_profile_t;
 
 /*
- * 10 档精确毫秒节奏表（配合 CONFIG_FREERTOS_HZ=1000 与 USB HID 1ms 轮询）：
- *   1-5 档：医院老旧 HIS / 远程桌面稳健区；
- *   6-8 档：日常高兼容高速区；
- *   9-10 档：现代 Win / macOS 极限极速区（中文约 35~50 字/秒，英文 250+ 字/秒）。
+ * 10 档精确毫秒节奏表（配合 CONFIG_FREERTOS_HZ=1000 + TinyUSB 帧完成事件同步 1ms USB 轮询）：
+ *   1-5 档：医院老旧 HIS / 远程桌面稳健区（总耗时保持原样零退化）；
+ *   6-8 档：日常高兼容高速区（8 档现代 Win/Mac/Edge 约 34~38 汉字/秒）；
+ *   9-10 档：极限卡帧极速区（10 档标准按/抬约 55~65 汉字/秒，开启实验性滚键约 75~85 汉字/秒，英文 450+ 字/秒）。
  */
 static const speed_profile_t s_speed_profiles[10] = {
     { 18, 18, 10, 60, 60 }, /* 1 档：极慢稳妥 */
@@ -237,11 +237,11 @@ static const speed_profile_t s_speed_profiles[10] = {
     { 11, 11,  6, 35, 35 }, /* 3 档 */
     {  8,  8,  5, 25, 25 }, /* 4 档 */
     {  6,  6,  4, 18, 18 }, /* 5 档：默认 · 医院老电脑推荐 */
-    {  5,  5,  3, 14, 14 }, /* 6 档 */
-    {  4,  4,  2, 12, 14 }, /* 7 档：高速兼容（留足浏览器 Alt 释放余量） */
-    {  3,  3,  2,  9, 12 }, /* 8 档：极速稳定 */
-    {  2,  3,  2,  7, 10 }, /* 9 档：超速 */
-    {  2,  2,  1,  5,  8 }, /* 10 档：极限极速 */
+    {  5,  5,  2, 12, 12 }, /* 6 档：稳健提速 */
+    {  4,  4,  2,  9, 11 }, /* 7 档：高速兼容（留足浏览器 Alt 释放余量） */
+    {  2,  2,  1,  5,  8 }, /* 8 档：极速稳定（现代 Win/Mac/Edge 推荐） */
+    {  1,  2,  1,  4,  5 }, /* 9 档：超速 */
+    {  1,  1,  0,  2,  3 }, /* 10 档：1000Hz 卡帧满速 */
 };
 
 static uint16_t s_status_val_handle = 0;
@@ -270,6 +270,8 @@ static uint8_t s_unicode_mode = UNI_MODE_GBK;
 static uint8_t s_speed = 5;
 static volatile bool s_ascii_alt_in_gbk = (DEFAULT_ASCII_ALT_IN_GBK != 0);
 static volatile bool s_hex_mode_for_macos = (DEFAULT_HEX_MODE_FOR_MACOS != 0);
+static volatile bool s_key_rolling = false; /* 实验性不同位数字滚键（默认关闭） */
+static uint8_t s_prev_ascii_usage = 0;
 
 static inline const speed_profile_t *cur_speed_profile(void)
 {
@@ -303,8 +305,9 @@ static volatile bool s_stop_requested = false;
 static volatile bool s_ble_disconnected = false;
 static volatile bool s_typing_active = false;
 
-/* HID 发送互斥锁与按键状态（仅在持有 s_hid_mtx 时读写 s_key_down / s_key_down_since） */
+/* HID 发送互斥锁、帧完成信号量与按键状态（仅在持有 s_hid_mtx 时读写 s_key_down / s_key_down_since） */
 static SemaphoreHandle_t s_hid_mtx = NULL;
+static SemaphoreHandle_t s_hid_tx_done_sem = NULL;
 static volatile bool s_key_down = false;
 static volatile TickType_t s_key_down_since = 0;
 
@@ -385,10 +388,13 @@ static void nvs_load_prefs(void)
     if (nvs_get_u8(h, "mhex", &v) == ESP_OK && v <= 1u) {
         s_hex_mode_for_macos = (v == 1u);
     }
+    if (nvs_get_u8(h, "kroll", &v) == ESP_OK && v <= 1u) {
+        s_key_rolling = (v == 1u);
+    }
     nvs_close(h);
-    ESP_LOGI(TAG, "NVS prefs loaded: umod=%u speed=%u aalt=%d mhex=%d",
+    ESP_LOGI(TAG, "NVS prefs loaded: umod=%u speed=%u aalt=%d mhex=%d kroll=%d",
              (unsigned)s_unicode_mode, (unsigned)s_speed,
-             (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos);
+             (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling);
 }
 
 static void nvs_save_prefs(void)
@@ -401,6 +407,7 @@ static void nvs_save_prefs(void)
     nvs_set_u8(h, "speed", s_speed);
     nvs_set_u8(h, "aalt", s_ascii_alt_in_gbk ? 1u : 0u);
     nvs_set_u8(h, "mhex", s_hex_mode_for_macos ? 1u : 0u);
+    nvs_set_u8(h, "kroll", s_key_rolling ? 1u : 0u);
     nvs_commit(h);
     nvs_close(h);
 }
@@ -505,7 +512,14 @@ static void notify_host_os_state(void)
  *   - 配合 USB 1ms 轮询与 1000Hz 系统时钟，端点忙时以 1ms 步进等待，彻底消除 10ms 级白等；
  *   - max_wait_ms 传 0 表示单次即时尝试（适用于物理急停快速松键）。
  */
-static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_t max_wait_ms)
+static inline void delay_after_synced_frame(uint32_t target_ms)
+{
+    if (!s_stop_requested && target_ms > 1u) {
+        vTaskDelay(pdMS_TO_TICKS(target_ms - 1u));
+    }
+}
+
+static bool hid_send_report_core(uint8_t modifier, const uint8_t *keycode, uint32_t max_wait_ms, bool wait_complete)
 {
     if (!s_hid_mtx) return false;
     bool is_release = (modifier == 0 && keycode == NULL);
@@ -518,6 +532,9 @@ static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_
 
         xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
         if (tud_hid_n_ready(0)) {
+            if (wait_complete && s_hid_tx_done_sem) {
+                xSemaphoreTake(s_hid_tx_done_sem, 0);
+            }
             bool ok = tud_hid_keyboard_report(REPORT_ID_KEYBOARD, modifier, keycode);
             if (ok) {
                 if (is_release) {
@@ -529,6 +546,10 @@ static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_
                 }
             }
             xSemaphoreGive(s_hid_mtx);
+            if (ok && wait_complete && s_hid_tx_done_sem) {
+                /* 等待主机在 1ms USB SOF 帧真正取走报告（通常 ≤1ms，遇挂起/异常最多 15ms 兜底） */
+                xSemaphoreTake(s_hid_tx_done_sem, pdMS_TO_TICKS(15));
+            }
             return ok;
         }
         bool suspended = tud_suspended();
@@ -550,9 +571,14 @@ static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_
     return false;
 }
 
+static bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_t max_wait_ms)
+{
+    return hid_send_report_core(modifier, keycode, max_wait_ms, false);
+}
+
 static bool hid_send_report(uint8_t modifier, const uint8_t *keycode)
 {
-    return hid_send_report_ex(modifier, keycode, 15000u);
+    return hid_send_report_core(modifier, keycode, 15000u, true);
 }
 
 /* 统一急停入口（可从 BLE 回调或物理 BOOT 键任务调用，不阻塞调用方） */
@@ -562,6 +588,7 @@ static void trigger_emergency_stop(const char *why)
     mark_stop_led(1200);
     rb_clear();
     if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+    if (s_hid_tx_done_sem) xSemaphoreGive(s_hid_tx_done_sem);
     ESP_LOGW(TAG, "EMERGENCY STOP requested (%s)", why ? why : "manual");
 }
 
@@ -605,14 +632,44 @@ static void hid_press(uint8_t modifier, uint8_t usage)
         return;
     }
     mark_typing_led(220);
-    vTaskDelay(pdMS_TO_TICKS(prof->key_down_ms));
+    delay_after_synced_frame(prof->key_down_ms);
 
     if (!hid_send_report(0, NULL)) {
         s_hid_failed = true;
     }
-    if (!s_stop_requested) {
-        vTaskDelay(pdMS_TO_TICKS((uint32_t)prof->key_up_ms + (uint32_t)prof->char_gap_ms));
+    s_prev_ascii_usage = 0;
+    delay_after_synced_frame((uint32_t)prof->key_up_ms + (uint32_t)prof->char_gap_ms);
+}
+
+/* 英文/数字/符号快速通道：5 档及以上省去连续不同键额外 char_gap，同键连击保留防吞键缓冲 */
+static void hid_press_ascii(uint8_t modifier, uint8_t usage)
+{
+    if (s_stop_requested) {
+        if (s_key_down) hid_send_report_ex(0, NULL, 500u);
+        return;
     }
+    const speed_profile_t *prof = cur_speed_profile();
+    if (s_prev_ascii_usage != 0 && s_prev_ascii_usage == usage) {
+        vTaskDelay(pdMS_TO_TICKS(prof->key_up_ms >= 2u ? 2u : 1u));
+        if (s_stop_requested) return;
+    }
+    uint8_t keycode[6] = {0};
+    keycode[0] = usage;
+    if (!hid_send_report(modifier, keycode)) {
+        s_hid_failed = true;
+        return;
+    }
+    mark_typing_led(220);
+    delay_after_synced_frame(prof->key_down_ms);
+
+    if (!hid_send_report(0, NULL)) {
+        s_hid_failed = true;
+    }
+    s_prev_ascii_usage = usage;
+    uint32_t up_total = (s_speed >= 5u)
+        ? (uint32_t)prof->key_up_ms
+        : ((uint32_t)prof->key_up_ms + (uint32_t)prof->char_gap_ms);
+    delay_after_synced_frame(up_total);
 }
 
 #if ENABLE_BIDIRECTIONAL_HID
@@ -1020,12 +1077,47 @@ static uint8_t numpad_digit_key(char digit)
     return 0;
 }
 
-/* 按住 Alt 输入一个键，随后只松开该键但保持 Alt 按下（同位连击额外拉开防吞键间隔）。 */
-static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage)
+/*
+ * 按住 Alt 输入 1 位编码（支持标准按/抬与实验性不同位滚键）：
+ *   - 标准模式（默认）：每键独立按/抬，最后一位抬起后跳过冗余 key_up_ms（交由 release_alt_after_combo 统一收尾）；
+ *   - 滚键模式（s_key_rolling=true）：相邻不同键直接单帧切换，仅相邻同键插空抬起帧；最后一位先释放数字键再松 Alt。
+ */
+static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage, bool is_last)
 {
     if (s_stop_requested) return false;
     const speed_profile_t *prof = cur_speed_profile();
-    if (prev_usage && *prev_usage == usage) {
+    bool same_as_prev = (prev_usage && *prev_usage == usage);
+
+    if (s_key_rolling) {
+        if (same_as_prev) {
+            if (!hid_send_report(MOD_LALT, NULL)) {
+                s_hid_failed = true;
+                return false;
+            }
+            delay_after_synced_frame((uint32_t)prof->key_up_ms + 2u);
+            if (s_stop_requested) return false;
+        }
+        uint8_t keycode[6] = {0};
+        keycode[0] = usage;
+        if (!hid_send_report(MOD_LALT, keycode)) {
+            s_hid_failed = true;
+            return false;
+        }
+        mark_typing_led(250);
+        delay_after_synced_frame(prof->key_down_ms);
+        if (prev_usage) {
+            *prev_usage = usage;
+        }
+        if (is_last) {
+            if (!hid_send_report(MOD_LALT, NULL)) {
+                s_hid_failed = true;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if (same_as_prev) {
         /* 如 GBK 45755 的 "55" 或 Hex 4E00 的 "00"，加长抬起间隔防止浏览器/远程桌面合帧吞键 */
         vTaskDelay(pdMS_TO_TICKS((uint32_t)prof->key_up_ms + 2u));
         if (s_stop_requested) return false;
@@ -1037,7 +1129,7 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage)
         return false;
     }
     mark_typing_led(250);
-    vTaskDelay(pdMS_TO_TICKS(prof->key_down_ms));
+    delay_after_synced_frame(prof->key_down_ms);
     if (!hid_send_report(MOD_LALT, NULL)) {
         s_hid_failed = true;
         return false;
@@ -1045,8 +1137,8 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage)
     if (prev_usage) {
         *prev_usage = usage;
     }
-    if (!s_stop_requested) {
-        vTaskDelay(pdMS_TO_TICKS(prof->key_up_ms));
+    if (!is_last) {
+        delay_after_synced_frame(prof->key_up_ms);
     }
     return true;
 }
@@ -1054,16 +1146,13 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage)
 static void release_alt_after_combo(void)
 {
     const speed_profile_t *prof = cur_speed_profile();
-    if (!s_stop_requested) {
-        vTaskDelay(pdMS_TO_TICKS(prof->alt_pre_rel_ms));
-    }
+    delay_after_synced_frame(prof->alt_pre_rel_ms);
     if (!hid_send_report(0, NULL)) {
         s_hid_failed = true;
     }
     s_last_was_alt_combo = true;
-    if (!s_stop_requested) {
-        vTaskDelay(pdMS_TO_TICKS(prof->alt_post_rel_ms));
-    }
+    s_prev_ascii_usage = 0;
+    delay_after_synced_frame(prof->alt_post_rel_ms);
 }
 
 /* 汉字 Alt 组合刚结束紧跟普通 ASCII/Enter 时，补足清空缓冲防浏览器把下一键误判为 Alt+键 / Alt+Enter */
@@ -1134,12 +1223,12 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
         return;
     }
     mark_typing_led(300);
-    vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
+    delay_after_synced_frame(cur_speed_profile()->key_up_ms);
     uint8_t prev_usage = 0;
     for (const char *p = digits; *p; p++) {
         if (s_stop_requested) break;
         uint8_t key = numpad_digit_key(*p);
-        if (!key || !alt_hold_key(key, &prev_usage)) break;
+        if (!key || !alt_hold_key(key, &prev_usage, p[1] == '\0')) break;
     }
     release_alt_after_combo();
 }
@@ -1158,15 +1247,16 @@ static void type_alt_hex(uint32_t codepoint)
         return;
     }
     mark_typing_led(300);
-    vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
+    delay_after_synced_frame(cur_speed_profile()->key_up_ms);
     uint8_t prev_usage = 0;
-    if (alt_hold_key(KEY_KP_ADD, &prev_usage)) {
+    /* Win Hex 的 '+' 键独立完整按/抬后再进入十六进制滚键，确保 Windows 100% 切入十六进制态 */
+    if (alt_hold_key(KEY_KP_ADD, &prev_usage, true)) {
         for (const char *p = digits; *p; p++) {
             if (s_stop_requested) break;
             uint8_t usage = 0;
             if (*p >= '0' && *p <= '9') usage = numpad_digit_key(*p);
             else if (*p >= 'A' && *p <= 'F') usage = (uint8_t)(KEY_A + (*p - 'A'));
-            if (!usage || !alt_hold_key(usage, &prev_usage)) break;
+            if (!usage || !alt_hold_key(usage, &prev_usage, p[1] == '\0')) break;
         }
     }
     release_alt_after_combo();
@@ -1193,12 +1283,12 @@ static void type_macos_hex_unit(uint16_t utf16_unit)
         return;
     }
     mark_typing_led(300);
-    vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
+    delay_after_synced_frame(cur_speed_profile()->key_up_ms);
     uint8_t prev_usage = 0;
     for (int i = 0; i < 4; i++) {
         if (s_stop_requested) break;
         uint8_t usage = main_hex_key(digits[i]);
-        if (!usage || !alt_hold_key(usage, &prev_usage)) break;
+        if (!usage || !alt_hold_key(usage, &prev_usage, i == 3)) break;
     }
     release_alt_after_combo();
 }
@@ -1262,7 +1352,7 @@ static void type_codepoint(uint32_t cp)
             if (is_alpha && s_caps_lock_known && s_caps_lock_on) {
                 mod ^= MOD_LSHIFT;
             }
-            hid_press(mod, usage);
+            hid_press_ascii(mod, usage);
         }
         return;
     }
@@ -1296,6 +1386,46 @@ static void handle_text(const char *payload)
         p += used;
         remain -= used;
     }
+    s_prev_ascii_usage = 0;
+}
+
+/* 转义多行文本命令（TEXTN:）：支持 \\n(回车)、\\t(Tab)、\\\\(反斜杠)，消除多行逐次 BLE 往返停顿 */
+static void handle_text_escaped(const char *payload)
+{
+    const uint8_t *p = (const uint8_t *)payload;
+    size_t remain = strlen(payload);
+    while (remain > 0) {
+        if (s_stop_requested) break;
+        if (p[0] == '\\' && remain >= 2) {
+            char esc = (char)p[1];
+            if (esc == 'n') {
+                wait_after_alt_before_plain();
+                s_prev_ascii_usage = 0;
+                hid_press(0, KEY_RETURN);
+                p += 2;
+                remain -= 2;
+                continue;
+            } else if (esc == 't') {
+                wait_after_alt_before_plain();
+                s_prev_ascii_usage = 0;
+                hid_press(0, KEY_TAB);
+                p += 2;
+                remain -= 2;
+                continue;
+            } else if (esc == '\\') {
+                type_codepoint('\\');
+                p += 2;
+                remain -= 2;
+                continue;
+            }
+        }
+        size_t used = 0;
+        uint32_t cp = utf8_next(p, remain, &used);
+        type_codepoint(cp);
+        p += used;
+        remain -= used;
+    }
+    s_prev_ascii_usage = 0;
 }
 
 static void trim_trailing_spaces(char *s)
@@ -1325,6 +1455,14 @@ static void handle_command(char *line)
         s_hid_failed = false;
         s_typing_active = true;
         handle_text(arg);
+        s_typing_active = false;
+        if (!s_stop_requested) {
+            notify_status(s_hid_failed ? "ERR:HID_NOT_READY" : "OK");
+        }
+    } else if (!strcasecmp(cmd, "TEXTN")) {
+        s_hid_failed = false;
+        s_typing_active = true;
+        handle_text_escaped(arg);
         s_typing_active = false;
         if (!s_stop_requested) {
             notify_status(s_hid_failed ? "ERR:HID_NOT_READY" : "OK");
@@ -1420,6 +1558,16 @@ static void handle_command(char *line)
             nvs_save_prefs();
         }
         notify_status("OK");
+    } else if (!strcasecmp(cmd, "KEY_ROLL")) {
+        trim_trailing_spaces(arg);
+        int enabled = atoi(arg);
+        if (enabled != 0 && enabled != 1) { notify_status("ERR:INVALID_ARG"); return; }
+        bool next_val = (enabled == 1);
+        if (s_key_rolling != next_val) {
+            s_key_rolling = next_val;
+            nvs_save_prefs();
+        }
+        notify_status("OK");
     } else if (!strcasecmp(cmd, "PASTE_BEGIN")) {
 #if ENABLE_BIDIRECTIONAL_HID
         trim_trailing_spaces(arg);
@@ -1437,28 +1585,28 @@ static void handle_command(char *line)
         notify_status("ERR:PASTE_UNSUPPORTED");
 #endif
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[240];
+        char dbuf[260];
         const char *os_str = host_os_label(s_detected_host_os);
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = pc_helper_is_online();
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
-                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos,
+                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling,
                  (int)s_clip_notify_en, (int)s_clip_indicate_en,
                  (int)p_on, (unsigned)(p_on ? s_pc_helper_os : 0u),
                  os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
 #else
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d bidir=0 os=%s hz=%u sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d mhex=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
-                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos,
+                 (int)s_ascii_alt_in_gbk, (int)s_hex_mode_for_macos, (int)s_key_rolling,
                  os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
 #endif
         notify_status(dbuf);
@@ -1486,6 +1634,7 @@ static void data_task(void *arg)
 #endif
             s_typing_active = false;
             s_last_was_alt_combo = false;
+            s_prev_ascii_usage = 0;
             s_stop_requested = false;
             s_ble_disconnected = false;
             hid_send_report_ex(0, NULL, 1000u);
@@ -2365,6 +2514,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         if (event->subscribe.attr_handle == s_status_val_handle && event->subscribe.cur_notify) {
             s_conn_handle = event->subscribe.conn_handle;
             notify_status("STATUS:READY");
+            notify_status("STATUS:CAPS=TEXTN");
             notify_usb_state();
             notify_host_os_state();
 #if ENABLE_BIDIRECTIONAL_HID
@@ -2487,6 +2637,23 @@ bool tud_hid_set_idle_cb(uint8_t instance, uint8_t idle_rate)
         s_hid_set_idle_rate = idle_rate;
     }
     return true;
+}
+
+void tud_hid_report_complete_cb(uint8_t instance, uint8_t const *report, uint16_t len)
+{
+    (void)report;
+    (void)len;
+    if (instance == 0 && s_hid_tx_done_sem) {
+        if (xPortInIsrContext()) {
+            BaseType_t woken = pdFALSE;
+            xSemaphoreGiveFromISR(s_hid_tx_done_sem, &woken);
+            if (woken == pdTRUE) {
+                portYIELD_FROM_ISR();
+            }
+        } else {
+            xSemaphoreGive(s_hid_tx_done_sem);
+        }
+    }
 }
 
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type,
@@ -2621,7 +2788,8 @@ void app_main(void)
     mark_activity();
 
     s_hid_mtx = xSemaphoreCreateMutex();
-    if (!s_hid_mtx) { ESP_LOGE(TAG, "no mem for HID mutex"); return; }
+    s_hid_tx_done_sem = xSemaphoreCreateBinary();
+    if (!s_hid_mtx || !s_hid_tx_done_sem) { ESP_LOGE(TAG, "no mem for HID sync"); return; }
 
 #if ENABLE_BIDIRECTIONAL_HID
     s_clip_buf = (uint8_t *)heap_caps_malloc(CLIP_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

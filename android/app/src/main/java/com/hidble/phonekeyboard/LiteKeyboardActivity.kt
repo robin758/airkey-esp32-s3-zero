@@ -199,6 +199,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
     private var instantPasteEnabled by mutableStateOf(true)
     private var singleLineSafeEnabled by mutableStateOf(false)
+    private var keyRollingEnabled by mutableStateOf(false)
     private var receiveEnabled by mutableStateOf(true)
     private var autoCopyEnabled by mutableStateOf(true)
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
@@ -694,6 +695,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     detectedHostOs = effectiveDetectedOs,
                                     instantPasteEnabled = instantPasteEnabled,
                                     singleLineSafeEnabled = singleLineSafeEnabled,
+                                    keyRollingEnabled = keyRollingEnabled,
                                     receiveEnabled = receiveEnabled,
                                     autoCopyEnabled = autoCopyEnabled,
                                     themeMode = themeMode,
@@ -726,6 +728,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                                     onToggleInstantPaste = { applyInstantPasteEnabled(it) },
                                     onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
+                                    onToggleKeyRolling = { applyKeyRollingEnabled(it) },
                                     onToggleReceive = { applyReceiveEnabled(it) },
                                     onToggleAutoCopy = { applyAutoCopyEnabled(it) },
                                     onOpenOfflineScriptDeploy = {
@@ -1899,6 +1902,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         autoSwitchEncodingEnabled = PcClipboardStore.isAutoSwitchEncodingEnabled(this)
         instantPasteEnabled = PcClipboardStore.isInstantPasteEnabled(this)
         singleLineSafeEnabled = PcClipboardStore.isSingleLineSafeEnabled(this)
+        keyRollingEnabled = PcClipboardStore.isKeyRollingEnabled(this)
         themeMode = PcClipboardStore.getThemeMode(this)
         paletteId = PcClipboardStore.getPaletteId(this)
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
@@ -2093,6 +2097,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
+    private fun applyKeyRollingEnabled(enabled: Boolean) {
+        keyRollingEnabled = enabled
+        PcClipboardStore.setKeyRollingEnabled(this, enabled)
+        BoardLink.setKeyRolling(enabled)
+        showToast(
+            if (enabled) "已开启实验性滚键极速（仅建议现代 Win/Mac，若老软件漏字请关闭）"
+            else "已关闭滚键极速，恢复标准按/抬帧模式",
+            false
+        )
+    }
+
     private fun applyThemeMode(mode: Int) {
         themeMode = mode
         PcClipboardStore.setThemeMode(this, mode)
@@ -2175,7 +2190,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
             "手机↔硬件" to bleSummary,
             "硬件↔电脑" to usbSummary,
-            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
+            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · KEY_ROLL=${if (keyRollingEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
         )
         return LogStore.formatForExport(headers)
     }
@@ -2226,6 +2241,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             speedLevel = speedLevel,
             asciiAltEnabled = asciiAltEnabled,
             macHexEnabled = macHexEnabled,
+            keyRollingEnabled = keyRollingEnabled,
             instantPasteEnabled = instantPasteEnabled,
             singleLineSafeEnabled = singleLineSafeEnabled,
             fallbackDeviceName = rememberedDevice?.name,
