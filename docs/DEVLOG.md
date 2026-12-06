@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-06（续二）｜全栈稳定性加固（BLE 串行配置防 ACK 错位 / 固件节拍状态回报与 Win Hex `+` 键修复）、编辑页性能优化与超大 UI 文件拆分（Commits `510bc01` + `aa0b127` / `v4.1.1`）
+
+- **固件稳定性加固**（`firmware/main/bridge.c`）：
+  - **初始 `STATUS` 节拍化补发**：移除 `BLE_GAP_EVENT_SUBSCRIBE` 回调中无间隔连发 4~5 条 `notify_status()` 的做法，改为置位 `s_initial_status_pending` 并唤醒 `usb_keepalive_task`（改用 `ulTaskNotifyTake` 即时唤醒）按 15ms 间隔有序补发（遇 `BLE_HS_ENOMEM` 最多重试 3 次），避免蓝牙瞬时拥塞导致 `STATUS:CAPS=TEXTN` 或 `STATUS:USB=1` 丢包；
+  - **修复 Win Hex `+` 键抬起间隔缺失**：新增 `alt_tap_key_strict(KEY_KP_ADD)`，确保小键盘 `+` 键在标准模式与实验性 `KEY_ROLL` 模式下均完整执行按/抬并补齐 `key_up_ms` 后再输入首位十六进制数字；
+  - **加固 UTF-8 解码边界**：`utf8_next()` 补齐续字节 `(s[i] & 0xC0) == 0x80`、过长编码与 UTF-16 代理区校验，遇到损坏字节流安全单字节跳过。
+- **Android BLE 配置同步与流水线 ACK 防竞态加固**（`BoardBleManager.kt` / `OutputRouter.kt` / `LiteKeyboardActivity.kt`）：
+  - 在 `BoardBleManager` 中新增基于独立 `configLock` + `commandMutex` 的串行差量配置同步循环（`scheduleConfigSync` / `syncConfigLocked` / `syncAllSettings`），将速度滑杆拖动合并防抖（180ms）避免连续写 ESP32 NVS Flash，并将快捷微键（`KEY:`/`MOD:`）纳入 `commandMutex` 消费自身 `"OK"`，彻底杜绝孤儿 `"OK"` 污染 `streamCommandsPipelined` 的 `pendingCommandAcks` 队头；
+  - `OutputRouter.applySettingsToBoard()` 补齐 `KEY_ROLL` 同步并改走差量串行入口（连接后合并去重；收到 `STATUS:CAPS=TEXTN` 时自动补发待同步 `KEY_ROLL`）；移除 `LiteKeyboardActivity.onResume()` 与 `maybeSilentReconnectBoard()` 的重复同步调用。
+- **临床编辑页主线程性能优化**（`PatientNotesStore.kt` / `LiteKeyboardActivity.kt`）：
+  - 新增 `computeBlockEditorContextPresence()` 与 `buildBlockAiContextPayload()`，将 `ExpandedBlockEditorScreen` 渲染期间原本每敲一字重算 9 组全患者摘要字符串的开销改为基于非当前块快照键 `remember` 缓存的轻量布尔检查，完整上下文仅在点击 AI 按钮时惰性构建；
+  - 将 `LogStore.entries.collectAsState()` 下沉至设置 Tab 与运行日志页内部，避免 BLE 日志更新触发输入页与编辑页整树重组。
+- **超大 UI 文件模块化拆分（零功能变更）**：
+  - 将 `LiteKeyboardActivity.kt` 中约 700 行底部抽屉与确认弹窗编排抽离至 `ui/expressive/LiteWorkspaceDialogs.kt`（`LiteKeyboardActivity.kt` 由 2523 行收敛至 1835 行）；
+  - 将 `ui/expressive/ClinicalTemplateSheets.kt`（3013 行）按业务职责拆分为模板库与 CRUD（`ClinicalTemplateSheets.kt`）、全屏 AI 配置（`AiSettingsScreen.kt`）与按日期记录抽屉/M3 日期时钟选择器（`CourseNoteSheets.kt`）。
+- **版本递增与云端构建校验（基于 `feat/airkey-encoding-icon` `510bc01` + `aa0b127`，双端一次全绿并拉回 `dist/`）**：
+  - `android/app/build.gradle` 按语义化修订号递增至 `versionName "4.1.1"` / `versionCode 40046`；
+  - `Build Airkey Android APK`（Run `47653441074`，3m59s）：`Airkey-Bidirectional-v4.1.1.apk`（6.0 MB，SHA-256 `ebc190e033fc9ac9e8389d70b2da707d46f08e7d4f89cf2d28dd66f6be5b5231`）；
+  - `Build ESP32-S3-Zero Firmware`（Run `47653441006`）：双向整包 `c80107bc2e682ffdc821ab8844960190bd8068e22e1d8ef37cff93a05752504c`（820 KB）、纯单向整包 `ee1a9f9d27f915f4dd4ccaa59b2fbc7afe17d02e007cb56112c05c50896b0cde`（786 KB）；
+  - `Verify PC Clipboard Scripts`（Run `47589369434`，PC 脚本未改动沿用全绿）；以上产物均已本机 `shasum -a 256 -c` 校验 `OK`（待真机烧录与实测验收）。
+
+---
+
 ## 2026-12-06（续）｜纯硬件键盘极速升级：USB 1ms 卡帧同步、TEXTN 多行 BLE 流水线、ASCII 快通道与实验性滚键开关（Commit `6877b43`）
 
 - **固件侧提速与精确卡帧**（`firmware/main/bridge.c`）：

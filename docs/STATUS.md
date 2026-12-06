@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-06  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `16192f8` / Android `v4.1.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `aa0b127` / Android `v4.1.1`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
-> - 固件双 Profile（ESP-IDF `v5.2.2`，Commit `6877b43`）：Actions Run `47630620978`（`keyboard_only` + `bidirectional_hid`）
-> - Airkey 双向临床版 APK（`com.airkey.app` **v4.1.0 / versionCode 40045**，应用名 `Airkey`，Commit `16192f8`）：Actions Run `47651756686`（3m17s）
+> - 固件双 Profile（ESP-IDF `v5.2.2`，Commit `510bc01` / `aa0b127`）：Actions Run `47653441006`（`keyboard_only` + `bidirectional_hid`）
+> - Airkey 双向临床版 APK（`com.airkey.app` **v4.1.1 / versionCode 40046**，应用名 `Airkey`，Commit `aa0b127`）：Actions Run `47653441074`（3m59s）
 > - PC 单文件脚本 & 离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit + WebHID）：Actions Run `47589369434`（PC 脚本无变动沿用全绿校验）
 
 ---
@@ -47,6 +47,10 @@
     - **模板页滑底流畅度优化**：`TemplateLibraryScreen` 引入 O(1) 截断预览（`compactTemplatePreview`）、轻量卡片 `TemplateBlockItemCard` 与单次布局 `verticalScroll`，隔离 `.imePadding()` 至空白块页签并固定 `AddCourseNoteSheet` 底部提交栏，消除滑到底部冷排版长模板造成的掉帧卡顿；
     - **全 9 场景临床 AI 省 Token 与精炼化改造**：`PatientNotesStore` 新增精简入院摘要、未编辑占位模板过滤、首程精简基线（去鉴别/去重复依据）、查房原鉴别基线、近期病程与出院精简病程轴；`AiPolishClient` 剥离模板虚构参考范例、锁定初步诊断时免重复生成 `prelim_dx`、补齐查房递进鉴别与结果回报/病情变化沟通/术前评估路由、消除出院评估/沟通 3 重上下文重叠与 400 字预设底稿回喂，并按 9 场景加非思考模式安全 `max_tokens` 兜底；`AiPolishStore` 升级全部 9 组默认提示词对齐病历书写规范并附带不覆盖手改内容的一次性 v2 迁移；
     - **纯硬件键盘极速卡帧与 BLE 流水线升级（`6877b43`）**：固件实现 `tud_hid_report_complete_cb` 1ms USB 帧完成事件同步、消除汉字末位重复等待、新增 `hid_press_ascii` 英数快通道、重标定 6–10 档（1–5 档老 HIS 节奏零改动，10 档标准按/抬约 55–65 汉字/秒）、新增内嵌换行/Tab 的 `TEXTN:` 指令（`STATUS:CAPS=TEXTN`）与默认关闭的实验性不同位滚键 `KEY_ROLL:0|1`（NVS `"kroll"` 持久化，10 档可达 ~75–85 汉字/秒）；Android 端 `BoardBleManager` 升级 FIFO ACK 队列与 2-in-Flight BLE 滑动窗口流水线（正文与离线脚本部署均消除批间/换行往返停顿并兼容旧固件），设置页新增默认关闭的「实验性：滚键极速输出 (KEY_ROLL)」开关。
+    - **全栈稳定性、编辑器流畅度与模块化拆分加固（`510bc01` + `aa0b127` / `v4.1.1`）**：
+      - 固件侧（`bridge.c`）：订阅 `0x1236` 后改由 `usb_keepalive_task` 按 15ms 节拍重试发送初始 `STATUS` 序列防丢包；修复 `type_alt_hex()` 小键盘 `+` 键缺少 `key_up_ms` 释放间隔；`utf8_next()` 补齐续字节/过长编码/代理区校验；
+      - Android 通信层（`BoardBleManager.kt` / `OutputRouter.kt`）：配置同步（含 `KEY_ROLL`）与快捷微键统一经 `commandMutex` 串行差量同步与滑杆 180ms 防抖合并，消除孤儿 `"OK"` 干扰流水线 ACK 与 NVS 频写，移除 `onResume()`/重连重复下发；
+      - 编辑页性能与 UI 模块化（`PatientNotesStore.kt` / `LiteKeyboardActivity.kt` / `LiteWorkspaceDialogs.kt` / `AiSettingsScreen.kt` / `CourseNoteSheets.kt`）：规则条改用 `remember` 缓存的轻量上下文就绪快照，完整 AI 上下文改为点击 AI 时惰性构建；下沉 `LogStore.entries` 订阅粒度；拆分超大 UI 文件保持职责单一。
 - [x] **真机反馈临床工作流/UI 升级 + 全栈 P0/P1/P2 深度审计修复与加固（`lite22-clinical`，云端 3 条 CI 已全绿）**：
   - **真机临床与 UI 精修**：彻底根治「评估/沟通/出院/其他」点「套用模板」因重复 ID 导致的闪退（迁移双层去重 + `itemsIndexed` 组合键）；升级首次病程诊疗计划、查房 5 块（增设「辅助检查」独立块）、日常病程 3 块默认底稿并启动无损自动迁移；实现入院/首程初步诊断自动同步与一键导入、查房一键导入首程诊断与鉴别、独立「依诊断生成诊断依据（场景 ⑤）」与「查房/日常病程分析计划生成（场景 ⑦）」；AI 配置页仅留 DeepSeek 预设并透明展示全部 7 场景触发入口/自动上下文/回填目标，修复标题截断；日期/时间选择器升级为纯 Compose Material 3 日历与 24h 时钟；
   - **固件**：移除重复注册 `ble_gap_event_listener_register` 修复 GAP/Indication 双触发竞态；限制 `MAX_CONNECTIONS=1`；超长行 `discard_until_eol` 丢弃残片；GBK 临床上下标安全降级（`SpO₂`/`kg/m²`/`•`/NBSP）；收紧 `STOP` 独立包识别、`REPORT_ID_KEYBOARD` 与 `strtok_r`；
@@ -59,8 +63,8 @@
 
 - **已在本机与云端 CI 验证**：
   - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `16192f8`，Run `47651756686`，3m17s）：动态按 `build.gradle` 产出 `Airkey-Bidirectional-v4.1.0.apk`（`versionCode 40045`，6.0 MB，SHA-256 `685365f5066bb4238ec78f48c782fe333a95c069af932631af6242fcfe7e33c0`）；
-    - **Build ESP32-S3-Zero Firmware**（Commit `6877b43`，Run `47630620978`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `c1a82386db812a1cab4bc09922c393cf30e43de74aade500e6081cfbc8eed1c3`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（SHA-256 `d0b6b2c0e16b4a3ba4673d995a99c55b378c1e411ff5f61567bb22ef2e8470ef`）；
+    - **Build Airkey Android APK**（Commit `aa0b127`，Run `47653441074`，3m59s）：动态按 `build.gradle` 产出 `Airkey-Bidirectional-v4.1.1.apk`（`versionCode 40046`，6.0 MB，SHA-256 `ebc190e033fc9ac9e8389d70b2da707d46f08e7d4f89cf2d28dd66f6be5b5231`）；
+    - **Build ESP32-S3-Zero Firmware**（Commit `510bc01` / `aa0b127`，Run `47653441006`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（820 KB，SHA-256 `c80107bc2e682ffdc821ab8844960190bd8068e22e1d8ef37cff93a05752504c`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（786 KB，SHA-256 `ee1a9f9d27f915f4dd4ccaa59b2fbc7afe17d02e007cb56112c05c50896b0cde`）；
     - **Verify PC Clipboard Scripts**（Run `47589369434`，基于 `947d6c7`，PC 脚本本次未改动）：Win / Mac / WebHID 全绿。
 - **实测问题排查与已知环境限制（2026-12-05 新增）**：
   - **Windows 10 传统记事本中文无法显示（GBK 全 `?` / 旧版 Alt+X 乱码 / 十进制变字母）**：经核查 `firmware/main/bridge.c`、`gbk_table.c` 与 Windows 输入机制，十进制变字母（`codepoint % 256`）反证了固件 HID 键盘、`Left Alt`、小键盘数字与 `NumLock` 均工作正常；问题源于 Windows 10 系统与记事本特性（故已移除 `Alt+X` 与十进制模式）：
@@ -75,7 +79,7 @@
 
 1. **刷机与装 App**：
    - 将最新 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子（或本地 `./scripts/flash_zero.sh`）；
-   - 安装最新 `Airkey-Bidirectional-v4.1.0.apk`（`com.airkey.app` / `versionCode 40045`，可直接覆盖 `v4.0.0`），核验双链路状态药丸、模板页滑底流畅度、全 9 场景精简 AI 输出、评估/沟通/出院/其他按日期折叠卡片、单行防回车跳转开关、实验性滚键开关（默认关闭）与 Obsidian `.md` 导出。
+   - 安装最新 `Airkey-Bidirectional-v4.1.1.apk`（`com.airkey.app` / `versionCode 40046`，可直接覆盖旧版），核验双链路状态药丸、模板页滑底流畅度、长病历编辑页打字流畅度、全 9 场景精简 AI 输出、评估/沟通/出院/其他按日期折叠卡片、单行防回车跳转开关、实验性滚键开关（默认关闭，连上即同步）与 Obsidian `.md` 导出。
 3. **单向打字、控制键与硬件运维验证（手机 → 电脑）**：
    - 验证 RGB 灯色（若红绿反色在 Actions 选 `rgb_order = grb` 重编）、2 分钟静默空闲自动息灯与操作唤醒，以及拔插重启后 NVS 偏好（模式/速度/`ASCII_ALT`/`MAC_HEX`）断电记忆；
    - 验证小批次加速发字、暂停/急停与返回键拦截、快捷微键（ESP32 与手机直连 HID 均生效），以及设置页「硬件状态诊断（DEBUG）」输出；
