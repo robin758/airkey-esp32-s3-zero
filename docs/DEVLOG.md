@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-07｜设置页二级分类精简与仅首次使用 Win/Mac 电脑适配向导（Commit `d4f0a89` / `v4.3.0`）
+
+- **用户痛点与产品设计**：
+  1. **设置页过长不易查找**：原单列平铺设置页长达 ~4 屏，高频与低频选项混排且横向色板占满一整屏；按用户要求不增加多余搜索框，改为 **紧凑主屏（~1.2 屏）+ 4 个带实时状态摘要的二级子页**；
+  2. **新手首次连 Win/Mac 不知何时免脚本、何时装剪贴板助手或翻译钩子，且老手不应被重复弹窗打扰**：新增 **仅首次使用引导一次** 的非阻塞轻引导条与交互式电脑适配向导，用过一次或检测到电脑助手上线后即永久隐藏，后续换新电脑时仍可从设置页置顶入口随时主动打开。
+- **核心实现变更**：
+  - **紧凑设置主屏 + 4 个分类二级子页（`SettingsTabScreen.kt` / `LiteWorkspaceViewModel.kt` / `LiteKeyboardActivity.kt`）**：
+    - 主屏保留置顶「电脑适配向导与脚本部署」、临床模板库/AI 配置/极简模式，下方收敛为 4 个带实时摘要的分类子页入口（`连接与硬件诊断`、`打字、编码与速度`、`双向剪贴板`、`外观与主题`），接入 `BackHandler` 支持系统返回键退回设置主屏，切换 Tab 自动复位；
+    - `打字、编码与速度` 子页核心区仅展示中文输入模式、打字速度滑杆与优先瞬发粘贴，将 4 项低频防误触微调（按系统自动切码、单行防回车、`ASCII_ALT`、实验性 `KEY_ROLL`）收进默认折叠区「进阶与防误触微调」。
+  - **交互式 Win/Mac 电脑适配向导与仅首次轻引导条（`PcSetupWizardSheet.kt` / `OutputSessionController.kt` / `PcClipboardStore.kt` / `LiteWorkspaceDialogs.kt` / `BlockWorkspaceScreen.kt` / `KeyboardTabScreen.kt`）**：
+    - `PcClipboardStore` 新增 `KEY_PC_GUIDE_COMPLETED` 持久化标记：完成向导、点击「知道了，不再提示」或检测到 `boardState.pcPasteReady == true` 后自动标为已完成，主输入页顶部 `FirstUsePcGuideBanner` 永久隐藏；
+    - `OutputSessionController.sendGbkProbeSample()` 提供 Windows 一键试打测试（强制走纯键盘 GBK 绕过瞬发粘贴发送 `你好Airkey`，测试完毕自动还原开发板原模式）：正常出中文引导免脚本直打或按需升级双向剪贴板助手，出问号/乱码按需求清晰对比推荐「Windows 双向剪贴板助手（首选：0.2s 秒贴 + `Ctrl+Alt+C` 回传）」与「Windows 纯键盘翻译钩子（备选：不占剪贴板 / 纯单向）」；
+    - macOS 分支跳过 GBK 测试，直接对比「macOS 双向剪贴板助手（首选：免辅助功能权限 + 0.2s 秒贴 + `Control+Option+C` 回传）」与「macOS 纯键盘翻译钩子（备选：不占剪贴板，首次需勾一次辅助功能）」；
+    - `launchOfflineScriptDeploy()` 支持 `postDeployUnicodeMode` 闭环：部署完 Win/Mac 翻译钩子后自动将手机输入模式切为 `通用 · 钩子翻译`（`UMOD:4`），部署双向剪贴板助手页内实时显示 `pcPasteReady` 绿灯上线反馈；
+  - **语义化版本递增（`android/app/build.gradle`）**：按新增特性递增次版本至 `versionName "4.3.0"` / `versionCode 40052`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `d4f0a89`，Run `47671257301`，4m0s）：全绿，产出 `Airkey-Bidirectional-v4.3.0.apk`（`versionCode 40052`，6.1 MB，SHA-256 `f9576126f9e43ec9a9c5e0472306627a760985511b3eb67bad6f83a79350cdad`），已拉回本机 `dist/airkey-bidirectional-apk/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（固件沿用全绿 Run `47657447983`，PC 脚本沿用全绿 Run `47669214240`；待装包真机验收）。
+
+---
+
 ## 2026-12-06（续七）｜直连蓝牙 HID 补齐 F19/F20 描述符上限、瞬发粘贴动态超时/队列清理、旧固件 HOOK 提示与 Mac 单实例锁（Commit `bd3e781` / `v4.2.4`）
 
 - **问题根因与修复要点**：
