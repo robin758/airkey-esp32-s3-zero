@@ -1254,38 +1254,46 @@ private fun CourseNoteGroupCard(
                     group.title.contains("首次病程") ||
                         group.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
                     )
-                val isAdmissionAssess = group.stage == RecordStage.ASSESSMENT && (
-                    group.blocks.any { it.sectionKey == SectionKeys.ADMISSION_ASSESS } ||
-                        (group.title.contains("入院") && !group.title.contains("出院"))
-                    )
                 val isDischargeAssess = group.stage == RecordStage.ASSESSMENT && (
                     group.blocks.any { it.sectionKey == SectionKeys.DISCHARGE_ASSESS } ||
                         group.title.contains("出院")
                     )
-                val isAdmissionComm = group.stage == RecordStage.COMMUNICATION && (
-                    group.blocks.any { it.sectionKey == SectionKeys.COMM_ADMIT } ||
-                        (group.title.contains("入院") && !group.title.contains("出院"))
+                val isAdmissionAssess = group.stage == RecordStage.ASSESSMENT && !isDischargeAssess && (
+                    group.title.contains("入院") ||
+                        (!group.title.contains("变化") && !group.title.contains("术前") && !group.title.contains("操作"))
                     )
+                val isMidStayAssess = group.stage == RecordStage.ASSESSMENT && !isDischargeAssess && !isAdmissionAssess
                 val isDischargeComm = group.stage == RecordStage.COMMUNICATION && (
                     group.blocks.any { it.sectionKey == SectionKeys.COMM_DISCHARGE } ||
                         group.title.contains("出院")
                     )
+                val isAdmissionComm = group.stage == RecordStage.COMMUNICATION && !isDischargeComm && (
+                    group.blocks.any { it.sectionKey == SectionKeys.COMM_ADMIT } ||
+                        group.title.contains("入院")
+                    )
+                val isMidStayComm = group.stage == RecordStage.COMMUNICATION && !isDischargeComm && !isAdmissionComm
                 val groupAiBannerInfo: Pair<String, String>? = when {
                     isFirstCourse ->
-                        "联动入院记录生成首程核心块" to
-                            "对齐入院初步诊断，生成「病例特点 / 诊断依据」（改完诊断后可在诊断依据内单独重生成）"
+                        "联动入院记录精炼生成首程核心块" to
+                            "对齐入院初步诊断，精炼生成「病例特点 / 诊断依据」（支持一键撤销）"
                     isAdmissionAssess ->
-                        "依据首次病程生成入院评估（四维）" to
-                            "自动读取首次病程（无首程回退入院记录）提炼诊断/计划/疗效/预后评估，支持一键撤销"
+                        "依据首程精炼生成入院评估（四维）" to
+                            "读取首程精简基线（无首程退入院）提炼四维评估，约220–320字，支持一键撤销"
+                    isMidStayAssess ->
+                        "依据近期病程精炼生成${group.title}" to
+                            "结合首程基线与近期查房进展提炼四维风险/疗效评估，约200–300字"
                     isDischargeAssess ->
-                        "汇总出院与全病程生成出院评估（四维）" to
-                            "综合出院记录、全部病程时间轴与入院基线生成诊断符合度、疗效转归与延续随访评估"
+                        "依据出院记录精炼生成出院评估（四维）" to
+                            "优先读取出院记录与初步诊断（未填诊疗经过时补精简病程），约220–320字"
                     isAdmissionComm ->
-                        "依据首程生成个性化入院谈话" to
-                            "自动结合首程/入院拟诊、检查与方案填入标准谈话框架，保留时间/费用/签字位核对"
+                        "依据首程精炼生成入院首次谈话" to
+                            "紧扣拟诊、核心方案与主要风险精炼生成（约220–350字），未提项保留「___」"
+                    isMidStayComm ->
+                        "依据近期进展精炼生成病程沟通" to
+                            "结合首程与近期新结果/病情变化直奔核心（约120–220字），未提项保留「___」"
                     isDischargeComm ->
-                        "汇总出院与病程生成出院前沟通" to
-                            "结合出院记录与全病程带入出院状态、带药核对、复诊时间与急症警示，支持一键撤销"
+                        "依据出院记录精炼生成出院前沟通" to
+                            "优先提取出院记录中的转归、带药复诊与急症警示（约220–350字），支持一键撤销"
                     else -> null
                 }
                 Column(

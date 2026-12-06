@@ -45,13 +45,14 @@ object PcClipboardStore {
     private const val TAG = "PcClipboardStore"
     private const val PREFS_NAME = "hidble_prefs"
     private const val LEGACY_KEY_HISTORY = "pc_clipboard_history"
-    private const val HISTORY_FILE_NAME = "carekey_clipboard_history_v1.json"
+    private const val HISTORY_FILE_NAME = "airkey_clipboard_history_v1.json"
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
     private const val KEY_INSTANT_PASTE_ENABLED = "pc_instant_paste_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
     private const val KEY_MAC_HEX_ENABLED = "mac_hex_mode_enabled"
     private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
+    private const val KEY_SINGLE_LINE_SAFE = "single_line_safe_enabled"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
@@ -71,14 +72,14 @@ object PcClipboardStore {
     private const val PKT_START: Int = 0xC1
     private const val PKT_DATA: Int = 0xC2
 
-    const val NOTIFICATION_CHANNEL_ID = "carekey_pc_clipboard"
+    const val NOTIFICATION_CHANNEL_ID = "airkey_pc_clipboard"
     private const val NOTIFICATION_ID = 4201
     const val EXTRA_COPY_CLIPBOARD_ID = "extra_copy_clipboard_id"
     const val EXTRA_COPY_CLIPBOARD_TEXT = "extra_copy_clipboard_text"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "carekey-clip-io").apply { isDaemon = true }
+        Thread(r, "airkey-clip-io").apply { isDaemon = true }
     }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val lock = Any()
@@ -206,6 +207,20 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_AUTO_SWITCH_ENCODING, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    fun isSingleLineSafeEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SINGLE_LINE_SAFE, false)
+
+    fun setSingleLineSafeEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SINGLE_LINE_SAFE, enabled)
             .apply()
         notifyListeners()
     }
@@ -480,14 +495,14 @@ object PcClipboardStore {
         }
 
         val publicNotif = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notif_carekey)
+            .setSmallIcon(R.drawable.ic_notif_airkey)
             .setContentTitle("收到电脑剪贴板")
             .setContentText("已接收 ${item.text.length} 字，解锁后点击一键复制")
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
         val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notif_carekey)
+            .setSmallIcon(R.drawable.ic_notif_airkey)
             .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
             .setContentText(preview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(preview))

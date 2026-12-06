@@ -85,6 +85,7 @@ fun SettingsTabScreen(
     autoSwitchEncodingEnabled: Boolean,
     detectedHostOs: String?,
     instantPasteEnabled: Boolean,
+    singleLineSafeEnabled: Boolean,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
     themeMode: Int,
@@ -107,6 +108,7 @@ fun SettingsTabScreen(
     onToggleAsciiAlt: (Boolean) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
+    onToggleSingleLineSafe: (Boolean) -> Unit,
     onToggleReceive: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
     onOpenOfflineScriptDeploy: () -> Unit,
@@ -434,7 +436,7 @@ fun SettingsTabScreen(
             val autoSwitchSub = when (detectedHostOs) {
                 "MAC" -> "当前已识别 macOS：自动切为 macOS · Unicode（十六进制），手动切换可临时覆盖"
                 "WIN" -> "当前已识别 Windows：自动切为 Windows · GBK（十进制），手动切换可临时覆盖"
-                else -> "识别到 macOS 自动切「macOS · Unicode（十六进制）」，识别到 Windows 自动切「Windows · GBK（十进制）」"
+                else -> "仅在确认宿主机系统（Win LED / PC 助手 / 蓝牙 Mac）时自动切码，未确认时保持当前模式防误切"
             }
             OrionToggleRow(
                 title = "按电脑系统自动切换编码",
@@ -465,6 +467,16 @@ fun SettingsTabScreen(
                 icon = Icons.Rounded.Bolt,
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
                 iconShape = MaterialShapes.SoftBurst.toShape()
+            )
+
+            OrionToggleRow(
+                title = "单行防回车跳转（浏览器搜索框安全）",
+                subtitle = "开启后发送前自动将换行/制表符转为空格，防止在 Edge 搜索框或单行框中途发 Enter 跳转",
+                checked = singleLineSafeEnabled,
+                onCheckedChange = onToggleSingleLineSafe,
+                icon = Icons.Rounded.Description,
+                iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                iconShape = MaterialShapes.Pill.toShape()
             )
 
             OrionToggleRow(

@@ -57,7 +57,7 @@ import com.hidble.phonekeyboard.ui.expressive.AddCourseNoteSheet
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
 import com.hidble.phonekeyboard.ui.expressive.BlockTitleSheet
 import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
-import com.hidble.phonekeyboard.ui.expressive.CareKeyExpressiveTheme
+import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
 import com.hidble.phonekeyboard.ui.expressive.ClearInboxConfirmDialog
 import com.hidble.phonekeyboard.ui.expressive.ClipboardDetailSheet
 import com.hidble.phonekeyboard.ui.expressive.ConfirmDangerDialog
@@ -198,6 +198,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var autoSwitchEncodingEnabled by mutableStateOf(true)
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
     private var instantPasteEnabled by mutableStateOf(true)
+    private var singleLineSafeEnabled by mutableStateOf(false)
     private var receiveEnabled by mutableStateOf(true)
     private var autoCopyEnabled by mutableStateOf(true)
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
@@ -376,7 +377,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 vm.showStopOutputBackDialog = true
             }
 
-            CareKeyExpressiveTheme(
+            AirkeyExpressiveTheme(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor
@@ -692,6 +693,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
                                     detectedHostOs = effectiveDetectedOs,
                                     instantPasteEnabled = instantPasteEnabled,
+                                    singleLineSafeEnabled = singleLineSafeEnabled,
                                     receiveEnabled = receiveEnabled,
                                     autoCopyEnabled = autoCopyEnabled,
                                     themeMode = themeMode,
@@ -723,6 +725,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     onToggleAsciiAlt = { applyAsciiAlt(it) },
                                     onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                                     onToggleInstantPaste = { applyInstantPasteEnabled(it) },
+                                    onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
                                     onToggleReceive = { applyReceiveEnabled(it) },
                                     onToggleAutoCopy = { applyAutoCopyEnabled(it) },
                                     onOpenOfflineScriptDeploy = {
@@ -803,9 +806,23 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 ?: ClinicalTemplateStore.findDisease(expDept.id, expPatient.diseaseId)
                             val deptDisLabel = "${expDept.name} · ${expDis.name}"
                             val isCardiology = expDept.id == ClinicalTemplateCatalog.DEPT_CARDIO_ID
-                            val admContextSummary = PatientNotesStore.buildAdmissionContextSummary(expPatient)
                             val prelimDxContext = PatientNotesStore.findFirstCoursePrelimDx(expPatient, expBlock.courseGroupId)
-                            val firstCourseContext = PatientNotesStore.buildFirstCourseContextSummary(expPatient)
+                            val omitAdmPrelimDx = prelimDxContext.isNotBlank() && expBlock.sectionKey in setOf(
+                                SectionKeys.DX_BASIS,
+                                SectionKeys.DDX,
+                                SectionKeys.ROUND_DDX
+                            )
+                            val admContextSummary = PatientNotesStore.buildCompactAdmissionContextSummary(
+                                patient = expPatient,
+                                includePrelimDx = !omitAdmPrelimDx
+                            )
+                            val hasRealFirstCourse = PatientNotesStore.hasSubstantiveFirstCourse(expPatient)
+                            val firstCourseContext = if (hasRealFirstCourse) {
+                                PatientNotesStore.buildFirstCourseContextSummary(expPatient)
+                            } else ""
+                            val firstCourseDdxContext = if (hasRealFirstCourse) {
+                                PatientNotesStore.buildFirstCourseDdxBaselineSummary(expPatient)
+                            } else ""
                             val currentCourseFindings = if (expBlock.stage.isDatedMultiRecord) {
                                 PatientNotesStore.buildCurrentCourseFindingsSummary(
                                     patient = expPatient,
@@ -815,10 +832,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 )
                             } else ""
                             val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(expPatient)
+                            val recentCoursesSummary = PatientNotesStore.buildRecentCoursesSummary(expPatient)
                             val dischargeRecordSummary = PatientNotesStore.buildDischargeRecordSummary(
                                 patient = expPatient,
                                 excludeBlockId = expBlock.id
                             )
+                            val hasDischargeCourse = PatientNotesStore.hasFilledDischargeCourse(expPatient)
                             val (quickImportLabel, quickImportText) = when {
                                 expBlock.stage == RecordStage.COURSE &&
                                     (expBlock.sectionKey == SectionKeys.PRELIM_DX || expBlock.title == "初步诊断") ->
@@ -841,11 +860,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 isCardiology = isCardiology,
                                 hasAdmissionContext = admContextSummary.isNotBlank(),
                                 hasPrelimDxContext = prelimDxContext.isNotBlank(),
-                                hasFirstCourseContext = PatientNotesStore.findFirstCourseGroup(expPatient)
-                                    ?.blocks?.any { it.content.isNotBlank() } == true,
+                                hasFirstCourseContext = hasRealFirstCourse,
                                 hasSameGroupContext = currentCourseFindings.isNotBlank(),
-                                hasAllCoursesContext = allCoursesSummary.isNotBlank(),
+                                hasAllCoursesContext = allCoursesSummary.isNotBlank() || recentCoursesSummary.isNotBlank(),
                                 hasDischargeRecordContext = dischargeRecordSummary.isNotBlank(),
+                                hasDischargeCourseContext = hasDischargeCourse,
                                 quickImportLabel = quickImportLabel,
                                 quickImportText = quickImportText,
                                 onQuickImportMissing = {
@@ -893,9 +912,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         admissionContext = admContextSummary,
                                         prelimDxContext = prelimDxContext,
                                         firstCourseContext = firstCourseContext,
+                                        firstCourseDdxContext = firstCourseDdxContext,
                                         currentCourseFindings = currentCourseFindings,
                                         allCoursesContext = allCoursesSummary,
+                                        recentCoursesContext = recentCoursesSummary,
                                         dischargeRecordContext = dischargeRecordSummary,
+                                        hasDischargeCourse = hasDischargeCourse,
                                         courseTitle = expBlock.courseTitle,
                                         onToast = showToast
                                     )
@@ -1115,12 +1137,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
                             detectedHostOs = effectiveDetectedOs,
                             instantPasteEnabled = instantPasteEnabled,
+                            singleLineSafeEnabled = singleLineSafeEnabled,
                             pcPasteReady = boardState.pcPasteReady,
                             pcHelperOs = boardState.pcHelperOs,
                             onSelectEncodingProfile = { mode, macHex -> applyEncodingProfile(mode, macHex) },
                             onChangeSpeed = { applySpeed(it) },
                             onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                             onToggleInstantPaste = { applyInstantPasteEnabled(it) },
+                            onToggleSingleLineSafe = { applySingleLineSafeEnabled(it) },
                             onOpenWinHexScript = {
                                 vm.showQuickModeSheet = false
                                 vm.offlineDeployInitialOptionId = "win_hex_reg"
@@ -1874,6 +1898,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         macHexEnabled = PcClipboardStore.isMacHexEnabled(this)
         autoSwitchEncodingEnabled = PcClipboardStore.isAutoSwitchEncodingEnabled(this)
         instantPasteEnabled = PcClipboardStore.isInstantPasteEnabled(this)
+        singleLineSafeEnabled = PcClipboardStore.isSingleLineSafeEnabled(this)
         themeMode = PcClipboardStore.getThemeMode(this)
         paletteId = PcClipboardStore.getPaletteId(this)
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
@@ -1937,10 +1962,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val safeMode = TypingEngine.sanitizeMode(mode)
         unicodeMode = safeMode
         prefs.edit().putInt(KEY_UNICODE_MODE, safeMode).apply()
-        if (safeMode == TypingEngine.MODE_HEX && macHexEnabled != macHex) {
-            macHexEnabled = macHex
-            PcClipboardStore.setMacHexEnabled(this, macHex)
-            BoardLink.setMacHexMode(macHex)
+        if (safeMode == TypingEngine.MODE_HEX) {
+            if (macHexEnabled != macHex) {
+                macHexEnabled = macHex
+                PcClipboardStore.setMacHexEnabled(this, macHex)
+                BoardLink.setMacHexMode(macHex)
+            }
+            KeyboardRuntime.hidProtocol()?.setMacHexEnabled(macHex)
         }
         KeyboardRuntime.hidProtocol()?.setUnicodeMode(safeMode)
         BoardLink.setUnicodeMode(safeMode)
@@ -2055,6 +2083,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
+    private fun applySingleLineSafeEnabled(enabled: Boolean) {
+        singleLineSafeEnabled = enabled
+        PcClipboardStore.setSingleLineSafeEnabled(this, enabled)
+        showToast(
+            if (enabled) "已开启单行防回车跳转（换行将转为空格，适合 Edge 搜索框/聊天框）"
+            else "已关闭单行防回车跳转（恢复正常多行回车）",
+            false
+        )
+    }
+
     private fun applyThemeMode(mode: Int) {
         themeMode = mode
         PcClipboardStore.setThemeMode(this, mode)
@@ -2137,7 +2175,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
             "手机↔硬件" to bleSummary,
             "硬件↔电脑" to usbSummary,
-            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
+            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0} · MAC_HEX=${if (macHexEnabled) 1 else 0}"
         )
         return LogStore.formatForExport(headers)
     }
@@ -2189,6 +2227,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             asciiAltEnabled = asciiAltEnabled,
             macHexEnabled = macHexEnabled,
             instantPasteEnabled = instantPasteEnabled,
+            singleLineSafeEnabled = singleLineSafeEnabled,
             fallbackDeviceName = rememberedDevice?.name,
             onNotConnected = { openConnectionActivity() },
             onToast = showToast

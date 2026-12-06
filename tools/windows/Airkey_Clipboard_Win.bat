@@ -1,25 +1,25 @@
 @echo off
 chcp 65001 >nul
 setlocal
-set "CAREKEY_SELF=%~f0"
-set "CAREKEY_ARG1=%~1"
+set "AIRKEY_SELF=%~f0"
+set "AIRKEY_ARG1=%~1"
 if /i "%~1"=="--once" goto :run_fg
 if /i "%~1"=="--ping" goto :run_fg
 if /i "%~1"=="--self-test" goto :run_fg
 
 :: 默认双击静默启动托盘（仅注册 Ctrl+Alt+C 一键复制并发送到手机）
-start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
+start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__AIRKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
 exit /b 0
 
 :run_fg
-powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -Command "$m = '###__CAREKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:CAREKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
+powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -Command "$m = '###__AIRKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
 exit /b %ERRORLEVEL%
 
-###__CAREKEY_PS1_START__###
+###__AIRKEY_PS1_START__###
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$modeArg = $env:CAREKEY_ARG1
+$modeArg = $env:AIRKEY_ARG1
 if ([string]::IsNullOrEmpty($modeArg)) { $modeArg = "--tray" }
 
 if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
@@ -45,7 +45,7 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32.SafeHandles;
 
-namespace CareKeyClipboard
+namespace AirkeyClipboard
 {
     public sealed class SendResult
     {
@@ -1378,14 +1378,14 @@ try {
 }
 
 if ($modeArg -eq "--self-test") {
-    $crc = [CareKeyClipboard.NativeHid]::Crc16Ccitt([System.Text.Encoding]::ASCII.GetBytes("123456789"))
+    $crc = [AirkeyClipboard.NativeHid]::Crc16Ccitt([System.Text.Encoding]::ASCII.GetBytes("123456789"))
     if ($crc -ne 0x29B1) {
         throw ("CRC16 mismatch: got 0x{0:X4}, expected 0x29B1" -f $crc)
     }
     $sampleText = ("患者男，BP 120/80 mmHg，SpO2 98%，T 37.5℃。`n" * 6)
     $rawBytes = [System.Text.Encoding]::UTF8.GetBytes($sampleText)
-    $sampleCrc = [CareKeyClipboard.NativeHid]::Crc16Ccitt($rawBytes)
-    $asm = New-Object CareKeyClipboard.PastePushAssembler
+    $sampleCrc = [AirkeyClipboard.NativeHid]::Crc16Ccitt($rawBytes)
+    $asm = New-Object AirkeyClipboard.PastePushAssembler
     $sf = New-Object byte[] 64
     $sf[0] = 0xCC; $sf[1] = 0x01; $sf[2] = 5; $sf[3] = 1
     $sf[4] = [byte]($rawBytes.Length -band 0xFF); $sf[5] = [byte](($rawBytes.Length -shr 8) -band 0xFF)
@@ -1416,7 +1416,7 @@ if ($modeArg -eq "--self-test") {
 }
 
 if ($modeArg -eq "--ping") {
-    $res = [CareKeyClipboard.NativeHid]::Ping([CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
+    $res = [AirkeyClipboard.NativeHid]::Ping([AirkeyClipboard.NativeHid]::DEFAULT_VID, [AirkeyClipboard.NativeHid]::DEFAULT_PID)
     if ($res.Success) {
         Write-Host "[OK] $($res.Message)" -ForegroundColor Green
         exit 0
@@ -1427,8 +1427,8 @@ if ($modeArg -eq "--ping") {
 }
 
 if ($modeArg -eq "--once") {
-    $text = [CareKeyClipboard.NativeHid]::ReadClipboardTextSafe()
-    $res = [CareKeyClipboard.NativeHid]::SendText($text, [CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
+    $text = [AirkeyClipboard.NativeHid]::ReadClipboardTextSafe()
+    $res = [AirkeyClipboard.NativeHid]::SendText($text, [AirkeyClipboard.NativeHid]::DEFAULT_VID, [AirkeyClipboard.NativeHid]::DEFAULT_PID)
     if ($res.Success) {
         Write-Host "[OK] $($res.Message)" -ForegroundColor Green
         exit 0
@@ -1439,14 +1439,14 @@ if ($modeArg -eq "--once") {
 }
 
 $createdNew = $false
-$mutex = New-Object System.Threading.Mutex($true, "Local\CareKeyClipboardTrayMutex", [ref]$createdNew)
+$mutex = New-Object System.Threading.Mutex($true, "Local\AirkeyClipboardTrayMutex", [ref]$createdNew)
 if (-not $createdNew) {
     exit 0
 }
 
 try {
     [System.Windows.Forms.Application]::EnableVisualStyles()
-    $form = New-Object CareKeyClipboard.TrayHostForm([CareKeyClipboard.NativeHid]::DEFAULT_VID, [CareKeyClipboard.NativeHid]::DEFAULT_PID)
+    $form = New-Object AirkeyClipboard.TrayHostForm([AirkeyClipboard.NativeHid]::DEFAULT_VID, [AirkeyClipboard.NativeHid]::DEFAULT_PID)
     [System.Windows.Forms.Application]::Run($form)
 } finally {
     $mutex.ReleaseMutex()

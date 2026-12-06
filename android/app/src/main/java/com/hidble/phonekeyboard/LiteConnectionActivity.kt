@@ -79,7 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.hidble.phonekeyboard.ui.expressive.CareKeyExpressiveTheme
+import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
 import com.hidble.phonekeyboard.ui.expressive.ExpressiveAccents
 import com.hidble.phonekeyboard.ui.expressive.OrionActionButton
 import com.hidble.phonekeyboard.ui.expressive.OrionEmptyState
@@ -225,7 +225,7 @@ class LiteConnectionActivity : AppCompatActivity() {
 
         setContent {
             val boardState by BoardLink.stateFlow(this@LiteConnectionActivity).collectAsState()
-            CareKeyExpressiveTheme(
+            AirkeyExpressiveTheme(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor

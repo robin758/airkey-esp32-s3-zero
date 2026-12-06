@@ -1,4 +1,4 @@
-name: Build CareKey Lite Android APK
+name: Build Airkey Android APK
 
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
       - name: Sync offline PC bootstrap scripts into Android assets
         run: python3 scripts/gen_android_bootstrap_assets.py
 
-      - name: Assemble CareKey Lite Bidirectional APK
+      - name: Assemble Airkey Bidirectional APK
         working-directory: android
         run: gradle assembleLite --no-daemon --stacktrace
 
@@ -50,7 +50,7 @@ jobs:
             exit 1
           fi
 
-          APK_NAME="CareKey-Lite-Bidirectional-v4.0-test30-lite24-clinical.apk"
+          APK_NAME="Airkey-Bidirectional-v4.0.0.apk"
           cp "$APK_SRC" "$OUT_DIR/$APK_NAME"
 
           (
@@ -62,12 +62,12 @@ jobs:
           APK_SIZE=$(stat -c%s "$OUT_DIR/$APK_NAME")
           APK_SHA=$(awk '{print $1}' "$OUT_DIR/SHA256SUMS.txt")
           {
-            echo "## CareKey Lite Bidirectional APK Build Summary"
+            echo "## Airkey Bidirectional APK Build Summary"
             echo ""
             echo "| Field | Value |"
             echo "| :--- | :--- |"
             echo "| APK File | \`$APK_NAME\` ($APK_SIZE bytes) |"
-            echo "| Package ID | \`com.hidble.carekeyboard.lite\` |"
+            echo "| Package ID | \`com.airkey.app\` |"
             echo "| BLE Clipboard UUID | \`0x1237\` (Indicate/Notify + CRC-16/CCITT-FALSE) |"
             echo "| SHA-256 | \`$APK_SHA\` |"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -75,6 +75,6 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: carekey-lite-bidirectional-apk
+          name: airkey-bidirectional-apk
           path: dist-android/
           retention-days: 30

@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
  * 电脑通过蓝牙直接配对即可打字，无需 Pico W。
  *
  * 连接流程：
- * 1. register() 注册 HID 服务 -> 手机在电脑“添加蓝牙设备”中显示为“手机蓝牙键盘”
+ * 1. register() 注册 HID 服务 -> 手机在电脑“添加蓝牙设备”中显示为“Airkey”
  * 2. 电脑端配对后设备会出现在已配对列表，点选 connect()（多数电脑配对后会自动连接）
  * 3. 连接成功后 sendReport() 发送键盘报告
  */
@@ -29,7 +29,7 @@ class HidDeviceManager(private val context: Context) {
     companion object {
         private const val TAG = "HidDeviceManager"
         /** 电脑端显示的名称 */
-        const val KEYBOARD_NAME = "手机蓝牙键盘"
+        const val KEYBOARD_NAME = "Airkey"
         /** 掉线后自动重连：最多尝试次数与间隔 */
         private const val MAX_RECONNECT_ATTEMPTS = 3
         private const val RECONNECT_DELAY_MS = 2000L

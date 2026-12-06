@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CareKey ESP32-S3-Zero WebHID 双向剪贴板调试台</title>
+  <title>Airkey ESP32-S3-Zero WebHID 双向剪贴板调试台</title>
   <style>
     :root {
       --bg: #0f1115;
@@ -105,7 +105,7 @@
 </head>
 <body>
   <div class="wrap">
-    <h1>CareKey ESP32-S3-Zero WebHID 双向调试台</h1>
+    <h1>Airkey ESP32-S3-Zero WebHID 双向调试台</h1>
     <div class="sub">跨平台（Windows / macOS）通过浏览器原生 WebHID 向 ESP32-S3-Zero Vendor Raw HID (0x303A:0x4012, UsagePage 0xFF00) 发送剪贴板文本</div>
 
     <div id="envWarn" class="warn-box"></div>
@@ -241,7 +241,7 @@
       switch (rsp.status) {
         case RSP_ERR_NO_PHONE:
           return (rsp.info === "NO_0x1237_SUB" || rsp.info === "OLD_APP")
-            ? "手机已连蓝牙，但未订阅 0x1237（请安装双向版 CareKey Lite）"
+            ? "手机已连蓝牙，但未订阅 0x1237（请安装双向版 Airkey App）"
             : "手机蓝牙未连接 ESP32-S3-Zero";
         case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
         case RSP_ERR_CRC: return "USB CRC16 校验失败";
@@ -325,7 +325,7 @@
         device = selected;
         device.addEventListener("inputreport", onInputReport);
         setStatus("ok", "USB 已连接");
-        $("deviceMeta").textContent = `已连接：${device.productName || "CareKey Dual HID"} (VID=0x${device.vendorId.toString(16)}, PID=0x${device.productId.toString(16)})`;
+        $("deviceMeta").textContent = `已连接：${device.productName || "Airkey Dual HID"} (VID=0x${device.vendorId.toString(16)}, PID=0x${device.productId.toString(16)})`;
         log(`已打开 WebHID 设备: ${device.productName}`);
         updateButtons();
         await doPing();
@@ -372,7 +372,7 @@
           log(`PING OK: 手机 BLE 已连且已订阅 0x1237, MTU=${rsp.detail}`);
         } else if (ble) {
           setStatus("warn", "手机未订阅 0x1237");
-          log(`PING WARN: 手机已连 BLE，但未订阅 0x1237 (${rsp.info})，请安装双向版 CareKey Lite`);
+          log(`PING WARN: 手机已连 BLE，但未订阅 0x1237 (${rsp.info})，请安装双向版 Airkey App`);
         } else {
           setStatus("warn", "USB 正常 / 手机未连");
           log("PING WARN: USB 正常，但手机 BLE 尚未连接");

@@ -33,7 +33,7 @@ class HidKeyboardService : Service() {
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Airkey · 蓝牙输出运行中")
             .setContentText("蓝牙键盘连接保持中，可随时向电脑输入文字")
-            .setSmallIcon(R.drawable.ic_notif_carekey)
+            .setSmallIcon(R.drawable.ic_notif_airkey)
             .setOngoing(true)
             .build()
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

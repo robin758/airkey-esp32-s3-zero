@@ -84,12 +84,14 @@ fun QuickModeSpeedSheet(
     autoSwitchEncodingEnabled: Boolean = true,
     detectedHostOs: String? = null,
     instantPasteEnabled: Boolean = true,
+    singleLineSafeEnabled: Boolean = false,
     pcPasteReady: Boolean = false,
     pcHelperOs: String? = null,
     onSelectEncodingProfile: (Int, Boolean) -> Unit,
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit = {},
     onToggleInstantPaste: (Boolean) -> Unit = {},
+    onToggleSingleLineSafe: (Boolean) -> Unit = {},
     onOpenWinHexScript: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -224,7 +226,7 @@ fun QuickModeSpeedSheet(
                                 text = when (detectedHostOs) {
                                     "MAC" -> "已识别 macOS · 自动切为 macOS · Unicode（十六进制）"
                                     "WIN" -> "已识别 Windows · 自动切为 Windows · GBK（十进制）"
-                                    else -> "识别到 Mac→Unicode十六进制，Win→GBK十进制"
+                                    else -> "确认宿主机系统时自动切码，未确认时保持当前模式不误切"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (detectedHostOs != null) ExpressiveAccents.Safe else cs.onSurfaceVariant
@@ -287,6 +289,52 @@ fun QuickModeSpeedSheet(
                             onCheckedChange = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onToggleInstantPaste(it)
+                            }
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OrionTonalIcon(
+                            icon = Icons.Rounded.EditNote,
+                            accent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
+                            shape = MaterialShapes.Pill.toShape(),
+                            size = 36.dp,
+                            iconSize = 18.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "单行防回车跳转",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = if (singleLineSafeEnabled) {
+                                    "已开启：发送前将换行转为空格，防 Edge 搜索框中途跳转"
+                                } else {
+                                    "往浏览器搜索框/聊天框输入时可开启，防止换行触发回车提交"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (singleLineSafeEnabled) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = singleLineSafeEnabled,
+                            onCheckedChange = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleSingleLineSafe(it)
                             }
                         )
                     }

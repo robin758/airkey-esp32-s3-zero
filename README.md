@@ -1,11 +1,11 @@
-# CareKey ESP32-S3-Zero 蓝牙转 USB HID 桥接固件项目
+# Airkey ESP32-S3-Zero 蓝牙转 USB HID 桥接固件项目
 
 本项目基于 `mechanismlab/carekey-suite`（`lite-input` 分支）的 ESP32-S3 桥接固件进行移植、审计与后续优化，面向 **Waveshare ESP32-S3-Zero** 开发板，用于在医院隔离内网的简体中文 Windows 电脑上通过标准 USB HID 键盘录入病历文字。
 
 ## 核心链路
 
 ```text
-Android 手机（CareKey Lite 双向版 / Clinical 临床版）
+Android 手机（Airkey 双向临床版）
     ▲│  BLE GATT 0x1234（0x1235 写命令 / 0x1236 状态 / 0x1237 双向剪贴板回传）
     │▼
 Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
@@ -23,9 +23,9 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) — ESP32-S3-Zero 硬件兼容性与双 App 协议核查报告
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
-- `tools/` — Windows 唯一单文件 `CareKey_Clipboard_Win.bat`、macOS 唯一单文件 `CareKey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Android 客户端源码（支持 **4 Tab 临床分块工作台与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，内置三层可编辑临床模板树、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、小批次提速发送、快捷微键、`ASCII_ALT`/`MAC_HEX`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
-- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、CareKey Lite APK 与 PC/离线引导脚本自动化校验）
+- `tools/` — Windows 唯一单文件 `Airkey_Clipboard_Win.bat`、Win 十六进制注册表助手 `Airkey_Enable_Win_Hex.bat`、macOS 唯一单文件 `Airkey_Clipboard_Mac.command` 与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
+- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（支持 **4 Tab 临床分块工作台与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，内置三层可编辑临床模板树、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、Airkey Android APK 与 PC/离线引导脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py) 及原版参考脚本
 
 ## 双固件 Profile 说明
@@ -38,7 +38,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
    - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build CareKey Lite Android APK**：产出 `CareKey-Lite-Bidirectional-v4.0-test30-lite24-clinical.apk`（约 6.0 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首程/评估/沟通/出院全闭环一键 AI 生成与首程病例特点自动引用、9 场景透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关及离线电脑脚本部署，同时兼容单向与双向固件）。
+   - **Build Airkey Android APK**：产出 `Airkey-Bidirectional-v4.0.0.apk`（包名 `com.airkey.app`，约 6.0 MB，零存储权限、按需 `INTERNET` 仅用于用户主动点击 AI 润色/模型拉取，Orion 风格 Material 3 Expressive UI，支持三层临床模板树、病程/评估/沟通/其他 4 栏目按日期多条折叠时间轴、入院语音采集拆块、首程/评估/沟通/出院全闭环一键 AI 生成与首程病例特点自动引用、9 场景透明 AI 配置与编辑器规则直达、模板块可选 AI 角色与上下文绑定、Obsidian `.md` 导出、极简模式切换、顶部双段链路状态、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关、按系统自动切换编码、瞬发粘贴优先与离线电脑脚本部署，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -48,15 +48,15 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 
 同一份固件默认同时支持 Windows 与 macOS，无需重刷，只需在手机 App 切换中文模式：
 
-- **Windows（医院 HIS 首选）**：手机 App 选 **`GBK`** 模式，自动开启小键盘 `NumLock` 通过 `Alt + GBK机内码` 输出汉字。
-  - **Windows 10 传统记事本排坑（GBK 全问号 `?` / `Alt+X` 乱码 / 十进制变字母）**：
-    - `Alt+X` 仅支持 RichEdit（Word / 写字板 / Win11 新版记事本），Win10 传统记事本原生不支持；十进制模式（`Alt+0+码点`）在 Win10 传统记事本会被按 256 取模变成单字节字母/符号。
+- **Windows · GBK（十进制，医院 HIS 首选）**：手机 App 选 **`Windows · GBK（十进制）`**，自动开启小键盘 `NumLock` 通过 `Alt + GBK机内码` 输出汉字。
+  - **Windows 10 传统记事本排坑（GBK 全问号 `?`）**：
     - **GBK 模式出现全问号 `?`**，说明固件 HID 按键与 `NumLock` 正常，但 Windows 系统侧未以 CP936 (GBK) 解析 Alt 码。按顺序检查以下各项：
       1. `控制面板 → 时钟和区域 → 区域 → 管理 → 更改系统区域设置`：确认「非 Unicode 程序的语言」为 **中文(简体，中国)**，且**取消勾选「Beta 版：使用 Unicode UTF-8 提供全球语言支持」**（勾选后代码页变为 CP65001 会导致 GBK Alt 码全变 `?`），修改后重启生效；
-      2. 若系统为 Win10 2004+，进入 `设置 → 时间和语言 → 语言 → 中文(简体，中国) → 选项 → 微软拼音 → 选项 → 常规`，打开底部的 **「使用以前版本的微软拼音输入法」（兼容性开关）**；
-      3. 打字时保持在**中文输入法语言下**（可按 `Shift` 切英文态），不要切到独立的 `ENG 英语(美国)` 键盘布局；
-      4. 若使用 `bidirectional_hid` 固件且电脑可运行 `CareKey_Clipboard_Win.bat`，也可直接走「瞬发粘贴」（Raw HID 写剪贴板 + `Ctrl+V`），彻底绕开 Windows Alt 码与区域代码页限制。
-- **macOS**：在 Mac 输入法里启用并切换到系统自带的 **「Unicode 十六进制输入」**，手机 App 选 **`十六进制`** 模式即可直接打出汉字和标点（默认 `DEFAULT_HEX_MODE_FOR_MACOS=1`）。
+      2. 若系统保留了 Beta UTF-8 或希望全软件通吃，可改用 **`Windows · Unicode（十六进制）`**：运行 `tools/windows/Airkey_Enable_Win_Hex.bat`（或在 App 离线部署页一键键入 `Airkey_Enable_Win_Hex.bat`，免管理员写入 `EnableHexNumpad=1`）并注销/重启 Windows 一次后即可永久生效；
+      3. 若系统为 Win10 2004+，进入 `设置 → 时间和语言 → 语言 → 中文(简体，中国) → 选项 → 微软拼音 → 选项 → 常规`，打开底部的 **「使用以前版本的微软拼音输入法」（兼容性开关）**；
+      4. 打字时保持在**中文输入法语言下**（可按 `Shift` 切英文态），不要切到独立的 `ENG 英语(美国)` 键盘布局；
+      5. 若使用 `bidirectional_hid` 固件且电脑可运行 `Airkey_Clipboard_Win.bat`，也可直接走「瞬发粘贴」（Raw HID 写剪贴板 + `Ctrl+V`），彻底绕开 Windows Alt 码与区域代码页限制。
+- **macOS · Unicode（十六进制）**：在 Mac 输入法里启用并切换到系统自带的 **「Unicode 十六进制输入」**，手机 App 选 **`macOS · Unicode（十六进制）`**（或开启「按电脑系统自动切换编码」自动识别）即可直接打出汉字、标点与 Emoji（ESP32 与手机直连蓝牙 HID 均已支持）。
 
 ## RGB 状态灯说明（GPIO21）
 

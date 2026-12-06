@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-将 tools/windows/CareKey_Clipboard_Win.bat 与 tools/macos/CareKey_Clipboard_Mac.command
-打包为 100% 纯 ASCII、自带 SHA-256 完整性校验的自解压引导脚本，输出到 Android assets/pc_scripts/。
+将 tools/windows/Airkey_Clipboard_Win.bat 与 tools/macos/Airkey_Clipboard_Mac.command
+打包为 100% 纯 ASCII、自带 SHA-256 完整性校验的自解压引导脚本，并同步
+tools/windows/Airkey_Enable_Win_Hex.bat（纯 ASCII + CRLF）至 Android assets/pc_scripts/。
 
 设计目的：
-  当目标 Windows/macOS 电脑未联网时，可直接通过 CareKey Lite App + ESP32-S3-Zero
+  当目标 Windows/macOS 电脑未联网时，可直接通过 Airkey App + ESP32-S3-Zero
   将纯 ASCII 引导脚本“敲”进记事本/文本编辑，改名为 .bat 或 .command 后双击，
   即可自动校验防丢字并还原出完整明文单文件脚本并启动。
 """
@@ -16,8 +17,9 @@ import textwrap
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-WIN_SRC = ROOT / "tools" / "windows" / "CareKey_Clipboard_Win.bat"
-MAC_SRC = ROOT / "tools" / "macos" / "CareKey_Clipboard_Mac.command"
+WIN_SRC = ROOT / "tools" / "windows" / "Airkey_Clipboard_Win.bat"
+WIN_HEX_SRC = ROOT / "tools" / "windows" / "Airkey_Enable_Win_Hex.bat"
+MAC_SRC = ROOT / "tools" / "macos" / "Airkey_Clipboard_Mac.command"
 OUT_DIR = ROOT / "android" / "app" / "src" / "main" / "assets" / "pc_scripts"
 
 
@@ -36,11 +38,11 @@ def build_win_bootstrap(raw: bytes) -> str:
         "@echo off",
         "setlocal",
         'set "SRC=%~f0"',
-        'set "OUT=%~dp0CareKey_Clipboard_Win.bat"',
+        'set "OUT=%~dp0Airkey_Clipboard_Win.bat"',
         f'set "WANT_SHA={sha256}"',
         'set "P=$ErrorActionPreference=\'Stop\';try{"',
         'set "P=%P%$t=Get-Content -LiteralPath $env:SRC -Raw;"',
-        'set "P=%P%$m=\'---CAREKEY_\'+\'B64---\';"',
+        'set "P=%P%$m=\'---AIRKEY_\'+\'B64---\';"',
         'set "P=%P%$b=($t -split $m,2)[1] -replace \'\\s\',\'\';"',
         'set "P=%P%$gz=[Convert]::FromBase64String($b);"',
         'set "P=%P%$ms=New-Object IO.MemoryStream(,$gz);"',
@@ -60,7 +62,7 @@ def build_win_bootstrap(raw: bytes) -> str:
         'if /i "%~1"=="--extract-only" exit /b 0',
         'call "%OUT%"',
         "exit /b 0",
-        "---CAREKEY_B64---",
+        "---AIRKEY_B64---",
         wrapped,
         "",
     ]
@@ -75,9 +77,9 @@ def build_mac_bootstrap(raw: bytes) -> str:
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         'DIR="$(cd "$(dirname "$0")" && pwd)"',
-        'OUT="$DIR/CareKey_Clipboard_Mac.command"',
+        'OUT="$DIR/Airkey_Clipboard_Mac.command"',
         f'WANT_SHA="{sha256}"',
-        'MARK="---CAREKEY_""B64---"',
+        'MARK="---AIRKEY_""B64---"',
         'B64_FLAG="-D"',
         'if ! echo "" | base64 -D >/dev/null 2>&1; then B64_FLAG="-d"; fi',
         'trap \'rm -f "$OUT.tmp"\' EXIT',
@@ -97,7 +99,7 @@ def build_mac_bootstrap(raw: bytes) -> str:
         'echo "[OK] Restored: $OUT"',
         'if [ "${1:-}" = "--extract-only" ]; then exit 0; fi',
         'exec "$OUT" "$@"',
-        "---CAREKEY_B64---",
+        "---AIRKEY_B64---",
         wrapped,
         "",
     ]
@@ -110,19 +112,27 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     win_raw = WIN_SRC.read_bytes()
     mac_raw = MAC_SRC.read_bytes()
+    win_hex_txt = WIN_HEX_SRC.read_text(encoding="ascii").replace("\r\n", "\n").replace("\r", "\n")
+    assert win_hex_txt.isascii(), "Windows Hex registry helper must be pure ASCII"
+    if not win_hex_txt.endswith("\n"):
+        win_hex_txt += "\n"
 
-    win_out = OUT_DIR / "Deploy_CareKey_Win.bat"
-    mac_out = OUT_DIR / "Deploy_CareKey_Mac.command"
+    win_out = OUT_DIR / "Deploy_Airkey_Win.bat"
+    win_hex_out = OUT_DIR / "Airkey_Enable_Win_Hex.bat"
+    mac_out = OUT_DIR / "Deploy_Airkey_Mac.command"
 
     win_txt = build_win_bootstrap(win_raw)
     mac_txt = build_mac_bootstrap(mac_raw)
 
     with open(win_out, "w", encoding="ascii", newline="\r\n") as f:
         f.write(win_txt)
+    with open(win_hex_out, "w", encoding="ascii", newline="\r\n") as f:
+        f.write(win_hex_txt)
     with open(mac_out, "w", encoding="ascii", newline="\n") as f:
         f.write(mac_txt)
 
     print(f"[GEN OK] {win_out.name}: {len(win_txt)} ASCII chars ({len(win_txt.splitlines())} lines)")
+    print(f"[GEN OK] {win_hex_out.name}: {len(win_hex_txt)} ASCII chars ({len(win_hex_txt.splitlines())} lines)")
     print(f"[GEN OK] {mac_out.name}: {len(mac_txt)} ASCII chars ({len(mac_txt.splitlines())} lines)")
 
 

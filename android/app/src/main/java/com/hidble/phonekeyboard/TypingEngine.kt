@@ -157,7 +157,7 @@ class TextOutputControl {
 
 /**
  * HID 打字引擎：把文本/按键/Unicode 转成标准键盘 HID 报告序列。
- * 逻辑 1:1 移植自 v11 固件 usb_hid.c（Alt+X/十六进制/十进制/GBK 四种中文输入 + SPEED 调速）。
+ * 逻辑与 ESP32-S3-Zero 固件对齐（支持 Windows GBK、Windows 十六进制、macOS 十六进制 + SPEED 调速）。
  * 标准键盘报告：8 字节 [modifier, 0, key0..key5]。
  */
 class TypingEngine(
@@ -200,6 +200,9 @@ class TypingEngine(
     var unicodeMode: Int = MODE_GBK
 
     @Volatile
+    var macHexEnabled: Boolean = true
+
+    @Volatile
     var speedLevel: Int = 5
 
     @Volatile
@@ -209,6 +212,7 @@ class TypingEngine(
     @Volatile
     private var ledKnown = false
     private var gbkNumLockWarned = false
+    private var lastWasAltCombo = false
     private val mutex = Mutex()
     // 仅在 mutex 锁内使用的实例级编码器，避免 companion 静态共享导致线程安全问题
     private val gbkEncoder by lazy {
@@ -240,21 +244,24 @@ class TypingEngine(
         var sent = 0
         try {
             gbkNumLockWarned = false
+            lastWasAltCombo = false
             // 发送前先清掉目标端可能残留的按键/修饰键状态（避免误触全选/快捷键导致删光文本）
             releaseAll()
             for (rawCp in cps) {
                 control?.checkpoint()
-                val cp = if (unicodeMode == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
+                val cp = if (sanitizeMode(unicodeMode) == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
                     gbkClinicalFallback(rawCp) ?: rawCp
                 } else {
                     rawCp
                 }
                 if (cp == '\n'.code) {
+                    waitAfterAltBeforePlainLocked()
                     queue(0, HidKeys.KEY_RETURN, KEY_DOWN_MS, control)
                     queue(0, 0, CHAR_GAP_MS, control)
                 } else if (cp < 0x80) {
                     val hit = asciiToHid(cp.toChar())
                     if (hit != null) {
+                        waitAfterAltBeforePlainLocked()
                         queue(hit.first, hit.second, KEY_DOWN_MS, control)
                         queue(0, 0, CHAR_GAP_MS, control)
                     } else {
@@ -312,43 +319,113 @@ class TypingEngine(
         else -> null
     }
 
+    private suspend fun ensureNumLockOnLocked(control: TextOutputControl?) {
+        // 主机回报 NumLock 关闭时，模拟一次完整的 NumLock 按下 + 抬起，再等待 LED 更新
+        if (ledKnown && !numLock) {
+            queue(0, HidKeys.KEY_NUM_LOCK, KEY_DOWN_MS, control)
+            queue(0, 0, KEY_UP_MS, control)
+            val deadline = SystemClock.elapsedRealtime() + 800L
+            while (!numLock && SystemClock.elapsedRealtime() < deadline) {
+                control?.checkpoint()
+                delay(20)
+            }
+        }
+        if (ledKnown && !numLock && !gbkNumLockWarned) {
+            gbkNumLockWarned = true
+            onGbkNumLockWarning?.invoke()
+        }
+    }
+
+    /** 主键盘区十六进制字符 -> USB HID keycode（无 Shift，专供 macOS Option+4位十六进制） */
+    private fun mainHexKey(ch: Char): Int? = when (ch) {
+        '0' -> HidKeys.KEY_0
+        in '1'..'9' -> HidKeys.KEY_1 + (ch - '1')
+        in 'A'..'F' -> HidKeys.KEY_A + (ch - 'A')
+        in 'a'..'f' -> HidKeys.KEY_A + (ch - 'a')
+        else -> null
+    }
+
+    /** 汉字 Alt 组合刚结束紧跟普通 ASCII/Enter 时，补足清空缓冲防浏览器误判为 Alt+键 / Alt+Enter */
+    private suspend fun waitAfterAltBeforePlainLocked() {
+        if (!lastWasAltCombo) return
+        lastWasAltCombo = false
+        delay(maxOf(scaled(KEY_UP_MS), 14L))
+    }
+
+    private suspend fun altHoldKeyLocked(key: Int, prevKey: Int, control: TextOutputControl?): Int {
+        if (prevKey == key) {
+            // 同键连击（如 GBK 45755 的 "55"、Hex 4E00 的 "00"）额外拉开间隔防合帧吞键
+            delay(scaled(KEY_UP_MS) + 2L)
+        }
+        queue(HidKeys.MOD_LEFTALT, key, KEY_DOWN_MS, control)
+        queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+        return key
+    }
+
+    private suspend fun typeMacHexUnitLocked(utf16Unit: Int, control: TextOutputControl?) {
+        val digits = String.format(Locale.ROOT, "%04X", utf16Unit and 0xFFFF)
+        // macOS Unicode 十六进制输入：先按住 Option(Left Alt)，再依次敲 4 位主键盘 HEX（不按 NumLock、不加 '+'）
+        queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+        var prevKey = 0
+        for (ch in digits) {
+            val key = mainHexKey(ch) ?: return
+            prevKey = altHoldKeyLocked(key, prevKey, control)
+        }
+        delay(scaled(ALT_PRE_MS))
+        queue(0, 0, ALT_FINAL_MS, control)
+        lastWasAltCombo = true
+    }
+
+    /** macOS Unicode 十六进制输入（支持 BMP 汉字及 UTF-16 代理对字符，与固件 bridge.c 对齐） */
+    private suspend fun typeMacHexLocked(cp: Int, control: TextOutputControl?) {
+        if (cp in 0..0xFFFF) {
+            typeMacHexUnitLocked(cp, control)
+        } else if (cp in 0x10000..0x10FFFF) {
+            val v = cp - 0x10000
+            val high = 0xD800 + (v ushr 10)
+            val low = 0xDC00 + (v and 0x3FF)
+            typeMacHexUnitLocked(high, control)
+            control?.checkpoint()
+            typeMacHexUnitLocked(low, control)
+        }
+    }
+
+    /** Windows Unicode 十六进制输入：Alt + 小键盘加号 + HEX（需要 EnableHexNumpad 与 NumLock） */
+    private suspend fun typeWinHexLocked(cp: Int, control: TextOutputControl?) {
+        val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
+        ensureNumLockOnLocked(control)
+        queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+        var prevKey = altHoldKeyLocked(HidKeys.KEY_KP_PLUS, 0, control)
+        for (ch in digits) {
+            val key = if (ch in '0'..'9') HidKeys.KP_DIGITS[ch - '0'] else HidKeys.KEY_A + (ch - 'A')
+            prevKey = altHoldKeyLocked(key, prevKey, control)
+        }
+        delay(scaled(ALT_PRE_MS))
+        queue(0, 0, ALT_FINAL_MS, control)
+        lastWasAltCombo = true
+    }
+
     private suspend fun typeUnicodeLocked(cp: Int, control: TextOutputControl?) {
         when (sanitizeMode(unicodeMode)) {
             MODE_HEX -> {
-                val digits = Integer.toHexString(cp).uppercase(Locale.ROOT)
-                queue(HidKeys.MOD_LEFTALT, HidKeys.KEY_KP_PLUS, KEY_DOWN_MS, control)
-                queue(HidKeys.MOD_LEFTALT, 0, 0, control)
-                for (ch in digits) {
-                    val key = if (ch in '0'..'9') HidKeys.KP_DIGITS[ch - '0'] else HidKeys.KEY_A + (ch - 'A')
-                    queue(HidKeys.MOD_LEFTALT, key, KEY_DOWN_MS, control)
-                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
+                if (macHexEnabled) {
+                    typeMacHexLocked(cp, control)
+                } else {
+                    typeWinHexLocked(cp, control)
                 }
-                delay(scaled(ALT_PRE_MS))
-                queue(0, 0, ALT_FINAL_MS, control)
             }
             else -> { // MODE_GBK：Alt + 小键盘 GBK 十进制机内码
                 val gbk = gbkValue(cp)
                 val digits = if (gbk != null) gbk.toString() else "0$cp"
-                // 主机回报 NumLock 关闭时，模拟一次完整的 NumLock 按下 + 抬起，再等待 LED 更新
-                if (ledKnown && !numLock) {
-                    queue(0, HidKeys.KEY_NUM_LOCK, KEY_DOWN_MS, control)
-                    queue(0, 0, KEY_UP_MS, control)
-                    val deadline = SystemClock.elapsedRealtime() + 800L
-                    while (!numLock && SystemClock.elapsedRealtime() < deadline) {
-                        control?.checkpoint()
-                        delay(20)
-                    }
-                }
-                if (ledKnown && !numLock && !gbkNumLockWarned) {
-                    gbkNumLockWarned = true
-                    onGbkNumLockWarning?.invoke()
-                }
+                ensureNumLockOnLocked(control)
+                queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+                var prevKey = 0
                 for (ch in digits) {
-                    queue(HidKeys.MOD_LEFTALT, HidKeys.KP_DIGITS[ch - '0'], KEY_DOWN_MS, control)
-                    queue(HidKeys.MOD_LEFTALT, 0, 0, control)
+                    prevKey = altHoldKeyLocked(HidKeys.KP_DIGITS[ch - '0'], prevKey, control)
                 }
                 delay(scaled(ALT_PRE_MS))
                 queue(0, 0, ALT_FINAL_MS, control)
+                lastWasAltCombo = true
             }
         }
     }

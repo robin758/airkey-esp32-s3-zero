@@ -76,9 +76,9 @@ data class AiPolishConfig(
 object AiPolishStore {
 
     private const val TAG = "AiPolishStore"
-    private const val PREFS_NAME = "carekey_ai_polish_prefs"
+    private const val PREFS_NAME = "airkey_ai_polish_prefs"
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
-    private const val KEYSTORE_ALIAS = "carekey_ai_api_key_aes_v1"
+    private const val KEYSTORE_ALIAS = "airkey_ai_api_key_aes_v1"
     private const val ENC_PREFIX = "enc_v1:"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_API_KEY = "api_key"
@@ -98,63 +98,130 @@ object AiPolishStore {
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_CACHED_MODELS = "cached_models"
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
+    private const val KEY_PROMPT_CONCISE_MIGRATED_V2 = "prompt_concise_v2_migrated"
 
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
     const val DEFAULT_SYSTEM_PROMPT = ""
 
     val DEFAULT_QUICK_POLISH_PROMPT: String =
-        "请帮我将以下文字润色通顺、修正语音听写错别字与标点，保持原意不变，仅直接输出润色后的纯文本（不要 Markdown 井号、星号或多余解释）。"
+        "请修正以下文字的语音错别字、标点与语病，保持原意、不扩写、不增补未提及信息，篇幅与原文基本相当；仅直接输出纯文本正文（不要 Markdown 井号、星号或解释）。"
 
     val DEFAULT_BLOCK_POLISH_PROMPT: String =
-        "请对照本模块的临床书写规范与语言风格润色上述原始草稿：忠于原事实不编造数据、修正语音听写同音错别字与计量单位，直接输出可粘贴进医院 HIS 系统的纯文本正文（不要 Markdown 标题或星号）。"
+        "请按本病历分块规范润色上述草稿：忠于原始事实与数值单位、严禁编造或抄录模板虚构数值；去口语赘词、简明客观，不堆砌无鉴别意义的阴性表述（主诉控制在20字以内）；直接输出可录入 HIS 的纯文本正文，不要 Markdown 井号、星号或额外说明。"
 
     val DEFAULT_ADMISSION_SPLIT_PROMPT: String = """
+1. 【忠实提炼块】（主诉、现病史、辅检、初步诊断等）：忠于原文，规范术语与计量单位；主诉≤20字（主症+时长，加重注加重时间）；现病史按时间序紧凑写全关键要素（约200–350字，按鉴别需要选写阴性，严禁前后时间或二便矛盾）；未提及辅检输出""；初步诊断逐项编号列出。
+2. 【模板特异性前置块】（既往史、个人史、婚育史、家族史、体格检查）：先把原文提及的阳性/特异性信息（慢病用药、过敏、烟酒、实测生命体征与异常体征）前置写明，再参照参考模板精炼补全其余常规阴性项，自动剔除与前文矛盾的否认句。
+3. 严禁编造未提及数据或把模板范例虚构数值抄入正文。
+    """.trimIndent()
+
+    val DEFAULT_FIRST_COURSE_PROMPT: String = """
+依据入院记录精炼生成首次病程核心块，严禁编造未提及数值或体征：
+1. 病例特点（约200–300字）：高度浓缩患者概况与主诉、起病演变及院前诊治疗效、相关既往/危险因素/过敏史、重点查体与关键辅检；无鉴别意义的常规阴性项不必写入，严禁照抄整段现病史。
+2. 初步诊断：入院已明确时须逐字一致；未明确时按主病在前、伴随病在后编号列出，未确诊写“××待查”。
+3. 诊断依据（每条主要诊断约80–130字）：严格对应每条初步诊断，按①②③分列具体病史、关键体征与辅检数值单位，严禁写“现病史+既往史+查体+辅检”套话，不展开鉴别或治疗。
+    """.trimIndent()
+
+    val DEFAULT_DX_BASIS_PROMPT: String = """
+严格以最新【初步诊断】为唯一清单，结合患者资料逐条精炼生成「诊断依据」：
+1. 每个主要诊断及重要伴随诊断独立成项，按①②③列核心病史、关键阳性/鉴别阴性体征及辅检数值单位，每条诊断约80–120字；
+2. 严禁简写“现病史+既往史+查体+辅检”或“见现病史”，也不要整段复述现病史或展开鉴别/治疗；
+3. 尚缺直接证据者如实写明临床线索与拟查项目，严禁编造数据；直接输出纯文本，无 Markdown 符号。
+    """.trimIndent()
+
+    val DEFAULT_DDX_PROMPT: String = """
+结合患者临床资料精炼生成「鉴别诊断」，严禁编造数据，直接输出纯文本（无 Markdown 符号）：
+1. 固定结构：疾病名称＋支持/不支持证据＋下一步排查或观察措施，语言简练，不写教科书式机理科普；
+2. 首次病程鉴别：围绕医生拟鉴病名（未指定则选3–5种最需鉴别疾病），每病1–2句，总计约200–280字；
+3. 查房递进鉴别：结合首程原鉴别与今日新增查体/检查结果缩小范围，仅写已有新证据排除、聚焦或待排项，约80–150字，严禁照搬首程。
+    """.trimIndent()
+
+    val DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT: String = """
+结合基线资料、今日症状查体/新辅检及医生要点，精炼生成可直接录入 HIS 的纯文本（无 Markdown 符号，严禁编造数据或未下达医嘱）：
+1. 查房「病情分析与诊断依据」（约100–180字）：紧扣今日症状变化、新检查临床意义、当前疗效风险及诊断维持/修正依据，严禁复述前文已写查体或照搬首程；
+2. 查房「诊疗计划」（约100–160字）：分点写明继续或调整方案及理由、待回结果、复查/监测指标与复评时间；
+3. 日常病程「病情分析与诊疗计划」（约80–150字）：紧凑合并写清今日病情判断、疗效观察与后续处置调整。
+    """.trimIndent()
+
+    val DEFAULT_ASSESS_COMM_PROMPT: String = """
+严格依据已提供的患者真实资料精炼生成 HIS 纯文本正文（无 Markdown 符号，严禁编造数值、时间、费用或用药，未提供项留「___」或「【待核对】」），去套话与重复铺陈：
+1. 入院/出院评估（约220–320字）：按规范四维结构紧扣本例事实提炼，每维1–2句，不复述完整病史和鉴别诊断；
+2. 入院首次/出院前沟通（约220–350字）：按规范条目客观交代本例病情、核心方案与主要风险、费用/带药复诊与急症警示、患方意见签署，不写空洞安慰套话；
+3. 结果回报/病情变化/拒绝暂缓沟通（约120–220字）：直奔核心通报新结果意义或变化/拒查事项、处置方案与风险替代、费用与患方确认。
+    """.trimIndent()
+
+    val DEFAULT_DISCHARGE_COURSE_PROMPT: String = """
+汇总住院资料高度概括生成出院记录「诊疗经过」纯文本（无 Markdown 符号，严禁编造化验、药量或日期，缺项用「【待核对】」）：
+1. 按【实验室检查】（关键异常及前后动态变化，留日期与单位）→【器械检查】（关键所见与结论）→【诊疗经过】（核心治疗及调整理由、手术/操作经过与结果、疗效转归、并发症处理及出院依据）归并提炼；
+2. 常规住院控制在约250–450字（复杂或手术病例按事实适度增加），严禁按天流水账罗列、严禁抄入鉴别诊断或重复常规阴性查体。
+    """.trimIndent()
+
+    /** v1 旧版默认提示词对照表：仅用于对未手改过提示词的老用户无感升级至 v2 精简规范版，绝不覆盖用户自定义内容 */
+    private val LEGACY_V1_TO_V2_PROMPTS: Map<String, Pair<String, String>> = mapOf(
+        KEY_QUICK_POLISH_PROMPT to (
+            "请帮我将以下文字润色通顺、修正语音听写错别字与标点，保持原意不变，仅直接输出润色后的纯文本（不要 Markdown 井号、星号或多余解释）。" to
+                DEFAULT_QUICK_POLISH_PROMPT
+            ),
+        KEY_BLOCK_POLISH_PROMPT to (
+            "请对照本模块的临床书写规范与语言风格润色上述原始草稿：忠于原事实不编造数据、修正语音听写同音错别字与计量单位，直接输出可粘贴进医院 HIS 系统的纯文本正文（不要 Markdown 标题或星号）。" to
+                DEFAULT_BLOCK_POLISH_PROMPT
+            ),
+        KEY_ADMISSION_SPLIT_PROMPT to (
+            """
 1. 标记为【忠实提炼块】（主诉、现病史、实验室及器械检查、初步诊断等）：严格忠于原始记录提炼整理，规范医学术语与计量单位；若原始记录完全未提及辅助检查内容，对应值输出空字符串 ""；初步诊断若原文未明说但病史充分，可给出倾向性拟诊。
 2. 标记为【模板特异性前置块】（既往史、个人史、婚育史、家族史、体格检查）：
    - 第一步：务必把原始记录中提及的该患者特异性/阳性信息（如已有慢病、手术外伤史、过敏史、烟酒史、月经异常、家族病史、实测生命体征与异常阳性体征）醒目放在该段最前面；
    - 第二步：紧随其后，参照该块的「参考模板」补全其余常规阴性/常规查体表述，并自动剔除或改写与前面阳性发现相矛盾的阴性语句（例如前面写了高血压10年，后面绝不能出现“否认高血压”）。
-    """.trimIndent()
-
-    val DEFAULT_FIRST_COURSE_PROMPT: String = """
+            """.trimIndent() to DEFAULT_ADMISSION_SPLIT_PROMPT
+            ),
+        KEY_FIRST_COURSE_PROMPT to (
+            """
 1. 病例特点：高度浓缩提炼入院记录，依次涵盖患者概况与主诉、起病及演变、相关既往史/危险因素、重点阳性及具鉴别意义的阴性体征、关键辅助检查结果；严禁编造入院记录未提及的检查数值或体征。
 2. 初步诊断：若入院记录已明确初步诊断，须与入院记录完全一致；若入院记录未写，再按主要诊断在前、并发症及伴随病在后的顺序列出，未完全确诊者可写“××待查”。
 3. 诊断依据：严格围绕上述初步诊断，按①②③逐条结合具体病史、查体发现与辅助检查证据支撑每个主要诊断，严禁写“现病史+既往史+查体+辅检”这类空洞套话。
-    """.trimIndent()
-
-    val DEFAULT_DX_BASIS_PROMPT: String = """
+            """.trimIndent() to DEFAULT_FIRST_COURSE_PROMPT
+            ),
+        KEY_DX_BASIS_PROMPT to (
+            """
 请严格以医生当前确认的【初步诊断】为唯一诊断清单，结合【患者入院记录/入院采集信息】，逐条生成规范的「诊断依据」：
 1. 按①②③分别对应每一条主要诊断及重要伴随诊断，写全具体病史证据、阳性及具鉴别意义的阴性体征、以及已回报辅助检查数值与单位；
 2. 严禁简写为“现病史+既往史+查体+辅检”或“见现病史”（丙级病历红线）；
 3. 若医生在原入院基础上修改或增添了初步诊断，必须完整覆盖最新全部诊断；尚缺乏直接检查证据者应如实写明现有临床线索及拟完善检查，严禁编造未提及的数值或体征；
 4. 直接输出可录入医院 HIS 的纯文本正文，不要 Markdown 井号（#）或星号（**）。
-    """.trimIndent()
-
-    val DEFAULT_DDX_PROMPT: String =
-        "请结合上述患者入院信息与医学临床知识，围绕医生口述的疾病（若未指定具体病名则结合入院记录列出最需鉴别的 3–5 种常见疾病），逐一展开规范的「鉴别诊断」（说明疾病名称、支持依据、不支持/排除要点及必要时的进一步排查检查）；格式自然清晰，直接输出纯文本正文（勿用 Markdown 井号或星号）。"
-
-    val DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT: String = """
+            """.trimIndent() to DEFAULT_DX_BASIS_PROMPT
+            ),
+        KEY_DDX_PROMPT to (
+            "请结合上述患者入院信息与医学临床知识，围绕医生口述的疾病（若未指定具体病名则结合入院记录列出最需鉴别的 3–5 种常见疾病），逐一展开规范的「鉴别诊断」（说明疾病名称、支持依据、不支持/排除要点及必要时的进一步排查检查）；格式自然清晰，直接输出纯文本正文（勿用 Markdown 井号或星号）。" to
+                DEFAULT_DDX_PROMPT
+            ),
+        KEY_COURSE_ANALYSIS_PLAN_PROMPT to (
+            """
 请结合【患者首次病程/入院基线资料】、【本次病程已录入的当日症状查体与新回报辅助检查】以及【医生录入的当日变化或新医嘱要点】，针对当前病历模块生成规范中文正文：
 1. 若当前模块为「病情分析与诊断依据」：围绕今日新增症状演变、查体变化及新辅助检查结果分析临床意义，评估当前疗效与风险，明确维持或修正诊断的依据（严禁整段机械照搬首程）；
 2. 若当前模块为「诊疗计划」或「病情分析与诊疗计划」：结合最新病情变化与医生给出的新医嘱/调药意图，分点清晰写明当前病情判断、继续或调整治疗的具体措施及理由、待回报告追踪、复查安排及观察沟通重点；
 3. 严禁编造未提供的检查数值、药物剂量或未下达的操作医嘱；
 4. 直接输出纯文本正文，不要 Markdown 井号（#）、星号（**）或多余解释。
-    """.trimIndent()
-
-    val DEFAULT_ASSESS_COMM_PROMPT: String = """
+            """.trimIndent() to DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT
+            ),
+        KEY_ASSESS_COMM_PROMPT to (
+            """
 请结合上方提供的患者病历资料与本模块结构要求，严谨生成可直接录入医院 HIS 的中文纯文本正文：
 1. 若为「入院评估」：依据首次病程（或入院记录）严格按「一、诊断评估；二、诊疗计划评估；三、疗效评估；四、预后评估」四维提炼，突出该患者的具体诊断、拟查项目、核心方案与并发症防范；
 2. 若为「出院评估」：综合出院记录、全部病程时间轴与入院基线，按「一、诊断评估（入/出院诊断符合度）；二、疗效评估（症状与检查前后对比及转归）；三、出院状态与预后评估；四、延续随访评估（带药核对/复诊/宣教）」四维总结；
 3. 若为「入院首次谈话 / 出院前谈话」等医患沟通：贴合本患者的实际诊断、核心方案、专病风险或出院带药/复诊要点生成规范告知正文；资料中未给出的沟通时间、家属关系、预估费用及具体带药规格请保留「___」或「【待核对】」占位符，严禁编造；
 4. 仅输出纯文本正文，不要 Markdown 井号（#）或星号（**）。
-    """.trimIndent()
-
-    val DEFAULT_DISCHARGE_COURSE_PROMPT: String = """
+            """.trimIndent() to DEFAULT_ASSESS_COMM_PROMPT
+            ),
+        KEY_DISCHARGE_COURSE_PROMPT to (
+            """
 请汇总上方提供的【患者入院基线】与【住院期间全部病程时间轴（首程、查房与日常病程）】，生成规范、精炼的出院记录「诊疗经过」纯文本正文：
 1. 按临床惯例依次提炼：【实验室及器械检查】（按时间序摘录住院期间关键阳性/具对比意义的阴性检查及动态复查变化，保留原日期与单位）→【诊疗经过】（入院后核心监护与药物治疗、中途调整方案及理由、有创操作/手术经过及结果（如有）、症状体征及指标好转趋势、并发症处理及达出院标准依据）；
 2. 严格忠于已有病历记录，严禁编造未提及的化验数值、药物剂量、手术日期或住院天数；资料不足处用「【待核对】」留槽；
 3. 直接输出纯文本正文，不要 Markdown 井号（#）或星号（**）。
-    """.trimIndent()
+            """.trimIndent() to DEFAULT_DISCHARGE_COURSE_PROMPT
+            )
+    )
 
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
 
@@ -224,6 +291,20 @@ object AiPolishStore {
                     .putString(KEY_SYSTEM_PROMPT, savedPrompt)
                     .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
                     .apply()
+            }
+
+            if (!prefs.getBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, false)) {
+                val editor = prefs.edit()
+                LEGACY_V1_TO_V2_PROMPTS.forEach { (prefKey, pair) ->
+                    val (oldDefault, newDefault) = pair
+                    if (prefs.contains(prefKey)) {
+                        val stored = prefs.getString(prefKey, "").orEmpty().trim()
+                        if (stored == oldDefault.trim()) {
+                            editor.putString(prefKey, newDefault)
+                        }
+                    }
+                }
+                editor.putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true).apply()
             }
 
             fun readScenePrompt(key: String, defaultValue: String): String =
@@ -307,6 +388,7 @@ object AiPolishStore {
                 .putFloat(KEY_TEMPERATURE, clean.temperature)
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
+                .putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true)
                 .apply()
             _config.value = clean
         }

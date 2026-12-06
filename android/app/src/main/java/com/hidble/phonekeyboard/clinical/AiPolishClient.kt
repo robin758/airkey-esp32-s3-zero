@@ -50,9 +50,10 @@ data class ResolvedAiPlan(
 
 /**
  * 零第三方依赖的 OpenAI / DeepSeek 兼容临床 AI 引擎：
- *  - 全部 7 个业务场景的提示词与规则均实时读取自「AI 配置」（AiPolishConfig），完全透明且可自由编辑；
+ *  - 全部 9 个业务场景的提示词与规则均实时读取自「AI 配置」（AiPolishConfig），完全透明且可自由编辑；
  *  - 协程取消时立即 disconnect 底层 HttpURLConnection，杜绝 90~180s 线程挂起；
  *  - 严格屏蔽 JSON null -> "null" 污染、自动剥离推理模型 <think>...</think> 标签并限制 2MB 响应体防 OOM；
+ *  - 自动精简模板虚构范例、按场景分级去重上下文，并在非思考模式下附带安全 max_tokens 兜底，省 token 且贴合病历规范；
  *  - 支持 GET /models 动态拉取模型、服务商精细化思考参数透传及 HTTP 400 无感降级重试，绝不泄露 API Key。
  */
 object AiPolishClient {
@@ -64,6 +65,28 @@ object AiPolishClient {
     private val SUFFIX_COMPLETIONS_REGEX = Regex("/chat/completions$", RegexOption.IGNORE_CASE)
     private val REASONER_MODEL_REGEX = Regex("(?i)(reasoner|\\br1\\b|qwq|o1|o3)")
     private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>\\s*")
+    private val REFERENCE_EXAMPLE_REGEX = Regex("(?s)\\n?(?:参考范例|参考示例|多科示例)[：:].*$")
+    private val TRAILING_TEMPLATE_NOTE_REGEX = Regex("（(?:若有|未婚|异常阳性体征|外科/专科|如有).*?）")
+    private val UI_ACTION_HINT_REGEX = Regex("（(?:支持一键|可一键|全科通用，支持一键)[^）]*）")
+
+    private val PREFILLED_LONG_TEMPLATE_KEYS: Set<String> = setOf(
+        SectionKeys.DISCHARGE_ORDERS,
+        SectionKeys.HEALTH_EDU,
+        SectionKeys.PLAN,
+        SectionKeys.ROUND_SUBJ,
+        SectionKeys.COMM,
+        SectionKeys.COMM_ADMIT,
+        SectionKeys.COMM_DISCHARGE
+    )
+
+    private enum class AssessCommSubType {
+        ADMIT_ASSESS,
+        MID_ASSESS,
+        DISCHARGE_ASSESS,
+        ADMIT_COMM,
+        MID_COMM,
+        DISCHARGE_COMM
+    }
 
     fun resolveCompletionsUrl(baseUrl: String): String {
         val clean = baseUrl.trim().trimEnd('/')
@@ -211,13 +234,154 @@ object AiPolishClient {
             }
             put(JSONObject().put("role", "user").put("content", userContent))
         }
+        val dynamicMaxTokens = (clean.length * 2).coerceIn(256, 1800)
         return callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = null,
+            maxTokens = dynamicMaxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = false
         ).map { cleanPlainAiText(it) }
+    }
+
+    private fun stripReferenceExamples(hint: String): String =
+        REFERENCE_EXAMPLE_REGEX.replace(hint, "").trim()
+
+    private fun stripUiActionHints(hint: String): String =
+        UI_ACTION_HINT_REGEX.replace(hint, "").trim()
+
+    private fun isUiGuidanceOnlyHint(hint: String): Boolean {
+        val clean = hint.trim()
+        if (clean.isEmpty()) return true
+        return clean.startsWith("提示：可先点「从首程导入」") ||
+            clean.startsWith("提示：可点「从首程导入」") ||
+            clean.startsWith("提示：可简要填入今日") ||
+            clean.startsWith("提示：可简要录入今日") ||
+            clean.startsWith("提示（支持一键「AI 汇总病程生成」") ||
+            clean.startsWith("提示：套用时若已填写首次病程") ||
+            (clean.contains("从首程导入") && clean.contains("AI 生成"))
+    }
+
+    private fun isGenericDxBasisHint(hint: String): Boolean {
+        val clean = hint.trim()
+        return clean.startsWith("按①②③逐条对应每个主要诊断的证据")
+    }
+
+    private fun isGenericDdxHint(hint: String): Boolean {
+        val clean = hint.trim()
+        return clean.startsWith("固定结构：疾病名称") && clean.length < 90
+    }
+
+    private fun isBuiltInAssessCommTemplate(hint: String): Boolean {
+        val clean = hint.trim()
+        if (clean.isEmpty()) return true
+        return clean.startsWith("提示（") ||
+            clean.startsWith("沟通时间：___年___月___日")
+    }
+
+    private fun compactTemplateHintForAdmissionSplit(target: AdmissionTargetBlock): String {
+        val raw = target.templateHint.trim()
+        if (raw.isEmpty()) return ""
+        return if (target.isTemplateStandardized) {
+            TRAILING_TEMPLATE_NOTE_REGEX.replace(raw, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        } else {
+            val noExample = stripReferenceExamples(raw)
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (noExample.length > 160) noExample.take(160) + "…" else noExample
+        }
+    }
+
+    private fun compactTemplateHintForBlockPolish(
+        templateHint: String,
+        draft: String,
+        sectionKey: String
+    ): String {
+        val raw = templateHint.trim()
+        if (raw.isEmpty() || isUiGuidanceOnlyHint(raw)) return ""
+        if (draft.isNotEmpty() && raw.length > 220 && sectionKey in PREFILLED_LONG_TEMPLATE_KEYS) {
+            return ""
+        }
+        return stripUiActionHints(stripReferenceExamples(raw))
+    }
+
+    private fun detectAssessCommSubType(
+        blockTitle: String,
+        courseTitle: String,
+        stage: RecordStage,
+        sectionKey: String
+    ): AssessCommSubType {
+        val combined = "$courseTitle $blockTitle"
+        return when {
+            sectionKey == SectionKeys.DISCHARGE_ASSESS ||
+                (stage == RecordStage.ASSESSMENT && combined.contains("出院")) ->
+                AssessCommSubType.DISCHARGE_ASSESS
+            sectionKey == SectionKeys.COMM_DISCHARGE ||
+                (stage == RecordStage.COMMUNICATION && combined.contains("出院")) ->
+                AssessCommSubType.DISCHARGE_COMM
+            sectionKey == SectionKeys.COMM_ADMIT ||
+                (stage == RecordStage.COMMUNICATION && combined.contains("入院")) ->
+                AssessCommSubType.ADMIT_COMM
+            sectionKey == SectionKeys.COMM || stage == RecordStage.COMMUNICATION ->
+                AssessCommSubType.MID_COMM
+            combined.contains("变化") || combined.contains("术前") || combined.contains("操作") ->
+                AssessCommSubType.MID_ASSESS
+            else -> AssessCommSubType.ADMIT_ASSESS
+        }
+    }
+
+    private fun compactAssessCommSkeleton(subType: AssessCommSubType): String = when (subType) {
+        AssessCommSubType.ADMIT_ASSESS -> """
+四维结构（总计约220–320字，开头1句简明概况，每维1–2句）：
+一、诊断评估：考虑诊断、简明依据、尚缺证据及拟查项目；
+二、诊疗计划评估：（1）护理监护饮食活动；（2）检查/会诊及目的；（3）核心方案依据、风险及监测；
+三、疗效评估：预期目标、观察指标及复评时间（已治疗者写实际反应）；
+四、预后评估：（1）预后判断及依据；（2）主要并发症风险及预防。
+        """.trimIndent()
+
+        AssessCommSubType.MID_ASSESS -> """
+四维结构（总计约200–300字，紧扣当前病情变化或术前风险，每维1–2句）：
+一、诊断与风险评估：目前诊断、新变化或拟行操作指征与关键风险；
+二、诊疗/围术期计划评估：监测护理、拟查/准备项目及调整方案依据；
+三、疗效与反应评估：前期治疗反应、观察指标与复评节点；
+四、预后与并发症防范：近期预后判断及重点并发症防范措施。
+        """.trimIndent()
+
+        AssessCommSubType.DISCHARGE_ASSESS -> """
+四维结构（总计约220–320字，每维1–2句）：
+一、诊断评估：出院最终诊断及与入院诊断是否符合（修正须写依据）；
+二、疗效评估：症状体征与关键检查前后对比、住院总体转归；
+三、出院状态与预后评估：生命体征平稳达标情况、近远期预后及复发/并发症风险；
+四、延续随访评估：出院带药核对、居家监测康复、门诊复诊时间及宣教落实。
+        """.trimIndent()
+
+        AssessCommSubType.ADMIT_COMM -> """
+入院首次谈话结构（约220–350字，未提项留「___」）：
+首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
+1. 病情告知：目前主要症状体征、初步诊断、待查项目及疾病固有进展/危重风险；
+2. 诊疗方案及风险：核心护理检查与治疗方案、预期获益、主要风险及替代（有创另签知情同意书）；
+3. 费用说明：预估住院费用约___元，随病情天数及耗材动态调整，医保按政策核算、自费提前告知；
+4. 患方意见：患方理解并同意配合治疗，双方签署确认。
+        """.trimIndent()
+
+        AssessCommSubType.MID_COMM -> """
+病程中沟通结构（约120–220字，直奔核心，未提项留「___」）：
+首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
+1. 新结果意义或病情变化/拒绝暂缓事项（具体检查结果、变化表现或患方拒查项目及原因）；
+2. 后续处置/调整方案、主要风险或拒查后果与替代措施（有创另签知情同意书）；
+3. 费用变化说明及患方理解确认、双方签署。
+        """.trimIndent()
+
+        AssessCommSubType.DISCHARGE_COMM -> """
+出院前沟通结构（约220–350字，未提项留「___」）：
+首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
+1. 出院评估告知：症状体征平稳、关键指标改善、达出院标准准予出院；
+2. 诊疗经过与出院带药核对：简要诊疗与逐药核对用法，强调不可擅停漏服及观察不良反应；
+3. 居家生活监测与复诊：饮食戒烟作息活动、居家指标监测、出院后___周门诊复诊复查及待回报告追踪；
+4. 急症警示与患方意见：危重不适立即急诊/120，患方理解同意出院，双方签署确认。
+        """.trimIndent()
     }
 
     /**
@@ -237,7 +401,8 @@ object AiPolishClient {
         hasFirstCourse: Boolean = false,
         hasSameGroupFindings: Boolean = false,
         hasAllCourses: Boolean = false,
-        hasDischargeRecord: Boolean = false
+        hasDischargeRecord: Boolean = false,
+        hasDischargeCourse: Boolean = false
     ): ResolvedAiPlan {
         val normalizedMode = AiSceneModes.normalize(aiSceneMode)
         val extraFlags = AiContextFlags.sanitize(aiContextFlags).toSet()
@@ -262,15 +427,18 @@ object AiPolishClient {
             (stage == RecordStage.COURSE && sectionKey == SectionKeys.FREE &&
                 (blockTitle.contains("病例特点") || blockTitle == "初步诊断"))
 
-        val autoIsAdmitAssess = sectionKey == SectionKeys.ADMISSION_ASSESS ||
-            (stage == RecordStage.ASSESSMENT && combinedTitle.contains("入院") && !combinedTitle.contains("出院"))
         val autoIsDischargeAssess = sectionKey == SectionKeys.DISCHARGE_ASSESS ||
             (stage == RecordStage.ASSESSMENT && combinedTitle.contains("出院"))
-        val autoIsAdmitComm = sectionKey == SectionKeys.COMM_ADMIT ||
-            (stage == RecordStage.COMMUNICATION && combinedTitle.contains("入院") && !combinedTitle.contains("出院"))
+        val autoIsAdmitAssess = sectionKey == SectionKeys.ADMISSION_ASSESS ||
+            (stage == RecordStage.ASSESSMENT && !autoIsDischargeAssess)
         val autoIsDischargeComm = sectionKey == SectionKeys.COMM_DISCHARGE ||
             (stage == RecordStage.COMMUNICATION && combinedTitle.contains("出院"))
-        val autoIsAssessOrComm = autoIsAdmitAssess || autoIsDischargeAssess || autoIsAdmitComm || autoIsDischargeComm
+        val autoIsAdmitComm = sectionKey == SectionKeys.COMM_ADMIT ||
+            (stage == RecordStage.COMMUNICATION && combinedTitle.contains("入院") && !autoIsDischargeComm)
+        val autoIsMidStayComm = sectionKey == SectionKeys.COMM ||
+            (stage == RecordStage.COMMUNICATION && !autoIsAdmitComm && !autoIsDischargeComm)
+        val autoIsAssessOrComm = autoIsAdmitAssess || autoIsDischargeAssess ||
+            autoIsAdmitComm || autoIsDischargeComm || autoIsMidStayComm
         val autoIsDischargeCourse = sectionKey == SectionKeys.DISCHARGE_COURSE ||
             (stage == RecordStage.DISCHARGE && blockTitle.contains("诊疗经过"))
 
@@ -286,22 +454,33 @@ object AiPolishClient {
         }
 
         val isRoundLikeDdx = sectionKey == SectionKeys.ROUND_DDX ||
-            (stage == RecordStage.COURSE && !blockTitle.contains("首次病程") && autoIsDdx)
-        val isDischargeScopedAssessComm = effectiveScene == AiSceneModes.ASSESS_COMM &&
-            (autoIsDischargeAssess || autoIsDischargeComm || combinedTitle.contains("出院"))
+            (stage == RecordStage.COURSE && !courseTitle.contains("首次病程") && !blockTitle.contains("首次病程") && autoIsDdx)
+        val assessCommSubType = if (effectiveScene == AiSceneModes.ASSESS_COMM) {
+            detectAssessCommSubType(blockTitle, courseTitle, stage, sectionKey)
+        } else null
+        val isDischargeScopedAssessComm = assessCommSubType == AssessCommSubType.DISCHARGE_ASSESS ||
+            assessCommSubType == AssessCommSubType.DISCHARGE_COMM
+        val isMidStayScopedAssessComm = assessCommSubType == AssessCommSubType.MID_ASSESS ||
+            assessCommSubType == AssessCommSubType.MID_COMM
 
-        val defaultUsePrelimDx = effectiveScene == AiSceneModes.DX_BASIS || effectiveScene == AiSceneModes.DDX
-        val defaultUseAdmission = effectiveScene == AiSceneModes.DX_BASIS ||
+        val defaultUsePrelimDx = effectiveScene == AiSceneModes.DX_BASIS ||
             effectiveScene == AiSceneModes.DDX ||
+            assessCommSubType == AssessCommSubType.DISCHARGE_ASSESS
+        val defaultUseAdmission = effectiveScene == AiSceneModes.DX_BASIS ||
+            (effectiveScene == AiSceneModes.DDX && !isRoundLikeDdx && !hasFirstCourse) ||
             effectiveScene == AiSceneModes.FIRST_COURSE ||
-            effectiveScene == AiSceneModes.DISCHARGE_COURSE ||
-            effectiveScene == AiSceneModes.ASSESS_COMM ||
+            (effectiveScene == AiSceneModes.DISCHARGE_COURSE && (!hasFirstCourse || !hasAllCourses)) ||
+            (isDischargeScopedAssessComm && !hasDischargeRecord && !hasAllCourses) ||
             (effectiveScene == AiSceneModes.BLOCK_POLISH && autoIsFromAdmissionCapable)
         val defaultUseFirstCourse = effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN ||
+            (effectiveScene == AiSceneModes.DDX && (isRoundLikeDdx || hasFirstCourse)) ||
             (effectiveScene == AiSceneModes.ASSESS_COMM && !isDischargeScopedAssessComm)
         val defaultUseSameGroup = effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN ||
-            (effectiveScene == AiSceneModes.DDX && isRoundLikeDdx)
-        val defaultUseAllCourses = effectiveScene == AiSceneModes.DISCHARGE_COURSE || isDischargeScopedAssessComm
+            (effectiveScene == AiSceneModes.DDX && isRoundLikeDdx) ||
+            (isMidStayScopedAssessComm && hasSameGroupFindings)
+        val defaultUseAllCourses = effectiveScene == AiSceneModes.DISCHARGE_COURSE ||
+            (isDischargeScopedAssessComm && !hasDischargeCourse) ||
+            (isMidStayScopedAssessComm && hasAllCourses)
         val defaultUseDischargeRecord = isDischargeScopedAssessComm || effectiveScene == AiSceneModes.DISCHARGE_COURSE
 
         val usePrelimDx = defaultUsePrelimDx || AiContextFlags.PRELIM_DX in extraFlags
@@ -340,19 +519,21 @@ object AiPolishClient {
         } else null
 
         val ruleLabel = when (effectiveScene) {
-            AiSceneModes.DX_BASIS -> "⑤ 依初步诊断生成「诊断依据」"
-            AiSceneModes.DDX -> "⑥ 鉴别诊断 · 润色/展开"
-            AiSceneModes.COURSE_ANALYSIS_PLAN -> "⑦ 查房/病程 · 分析与计划"
-            AiSceneModes.ASSESS_COMM -> when {
-                autoIsAdmitAssess -> "⑧ 入院评估 · 依首程自动生成"
-                autoIsDischargeAssess -> "⑧ 出院评估 · 汇总出院与全病程"
-                autoIsAdmitComm -> "⑧ 入院沟通 · 依首程自动生成"
-                autoIsDischargeComm -> "⑧ 出院沟通 · 汇总出院与全病程"
-                else -> "⑧ 评估与医患沟通 · 依病历生成"
+            AiSceneModes.DX_BASIS -> "⑤ 依初步诊断精炼生成「诊断依据」"
+            AiSceneModes.DDX -> if (isRoundLikeDdx) "⑥ 查房鉴别 · 递进缩小范围" else "⑥ 鉴别诊断 · 精炼展开"
+            AiSceneModes.COURSE_ANALYSIS_PLAN -> "⑦ 查房/病程 · 精炼分析与计划"
+            AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
+                AssessCommSubType.ADMIT_ASSESS -> "⑧ 入院评估 · 依首程精炼生成"
+                AssessCommSubType.MID_ASSESS -> "⑧ 病情/术前评估 · 依近期进展生成"
+                AssessCommSubType.DISCHARGE_ASSESS -> "⑧ 出院评估 · 依出院精炼生成"
+                AssessCommSubType.ADMIT_COMM -> "⑧ 入院沟通 · 依首程精炼生成"
+                AssessCommSubType.MID_COMM -> "⑧ 病程沟通 · 结果/变化精炼告知"
+                AssessCommSubType.DISCHARGE_COMM -> "⑧ 出院沟通 · 依出院精炼生成"
+                null -> "⑧ 评估与医患沟通 · 依病历精炼生成"
             }
-            AiSceneModes.DISCHARGE_COURSE -> "⑨ 出院诊疗经过 · 汇总全病程"
-            AiSceneModes.FIRST_COURSE -> "④ 首次病程 · 依入院生成"
-            else -> "② 单块病历 · 通用 AI 润色"
+            AiSceneModes.DISCHARGE_COURSE -> "⑨ 出院诊疗经过 · 精炼汇总病程"
+            AiSceneModes.FIRST_COURSE -> "④ 首次病程 · 依入院精炼生成"
+            else -> "② 单块病历 · 通用精炼润色"
         }
 
         val actionLabel = when (effectiveScene) {
@@ -362,13 +543,20 @@ object AiPolishClient {
             } else {
                 "AI 生成分析/计划"
             }
-            AiSceneModes.ASSESS_COMM -> when {
-                isDischargeScopedAssessComm -> "AI 依出院/病程生成"
-                autoIsAdmitComm -> "AI 依首程生成沟通"
+            AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
+                AssessCommSubType.DISCHARGE_ASSESS, AssessCommSubType.DISCHARGE_COMM ->
+                    if (hasDischargeCourse) "AI 依出院记录生成" else "AI 依出院/病程生成"
+                AssessCommSubType.ADMIT_COMM -> "AI 依首程生成沟通"
+                AssessCommSubType.MID_COMM -> "AI 依进展生成沟通"
+                AssessCommSubType.MID_ASSESS -> "AI 依进展生成评估"
                 else -> "AI 依首程生成"
             }
             AiSceneModes.DISCHARGE_COURSE -> "AI 汇总病程生成"
-            AiSceneModes.DDX -> if (draft.isNotEmpty()) "AI 润色鉴别" else "AI 生成鉴别"
+            AiSceneModes.DDX -> when {
+                isRoundLikeDdx -> "AI 递进更新鉴别"
+                draft.isNotEmpty() -> "AI 润色鉴别"
+                else -> "AI 生成鉴别"
+            }
             AiSceneModes.FIRST_COURSE -> "AI 依入院生成"
             else -> if (draft.isEmpty() && extraFlags.isNotEmpty() && hasAnyBoundContext) "AI 依前文生成" else "AI 润色"
         }
@@ -376,16 +564,22 @@ object AiPolishClient {
         val contextStatuses = buildList {
             if (usePrelimDx) add("初步诊断" to hasPrelimDx)
             if (useDischargeRecord) add("出院记录" to hasDischargeRecord)
-            if (useAllCourses) add("全病程时间轴" to hasAllCourses)
-            if (useFirstCourse && !useAllCourses) {
-                if (hasFirstCourse) add("首程基线" to true)
-                else if (hasAdmission) add("入院基线(兜底)" to true)
+            if (useAllCourses) {
+                val label = if (isMidStayScopedAssessComm && AiContextFlags.ALL_COURSES !in extraFlags) {
+                    "近期病程"
+                } else {
+                    "精简病程轴"
+                }
+                add(label to hasAllCourses)
+            }
+            if (useFirstCourse && (!useAllCourses || isMidStayScopedAssessComm)) {
+                val fcLabel = if (effectiveScene == AiSceneModes.DDX && isRoundLikeDdx) "首程原鉴别" else "首程精简基线"
+                if (hasFirstCourse) add(fcLabel to true)
+                else if (hasAdmission) add("入院精简(兜底)" to true)
                 else add("首程/入院基线" to false)
             }
-            if (useAdmission && (!useFirstCourse || AiContextFlags.ADMISSION in extraFlags) && !useAllCourses) {
-                add("入院记录" to hasAdmission)
-            } else if (useAdmission && useAllCourses) {
-                add("入院基线" to hasAdmission)
+            if (useAdmission && (!useFirstCourse || AiContextFlags.ADMISSION in extraFlags)) {
+                add("入院精简摘要" to hasAdmission)
             }
             if (useSameGroup) add("同组其他块" to hasSameGroupFindings)
         }
@@ -424,9 +618,12 @@ object AiPolishClient {
         admissionContext: String = "",
         prelimDxContext: String = "",
         firstCourseContext: String = "",
+        firstCourseDdxContext: String = "",
         currentCourseFindings: String = "",
         allCoursesContext: String = "",
+        recentCoursesContext: String = "",
         dischargeRecordContext: String = "",
+        hasDischargeCourse: Boolean = false,
         courseTitle: String = ""
     ): Result<String> {
         if (!config.isConfigured) {
@@ -437,8 +634,10 @@ object AiPolishClient {
         val hasPrelimDx = prelimDxContext.isNotBlank()
         val hasFirstCourse = firstCourseContext.isNotBlank()
         val hasCourseFindings = currentCourseFindings.isNotBlank()
-        val hasAllCourses = allCoursesContext.isNotBlank()
+        val hasAllCourses = allCoursesContext.isNotBlank() || recentCoursesContext.isNotBlank()
         val hasDischargeRec = dischargeRecordContext.isNotBlank()
+        val effectiveHasDischargeCourse = hasDischargeCourse || dischargeRecordContext.contains("诊疗经过")
+        val extraFlags = AiContextFlags.sanitize(aiContextFlags).toSet()
 
         val plan = resolveBlockAiPlan(
             blockTitle = blockTitle,
@@ -453,12 +652,22 @@ object AiPolishClient {
             hasFirstCourse = hasFirstCourse,
             hasSameGroupFindings = hasCourseFindings,
             hasAllCourses = hasAllCourses,
-            hasDischargeRecord = hasDischargeRec
+            hasDischargeRecord = hasDischargeRec,
+            hasDischargeCourse = effectiveHasDischargeCourse
         )
 
         if (draft.isEmpty() && !plan.allowEmptyDraft) {
             return Result.failure(IllegalStateException(plan.missingInputTip ?: "请先输入正文后再点击 AI"))
         }
+
+        val isRoundLikeDdx = sectionKey == SectionKeys.ROUND_DDX ||
+            (stage == RecordStage.COURSE && !courseTitle.contains("首次病程") && !blockTitle.contains("首次病程") &&
+                (sectionKey == SectionKeys.DDX || blockTitle.contains("鉴别诊断")))
+        val assessCommSubType = if (plan.sceneId == AiSceneModes.ASSESS_COMM) {
+            detectAssessCommSubType(blockTitle, courseTitle, stage, sectionKey)
+        } else null
+        val isMidStayAssessComm = assessCommSubType == AssessCommSubType.MID_ASSESS ||
+            assessCommSubType == AssessCommSubType.MID_COMM
 
         val userPrompt = buildString {
             appendLine("【科室与病种】$deptDiseaseLabel")
@@ -468,21 +677,21 @@ object AiPolishClient {
             appendLine("【当前病历模块】$blockTitle")
 
             when (plan.sceneId) {
-                // 场景 ⑤：首次病程「诊断依据」独立专项 AI（围绕最新初步诊断 + 入院信息逐条生成）
+                // 场景 ⑤：首次病程「诊断依据」独立专项 AI（围绕最新初步诊断 + 精简入院信息逐条生成）
                 AiSceneModes.DX_BASIS -> {
                     if (plan.usePrelimDx && hasPrelimDx) {
                         appendLine()
-                        appendLine("【当前已确认的初步诊断（请严格围绕以下每一条诊断生成依据）】")
+                        appendLine("【当前已确认的初步诊断（严格围绕以下逐条生成依据）】")
                         appendLine(prelimDxContext.trim())
                     }
                     if (plan.useAdmission && hasAdm) {
                         appendLine()
-                        appendLine("【患者入院记录 / 入院采集信息】")
+                        appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
-                    if (plan.useFirstCourse && hasFirstCourse) {
+                    if (plan.useFirstCourse && hasFirstCourse && AiContextFlags.FIRST_COURSE in extraFlags) {
                         appendLine()
-                        appendLine("【患者首次病程基线资料】")
+                        appendLine("【患者首次病程基线】")
                         appendLine(firstCourseContext.trim())
                     }
                     if (plan.useSameGroup && hasCourseFindings) {
@@ -490,19 +699,15 @@ object AiPolishClient {
                         appendLine("【本次同组已录入其他分块】")
                         appendLine(currentCourseFindings.trim())
                     }
-                    if (templateHint.isNotBlank()) {
+                    val cleanHint = stripReferenceExamples(templateHint.trim())
+                    if (cleanHint.isNotBlank() && !isGenericDxBasisHint(cleanHint) && !isUiGuidanceOnlyHint(cleanHint)) {
                         appendLine()
-                        appendLine("【本模块模板参考】")
-                        appendLine(templateHint.trim())
-                    }
-                    if (qcItems.isNotEmpty()) {
-                        appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【专科诊断证据要点】")
+                        appendLine(cleanHint)
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
-                        appendLine("【医生现有草稿 / 补充说明（可参考并按最新初步诊断重新整理完善）】")
+                        appendLine("【医生现有草稿 / 补充说明】")
                         appendLine(draft)
                     }
                     val rule = config.dxBasisPrompt.trim()
@@ -513,37 +718,58 @@ object AiPolishClient {
                     }
                 }
 
-                // 场景 ⑥：鉴别诊断 AI 润色 / 展开鉴别
+                // 场景 ⑥：鉴别诊断（区分首程展开 vs 查房递进缩小范围）
                 AiSceneModes.DDX -> {
                     if (plan.usePrelimDx && hasPrelimDx) {
                         appendLine()
                         appendLine("【当前初步诊断】")
                         appendLine(prelimDxContext.trim())
                     }
-                    if (plan.useAdmission && hasAdm) {
+                    if (isRoundLikeDdx) {
+                        val roundBaseline = firstCourseDdxContext.trim()
+                            .ifBlank { firstCourseContext.trim() }
+                            .ifBlank { admissionContext.trim() }
+                        if (plan.useFirstCourse && roundBaseline.isNotBlank()) {
+                            appendLine()
+                            appendLine("【首程病例特点与原鉴别诊断基线】")
+                            appendLine(roundBaseline)
+                        }
+                        if (plan.useAdmission && hasAdm && AiContextFlags.ADMISSION in extraFlags) {
+                            appendLine()
+                            appendLine("【患者入院精简资料】")
+                            appendLine(admissionContext.trim())
+                        }
+                        if (plan.useSameGroup && hasCourseFindings) {
+                            appendLine()
+                            appendLine("【本次查房当日症状、查体与新辅助检查】")
+                            appendLine(currentCourseFindings.trim())
+                        }
                         appendLine()
-                        appendLine("【患者入院病史与检查信息】")
-                        appendLine(admissionContext.trim())
-                    }
-                    if (plan.useFirstCourse && hasFirstCourse) {
+                        appendLine("【本次子类型】查房递进鉴别（约80–150字：结合今日新证据写出已排除、聚焦或待排项，严禁照搬首程清单）")
+                    } else {
+                        if (plan.useFirstCourse && hasFirstCourse) {
+                            appendLine()
+                            appendLine("【患者首次病程基线】")
+                            appendLine(firstCourseContext.trim())
+                        }
+                        if (plan.useAdmission && hasAdm && (!plan.useFirstCourse || AiContextFlags.ADMISSION in extraFlags)) {
+                            appendLine()
+                            appendLine("【患者入院精简资料】")
+                            appendLine(admissionContext.trim())
+                        }
+                        if (plan.useSameGroup && hasCourseFindings) {
+                            appendLine()
+                            appendLine("【本次同组已录入其他分块】")
+                            appendLine(currentCourseFindings.trim())
+                        }
+                        val cleanHint = stripReferenceExamples(templateHint.trim())
+                        if (cleanHint.isNotBlank() && !isGenericDdxHint(cleanHint) && !isUiGuidanceOnlyHint(cleanHint)) {
+                            appendLine()
+                            appendLine("【本病种重点排查方向】")
+                            appendLine(cleanHint)
+                        }
                         appendLine()
-                        appendLine("【患者首次病程基线资料】")
-                        appendLine(firstCourseContext.trim())
-                    }
-                    if (plan.useSameGroup && hasCourseFindings) {
-                        appendLine()
-                        appendLine("【本次记录当日症状、查体与新辅助检查】")
-                        appendLine(currentCourseFindings.trim())
-                    }
-                    if (templateHint.isNotBlank()) {
-                        appendLine()
-                        appendLine("【本模块模板参考】")
-                        appendLine(templateHint.trim())
-                    }
-                    if (qcItems.isNotEmpty()) {
-                        appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【本次子类型】首次病程鉴别（3–5种核心鉴别疾病，每病1–2句，总计约200–280字）")
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
@@ -563,33 +789,40 @@ object AiPolishClient {
                     val baseline = if (hasFirstCourse) firstCourseContext else admissionContext
                     if (plan.useFirstCourse && baseline.isNotBlank()) {
                         appendLine()
-                        appendLine("【患者首次病程 / 入院基线资料】")
+                        appendLine("【患者首程 / 入院精简基线】")
                         appendLine(baseline.trim())
                     }
-                    if (plan.useAdmission && hasAdm && hasFirstCourse && AiContextFlags.ADMISSION in aiContextFlags) {
+                    if (plan.useAdmission && hasAdm && hasFirstCourse && AiContextFlags.ADMISSION in extraFlags) {
                         appendLine()
-                        appendLine("【患者入院记录信息】")
+                        appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
-                    if (plan.usePrelimDx && hasPrelimDx) {
+                    if (plan.usePrelimDx && hasPrelimDx && AiContextFlags.PRELIM_DX in extraFlags) {
                         appendLine()
                         appendLine("【当前初步诊断】")
                         appendLine(prelimDxContext.trim())
                     }
                     if (plan.useSameGroup && hasCourseFindings) {
                         appendLine()
-                        appendLine("【本次记录已录入的当日症状、查体、新辅助检查及其他分块】")
+                        appendLine("【本次记录已录入的当日症状、查体与新辅助检查】")
                         appendLine(currentCourseFindings.trim())
                     }
-                    if (templateHint.isNotBlank()) {
-                        appendLine()
-                        appendLine("【本模块模板参考】")
-                        appendLine(templateHint.trim())
+                    val subTypeHint = when {
+                        sectionKey == SectionKeys.ROUND_ANALYSIS ||
+                            (blockTitle.contains("分析") && !blockTitle.contains("计划")) ->
+                            "上级查房「病情分析与诊断依据」（约100–180字，只写今日新变化/新检查意义与诊断维持或修正依据，禁复述已写查体）"
+                        courseTitle.contains("日常") || (blockTitle.contains("分析") && blockTitle.contains("计划")) ->
+                            "日常病程「病情分析与诊疗计划」（约80–150字，紧凑合并今日病情判断与处置调整）"
+                        else ->
+                            "上级查房「诊疗计划」（约100–160字，分点写继续/调整方案及理由、待回结果、复查监测与复评时间）"
                     }
-                    if (qcItems.isNotEmpty()) {
+                    appendLine()
+                    appendLine("【本次子类型】$subTypeHint")
+                    val cleanHint = stripReferenceExamples(templateHint.trim())
+                    if (cleanHint.isNotBlank() && !isUiGuidanceOnlyHint(cleanHint)) {
                         appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【自定义模板参考】")
+                        appendLine(cleanHint)
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
@@ -608,7 +841,7 @@ object AiPolishClient {
                 AiSceneModes.FIRST_COURSE -> {
                     if (hasAdm) {
                         appendLine()
-                        appendLine("【患者入院记录信息】")
+                        appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
                     if (plan.usePrelimDx && hasPrelimDx) {
@@ -616,15 +849,11 @@ object AiPolishClient {
                         appendLine("【当前初步诊断】")
                         appendLine(prelimDxContext.trim())
                     }
-                    if (templateHint.isNotBlank()) {
+                    val cleanHint = stripUiActionHints(stripReferenceExamples(templateHint.trim()))
+                    if (cleanHint.isNotBlank() && !isUiGuidanceOnlyHint(cleanHint)) {
                         appendLine()
-                        appendLine("【本模块模板参考】")
-                        appendLine(templateHint.trim())
-                    }
-                    if (qcItems.isNotEmpty()) {
-                        appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【本模块精简要求】")
+                        appendLine(cleanHint)
                     }
                     val rule = config.firstCoursePrompt.trim()
                     if (rule.isNotEmpty()) {
@@ -633,55 +862,71 @@ object AiPolishClient {
                         appendLine(rule)
                     }
                     appendLine()
-                    appendLine("本次请仅输出「$blockTitle」这一模块的纯文本正文（不要 Markdown 井号、星号或多余解释）。")
+                    appendLine("本次请仅输出「$blockTitle」这一模块的精炼纯文本正文（不要 Markdown 井号、星号或多余解释）。")
                 }
 
-                // 场景 ⑧：入院/出院评估 & 入院/出院医患沟通 · 依病历自动生成
+                // 场景 ⑧：评估与医患沟通（按入院 / 病程中 / 出院 3 档去重上下文 + 紧凑骨架，杜绝回喂 400 字预设底稿）
                 AiSceneModes.ASSESS_COMM -> {
+                    if (plan.usePrelimDx && hasPrelimDx) {
+                        appendLine()
+                        appendLine("【入院 / 首程初步诊断（供核对入出院诊断符合度）】")
+                        appendLine(prelimDxContext.trim())
+                    }
                     if (plan.useDischargeRecord && hasDischargeRec) {
                         appendLine()
-                        appendLine("【患者出院记录已录入内容】")
+                        appendLine("【患者出院记录核心内容】")
                         appendLine(dischargeRecordContext.trim())
                     }
                     if (plan.useAllCourses && hasAllCourses) {
-                        appendLine()
-                        appendLine("【患者住院期间全部病程时间轴（首程与历次查房/日常病程）】")
-                        appendLine(allCoursesContext.trim())
+                        val useRecentOnly = isMidStayAssessComm && AiContextFlags.ALL_COURSES !in extraFlags
+                        val courseBody = if (useRecentOnly) {
+                            recentCoursesContext.trim()
+                        } else {
+                            allCoursesContext.trim()
+                        }
+                        if (courseBody.isNotBlank()) {
+                            appendLine()
+                            appendLine(
+                                if (useRecentOnly) {
+                                    "【近期查房与病程进展】"
+                                } else {
+                                    "【住院精简病程时间轴】"
+                                }
+                            )
+                            appendLine(courseBody)
+                        }
                     }
-                    if (plan.useFirstCourse && !plan.useAllCourses) {
+                    if (plan.useFirstCourse && (!plan.useAllCourses || (isMidStayAssessComm && AiContextFlags.ALL_COURSES !in extraFlags))) {
                         val baseline = if (hasFirstCourse) firstCourseContext else admissionContext
                         if (baseline.isNotBlank()) {
                             appendLine()
-                            appendLine("【患者首次病程 / 入院基线资料】")
+                            appendLine("【患者首程 / 入院精简基线】")
                             appendLine(baseline.trim())
                         }
                     }
-                    if (plan.useAdmission && hasAdm && (plan.useAllCourses || (!plan.useFirstCourse || AiContextFlags.ADMISSION in aiContextFlags))) {
+                    if (plan.useAdmission && hasAdm && (!plan.useFirstCourse || AiContextFlags.ADMISSION in extraFlags)) {
                         appendLine()
-                        appendLine("【患者入院记录信息】")
+                        appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
-                    }
-                    if (plan.usePrelimDx && hasPrelimDx) {
-                        appendLine()
-                        appendLine("【当前初步诊断】")
-                        appendLine(prelimDxContext.trim())
                     }
                     if (plan.useSameGroup && hasCourseFindings) {
                         appendLine()
                         appendLine("【本次同组已录入其他分块】")
                         appendLine(currentCourseFindings.trim())
                     }
-                    if (templateHint.isNotBlank()) {
+                    if (assessCommSubType != null) {
                         appendLine()
-                        appendLine("【本模块标准模板结构与话术参考】")
-                        appendLine(templateHint.trim())
+                        appendLine("【本次规范结构与篇幅目标】")
+                        appendLine(compactAssessCommSkeleton(assessCommSubType))
                     }
-                    if (qcItems.isNotEmpty()) {
+                    // 仅当医生在模板库中自定义了非内置底稿的简短结构时附带，绝不回喂 400 字内置预设草稿
+                    val trimmedHint = templateHint.trim()
+                    if (trimmedHint.isNotBlank() && !isBuiltInAssessCommTemplate(trimmedHint)) {
                         appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【医生自定义模板参考】")
+                        appendLine(if (trimmedHint.length > 320) trimmedHint.take(320) + "…" else trimmedHint)
                     }
-                    val customDraft = if (draft.isNotEmpty() && draft != templateHint.trim()) draft else ""
+                    val customDraft = if (draft.isNotEmpty() && draft != trimmedHint) draft else ""
                     if (customDraft.isNotEmpty()) {
                         appendLine()
                         appendLine("【医生补充要点或现有草稿（请优先融合保留）】")
@@ -695,16 +940,16 @@ object AiPolishClient {
                     }
                 }
 
-                // 场景 ⑨：出院记录「诊疗经过」· 汇总住院全病程生成
+                // 场景 ⑨：出院记录「诊疗经过」· 汇总精简全病程生成
                 AiSceneModes.DISCHARGE_COURSE -> {
                     if (plan.useAdmission && hasAdm) {
                         appendLine()
-                        appendLine("【患者入院记录基线】")
+                        appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
                     if (plan.useAllCourses && hasAllCourses) {
                         appendLine()
-                        appendLine("【住院期间全部病程时间轴（首程、查房与日常病程）】")
+                        appendLine("【住院期间精简病程时间轴（已剔除鉴别诊断）】")
                         appendLine(allCoursesContext.trim())
                     }
                     if (plan.useDischargeRecord && hasDischargeRec) {
@@ -712,15 +957,11 @@ object AiPolishClient {
                         appendLine("【已录入的其他出院记录分块（供核对一致）】")
                         appendLine(dischargeRecordContext.trim())
                     }
-                    if (templateHint.isNotBlank()) {
+                    val cleanHint = stripReferenceExamples(templateHint.trim())
+                    if (cleanHint.isNotBlank() && !isUiGuidanceOnlyHint(cleanHint)) {
                         appendLine()
-                        appendLine("【本模块模板结构参考】")
-                        appendLine(templateHint.trim())
-                    }
-                    if (qcItems.isNotEmpty()) {
-                        appendLine()
-                        appendLine("【临床质控要点】")
-                        qcItems.forEachIndexed { idx, tip -> appendLine("${idx + 1}. $tip") }
+                        appendLine("【自定义模板参考】")
+                        appendLine(cleanHint)
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
@@ -735,7 +976,7 @@ object AiPolishClient {
                     }
                 }
 
-                // 场景 ②：通用单块病历编辑 AI 润色（同时完整支持模板块勾选的任意前文上下文）
+                // 场景 ②：通用单块病历编辑 AI 润色（自动剥离虚构参考范例，按需带入绑定上下文）
                 else -> {
                     if (plan.usePrelimDx && hasPrelimDx) {
                         appendLine()
@@ -744,22 +985,22 @@ object AiPolishClient {
                     }
                     if (plan.useDischargeRecord && hasDischargeRec) {
                         appendLine()
-                        appendLine("【参考：患者出院记录汇总】")
+                        appendLine("【参考：患者出院记录核心】")
                         appendLine(dischargeRecordContext.trim())
                     }
                     if (plan.useAllCourses && hasAllCourses) {
                         appendLine()
-                        appendLine("【参考：住院全部病程时间轴】")
+                        appendLine("【参考：住院精简病程时间轴】")
                         appendLine(allCoursesContext.trim())
                     }
                     if (plan.useAdmission && hasAdm) {
                         appendLine()
-                        appendLine("【参考：患者入院记录】")
+                        appendLine("【参考：患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
                     if (plan.useFirstCourse && hasFirstCourse) {
                         appendLine()
-                        appendLine("【参考：患者首次病程基线】")
+                        appendLine("【参考：患者首次病程精简基线】")
                         appendLine(firstCourseContext.trim())
                     }
                     if (plan.useSameGroup && hasCourseFindings) {
@@ -767,10 +1008,11 @@ object AiPolishClient {
                         appendLine("【参考：本次同组已录入其他分块】")
                         appendLine(currentCourseFindings.trim())
                     }
-                    if (templateHint.isNotBlank()) {
+                    val cleanHint = compactTemplateHintForBlockPolish(templateHint, draft, sectionKey)
+                    if (cleanHint.isNotBlank()) {
                         appendLine()
-                        appendLine("【模板参考提示】")
-                        appendLine(templateHint.trim())
+                        appendLine("【本模块书写要点】")
+                        appendLine(cleanHint)
                     }
                     if (qcItems.isNotEmpty()) {
                         appendLine()
@@ -783,7 +1025,7 @@ object AiPolishClient {
                         appendLine(draft)
                     } else {
                         appendLine()
-                        appendLine("【任务说明】当前正文框为空，请仅基于上方提供的患者已录入参考资料与模板结构，严谨拟出「$blockTitle」纯文本正文，严禁杜撰资料中未提及的症状、数值或用药。")
+                        appendLine("【任务说明】当前正文框为空，请仅基于上方提供的患者已录入参考资料与规范要求，严谨精炼拟出「$blockTitle」纯文本正文，严禁杜撰未提及的症状、数值或用药。")
                     }
                     val rule = config.blockPolishPrompt.trim()
                     if (rule.isNotEmpty()) {
@@ -793,6 +1035,20 @@ object AiPolishClient {
                     }
                 }
             }
+        }
+
+        val sceneMaxTokens = when (plan.sceneId) {
+            AiSceneModes.DX_BASIS -> 800
+            AiSceneModes.DDX -> if (isRoundLikeDdx) 400 else 650
+            AiSceneModes.COURSE_ANALYSIS_PLAN -> 550
+            AiSceneModes.FIRST_COURSE -> 700
+            AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
+                AssessCommSubType.MID_COMM -> 500
+                AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 700
+                else -> 750
+            }
+            AiSceneModes.DISCHARGE_COURSE -> 1100
+            else -> if (draft.isNotEmpty()) (draft.length * 2).coerceIn(600, 1400) else 900
         }
 
         val messages = JSONArray().apply {
@@ -805,13 +1061,13 @@ object AiPolishClient {
         return callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = null,
+            maxTokens = sceneMaxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = false
         ).map { cleanPlainAiText(it) }
     }
 
-    /** 场景 ③：入院统一采集 → AI 拆解填入各块（读取 config.admissionSplitPrompt + 自动附带填回协议） */
+    /** 场景 ③：入院统一采集 → AI 拆解填入各块（自动剥离模板虚构范例省 token，并附带严格 JSON 填回协议） */
     suspend fun parseAdmissionCapture(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
@@ -827,18 +1083,20 @@ object AiPolishClient {
         }
 
         val userPrompt = buildString {
-            appendLine("【任务】将医生一次性语音录入的入院采集记录，拆解并填入下方各入院病历分块。")
+            appendLine("【任务】将医生一次性语音录入的入院采集记录，精炼拆解并填入下方各入院病历分块。")
             appendLine("【科室与病种】$deptDiseaseLabel")
             appendLine()
             appendLine("【医生一次性采集的原始病史与查体记录】")
             appendLine(capture)
             appendLine()
-            appendLine("【目标分块清单与各块参考模板】")
+            appendLine("【目标分块清单与各块规范/常规模板】")
             targets.forEachIndexed { idx, t ->
                 val modeTag = if (t.isTemplateStandardized) "【模板特异性前置块】" else "【忠实提炼块】"
                 appendLine("${idx + 1}. key=\"${t.sectionKey}\" 名称=「${t.title}」 $modeTag")
-                if (t.templateHint.isNotBlank()) {
-                    appendLine("   参考模板：${t.templateHint.replace("\n", " / ")}")
+                val compactHint = compactTemplateHintForAdmissionSplit(t)
+                if (compactHint.isNotBlank()) {
+                    val label = if (t.isTemplateStandardized) "常规模板" else "书写要点"
+                    appendLine("   $label：$compactHint")
                 }
             }
             val rule = config.admissionSplitPrompt.trim()
@@ -861,7 +1119,7 @@ object AiPolishClient {
         val rawRes = callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = null,
+            maxTokens = 2000,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = true
         )
@@ -872,7 +1130,7 @@ object AiPolishClient {
         }
     }
 
-    /** 场景 ④：首次病程联动入院记录一键生成「病例特点 / 初步诊断 / 诊断依据」（入院已有初步诊断时严格保持一致） */
+    /** 场景 ④：首次病程联动入院记录一键生成「病例特点 / 初步诊断 / 诊断依据」（入院已填初步诊断时直接复用，不再重复消耗输出 token） */
     suspend fun generateFirstCourseFromAdmission(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
@@ -888,24 +1146,36 @@ object AiPolishClient {
             return Result.failure(IllegalStateException("当前患者尚未录入入院记录（或入院统一采集内容），请先完善入院病史"))
         }
         val lockedDx = fixedPrelimDx.trim()
+        val effectiveTargets = if (lockedDx.isNotEmpty()) {
+            targets.filterNot { it.sectionKey == SectionKeys.PRELIM_DX }
+        } else {
+            targets
+        }.ifEmpty { targets }
 
         val userPrompt = buildString {
-            appendLine("【任务】依据该患者的入院记录，生成首次病程记录核心分块（病例特点、初步诊断、诊断依据；诊疗计划不改动）。")
+            appendLine(
+                if (lockedDx.isNotEmpty()) {
+                    "【任务】依据该患者入院精简资料与已确认的初步诊断，精炼生成首次病程「病例特点」与「诊断依据」（初步诊断由程序直接沿用，诊疗计划不改动）。"
+                } else {
+                    "【任务】依据该患者入院精简资料，精炼生成首次病程核心分块（病例特点、初步诊断、诊断依据；诊疗计划不改动）。"
+                }
+            )
             appendLine("【科室与病种】$deptDiseaseLabel")
             appendLine()
-            appendLine("【患者入院记录信息】")
+            appendLine("【患者入院精简资料】")
             appendLine(summary)
             if (lockedDx.isNotEmpty()) {
                 appendLine()
-                appendLine("【已确认的入院初步诊断（首程初步诊断必须与此完全一致，诊断依据必须严格围绕此诊断清单逐条展开）】")
+                appendLine("【已确认的入院初步诊断（诊断依据必须严格围绕以下逐条展开）】")
                 appendLine(lockedDx)
             }
             appendLine()
             appendLine("【需要生成的首次病程目标分块】")
-            targets.forEachIndexed { idx, t ->
+            effectiveTargets.forEachIndexed { idx, t ->
                 appendLine("${idx + 1}. key=\"${t.sectionKey}\" 名称=「${t.title}」")
-                if (t.templateHint.isNotBlank()) {
-                    appendLine("   参考要求：${t.templateHint.replace("\n", " / ")}")
+                val cleanHint = stripUiActionHints(stripReferenceExamples(t.templateHint.trim()))
+                if (cleanHint.isNotBlank() && !isGenericDxBasisHint(cleanHint) && !isUiGuidanceOnlyHint(cleanHint)) {
+                    appendLine("   参考要求：${cleanHint.replace("\n", " / ")}")
                 }
             }
             val rule = config.firstCoursePrompt.trim()
@@ -914,8 +1184,9 @@ object AiPolishClient {
                 appendLine("【首程生成规则】")
                 appendLine(rule)
             }
+            val keyListText = effectiveTargets.joinToString("、") { "\"${it.sectionKey}\"" }
             appendLine()
-            appendLine("【程序自动填回格式要求】严格仅输出一个合法的 JSON 对象，键名为上述每个分块的 key（\"case_summary\"、\"prelim_dx\"、\"dx_basis\"），键值为纯文本字符串（不要 Markdown # 或 **，不要输出 JSON 以外的解释）。")
+            appendLine("【程序自动填回格式要求】严格仅输出一个合法的 JSON 对象，键名为 $keyListText，键值为纯文本字符串（不要 Markdown # 或 **，不要输出 JSON 以外的解释）。")
         }
 
         val messages = JSONArray().apply {
@@ -928,12 +1199,12 @@ object AiPolishClient {
         val rawRes = callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = null,
+            maxTokens = 1400,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = true
         )
         return rawRes.mapCatching { content ->
-            val map = parseJsonBlockMap(content, targets.map { it.sectionKey to it.title }).toMutableMap()
+            val map = parseJsonBlockMap(content, effectiveTargets.map { it.sectionKey to it.title }).toMutableMap()
             if (lockedDx.isNotEmpty()) {
                 // 强制确保首程「初步诊断」与入院记录已确认的初步诊断逐字一致
                 map[SectionKeys.PRELIM_DX] = lockedDx

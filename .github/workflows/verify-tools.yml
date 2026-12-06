@@ -20,18 +20,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run CareKey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
+      - name: Run Airkey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
         shell: cmd
-        run: tools\windows\CareKey_Clipboard_Win.bat --self-test
+        run: tools\windows\Airkey_Clipboard_Win.bat --self-test
 
-      - name: Verify Windows offline bootstrap script extracts exact byte-for-byte copy
+      - name: Verify Windows offline bootstrap and Win Hex helper match byte-for-byte
         shell: cmd
         run: |
-          mkdir "%TEMP%\ck_test"
-          copy android\app\src\main\assets\pc_scripts\Deploy_CareKey_Win.bat "%TEMP%\ck_test\Deploy_CareKey_Win.bat"
-          call "%TEMP%\ck_test\Deploy_CareKey_Win.bat" --extract-only
-          fc /b "%TEMP%\ck_test\CareKey_Clipboard_Win.bat" tools\windows\CareKey_Clipboard_Win.bat >nul
-          echo [OK] Offline Windows bootstrap verified byte-for-byte!
+          mkdir "%TEMP%\ak_test"
+          copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Win.bat"
+          call "%TEMP%\ak_test\Deploy_Airkey_Win.bat" --extract-only
+          fc /b "%TEMP%\ak_test\Airkey_Clipboard_Win.bat" tools\windows\Airkey_Clipboard_Win.bat >nul
+          fc /b android\app\src\main\assets\pc_scripts\Airkey_Enable_Win_Hex.bat tools\windows\Airkey_Enable_Win_Hex.bat >nul
+          echo [OK] Offline Windows bootstrap and Airkey_Enable_Win_Hex.bat verified byte-for-byte!
 
   verify-macos-and-web:
     runs-on: macos-latest
@@ -39,17 +40,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run CareKey_Clipboard_Mac.command --self-test
-        run: ./tools/macos/CareKey_Clipboard_Mac.command --self-test
+      - name: Run Airkey_Clipboard_Mac.command --self-test
+        run: ./tools/macos/Airkey_Clipboard_Mac.command --self-test
 
-      - name: Verify macOS offline bootstrap script extracts exact byte-for-byte copy
+      - name: Verify macOS offline bootstrap and synced Android PC script assets
         run: |
           TMPD="$(mktemp -d)"
-          cp android/app/src/main/assets/pc_scripts/Deploy_CareKey_Mac.command "$TMPD/Deploy_CareKey_Mac.command"
-          chmod +x "$TMPD/Deploy_CareKey_Mac.command"
-          "$TMPD/Deploy_CareKey_Mac.command" --extract-only
-          cmp -s "$TMPD/CareKey_Clipboard_Mac.command" tools/macos/CareKey_Clipboard_Mac.command
-          echo "[OK] Offline macOS bootstrap verified byte-for-byte!"
+          cp android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command "$TMPD/Deploy_Airkey_Mac.command"
+          chmod +x "$TMPD/Deploy_Airkey_Mac.command"
+          "$TMPD/Deploy_Airkey_Mac.command" --extract-only
+          cmp -s "$TMPD/Airkey_Clipboard_Mac.command" tools/macos/Airkey_Clipboard_Mac.command
+          cmp -s android/app/src/main/assets/pc_scripts/Airkey_Enable_Win_Hex.bat tools/windows/Airkey_Enable_Win_Hex.bat
+          python3 -c '
+          from pathlib import Path
+          for p in (Path("tools/windows/Airkey_Enable_Win_Hex.bat"), Path("android/app/src/main/assets/pc_scripts/Airkey_Enable_Win_Hex.bat")):
+              raw = p.read_bytes()
+              assert raw.isascii(), f"{p} is not pure ASCII"
+              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF line endings"
+          '
+          echo "[OK] Offline macOS bootstrap & Airkey_Enable_Win_Hex.bat (ASCII + CRLF) verified byte-for-byte!"
 
       - name: Verify WebHID HTML CRC16 implementation
         run: |

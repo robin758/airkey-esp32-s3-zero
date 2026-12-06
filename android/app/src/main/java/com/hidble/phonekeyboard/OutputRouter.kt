@@ -74,11 +74,13 @@ object OutputRouter {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
         val mode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
+        val macHex = PcClipboardStore.isMacHexEnabled(context)
         KeyboardRuntime.hidProtocol()?.setSpeed(speed)
         KeyboardRuntime.hidProtocol()?.setUnicodeMode(mode)
+        KeyboardRuntime.hidProtocol()?.setMacHexEnabled(macHex)
         BoardLink.setSpeed(speed)
         BoardLink.setUnicodeMode(mode)
         BoardLink.setAsciiAltInGbk(PcClipboardStore.isAsciiAltEnabled(context))
-        BoardLink.setMacHexMode(PcClipboardStore.isMacHexEnabled(context))
+        BoardLink.setMacHexMode(macHex)
     }
 }

@@ -24,9 +24,9 @@ class OutputSessionController(
     private val scope: CoroutineScope
 ) {
     companion object {
-        const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Win.bat"
-        const val ASSET_WIN_HEX_REG = "pc_scripts/Enable_Win_Hex.bat"
-        const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_CareKey_Mac.command"
+        const val ASSET_WIN_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Win.bat"
+        const val ASSET_WIN_HEX_REG = "pc_scripts/Airkey_Enable_Win_Hex.bat"
+        const val ASSET_MAC_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Mac.command"
 
         private const val MAX_INSTANT_PASTE_BYTES = 32 * 1024
         private const val BOARD_BATCH_FAST_CODEPOINTS = 48
@@ -56,7 +56,7 @@ class OutputSessionController(
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
         val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 14.1 KB · 196 行")
-        val winHexSub = describeAssetStats(context, ASSET_WIN_HEX_REG, "约 1.5 KB · 43 行")
+        val winHexSub = describeAssetStats(context, ASSET_WIN_HEX_REG, "约 1.5 KB · 47 行")
         val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 10.7 KB · 154 行")
         return listOf(
             OfflineScriptOption(
@@ -64,12 +64,12 @@ class OutputSessionController(
                 title = "Windows 剪贴板助手",
                 subtitle = "$winSub · 瞬发粘贴 + 剪贴板回传",
                 assetPath = ASSET_WIN_BOOTSTRAP,
-                targetFileName = "Deploy_CareKey_Win.bat",
+                targetFileName = "Deploy_Airkey_Win.bat",
                 steps = listOf(
                     "将 Windows 电脑切换为【英文输入法】；",
                     "桌面新建文本文档并打开，鼠标点进空白编辑区；",
-                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_CareKey_Win.bat；",
-                    "双击运行，自动校验 SHA-256 并在同目录还原出 CareKey_Clipboard_Win.bat！"
+                    "点下方「3秒后开始输出」，打完保存并将 .txt 改名为 Deploy_Airkey_Win.bat；",
+                    "双击运行，自动校验 SHA-256 并在同目录还原出 Airkey_Clipboard_Win.bat！"
                 )
             ),
             OfflineScriptOption(
@@ -77,11 +77,11 @@ class OutputSessionController(
                 title = "Windows 十六进制注册表（一键开启）",
                 subtitle = "$winHexSub · 免管理员，兼容 Beta UTF-8",
                 assetPath = ASSET_WIN_HEX_REG,
-                targetFileName = "Enable_Win_Hex.bat",
+                targetFileName = "Airkey_Enable_Win_Hex.bat",
                 steps = listOf(
                     "将 Windows 电脑切换为【英文输入法】；",
                     "桌面新建文本文档并打开，鼠标点进空白编辑区；",
-                    "点下方「3秒后开始输出」（约 2 秒打完），保存并将 .txt 改名为 Enable_Win_Hex.bat；",
+                    "点下方「3秒后开始输出」（约 2 秒打完），保存并将 .txt 改名为 Airkey_Enable_Win_Hex.bat；",
                     "双击运行写入 EnableHexNumpad=1（无需管理员权限），按提示注销或重启一次 Windows 后即永久生效！"
                 )
             ),
@@ -90,12 +90,12 @@ class OutputSessionController(
                 title = "macOS 剪贴板助手",
                 subtitle = "$macSub · 瞬发粘贴 + 剪贴板回传",
                 assetPath = ASSET_MAC_BOOTSTRAP,
-                targetFileName = "Deploy_CareKey_Mac.command",
+                targetFileName = "Deploy_Airkey_Mac.command",
                 steps = listOf(
                     "将 Mac 切换为【英文输入法】；",
-                    "强烈建议在终端运行 cat > ~/Desktop/Deploy_CareKey_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
-                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_CareKey_Mac.command；",
-                    "双击运行，自动校验 SHA-256 并在同目录还原出 CareKey_Clipboard_Mac.command！"
+                    "强烈建议在终端运行 cat > ~/Desktop/Deploy_Airkey_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
+                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_Airkey_Mac.command；",
+                    "双击运行，自动校验 SHA-256 并在同目录还原出 Airkey_Clipboard_Mac.command！"
                 )
             )
         )
@@ -128,6 +128,7 @@ class OutputSessionController(
         asciiAltEnabled: Boolean,
         macHexEnabled: Boolean,
         instantPasteEnabled: Boolean = true,
+        singleLineSafeEnabled: Boolean = false,
         fallbackDeviceName: String?,
         onNotConnected: () -> Unit,
         onToast: (String, Boolean) -> Unit
@@ -136,7 +137,12 @@ class OutputSessionController(
             onToast("当前已有输出任务在进行，请先暂停或急停", false)
             return
         }
-        val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
+        val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n')
+        val text = if (singleLineSafeEnabled) {
+            normalized.replace(Regex("[\\n\\t]+"), " ").trim()
+        } else {
+            normalized
+        }
         if (text.isBlank()) {
             onToast("请先输入要发送的文字", false)
             return
@@ -168,7 +174,7 @@ class OutputSessionController(
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档，通道=${
+            "开始向电脑输入：共 $total 字（模式=$unicodeMode，速度=${speedLevel}档${if (singleLineSafeEnabled) "，单行防回车" else ""}，通道=${
                 when {
                     !terminal.isBoard -> "直连HID"
                     canTryInstantPaste -> "ESP32·瞬发粘贴优先"
@@ -200,7 +206,9 @@ class OutputSessionController(
             KeyboardRuntime.typeTextControlled(
                 text = text,
                 speed = speedLevel,
-                control = control
+                control = control,
+                unicodeMode = unicodeMode,
+                macHexEnabled = macHexEnabled
             ) { success, message ->
                 scope.launch { finishOutput(generation, success, message) }
             }

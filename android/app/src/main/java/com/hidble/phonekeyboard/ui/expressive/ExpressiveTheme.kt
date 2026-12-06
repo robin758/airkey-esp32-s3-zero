@@ -23,7 +23,7 @@ import com.hidble.phonekeyboard.PcClipboardStore
 val ColorScheme.isLightSurface: Boolean
     get() = (0.299f * background.red + 0.587f * background.green + 0.114f * background.blue) > 0.5f
 
-private val CareKeyExpressiveTypography = Typography(
+private val AirkeyExpressiveTypography = Typography(
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
@@ -85,7 +85,7 @@ private val CareKeyExpressiveTypography = Typography(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun CareKeyExpressiveTheme(
+fun AirkeyExpressiveTheme(
     themeMode: Int = PcClipboardStore.THEME_LIGHT,
     paletteId: String = PcClipboardStore.DEFAULT_PALETTE_ID,
     dynamicColor: Boolean = false,
@@ -122,7 +122,7 @@ fun CareKeyExpressiveTheme(
     MaterialExpressiveTheme(
         colorScheme = colors,
         motionScheme = MotionScheme.expressive(),
-        typography = CareKeyExpressiveTypography,
+        typography = AirkeyExpressiveTypography,
         content = content
     )
 }

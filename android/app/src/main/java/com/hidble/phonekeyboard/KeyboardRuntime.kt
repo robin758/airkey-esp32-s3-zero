@@ -70,8 +70,9 @@ object KeyboardRuntime {
             ).apply {
                 speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
                 unicodeMode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
+                macHexEnabled = PcClipboardStore.isMacHexEnabled(app)
                 onGbkNumLockWarning = {
-                    LogStore.append("GBK 模式需要目标电脑开启 NumLock")
+                    LogStore.append("Windows GBK/十六进制模式需要目标电脑开启 NumLock")
                 }
             }
             manager = hidManager
@@ -169,6 +170,8 @@ object KeyboardRuntime {
         text: String,
         speed: Int,
         control: TextOutputControl,
+        unicodeMode: Int? = null,
+        macHexEnabled: Boolean? = null,
         onFinished: (Boolean, String) -> Unit
     ) {
         val engine = typingEngine
@@ -179,6 +182,8 @@ object KeyboardRuntime {
         val clampedSpeed = speed.coerceIn(1, 10)
         scope.launch {
             engine.speedLevel = clampedSpeed
+            unicodeMode?.let { engine.unicodeMode = TypingEngine.sanitizeMode(it) }
+            macHexEnabled?.let { engine.macHexEnabled = it }
             runCatching { engine.typeText(text, control) }
                 .onSuccess {
                     mainHandler.post { onFinished(true, "输出完成") }

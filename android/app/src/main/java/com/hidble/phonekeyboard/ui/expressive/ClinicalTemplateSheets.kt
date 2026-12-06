@@ -4,13 +4,13 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -113,7 +112,7 @@ import java.util.TimeZone
 
 /**
  * 全屏丝滑「三层可编辑临床模板库与管理页」：
- * 采用独立全屏 Surface + LazyColumn + 底部固定主动作栏，
+ * 采用独立全屏 Surface + 轻量单次布局 verticalScroll + 底部固定主动作栏，
  * 彻底消除 ModalBottomSheet 拖拽手势冲突导致的滑顶/滑底顿挫，
  * 同时无缝服务「首页套用模板/加块」与「设置 → 临床模板库管理」。
  */
@@ -168,12 +167,17 @@ fun TemplateLibraryScreen(
     var blankTitle by remember { mutableStateOf("") }
     var blankStage by remember(defaultStage) { mutableStateOf(defaultStage) }
 
+    val listScrollState = rememberScrollState()
     val categoryListState = rememberLazyListState()
     val activeCatIndex = currentDisease?.categories?.indexOfFirst { it.id == currentCategory?.id } ?: -1
     LaunchedEffect(currentDisease?.id, activeCatIndex) {
         if (activeCatIndex >= 0) {
             categoryListState.animateScrollToItem(activeCatIndex)
         }
+    }
+
+    val chosenBlocks = remember(currentCategory, checkedIds) {
+        currentCategory?.blocks?.filter { it.id in checkedIds }.orEmpty()
     }
 
     Surface(
@@ -185,7 +189,6 @@ fun TemplateLibraryScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .imePadding()
         ) {
             // 1. 顶部固定导航栏（返回 + 标题 + 紧凑导入/导出 JSON）
             Row(
@@ -280,91 +283,166 @@ fun TemplateLibraryScreen(
                 }
             }
 
-            // 2. 中部丝滑滚动主体（纯 LazyColumn，无任何嵌套拖拽拦截）
+            // 2. 中部丝滑滚动主体（采用预截断轻量卡片 + 单次布局 verticalScroll，避免 LazyColumn 滑底冷加载长模板文本与顶部 LazyRow 反复回收掉帧）
             if (managementOnly || modeTab == 0) {
-                LazyColumn(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        .weight(1f)
+                        .verticalScroll(listScrollState)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (currentDept != null && currentDisease != null) {
                         // 1. 科室选择区
-                        item(key = "dept_section") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionActionHeader(
-                                    title = "1. 选择科室",
-                                    addLabel = "科室",
-                                    canRename = true,
-                                    canDelete = departments.size > 1,
-                                    onAdd = onRequestCreateDepartment,
-                                    onRename = { onRequestRenameDepartment(currentDept) },
-                                    onDelete = { onRequestDeleteDepartment(currentDept) }
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    departments.forEach { dept ->
-                                        val active = dept.id == currentDept.id
-                                        Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectDept(dept)
-                                            },
-                                            shape = CircleShape,
-                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                        ) {
-                                            Text(
-                                                text = dept.name,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                                ),
-                                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                                            )
-                                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionActionHeader(
+                                title = "1. 选择科室",
+                                addLabel = "科室",
+                                canRename = true,
+                                canDelete = departments.size > 1,
+                                onAdd = onRequestCreateDepartment,
+                                onRename = { onRequestRenameDepartment(currentDept) },
+                                onDelete = { onRequestDeleteDepartment(currentDept) }
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                departments.forEach { dept ->
+                                    val active = dept.id == currentDept.id
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectDept(dept)
+                                        },
+                                        shape = CircleShape,
+                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                    ) {
+                                        Text(
+                                            text = dept.name,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                        )
                                     }
                                 }
                             }
                         }
 
                         // 2. 疾病谱选择区
-                        item(key = "disease_section") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionActionHeader(
-                                    title = "2. 选择疾病谱（${currentDept.name}）",
-                                    addLabel = "病种",
-                                    canRename = true,
-                                    canDelete = currentDept.diseases.size > 1,
-                                    onAdd = { onRequestCreateDisease(currentDept) },
-                                    onRename = { onRequestRenameDisease(currentDept, currentDisease) },
-                                    onDelete = { onRequestDeleteDisease(currentDept, currentDisease) }
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    currentDept.diseases.forEach { dis ->
-                                        val active = dis.id == currentDisease.id
-                                        Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectDisease(dis)
-                                            },
-                                            shape = CircleShape,
-                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionActionHeader(
+                                title = "2. 选择疾病谱（${currentDept.name}）",
+                                addLabel = "病种",
+                                canRename = true,
+                                canDelete = currentDept.diseases.size > 1,
+                                onAdd = { onRequestCreateDisease(currentDept) },
+                                onRename = { onRequestRenameDisease(currentDept, currentDisease) },
+                                onDelete = { onRequestDeleteDisease(currentDept, currentDisease) }
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                currentDept.diseases.forEach { dis ->
+                                    val active = dis.id == currentDisease.id
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectDisease(dis)
+                                        },
+                                        shape = CircleShape,
+                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                    ) {
+                                        Text(
+                                            text = dis.name,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. 病历文书分类（横向自动滚入当前匹配项）
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionActionHeader(
+                                title = "3. 病历文书分类",
+                                addLabel = "分类",
+                                canRename = currentCategory != null,
+                                canDelete = currentCategory != null && currentDisease.categories.size > 1,
+                                onAdd = { onRequestCreateDocCategory(currentDept, currentDisease) },
+                                onRename = {
+                                    if (currentCategory != null) {
+                                        onRequestRenameDocCategory(currentDept, currentDisease, currentCategory)
+                                    }
+                                },
+                                onDelete = {
+                                    if (currentCategory != null) {
+                                        onRequestDeleteDocCategory(currentDept, currentDisease, currentCategory)
+                                    }
+                                }
+                            )
+                            LazyRow(
+                                state = categoryListState,
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = currentDisease.categories,
+                                    key = { idx, cat -> "${cat.id}_$idx" },
+                                    contentType = { _, _ -> "doc_category_chip" }
+                                ) { _, cat ->
+                                    val active = cat.id == currentCategory?.id
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectCategory(cat)
+                                        },
+                                        shape = RoundedCornerShape(18.dp),
+                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = cat.title,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                                                    ),
+                                                    color = if (active) cs.onPrimaryContainer else cs.onSurface
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest)
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = cat.stage.shortLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
                                             Text(
-                                                text = dis.name,
-                                                style = MaterialTheme.typography.labelMedium.copy(
-                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                                ),
-                                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                text = cat.deadlineHint.ifBlank { "${cat.blocks.size} 个模板块" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -372,287 +450,105 @@ fun TemplateLibraryScreen(
                             }
                         }
 
-                        // 3. 病历文书分类（横向自动滚入当前匹配项）
-                        item(key = "category_section") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SectionActionHeader(
-                                    title = "3. 病历文书分类",
-                                    addLabel = "分类",
-                                    canRename = currentCategory != null,
-                                    canDelete = currentCategory != null && currentDisease.categories.size > 1,
-                                    onAdd = { onRequestCreateDocCategory(currentDept, currentDisease) },
-                                    onRename = {
-                                        if (currentCategory != null) {
-                                            onRequestRenameDocCategory(currentDept, currentDisease, currentCategory)
-                                        }
-                                    },
-                                    onDelete = {
-                                        if (currentCategory != null) {
-                                            onRequestDeleteDocCategory(currentDept, currentDisease, currentCategory)
-                                        }
-                                    }
-                                )
-                                LazyRow(
-                                    state = categoryListState,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    itemsIndexed(
-                                        items = currentDisease.categories,
-                                        key = { idx, cat -> "${cat.id}_$idx" }
-                                    ) { _, cat ->
-                                        val active = cat.id == currentCategory?.id
-                                        Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectCategory(cat)
-                                            },
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Text(
-                                                        text = cat.title,
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                                                        ),
-                                                        color = if (active) cs.onPrimaryContainer else cs.onSurface
-                                                    )
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest
-                                                    ) {
-                                                        Text(
-                                                            text = cat.stage.shortLabel,
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                        )
-                                                    }
-                                                }
-                                                Text(
-                                                    text = cat.deadlineHint.ifBlank { "${cat.blocks.size} 个模板块" },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. 分块模板标题栏
+                        // 4. 分块模板标题栏与轻量卡片列表
                         if (currentCategory != null) {
-                            item(key = "blocks_header") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (managementOnly) {
+                                        "4. 预存模板块（共 ${currentCategory.blocks.size} 块）"
+                                    } else {
+                                        "4. 勾选套用分块（${checkedIds.size}/${currentCategory.blocks.size}）"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = cs.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!managementOnly && currentCategory.blocks.isNotEmpty()) {
                                     Text(
-                                        text = if (managementOnly) {
-                                            "4. 预存模板块（共 ${currentCategory.blocks.size} 块）"
-                                        } else {
-                                            "4. 勾选套用分块（${checkedIds.size}/${currentCategory.blocks.size}）"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = if (checkedIds.size == currentCategory.blocks.size) "取消全选" else "全选",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = cs.primary,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (!managementOnly && currentCategory.blocks.isNotEmpty()) {
-                                        Text(
-                                            text = if (checkedIds.size == currentCategory.blocks.size) "取消全选" else "全选",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = cs.primary,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    checkedIds = if (checkedIds.size == currentCategory.blocks.size) {
-                                                        emptySet()
-                                                    } else {
-                                                        currentCategory.blocks.map { it.id }.toSet()
-                                                    }
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                checkedIds = if (checkedIds.size == currentCategory.blocks.size) {
+                                                    emptySet()
+                                                } else {
+                                                    currentCategory.blocks.map { it.id }.toSet()
                                                 }
-                                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    SmallPillAction(
-                                        label = "模板块",
-                                        icon = Icons.Rounded.Add,
-                                        onClick = { onRequestAddBlockTemplate(currentDept, currentDisease, currentCategory) }
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
+                                SmallPillAction(
+                                    label = "模板块",
+                                    icon = Icons.Rounded.Add,
+                                    onClick = { onRequestAddBlockTemplate(currentDept, currentDisease, currentCategory) }
+                                )
                             }
 
                             if (currentCategory.blocks.isEmpty()) {
-                                item(key = "blocks_empty") {
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = cs.surfaceContainerHigh
-                                    ) {
-                                        Text(
-                                            text = "该文书分类下暂无模板块，点击右上角「+ 模板块」即可添加。",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(16.dp)
-                                        )
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .background(cs.surfaceContainerHigh)
+                                        .padding(16.dp)
+                                ) {
+                                    Text(
+                                        text = "该文书分类下暂无模板块，点击右上角「+ 模板块」即可添加。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant
+                                    )
                                 }
                             } else {
-                                itemsIndexed(
-                                    items = currentCategory.blocks,
-                                    key = { idx, blk -> "${blk.id}_$idx" }
-                                ) { _, block ->
+                                currentCategory.blocks.forEach { block ->
                                     val checked = block.id in checkedIds
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = if (!managementOnly && checked) {
-                                            cs.primaryContainer.copy(alpha = 0.36f)
-                                        } else {
-                                            cs.surfaceContainerLow
+                                    TemplateBlockItemCard(
+                                        block = block,
+                                        checked = checked,
+                                        managementOnly = managementOnly,
+                                        onToggleOrOpen = {
+                                            if (managementOnly) {
+                                                onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
+                                            } else {
+                                                checkedIds = if (checked) checkedIds - block.id else checkedIds + block.id
+                                            }
                                         },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (!managementOnly && checked) cs.primary.copy(alpha = 0.32f)
-                                            else cs.outlineVariant.copy(alpha = 0.25f)
-                                        )
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    if (managementOnly) {
-                                                        onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
-                                                    } else {
-                                                        checkedIds = if (checked) checkedIds - block.id else checkedIds + block.id
-                                                    }
-                                                }
-                                                .padding(horizontal = 13.dp, vertical = 11.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (!managementOnly) {
-                                                Icon(
-                                                    imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                                                    contentDescription = null,
-                                                    tint = if (checked) cs.primary else cs.onSurfaceVariant,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                Spacer(Modifier.width(10.dp))
-                                            }
-                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Text(
-                                                        text = block.title,
-                                                        style = MaterialTheme.typography.titleSmall,
-                                                        color = cs.onSurface,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
-                                                    )
-                                                    if (block.prefillContent) {
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = ExpressiveAccents.Teal.copy(alpha = 0.16f)
-                                                        ) {
-                                                            Text(
-                                                                text = "直填正文",
-                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                                color = ExpressiveAccents.Teal,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                    if (block.aiSceneMode != AiSceneModes.AUTO || block.aiContextFlags.isNotEmpty()) {
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = ExpressiveAccents.Indigo.copy(alpha = 0.15f)
-                                                        ) {
-                                                            val aiBadge = if (block.aiSceneMode != AiSceneModes.AUTO) {
-                                                                AiSceneModes.shortLabelOf(block.aiSceneMode)
-                                                            } else {
-                                                                "AI+${block.aiContextFlags.size}项"
-                                                            }
-                                                            Text(
-                                                                text = aiBadge,
-                                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                                color = ExpressiveAccents.Indigo,
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                if (block.promptText.isNotBlank()) {
-                                                    Text(
-                                                        text = block.promptText.replace('\n', ' '),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = cs.onSurfaceVariant,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(36.dp)
-                                                    .clip(CircleShape)
-                                                    .background(cs.surfaceContainerLowest)
-                                                    .clickable {
-                                                        onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
-                                                    },
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Edit,
-                                                    contentDescription = "编辑模板内容",
-                                                    tint = cs.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
+                                        onEdit = {
+                                            onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }
 
                         // 管理模式底部 JSON 备份按钮（清晰短文案，绝不截断）
                         if (managementOnly) {
-                            item(key = "backup_footer") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OrionActionButton(
-                                        text = "导入 JSON",
-                                        icon = Icons.Rounded.FileUpload,
-                                        tonal = true,
-                                        onClick = onImportTemplatesJson,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    OrionActionButton(
-                                        text = "导出 JSON",
-                                        icon = Icons.Rounded.FileDownload,
-                                        tonal = true,
-                                        onClick = onExportTemplatesJson,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OrionActionButton(
+                                    text = "导入 JSON",
+                                    icon = Icons.Rounded.FileUpload,
+                                    tonal = true,
+                                    onClick = onImportTemplatesJson,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OrionActionButton(
+                                    text = "导出 JSON",
+                                    icon = Icons.Rounded.FileDownload,
+                                    tonal = true,
+                                    onClick = onExportTemplatesJson,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -660,7 +556,6 @@ fun TemplateLibraryScreen(
 
                 // 3. 套用模式底部固定主操作栏（随时可点，无需滑到最底）
                 if (!managementOnly && currentCategory != null) {
-                    val chosenBlocks = currentCategory.blocks.filter { it.id in checkedIds }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         color = cs.surfaceContainerLow,
@@ -682,11 +577,12 @@ fun TemplateLibraryScreen(
                     }
                 }
             } else {
-                // 新建自由空白块页签
+                // 新建自由空白块页签（仅含输入框的页签启用 imePadding，避免模板列表态产生多余 Insets 重测）
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -755,6 +651,152 @@ fun TemplateLibraryScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+/** O(1) 截断模板预览文本：最多扫描前 maxChars 个非冗余字符，避免对 500–800 字长模板做全量断行排版引起滚底卡顿 */
+private fun compactTemplatePreview(raw: String, maxChars: Int = 88): String {
+    if (raw.isBlank()) return ""
+    val sb = StringBuilder(minOf(raw.length, maxChars + 1))
+    var prevSpace = true
+    var truncated = false
+    for (i in raw.indices) {
+        val ch = raw[i]
+        if (ch == '\n' || ch == '\r' || ch == '\t' || ch == ' ') {
+            if (!prevSpace && sb.isNotEmpty()) {
+                sb.append(' ')
+                prevSpace = true
+            }
+        } else {
+            if (sb.length >= maxChars) {
+                truncated = true
+                break
+            }
+            sb.append(ch)
+            prevSpace = false
+        }
+    }
+    val out = sb.toString().trimEnd()
+    return if (truncated) "$out…" else out
+}
+
+@Composable
+private fun TemplateBlockItemCard(
+    block: BlockTemplateNode,
+    checked: Boolean,
+    managementOnly: Boolean,
+    onToggleOrOpen: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val previewText = remember(block.id, block.promptText) {
+        compactTemplatePreview(block.promptText)
+    }
+    val cardShape = RoundedCornerShape(18.dp)
+    val bgColor = if (!managementOnly && checked) {
+        cs.primaryContainer.copy(alpha = 0.36f)
+    } else {
+        cs.surfaceContainerLow
+    }
+    val borderColor = if (!managementOnly && checked) {
+        cs.primary.copy(alpha = 0.32f)
+    } else {
+        cs.outlineVariant.copy(alpha = 0.25f)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(bgColor)
+            .border(1.dp, borderColor, cardShape)
+            .clickable(onClick = onToggleOrOpen)
+            .padding(horizontal = 13.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (!managementOnly) {
+            Icon(
+                imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                contentDescription = null,
+                tint = if (checked) cs.primary else cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = block.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (block.prefillContent) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(ExpressiveAccents.Teal.copy(alpha = 0.16f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = "直填正文",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ExpressiveAccents.Teal
+                        )
+                    }
+                }
+                if (block.aiSceneMode != AiSceneModes.AUTO || block.aiContextFlags.isNotEmpty()) {
+                    val aiBadge = remember(block.aiSceneMode, block.aiContextFlags) {
+                        if (block.aiSceneMode != AiSceneModes.AUTO) {
+                            AiSceneModes.shortLabelOf(block.aiSceneMode)
+                        } else {
+                            "AI+${block.aiContextFlags.size}项"
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(ExpressiveAccents.Indigo.copy(alpha = 0.15f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = aiBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ExpressiveAccents.Indigo
+                        )
+                    }
+                }
+            }
+            if (previewText.isNotEmpty()) {
+                Text(
+                    text = previewText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(cs.surfaceContainerLowest)
+                .clickable(onClick = onEdit),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "编辑模板内容",
+                tint = cs.primary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -1236,8 +1278,8 @@ fun AiSettingsScreen(
                 ScenePromptAccordionCard(
                     title = "① 快速输入模式 · AI 润色",
                     triggerLocation = "极简模式主输入框 / 沉浸放大页点「AI 润色」",
-                    autoInputs = "仅传入您在输入框中的当前文本 + 本场景规则（不附带患者病历上下文）。",
-                    outputTarget = "纯文本正文，直接回填输入框，支持一键「撤销还原」。",
+                    autoInputs = "仅传入您在输入框中的当前文本 + 本场景规则（不附带患者病历上下文，按原文篇幅限流防扩写）。",
+                    outputTarget = "与原文篇幅相当的精炼纯文本，直接回填输入框，支持一键「撤销还原」。",
                     value = quickPolishPrompt,
                     defaultValue = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
                     expanded = expandedSceneId == "quick",
@@ -1247,9 +1289,9 @@ fun AiSettingsScreen(
 
                 ScenePromptAccordionCard(
                     title = "② 单块病历编辑 · 通用 AI 润色",
-                    triggerLocation = "任意常规分块（如现病史、体格检查、入院评估、出院记录、首程诊疗计划等）编辑页点「AI 润色」",
-                    autoInputs = "科室与病种 + 当前模块名称 + 上方模板参考提示 + 该块临床质控要点 + 医生原始草稿 + 本场景规则。",
-                    outputTarget = "可直接发进 HIS 的纯文本正文，回填当前信息块，支持一键「撤销还原」。",
+                    triggerLocation = "任意常规分块（如主诉、现病史、体格检查、出院医嘱等）编辑页点「AI 润色」",
+                    autoInputs = "科室与病种 + 当前模块名称 + 自动剥离虚构参考范例后的精简规范要点 + 该块质控要点 + 医生原始草稿 + 本场景规则。",
+                    outputTarget = "精炼规范的 HIS 纯文本正文（主诉≤20字、去口语赘词），回填当前信息块，支持一键「撤销还原」。",
                     value = blockPolishPrompt,
                     defaultValue = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
                     expanded = expandedSceneId == "block",
@@ -1260,8 +1302,8 @@ fun AiSettingsScreen(
                 ScenePromptAccordionCard(
                     title = "③ 入院大框 · AI 拆解填入各分块",
                     triggerLocation = "首页「入院」栏目顶部「入院病史统一语音采集」点「AI 拆解填入各块」",
-                    autoInputs = "科室与病种 + 大框语音原文 + 当前病种全部入院模板块名称、参考模板及【忠实提炼/模板特异性前置】标记 + 本场景规则。",
-                    outputTarget = "严格 JSON 对象（程序自动附带格式协议），按块批量填入下方入院各分块；已有正文时弹窗防覆盖，支持增量「整批撤销」。",
+                    autoInputs = "科室与病种 + 大框语音原文 + 各入院模板块精简要点/纯常规模板（自动剥离虚构参考范例，大幅节省输入 token）+ 本场景规则。",
+                    outputTarget = "严格 JSON 对象，按块批量填入下方入院各分块（主诉≤20字、现病史约200–350字）；已有正文时弹窗防覆盖，支持增量「整批撤销」。",
                     value = admissionSplitPrompt,
                     defaultValue = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
                     expanded = expandedSceneId == "admission",
@@ -1272,8 +1314,8 @@ fun AiSettingsScreen(
                 ScenePromptAccordionCard(
                     title = "④ 首次病程 · 联动入院生成核心块",
                     triggerLocation = "「病程」→「首次病程记录」折叠卡片顶部点「AI 生成」（以及空「病例特点/初步诊断」块内点「AI 依入院生成」）",
-                    autoInputs = "科室与病种 + 患者入院记录各已填块（或入院采集大框）+ 已确认的入院「初步诊断」（强制首程与入院诊断一致）+ 目标块模板要求 + 本场景规则。",
-                    outputTarget = "严格 JSON 对象，一次回填「病例特点 / 初步诊断 / 诊断依据」，不改动默认诊疗计划与鉴别诊断；支持防覆盖弹窗与增量「整批撤销」。",
+                    autoInputs = "科室与病种 + 精简入院摘要（自动压缩纯阴性个人/婚育/家族史）+ 已确认的入院「初步诊断」（已确认时程序直接复用，不再消耗 AI 重复输出）+ 本场景规则。",
+                    outputTarget = "严格 JSON 对象，精炼回填「病例特点(约200–300字) / 初步诊断 / 诊断依据(每诊断约80–130字)」，不改动诊疗计划与鉴别诊断；支持防覆盖弹窗与增量「整批撤销」。",
                     value = firstCoursePrompt,
                     defaultValue = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
                     expanded = expandedSceneId == "first_course",
@@ -1284,8 +1326,8 @@ fun AiSettingsScreen(
                 ScenePromptAccordionCard(
                     title = "⑤ 首次病程 · 依初步诊断生成「诊断依据」",
                     triggerLocation = "修改或增添「初步诊断」后，进入首次病程「诊断依据」编辑页点「AI 依诊断生成」",
-                    autoInputs = "科室与病种 + 当前最新的首程「初步诊断」（为空时回退入院初步诊断）+ 患者入院记录/采集信息 + 诊断依据模板参考与丙级病历质控红线 + 医生现有草稿（如有）+ 本场景规则。",
-                    outputTarget = "纯文本正文（按①②③逐条对应每一条最新初步诊断），直接回填「诊断依据」块，支持一键「撤销还原」。",
+                    autoInputs = "科室与病种 + 最新「初步诊断」+ 去重后的入院精简摘要 + 专科诊断要点 + 医生现有草稿（如有）+ 本场景规则。",
+                    outputTarget = "精炼纯文本正文（按①②③逐条对应最新诊断，每条约80–120字，严禁套话与复述现病史），直接回填「诊断依据」，支持一键「撤销还原」。",
                     value = dxBasisPrompt,
                     defaultValue = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
                     expanded = expandedSceneId == "dx_basis",
@@ -1294,10 +1336,10 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "⑥ 鉴别诊断 · AI 润色 / 展开鉴别",
-                    triggerLocation = "首次病程或查房记录的「鉴别诊断」编辑页点「AI 润色鉴别 / AI 生成鉴别」",
-                    autoInputs = "科室与病种 + 当前初步诊断 + 患者入院信息（查房鉴别同步带入本次当日症状查体与新辅检）+ 质控要点 + 医生口述的拟鉴别病名（留空则由 AI 拟出常见鉴别）+ 本场景规则。",
-                    outputTarget = "纯文本正文，直接回填「鉴别诊断」块，支持一键「撤销还原」。",
+                    title = "⑥ 鉴别诊断 · 首程展开 / 查房递进",
+                    triggerLocation = "首次病程或查房记录的「鉴别诊断」编辑页点「AI 生成鉴别 / AI 递进更新鉴别」",
+                    autoInputs = "首程鉴别带入「初步诊断 + 首程/入院精简基线」；查房鉴别自动带入「首程病例特点与原鉴别诊断 + 本次当日症状查体与新辅检」实现递进缩小范围 + 医生拟鉴病名 + 本场景规则。",
+                    outputTarget = "精炼纯文本正文（首程3–5病共约200–280字；查房递进更新约80–150字，严禁照搬首程），直接回填，支持一键「撤销还原」。",
                     value = ddxPrompt,
                     defaultValue = AiPolishStore.DEFAULT_DDX_PROMPT,
                     expanded = expandedSceneId == "ddx",
@@ -1307,9 +1349,9 @@ fun AiSettingsScreen(
 
                 ScenePromptAccordionCard(
                     title = "⑦ 查房与日常病程 · 病情分析 / 诊疗计划",
-                    triggerLocation = "主治/主任查房（含首次）的「病情分析与诊断依据」「诊疗计划」以及日常病程的「病情分析与诊疗计划」编辑页点「AI 生成分析/计划」",
-                    autoInputs = "科室与病种 + 当前病程名称 + 患者首次病程基线资料（无首程则回退入院记录）+ 本次病程已录入的当日症状查体与粘贴的新辅助检查 + 医生在当前框填写的新变化/新医嘱要点 + 模板参考/质控要点 + 本场景规则。",
-                    outputTarget = "纯文本正文，直接回填当前分析或诊疗计划分块，支持一键「撤销还原」。",
+                    triggerLocation = "主治/主任查房（含首次）的「病情分析与诊断依据」「诊疗计划」以及日常病程「病情分析与诊疗计划」编辑页",
+                    autoInputs = "科室与病种 + 首程精简基线（自动剔除鉴别诊断与重复诊断依据）+ 本次当日症状查体与新辅检 + 医生要点 + 本场景规则。",
+                    outputTarget = "精炼纯文本正文（查房分析约100–180字、查房计划约100–160字、日常病程约80–150字，禁复述已写查体），直接回填，支持一键「撤销还原」。",
                     value = courseAnalysisPlanPrompt,
                     defaultValue = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
                     expanded = expandedSceneId == "course_analysis_plan",
@@ -1318,10 +1360,10 @@ fun AiSettingsScreen(
                 )
 
                 ScenePromptAccordionCard(
-                    title = "⑧ 评估与医患沟通 · 依病历自动生成",
-                    triggerLocation = "「入院评估 / 出院评估」卡片及编辑页点「AI 生成」，或新建「入院首次谈话 / 出院前沟通」开启自动生成开关（或编辑页手动点 AI）",
-                    autoInputs = "科室与病种 + 当前记录名称与标准话术结构；入院类（入院评估/入院谈话）自动带入「首次病程（无首程回退入院记录）」；出院类（出院评估/出院沟通）自动汇总「出院记录 + 全部病程时间轴 + 入院基线」；医生补录草稿一并融合 + 本场景规则。",
-                    outputTarget = "纯文本正文（四维评估或规范沟通告知正文，未提供的时间/关系/费用/带药规格保留占位符），直接回填该分块，支持一键「撤销还原」。",
+                    title = "⑧ 评估与医患沟通 · 分级去重精炼生成",
+                    triggerLocation = "「入院/病情/术前/出院评估」及「入院首次/结果回报/病情变化/出院前沟通」卡片或编辑页点 AI（含新建自动生成开关）",
+                    autoInputs = "按场景三级精准去重：入院类仅带首程精简基线（无鉴别）；结果/变化类带首程基线 + 最近1–2次病程；出院类优先出院记录（诊疗经过已填时不再重传全病程与入院全文）；不再回喂400字预设长底稿 + 本场景规则。",
+                    outputTarget = "紧凑规范的 HIS 纯文本（四维评估约220–320字、入/出院沟通约220–350字、结果/变化沟通约120–220字，未提项留「___」），支持一键「撤销还原」。",
                     value = assessCommPrompt,
                     defaultValue = AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
                     expanded = expandedSceneId == "assess_comm",
@@ -1332,8 +1374,8 @@ fun AiSettingsScreen(
                 ScenePromptAccordionCard(
                     title = "⑨ 出院记录 · 汇总全病程生成「诊疗经过」",
                     triggerLocation = "「出院」栏目 →「出院 · 诊疗经过」编辑页点「AI 汇总病程生成」",
-                    autoInputs = "科室与病种 + 患者入院记录基线 + 住院期间全部按日期病程时间轴（首程、历次主治/主任查房与日常病程）+ 已录入的其他出院分块 + 医生补充要点（如有）+ 本场景规则。",
-                    outputTarget = "纯文本正文（按【实验室及器械检查】→【诊疗经过】规范提炼住院全过程，严禁编造数据），直接回填「出院 · 诊疗经过」，支持一键「撤销还原」。",
+                    autoInputs = "科室与病种 + 精简病程时间轴（自动剔除历次鉴别诊断、首程冗长依据与未编辑占位草稿；有首程时不再重传入院全文）+ 已填其他出院分块 + 医生补充要点 + 本场景规则。",
+                    outputTarget = "高度概括的纯文本正文（按实验室动态→器械检查→治疗调整/操作与转归归并，常规约250–450字，禁按天流水账），直接回填，支持一键「撤销还原」。",
                     value = dischargeCoursePrompt,
                     defaultValue = AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
                     expanded = expandedSceneId == "discharge_course",
@@ -1843,6 +1885,12 @@ fun AddCourseNoteSheet(
     var customDraft by remember { mutableStateOf("") }
     var customTitles by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    val chosenTemplates = remember(templateBlocks, checkedIds) {
+        templateBlocks.filter { it.id in checkedIds }
+    }
+    val totalSelected = chosenTemplates.size + customTitles.size + if (customDraft.trim().isNotEmpty()) 1 else 0
+    val triggerAutoAi = supportsAutoAiComm && autoAiComm
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1851,24 +1899,29 @@ fun AddCourseNoteSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            OrionSheetHeader(
-                title = "添加按日期${noun}记录",
-                subtitle = "${patient.displayTitle} · ${disease.name}（支持多次新建，默认折叠按时间排序）",
-                icon = Icons.Rounded.EditNote,
-                accent = cs.primary
-            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
+                OrionSheetHeader(
+                    title = "添加按日期${noun}记录",
+                    subtitle = "${patient.displayTitle} · ${disease.name}（支持多次新建，默认折叠按时间排序）",
+                    icon = Icons.Rounded.EditNote,
+                    accent = cs.primary
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 Text(
                     text = if (stage == RecordStage.COURSE) "1. 选择病程类型（按临床顺位快选）" else "1. 选择${noun}类型（可点选或下方自由改名）",
                     style = MaterialTheme.typography.titleSmall,
@@ -2114,9 +2167,13 @@ fun AddCourseNoteSheet(
                     }
                 }
 
-                val chosenTemplates = templateBlocks.filter { it.id in checkedIds }
-                val totalSelected = chosenTemplates.size + customTitles.size + if (customDraft.trim().isNotEmpty()) 1 else 0
-                val triggerAutoAi = supportsAutoAiComm && autoAiComm
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            ) {
                 OrionActionButton(
                     text = when {
                         triggerAutoAi -> "创建并 AI 自动生成沟通"

@@ -105,6 +105,7 @@ fun ExpandedBlockEditorScreen(
     hasSameGroupContext: Boolean = false,
     hasAllCoursesContext: Boolean = false,
     hasDischargeRecordContext: Boolean = false,
+    hasDischargeCourseContext: Boolean = false,
     quickImportLabel: String? = null,
     quickImportText: String = "",
     onQuickImportMissing: (() -> Unit)? = null,
@@ -156,7 +157,8 @@ fun ExpandedBlockEditorScreen(
         hasFirstCourseContext,
         hasSameGroupContext,
         hasAllCoursesContext,
-        hasDischargeRecordContext
+        hasDischargeRecordContext,
+        hasDischargeCourseContext
     ) {
         AiPolishClient.resolveBlockAiPlan(
             blockTitle = block.title,
@@ -171,7 +173,8 @@ fun ExpandedBlockEditorScreen(
             hasFirstCourse = hasFirstCourseContext,
             hasSameGroupFindings = hasSameGroupContext,
             hasAllCourses = hasAllCoursesContext,
-            hasDischargeRecord = hasDischargeRecordContext
+            hasDischargeRecord = hasDischargeRecordContext,
+            hasDischargeCourse = hasDischargeCourseContext
         )
     }
 

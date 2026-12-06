@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CareKey ESP32-S3-Zero macOS 单文件双向剪贴板脚本（纯系统 python3 + IOKit，零第三方依赖）
+# Airkey ESP32-S3-Zero macOS 单文件双向剪贴板脚本（纯系统 python3 + IOKit，零第三方依赖）
 #
 # 用法：
 #   1. 在 macOS 自带「快捷指令 Shortcuts」里新建「运行 Shell 脚本」，填入本文件绝对路径，
@@ -27,18 +27,18 @@ if [[ -z "$PY_BIN" ]]; then
 fi
 
 SCRIPT_PATH="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-export CAREKEY_SCRIPT_PATH="$SCRIPT_PATH"
+export AIRKEY_SCRIPT_PATH="$SCRIPT_PATH"
 
 exec "$PY_BIN" -c '
 import os
-p = os.environ["CAREKEY_SCRIPT_PATH"]
-marker = "\n###__CAREKEY_" + "PY_START__###\n"
+p = os.environ["AIRKEY_SCRIPT_PATH"]
+marker = "\n###__AIRKEY_" + "PY_START__###\n"
 src = open(p, "r", encoding="utf-8").read().split(marker, 1)[1]
 exec(compile(src, p, "exec"), {"__name__": "__main__", "__file__": p})
 ' "$@"
 exit 0
 
-###__CAREKEY_PY_START__###
+###__AIRKEY_PY_START__###
 from __future__ import annotations
 
 import argparse
@@ -326,7 +326,7 @@ class _MacIOKit:
         self.iokit.IOHIDDeviceSetReport.restype = ctypes.c_int32
 
 
-class CareKeyMacHid:
+class AirkeyMacHid:
     _msg_counter = 0
 
     def __init__(self, vid: int = DEFAULT_VID, pid: int = DEFAULT_PID, usage_page: int = RAW_USAGE_PAGE):
@@ -598,7 +598,7 @@ def notify(title: str, message: str, enabled: bool = True):
 
 def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
     try:
-        with CareKeyMacHid(vid, pid) as hid:
+        with AirkeyMacHid(vid, pid) as hid:
             ok, msg = hid.send_text(text)
         print(f"[{'OK' if ok else 'FAIL'}] {msg}")
         notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on)
@@ -611,7 +611,7 @@ def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
 
 def run_ping(vid: int, pid: int, notify_on: bool) -> int:
     try:
-        with CareKeyMacHid(vid, pid) as hid:
+        with AirkeyMacHid(vid, pid) as hid:
             ok, msg = hid.ping()
         print(f"[{'OK' if ok else 'WARN'}] {msg}")
         notify("Airkey 设备检测", msg, notify_on)
@@ -690,7 +690,7 @@ def run_self_test() -> int:
 
 
 def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
-    script_path = os.environ.get("CAREKEY_SCRIPT_PATH", "CareKey_Clipboard_Mac.command")
+    script_path = os.environ.get("AIRKEY_SCRIPT_PATH", "Airkey_Clipboard_Mac.command")
     print("=" * 66)
     print("  Airkey ESP32-S3-Zero macOS 双向瞬发助手（手机秒贴 + 剪贴板回传）")
     print("=" * 66)
@@ -704,7 +704,7 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
     else:
         print("已启动后台监听模式（按 Ctrl+C 退出）...")
 
-    hid: CareKeyMacHid | None = None
+    hid: AirkeyMacHid | None = None
     asm = PastePushAssembler()
     last_hb = 0.0
     last_connect_try = 0.0
@@ -733,7 +733,7 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                 if now - last_connect_try >= 1.5:
                     last_connect_try = now
                     try:
-                        cand = CareKeyMacHid(vid, pid)
+                        cand = AirkeyMacHid(vid, pid)
                         cand.open()
                         cand.send_helper_hello(HELPER_LEASE_SEC)
                         hid = cand

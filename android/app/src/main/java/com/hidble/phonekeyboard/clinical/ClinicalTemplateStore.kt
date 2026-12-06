@@ -15,7 +15,7 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * 统一三层可编辑临床模板库持久层（carekey_template_tree_v1.json）：
+ * 统一三层可编辑临床模板库持久层（airkey_template_tree_v1.json）：
  *   科室（DepartmentNode）
  *     → 疾病谱（DiseaseNode，每科室默认首位带「通用模板」）
  *       → 文书分类（DocCategoryNode）
@@ -30,7 +30,7 @@ import java.util.UUID
 object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
-    private const val FILE_NAME = "carekey_template_tree_v1.json"
+    private const val FILE_NAME = "airkey_template_tree_v1.json"
 
     private val lock = Any()
     private var initialized = false

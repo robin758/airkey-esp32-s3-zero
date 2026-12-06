@@ -104,7 +104,7 @@ data class PatientWorkspaceState(
 object PatientNotesStore {
 
     private const val TAG = "PatientNotesStore"
-    private const val FILE_NAME = "carekey_patients_v1.json"
+    private const val FILE_NAME = "airkey_patients_v1.json"
     private const val PREFS_NAME = "hidble_prefs"
     private const val KEY_ACTIVE_PATIENT_ID = "active_patient_id"
     private const val DEBOUNCE_SAVE_MS = 350L
@@ -139,7 +139,7 @@ object PatientNotesStore {
 
     private val lock = Any()
     private val ioScheduler = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "carekey-patients-io").apply { isDaemon = true }
+        Thread(r, "airkey-patients-io").apply { isDaemon = true }
     }
     private var pendingSaveFuture: ScheduledFuture<*>? = null
     @Volatile private var pendingDirtySnapshot: List<PatientRecord>? = null
@@ -578,20 +578,80 @@ object PatientNotesStore {
     }
 
     /** 汇总当前患者的入院记录信息（优先取已录入的入院各块；若尚未拆块则回退读取统一语音采集大框） */
-    fun buildAdmissionContextSummary(patient: PatientRecord): String {
+    fun buildAdmissionContextSummary(patient: PatientRecord): String =
+        buildCompactAdmissionContextSummary(patient, includePrelimDx = true)
+
+    /**
+     * 精简版入院记录摘要（面向 AI 省 token 且不丢阳性事实）：
+     * - 纯阴性常规模板的个人史/婚育史/家族史自动压缩为 1 行，保留所有含阳性/数字/特异性记录的段落；
+     * - 可通过 includePrelimDx = false 避免与独立传入的「初步诊断」重复。
+     */
+    fun buildCompactAdmissionContextSummary(
+        patient: PatientRecord,
+        includePrelimDx: Boolean = true
+    ): String {
         val parts = mutableListOf<String>()
         if (patient.note.isNotBlank()) {
             parts += "【患者备注/概况】\n${patient.note.trim()}"
         }
         val admBlocks = patient.blocks.filter { it.stage == RecordStage.ADMISSION && it.content.isNotBlank() }
         if (admBlocks.isNotEmpty()) {
+            val omittedRoutineNegatives = mutableListOf<String>()
             admBlocks.forEach { b ->
-                parts += "【${b.title.ifBlank { "入院记录" }}】\n${b.content.trim()}"
+                val text = b.content.trim()
+                val isPrelim = b.sectionKey == SectionKeys.PRELIM_DX ||
+                    b.title == "初步诊断" ||
+                    b.title.contains("初步诊断") ||
+                    b.title.contains("入院诊断")
+                if (!includePrelimDx && isPrelim) return@forEach
+                if (isPureRoutineNegativeHistory(b.sectionKey, text)) {
+                    omittedRoutineNegatives += b.title.ifBlank { b.sectionKey }
+                } else {
+                    parts += "【${b.title.ifBlank { "入院记录" }}】\n$text"
+                }
+            }
+            if (omittedRoutineNegatives.isNotEmpty()) {
+                parts += "【${omittedRoutineNegatives.joinToString("/")}】无特殊阳性史。"
             }
         } else if (patient.admissionRawCapture.isNotBlank()) {
             parts += "【入院采集原始记录】\n${patient.admissionRawCapture.trim()}"
         }
         return parts.joinToString("\n\n")
+    }
+
+    /** 极保守判断某条个人/婚育/家族史是否为纯常规阴性模板（凡含任何阳性线索或数值一律原样保留） */
+    private fun isPureRoutineNegativeHistory(sectionKey: String, text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty() || clean.length > 160) return false
+        return when (sectionKey) {
+            SectionKeys.PERSONAL_HISTORY -> {
+                val hasNoSmokeDrink = clean.contains("否认吸烟") && clean.contains("否认饮酒")
+                val hasPositiveClue = clean.contains("戒烟") || clean.contains("支") ||
+                    clean.contains("两") || clean.contains("ml", ignoreCase = true) ||
+                    clean.contains("职业") || clean.any { it.isDigit() }
+                hasNoSmokeDrink && !hasPositiveClue
+            }
+            SectionKeys.MARRIAGE_HISTORY -> {
+                val isRoutine = clean.contains("配偶及子女均体健") || clean.contains("未婚未育")
+                val hasDetail = clean.any { it.isDigit() } || clean.contains("痛经") ||
+                    clean.contains("流产") || clean.contains("绝经") || clean.contains("异常")
+                isRoutine && !hasDetail
+            }
+            SectionKeys.FAMILY_HISTORY -> {
+                val strippedAgeNote = clean
+                    .replace("男<55岁", "")
+                    .replace("女<65岁", "")
+                    .replace("男＜55岁", "")
+                    .replace("女＜65岁", "")
+                val hasDenial = strippedAgeNote.contains("否认") && strippedAgeNote.contains("遗传")
+                val hasPositiveClue = strippedAgeNote.any { it.isDigit() } ||
+                    strippedAgeNote.contains("已故") || strippedAgeNote.contains("死于") ||
+                    strippedAgeNote.contains("病逝") || strippedAgeNote.contains("有高血压") ||
+                    strippedAgeNote.contains("有糖尿病") || strippedAgeNote.contains("有冠心病")
+                hasDenial && !hasPositiveClue
+            }
+            else -> false
+        }
     }
 
     /** 读取入院记录中已确认的「初步诊断 / 入院诊断」正文（用于与首次病程保持一致） */
@@ -661,12 +721,44 @@ object PatientNotesStore {
         }?.content?.trim().orEmpty()
     }
 
-    /** 汇总患者住院期间全部按日期病程记录（首程 + 历次查房 + 日常病程），供出院诊疗经过、出院评估与出院沟通 AI 使用 */
+    private fun isUneditedPlaceholderDraft(block: PatientBlock): Boolean {
+        val content = block.content.trim()
+        val hint = block.templateHint.trim()
+        if (content.isEmpty() || hint.isEmpty()) return false
+        return content == hint && (
+            content.contains("___") ||
+                content.contains("【医师姓名】") ||
+                content.contains("【请按出院处方")
+            )
+    }
+
+    private fun isDdxBlock(block: PatientBlock): Boolean =
+        block.sectionKey == SectionKeys.DDX ||
+            block.sectionKey == SectionKeys.ROUND_DDX ||
+            block.title.contains("鉴别诊断")
+
+    private fun isDxBasisBlock(block: PatientBlock): Boolean =
+        block.sectionKey == SectionKeys.DX_BASIS ||
+            (block.sectionKey != SectionKeys.ROUND_ANALYSIS &&
+                block.title.contains("诊断依据") &&
+                !block.title.contains("病情分析"))
+
+    /**
+     * 汇总患者住院期间精简病程时间轴（首程 + 历次查房 + 日常病程），供出院诊疗经过、出院评估与出院沟通 AI 使用：
+     * - 自动剔除鉴别诊断、首程冗长诊断依据及未修改的空白占位模板，显著节省输入 token 并减少 AI 跑题。
+     */
     fun buildAllCoursesTimelineSummary(patient: PatientRecord): String {
         val groups = extractCourseGroups(patient, ascending = true)
+        val firstGroupId = findFirstCourseGroup(patient)?.groupId
         val parts = mutableListOf<String>()
         groups.forEach { grp ->
-            val filled = grp.blocks.filter { it.content.isNotBlank() }
+            val isFirst = grp.groupId == firstGroupId
+            val filled = grp.blocks.filter { b ->
+                b.content.isNotBlank() &&
+                    !isUneditedPlaceholderDraft(b) &&
+                    !isDdxBlock(b) &&
+                    !(isFirst && isDxBasisBlock(b))
+            }
             if (filled.isNotEmpty()) {
                 val entry = buildString {
                     appendLine("【${grp.dateText} · ${grp.title}】")
@@ -680,7 +772,40 @@ object PatientNotesStore {
         return parts.joinToString("\n\n")
     }
 
-    /** 汇总患者已录入的「出院记录」核心分块（跳过宣教块与当前块），供出院评估与出院前沟通 AI 参照 */
+    /** 提取最近若干次非首程查房/日常病程进展（供病程中结果回报、病情变化沟通与评估使用，避免送入全住院冗余记录） */
+    fun buildRecentCoursesSummary(patient: PatientRecord, maxCount: Int = 2): String {
+        val groups = extractCourseGroups(patient, ascending = true)
+        val firstGroupId = findFirstCourseGroup(patient)?.groupId
+        val recent = groups
+            .filter { it.groupId != firstGroupId }
+            .mapNotNull { grp ->
+                val filled = grp.blocks.filter { b ->
+                    b.content.isNotBlank() &&
+                        !isUneditedPlaceholderDraft(b) &&
+                        !isDdxBlock(b)
+                }
+                if (filled.isEmpty()) null
+                else buildString {
+                    appendLine("【${grp.dateText} · ${grp.title}】")
+                    filled.forEach { b ->
+                        appendLine("- ${b.title}：${b.content.trim()}")
+                    }
+                }.trimEnd()
+            }
+            .takeLast(maxCount.coerceAtLeast(1))
+        return recent.joinToString("\n\n")
+    }
+
+    /** 判断患者是否已填写「出院 · 诊疗经过」（用于出院评估/出院沟通去重，避免重复送入全病程与入院全文） */
+    fun hasFilledDischargeCourse(patient: PatientRecord): Boolean =
+        patient.blocks.any { b ->
+            b.stage == RecordStage.DISCHARGE &&
+                (b.sectionKey == SectionKeys.DISCHARGE_COURSE || b.title.contains("诊疗经过")) &&
+                b.content.isNotBlank() &&
+                !isUneditedPlaceholderDraft(b)
+        }
+
+    /** 汇总患者已录入的「出院记录」核心分块（跳过宣教块、未编辑占位草稿与当前块），供出院评估、沟通与诊疗经过 AI 参照 */
     fun buildDischargeRecordSummary(patient: PatientRecord, excludeBlockId: String = ""): String {
         val parts = mutableListOf<String>()
         patient.blocks
@@ -688,7 +813,8 @@ object PatientNotesStore {
                 it.stage == RecordStage.DISCHARGE &&
                     it.id != excludeBlockId &&
                     it.sectionKey != SectionKeys.HEALTH_EDU &&
-                    it.content.isNotBlank()
+                    it.content.isNotBlank() &&
+                    !isUneditedPlaceholderDraft(it)
             }
             .forEach { b ->
                 parts += "【${b.title}】\n${b.content.trim()}"
@@ -696,7 +822,7 @@ object PatientNotesStore {
         return parts.joinToString("\n\n")
     }
 
-    /** 读取首次病程「鉴别诊断」正文，供主治/主任查房「鉴别诊断」一键导入后递进修改 */
+    /** 读取首次病程「鉴别诊断」正文，供主治/主任查房「鉴别诊断」一键导入或 AI 递进缩小范围 */
     fun findFirstCourseDdxImportText(patient: PatientRecord): String {
         val first = findFirstCourseGroup(patient) ?: return ""
         return first.blocks.firstOrNull { b ->
@@ -705,26 +831,78 @@ object PatientNotesStore {
         }?.content?.trim().orEmpty()
     }
 
-    /** 汇总患者「首次病程记录」核心基线资料（无首程时回退入院记录），供查房与日常病程 AI 参考 */
+    /** 判断首次病程是否已包含实质性患者内容（病例特点 / 诊断依据 / 初步诊断，或已被医生修改过的诊疗计划） */
+    fun hasSubstantiveFirstCourse(patient: PatientRecord): Boolean {
+        val first = findFirstCourseGroup(patient) ?: return false
+        return first.blocks.any { b ->
+            if (b.content.isBlank() || isUneditedPlaceholderDraft(b)) return@any false
+            val isUneditedDefaultPlan = b.sectionKey == SectionKeys.PLAN &&
+                b.templateHint.isNotBlank() &&
+                b.content.trim() == b.templateHint.trim()
+            !isUneditedDefaultPlan
+        }
+    }
+
+    /**
+     * 汇总患者「首次病程记录」精简基线资料（保留病例特点、初步诊断与诊疗计划，剔除鉴别诊断与重复诊断依据；
+     * 若首程尚未填写「病例特点」，自动补入入院精简摘要兜底，防止仅含默认预填诊疗计划时丢失病史）。
+     */
     fun buildFirstCourseContextSummary(patient: PatientRecord): String {
         val first = findFirstCourseGroup(patient)
         val parts = mutableListOf<String>()
         if (patient.note.isNotBlank()) {
             parts += "【患者备注/概况】\n${patient.note.trim()}"
         }
-        if (first != null) {
-            val filled = first.blocks.filter { it.content.isNotBlank() }
-            if (filled.isNotEmpty()) {
-                filled.forEach { b ->
-                    parts += "【首次病程 · ${b.title}】\n${b.content.trim()}"
+        if (first != null && hasSubstantiveFirstCourse(patient)) {
+            val nonBlank = first.blocks.filter { it.content.isNotBlank() && !isUneditedPlaceholderDraft(it) }
+            val hasCaseSummary = nonBlank.any {
+                it.sectionKey == SectionKeys.CASE_SUMMARY || it.title.contains("病例特点")
+            }
+            val hasFirstPrelimDx = nonBlank.any {
+                it.sectionKey == SectionKeys.PRELIM_DX || it.title == "初步诊断"
+            }
+            if (!hasCaseSummary) {
+                val admFallback = buildCompactAdmissionContextSummary(patient, includePrelimDx = !hasFirstPrelimDx)
+                if (admFallback.isNotBlank()) {
+                    parts += admFallback
                 }
+            }
+            val core = nonBlank.filter { b -> !isDdxBlock(b) && !isDxBasisBlock(b) }
+            val chosen = if (core.isNotEmpty()) core else nonBlank.filterNot { isDdxBlock(it) }
+            chosen.forEach { b ->
+                parts += "【首次病程 · ${b.title}】\n${b.content.trim()}"
+            }
+            if (parts.isNotEmpty()) {
                 return parts.joinToString("\n\n")
             }
         }
-        return buildAdmissionContextSummary(patient)
+        return buildCompactAdmissionContextSummary(patient, includePrelimDx = true)
     }
 
-    /** 提取当前单次病程/评估/沟通/其他记录中已录入的同组其他模块，供 AI 结合参考 */
+    /**
+     * 查房「鉴别诊断」专用基线（首程病例特点 + 首程原鉴别诊断，无首程病例特点时回退精简入院摘要），
+     * 让 AI 基于原鉴别清单与今日新辅检完成规范的「递进缩小范围」而非重起炉灶。
+     */
+    fun buildFirstCourseDdxBaselineSummary(patient: PatientRecord): String {
+        val parts = mutableListOf<String>()
+        if (patient.note.isNotBlank()) {
+            parts += "【患者备注/概况】\n${patient.note.trim()}"
+        }
+        val caseSummary = findFirstCourseCaseSummary(patient)
+        if (caseSummary.isNotBlank()) {
+            parts += "【首次病程 · 病例特点】\n$caseSummary"
+        } else {
+            val adm = buildCompactAdmissionContextSummary(patient, includePrelimDx = false)
+            if (adm.isNotBlank()) parts += adm
+        }
+        val origDdx = findFirstCourseDdxImportText(patient)
+        if (origDdx.isNotBlank()) {
+            parts += "【首次病程 · 原鉴别诊断（供递进更新，严禁照搬）】\n$origDdx"
+        }
+        return parts.joinToString("\n\n")
+    }
+
+    /** 提取当前单次病程/评估/沟通/其他记录中已录入的同组其他模块（跳过未编辑空白占位草稿），供 AI 结合参考 */
     fun buildCurrentCourseFindingsSummary(
         patient: PatientRecord,
         courseGroupId: String,
@@ -736,7 +914,7 @@ object PatientNotesStore {
             .firstOrNull { it.groupId == courseGroupId } ?: return ""
         val parts = mutableListOf<String>()
         group.blocks.forEach { b ->
-            if (b.id != excludeBlockId && b.content.isNotBlank()) {
+            if (b.id != excludeBlockId && b.content.isNotBlank() && !isUneditedPlaceholderDraft(b)) {
                 parts += "【本次${group.title} · ${b.title}】\n${b.content.trim()}"
             }
         }

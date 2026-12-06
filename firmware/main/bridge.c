@@ -1,7 +1,7 @@
 /*
- * CareKey ESP32-S3-Zero 蓝牙转 USB HID 键盘桥接固件
+ * Airkey ESP32-S3-Zero 蓝牙转 USB HID 键盘桥接固件
  *
- * 手机 <-> 板子 BLE GATT 数据通道（兼容 CareKey Lite 与 CareKey Clinical 双 App）：
+ * 手机 <-> 板子 BLE GATT 数据通道（兼容 Airkey App）：
  *   Service  0x1234
  *   写特征   0x1235  (手机 -> 板子: TEXT/KEY/MOD/UNI/UMOD/SPEED/STOP/ASCII_ALT/DEBUG，行尾 \n)
  *   通知特征 0x1236  (板子 -> 手机: OK / OK:STOPPED / ERR:xxx / STATUS:READY / DBG:...)
@@ -71,10 +71,10 @@
 #include "led_strip.h"
 #endif
 
-static const char *TAG = "CAREKEY_ZERO";
+static const char *TAG = "AIRKEY_ZERO";
 
 #ifndef BRIDGE_DEVICE_NAME
-#define BRIDGE_DEVICE_NAME "ESP32蓝牙键盘终端"
+#define BRIDGE_DEVICE_NAME "Airkey"
 #endif
 #ifndef BRIDGE_USB_PRODUCT_NAME
 #define BRIDGE_USB_PRODUCT_NAME "USB HID Keyboard"
@@ -118,14 +118,14 @@ static void init_device_name(void)
         snprintf(s_serial_str, sizeof(s_serial_str), "%s", BRIDGE_SERIAL_NUMBER);
     }
 
-    /* BLE 广播名保留中文前缀以匹配 CareKey App；USB 产品名使用规整英文以提升旧版 Windows 兼容性 */
+    /* BLE 广播名使用 Airkey-<MAC后4位>；USB 产品名使用规整英文以提升旧版 Windows 兼容性 */
     snprintf(s_device_name, sizeof(s_device_name), "%s-%s",
              BRIDGE_DEVICE_NAME, s_serial_str);
     snprintf(s_usb_product_name, sizeof(s_usb_product_name), "%s",
              BRIDGE_USB_PRODUCT_NAME);
 }
 
-/* ---------- 协议 UUID（与 CareKey Lite / Clinical App 一致） ---------- */
+/* ---------- 协议 UUID（与 Airkey App 一致） ---------- */
 #define DATA_SVC_UUID      0x1234
 #define DATA_CMD_UUID      0x1235
 #define DATA_STATUS_UUID   0x1236
@@ -238,10 +238,10 @@ static const speed_profile_t s_speed_profiles[10] = {
     {  8,  8,  5, 25, 25 }, /* 4 档 */
     {  6,  6,  4, 18, 18 }, /* 5 档：默认 · 医院老电脑推荐 */
     {  5,  5,  3, 14, 14 }, /* 6 档 */
-    {  4,  4,  2, 10, 10 }, /* 7 档：高速兼容 */
-    {  3,  3,  2,  6,  6 }, /* 8 档：极速稳定 */
-    {  2,  2,  1,  4,  4 }, /* 9 档：超速 */
-    {  1,  1,  1,  2,  3 }, /* 10 档：极限极速 */
+    {  4,  4,  2, 12, 14 }, /* 7 档：高速兼容（留足浏览器 Alt 释放余量） */
+    {  3,  3,  2,  9, 12 }, /* 8 档：极速稳定 */
+    {  2,  3,  2,  7, 10 }, /* 9 档：超速 */
+    {  2,  2,  1,  5,  8 }, /* 10 档：极限极速 */
 };
 
 static uint16_t s_status_val_handle = 0;
@@ -279,11 +279,12 @@ static inline const speed_profile_t *cur_speed_profile(void)
 
 static volatile bool s_num_lock_on = false;
 static volatile bool s_num_lock_known = false;
-static volatile bool s_num_lock_fallback_on = false;
+static volatile bool s_num_lock_unknown_warned = false;
 static volatile bool s_caps_lock_on = false;
 static volatile bool s_caps_lock_known = false;
+static volatile bool s_last_was_alt_combo = false;
 
-/* 纯硬件 USB 宿主机系统识别（Windows vs macOS，零电脑软件依赖，可被 PC 助手握手覆盖） */
+/* 宿主机系统识别（Windows vs macOS：仅高置信度信号触发，绝不因缺 LED 报告误切 Mac） */
 #define HOST_OS_UNKNOWN           0u
 #define HOST_OS_WIN               1u
 #define HOST_OS_MAC               2u
@@ -291,6 +292,7 @@ static volatile bool s_caps_lock_known = false;
 
 static volatile uint8_t s_detected_host_os = HOST_OS_UNKNOWN;
 static volatile bool s_host_os_from_helper = false;
+static volatile bool s_host_os_settle_logged = false;
 static volatile uint32_t s_hid_led_report_count = 0;
 static volatile bool s_hid_set_idle_seen = false;
 static volatile uint8_t s_hid_set_idle_rate = 0;
@@ -472,6 +474,7 @@ static void reset_host_os_detection(void)
 {
     s_detected_host_os = HOST_OS_UNKNOWN;
     s_host_os_from_helper = false;
+    s_host_os_settle_logged = false;
     s_hid_led_report_count = 0;
     s_hid_set_idle_seen = false;
     s_hid_set_idle_rate = 0;
@@ -659,9 +662,10 @@ static void usb_keepalive_task(void *arg)
             ESP_LOGI(TAG, "USB mount state changed: %d -> %d", (int)prev_mounted, (int)now_mounted);
             mark_activity();
             s_num_lock_known = false;
-            s_num_lock_fallback_on = false;
+            s_num_lock_unknown_warned = false;
             s_caps_lock_known = false;
             s_caps_lock_on = false;
+            s_last_was_alt_combo = false;
             reset_host_os_detection();
             prev_host_os = HOST_OS_UNKNOWN;
             if (now_mounted) {
@@ -685,13 +689,17 @@ static void usb_keepalive_task(void *arg)
 
         if (now_mounted) {
             if (!s_host_os_from_helper &&
+                !s_host_os_settle_logged &&
                 s_detected_host_os == HOST_OS_UNKNOWN &&
                 s_usb_mount_tick != 0 &&
                 (xTaskGetTickCount() - s_usb_mount_tick) >= pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS) &&
                 s_hid_led_report_count == 0) {
-                /* Windows 枚举键盘后会主动下发初始 LED Report，macOS 不会；超时无 LED 报告判为 macOS */
-                s_detected_host_os = HOST_OS_MAC;
-                ESP_LOGI(TAG, "USB HID host OS heuristic: macOS (no initial LED report in %ums, idle=%d/%u)",
+                /*
+                 * 仅靠“无初始 LED 报告”无法 100% 区分 macOS 与部分不回 LED 的 Windows 主机/扩展坞。
+                 * 为避免把 Windows 误切为 macOS 十六进制引发 Edge Alt+D/E/F 快捷键乱跳，保持 UNKNOWN 不强切。
+                 */
+                s_host_os_settle_logged = true;
+                ESP_LOGI(TAG, "USB HID host OS stays UNK (no initial LED report in %ums, idle=%d/%u; avoiding false Mac switch)",
                          (unsigned)HOST_OS_DETECT_SETTLE_MS,
                          (int)s_hid_set_idle_seen, (unsigned)s_hid_set_idle_rate);
             }
@@ -1012,11 +1020,16 @@ static uint8_t numpad_digit_key(char digit)
     return 0;
 }
 
-/* 按住 Alt 输入一个键，随后只松开该键但保持 Alt 按下（同字内不再叠加 char_gap_ms）。 */
-static bool alt_hold_key(uint8_t usage)
+/* 按住 Alt 输入一个键，随后只松开该键但保持 Alt 按下（同位连击额外拉开防吞键间隔）。 */
+static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage)
 {
     if (s_stop_requested) return false;
     const speed_profile_t *prof = cur_speed_profile();
+    if (prev_usage && *prev_usage == usage) {
+        /* 如 GBK 45755 的 "55" 或 Hex 4E00 的 "00"，加长抬起间隔防止浏览器/远程桌面合帧吞键 */
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)prof->key_up_ms + 2u));
+        if (s_stop_requested) return false;
+    }
     uint8_t keycode[6] = {0};
     keycode[0] = usage;
     if (!hid_send_report(MOD_LALT, keycode)) {
@@ -1028,6 +1041,9 @@ static bool alt_hold_key(uint8_t usage)
     if (!hid_send_report(MOD_LALT, NULL)) {
         s_hid_failed = true;
         return false;
+    }
+    if (prev_usage) {
+        *prev_usage = usage;
     }
     if (!s_stop_requested) {
         vTaskDelay(pdMS_TO_TICKS(prof->key_up_ms));
@@ -1044,9 +1060,21 @@ static void release_alt_after_combo(void)
     if (!hid_send_report(0, NULL)) {
         s_hid_failed = true;
     }
+    s_last_was_alt_combo = true;
     if (!s_stop_requested) {
         vTaskDelay(pdMS_TO_TICKS(prof->alt_post_rel_ms));
     }
+}
+
+/* 汉字 Alt 组合刚结束紧跟普通 ASCII/Enter 时，补足清空缓冲防浏览器把下一键误判为 Alt+键 / Alt+Enter */
+static void wait_after_alt_before_plain(void)
+{
+    if (!s_last_was_alt_combo) return;
+    s_last_was_alt_combo = false;
+    if (s_stop_requested) return;
+    const speed_profile_t *prof = cur_speed_profile();
+    uint32_t pad = (prof->alt_post_rel_ms < 14u) ? (14u - prof->alt_post_rel_ms) : 2u;
+    vTaskDelay(pdMS_TO_TICKS(pad));
 }
 
 static bool wait_for_num_lock_state(bool expected, uint32_t timeout_ms)
@@ -1062,32 +1090,29 @@ static bool wait_for_num_lock_state(bool expected, uint32_t timeout_ms)
 }
 
 /*
- * GBK Alt 码要求 NumLock 开启。电脑通过 HID OUT 报告回报 LED 状态；
- * 如果读到关闭状态，固件自动按一次 NumLock，并等待主机确认 LED 已开启。
- * 若首次状态未知，也按一次，再根据主机回报判断是否需要恢复为开启。
+ * GBK / Win-Hex Alt 码要求 NumLock 开启：
+ *   - 仅当主机明确回报过 LED 且 NumLock=OFF 时才自动发送一次 KEY_NUMLOCK；
+ *   - 若主机从未上报 LED（!s_num_lock_known），绝不盲按 NumLock，防止把原本开着的 NumLock 按关
+ *     导致小键盘数字变方向键/Home 引发 Edge 前进/后退/跳主页暴走。
  */
 static void ensure_num_lock_on(void)
 {
     if (s_stop_requested) return;
     if (s_num_lock_known && s_num_lock_on) return;
-    if (!s_num_lock_known && s_num_lock_fallback_on) return;
-    if (!s_num_lock_known) s_num_lock_fallback_on = true;
-    ESP_LOGI(TAG, "NumLock unknown/off, toggling automatically");
+    if (!s_num_lock_known) {
+        if (!s_num_lock_unknown_warned) {
+            s_num_lock_unknown_warned = true;
+            ESP_LOGW(TAG, "Host has not reported NumLock LED state; skipping blind toggle");
+            notify_status("STATUS:NUMLOCK=UNKNOWN");
+        }
+        return;
+    }
+    ESP_LOGI(TAG, "Host reported NumLock OFF, toggling ON");
     hid_press(0, KEY_NUMLOCK);
     if (wait_for_num_lock_state(true, 800)) {
         ESP_LOGI(TAG, "NumLock confirmed ON");
-        return;
-    }
-    if (s_stop_requested) return;
-    if (s_num_lock_known && !s_num_lock_on) {
-        hid_press(0, KEY_NUMLOCK);
-        if (wait_for_num_lock_state(true, 800)) {
-            ESP_LOGI(TAG, "NumLock confirmed ON after second toggle");
-        } else {
-            ESP_LOGW(TAG, "NumLock state did not confirm ON");
-        }
-    } else if (!s_num_lock_known) {
-        ESP_LOGW(TAG, "Host did not report NumLock LED state");
+    } else {
+        ESP_LOGW(TAG, "NumLock state did not confirm ON after single toggle");
     }
 }
 
@@ -1101,6 +1126,7 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
     } else {
         snprintf(digits, sizeof(digits), "%u", (unsigned)value);
     }
+    if (digits[0] == '\0') return;
     ensure_num_lock_on();
     if (s_stop_requested) return;
     if (!hid_send_report(MOD_LALT, NULL)) {
@@ -1109,10 +1135,11 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
     }
     mark_typing_led(300);
     vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
+    uint8_t prev_usage = 0;
     for (const char *p = digits; *p; p++) {
         if (s_stop_requested) break;
         uint8_t key = numpad_digit_key(*p);
-        if (!key || !alt_hold_key(key)) break;
+        if (!key || !alt_hold_key(key, &prev_usage)) break;
     }
     release_alt_after_combo();
 }
@@ -1123,6 +1150,7 @@ static void type_alt_hex(uint32_t codepoint)
     if (s_stop_requested) return;
     char digits[12];
     snprintf(digits, sizeof(digits), "%X", (unsigned)codepoint);
+    if (digits[0] == '\0') return;
     ensure_num_lock_on();
     if (s_stop_requested) return;
     if (!hid_send_report(MOD_LALT, NULL)) {
@@ -1131,13 +1159,14 @@ static void type_alt_hex(uint32_t codepoint)
     }
     mark_typing_led(300);
     vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
-    if (alt_hold_key(KEY_KP_ADD)) {
+    uint8_t prev_usage = 0;
+    if (alt_hold_key(KEY_KP_ADD, &prev_usage)) {
         for (const char *p = digits; *p; p++) {
             if (s_stop_requested) break;
             uint8_t usage = 0;
             if (*p >= '0' && *p <= '9') usage = numpad_digit_key(*p);
             else if (*p >= 'A' && *p <= 'F') usage = (uint8_t)(KEY_A + (*p - 'A'));
-            if (!usage || !alt_hold_key(usage)) break;
+            if (!usage || !alt_hold_key(usage, &prev_usage)) break;
         }
     }
     release_alt_after_combo();
@@ -1165,10 +1194,11 @@ static void type_macos_hex_unit(uint16_t utf16_unit)
     }
     mark_typing_led(300);
     vTaskDelay(pdMS_TO_TICKS(cur_speed_profile()->key_up_ms));
+    uint8_t prev_usage = 0;
     for (int i = 0; i < 4; i++) {
         if (s_stop_requested) break;
         uint8_t usage = main_hex_key(digits[i]);
-        if (!usage || !alt_hold_key(usage)) break;
+        if (!usage || !alt_hold_key(usage, &prev_usage)) break;
     }
     release_alt_after_combo();
 }
@@ -1226,6 +1256,7 @@ static void type_codepoint(uint32_t cp)
         }
         uint8_t mod = 0, usage = 0;
         if (ascii_to_hid((char)cp, &mod, &usage)) {
+            wait_after_alt_before_plain();
             /* 主机 CapsLock 开启时，自动反转英文字母的 Shift，保持大小写准确且不篡改主机大写灯 */
             bool is_alpha = ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z'));
             if (is_alpha && s_caps_lock_known && s_caps_lock_on) {
@@ -1304,6 +1335,7 @@ static void handle_command(char *line)
         if (!usage) { notify_status("ERR:INVALID_KEY"); return; }
         s_hid_failed = false;
         s_typing_active = true;
+        wait_after_alt_before_plain();
         hid_press(0, usage);
         s_typing_active = false;
         if (!s_stop_requested) {
@@ -1333,6 +1365,7 @@ static void handle_command(char *line)
         if (!usage) { notify_status("ERR:INVALID_KEY"); return; }
         s_hid_failed = false;
         s_typing_active = true;
+        wait_after_alt_before_plain();
         hid_press(mod, usage);
         s_typing_active = false;
         if (!s_stop_requested) {
@@ -1452,6 +1485,7 @@ static void data_task(void *arg)
             paste_reset_rx();
 #endif
             s_typing_active = false;
+            s_last_was_alt_combo = false;
             s_stop_requested = false;
             s_ble_disconnected = false;
             hid_send_report_ex(0, NULL, 1000u);
@@ -1475,6 +1509,7 @@ static void data_task(void *arg)
                 if (s_key_down) {
                     hid_send_report_ex(0, NULL, 500u);
                 }
+                s_last_was_alt_combo = false;
                 s_ble_disconnected = false;
             }
             if (s_rx_sem) {
@@ -2399,7 +2434,7 @@ static const char *hid_string_descriptor[6] = {
     s_usb_product_name,                /* 产品名（规整英文） */
     s_serial_str,                      /* 唯一序列号（默认取 BLE MAC 后 4 位） */
     "HID Keyboard",                    /* 接口 0：标准 HID 键盘 */
-    "CareKey Raw HID",                 /* 接口 1：Vendor Raw HID 剪贴板回传 */
+    "Airkey Raw HID",                  /* 接口 1：Vendor Raw HID 剪贴板回传 */
 };
 
 static const uint8_t hid_configuration_descriptor[] = {
@@ -2472,8 +2507,14 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
         s_caps_lock_known = true;
         s_hid_led_report_count++;
         if (!s_host_os_from_helper) {
-            /* Windows 枚举键盘后会主动下发 LED Output 报告，且仅 Windows 会置位 NumLock LED */
-            if (s_num_lock_on || s_detected_host_os == HOST_OS_UNKNOWN) {
+            /*
+             * 仅高置信度识别 Windows：
+             *   1) NumLock LED 置位（macOS 永不置位 NumLock bit0）；
+             *   2) 挂载后 HOST_OS_DETECT_SETTLE_MS 内主机主动下发初始 LED 报告（排除 Mac 上用户稍后按 CapsLock）。
+             */
+            bool early_init_led = (s_usb_mount_tick != 0) &&
+                                  ((xTaskGetTickCount() - s_usb_mount_tick) <= pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS));
+            if (s_num_lock_on || (early_init_led && s_detected_host_os == HOST_OS_UNKNOWN)) {
                 s_detected_host_os = HOST_OS_WIN;
             }
         }

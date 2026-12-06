@@ -83,7 +83,7 @@ class BoardBleManager(private val context: Context) {
         private const val SUB_STEP_CLIPBOARD_TOGGLE_OFF = 4
 
         /** 板子默认广播名 */
-        const val BOARD_NAME_HINT = "ESP32蓝牙键盘终端-0001"
+        const val BOARD_NAME_HINT = "Airkey-0001"
     }
 
     private sealed class GattOp {
@@ -1198,6 +1198,13 @@ class BoardBleManager(private val context: Context) {
                         if (changed) {
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
                         }
+                    }
+                    data.startsWith("STATUS:NUMLOCK=UNKNOWN") -> {
+                        LogStore.append(
+                            LogChannel.BOARD_PC,
+                            LogLevel.WARN,
+                            "电脑未回报 NumLock 状态，已跳过自动切换防误关；若出现方向跳转请手动确认电脑 NumLock 开启"
+                        )
                     }
                     data.startsWith("STATUS:OS=") -> {
                         val nextOs = when {

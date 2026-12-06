@@ -15,7 +15,7 @@ BUILD_DIR="$PROJECT_ROOT/build"
 OUT_DIR="$PROJECT_ROOT/dist"
 
 SERIAL_NUMBER="AUTO"
-DEVICE_NAME="ESP32蓝牙键盘终端"
+DEVICE_NAME="Airkey"
 RGB_ORDER_RGB=1
 ASCII_ALT=0
 HEX_MACOS=1
@@ -83,7 +83,7 @@ USB_PRODUCT="USB HID Keyboard"
 if [[ "$BIDIR_HID" -eq 1 ]]; then
   DEFAULTS="$DEFAULTS;$FIRMWARE_DIR/sdkconfig.bidirectional_hid.defaults"
   PROFILE_NAME="bidirectional_hid"
-  USB_PRODUCT="CareKey Dual HID"
+  USB_PRODUCT="Airkey Dual HID"
 fi
 
 BUILD_PROFILE_DIR="$BUILD_DIR/${BIN_SUFFIX}-${PROFILE_NAME}"

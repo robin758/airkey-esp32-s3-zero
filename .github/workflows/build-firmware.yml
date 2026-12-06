@@ -128,7 +128,7 @@ jobs:
           if [[ "$PROFILE" == "bidirectional_hid" ]]; then
             DEFAULTS="$DEFAULTS;$GITHUB_WORKSPACE/firmware/sdkconfig.bidirectional_hid.defaults"
             BIDIR_HID=1
-            USB_PRODUCT="CareKey Dual HID"
+            USB_PRODUCT="Airkey Dual HID"
             USB_VID_PID="0x303A:0x4012 (Keyboard + 64B Raw HID)"
           else
             BIDIR_HID=0
@@ -162,7 +162,7 @@ jobs:
           idf.py -C "$GITHUB_WORKSPACE/firmware" -B "$BUILD_DIR" \
             "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
             "-DSDKCONFIG_DEFAULTS=${{ steps.opts.outputs.defaults }}" \
-            "-DBRIDGE_DEVICE_NAME=ESP32蓝牙键盘终端" \
+            "-DBRIDGE_DEVICE_NAME=Airkey" \
             "-DBRIDGE_USB_PRODUCT_NAME=${{ steps.opts.outputs.usb_product }}" \
             "-DBRIDGE_USB_MANUFACTURER=Generic" \
             "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \

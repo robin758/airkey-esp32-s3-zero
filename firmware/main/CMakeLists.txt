@@ -7,7 +7,7 @@ idf_component_register(
 # 允许构建脚本为不同板型/用户自定义 BLE 与 USB 标识。
 # BRIDGE_SERIAL_NUMBER 设为 "AUTO" 时，启动后自动取芯片 BLE MAC 后 4 位作为唯一编号。
 if(NOT DEFINED BRIDGE_DEVICE_NAME)
-    set(BRIDGE_DEVICE_NAME "ESP32蓝牙键盘终端")
+    set(BRIDGE_DEVICE_NAME "Airkey")
 endif()
 if(NOT DEFINED BRIDGE_USB_PRODUCT_NAME)
     set(BRIDGE_USB_PRODUCT_NAME "USB HID Keyboard")

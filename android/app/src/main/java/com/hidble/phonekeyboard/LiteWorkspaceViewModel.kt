@@ -117,7 +117,7 @@ sealed class TemplateSubSheet {
 }
 
 /**
- * CareKey Lite 工作台状态与 AI 协程管理 ViewModel：
+ * Airkey 工作台状态与 AI 协程管理 ViewModel：
  * - 跨越配置重建保留草稿输入、SAF 待导出载荷、导航状态与进行中的输出/AI 会话；
  * - 严格按 (patientId, scopeTag) 隔离批量 AI 状态与报错，防止跨患者/跨病程误显；
  * - 自动在手动编辑/删块/删患者时失效对应撤销快照，并用增量 BatchUndoPatch 保护后续编辑。
@@ -384,9 +384,12 @@ class LiteWorkspaceViewModel : ViewModel() {
         admissionContext: String = "",
         prelimDxContext: String = "",
         firstCourseContext: String = "",
+        firstCourseDdxContext: String = "",
         currentCourseFindings: String = "",
         allCoursesContext: String = "",
+        recentCoursesContext: String = "",
         dischargeRecordContext: String = "",
+        hasDischargeCourse: Boolean = false,
         courseTitle: String = "",
         onToast: (String, Boolean) -> Unit
     ) {
@@ -410,8 +413,9 @@ class LiteWorkspaceViewModel : ViewModel() {
             hasPrelimDx = prelimDxContext.isNotBlank(),
             hasFirstCourse = firstCourseContext.isNotBlank(),
             hasSameGroupFindings = currentCourseFindings.isNotBlank(),
-            hasAllCourses = allCoursesContext.isNotBlank(),
-            hasDischargeRecord = dischargeRecordContext.isNotBlank()
+            hasAllCourses = allCoursesContext.isNotBlank() || recentCoursesContext.isNotBlank(),
+            hasDischargeRecord = dischargeRecordContext.isNotBlank(),
+            hasDischargeCourse = hasDischargeCourse
         )
         if (!resolvedPlan.allowEmptyDraft && rawDraft.isBlank()) {
             onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容后再点击 AI", false)
@@ -438,9 +442,12 @@ class LiteWorkspaceViewModel : ViewModel() {
                     admissionContext = admissionContext,
                     prelimDxContext = prelimDxContext,
                     firstCourseContext = firstCourseContext,
+                    firstCourseDdxContext = firstCourseDdxContext,
                     currentCourseFindings = currentCourseFindings,
                     allCoursesContext = allCoursesContext,
+                    recentCoursesContext = recentCoursesContext,
                     dischargeRecordContext = dischargeRecordContext,
+                    hasDischargeCourse = hasDischargeCourse,
                     courseTitle = courseTitle
                 )
                 result.onSuccess { polished ->
@@ -629,16 +636,20 @@ class LiteWorkspaceViewModel : ViewModel() {
             CourseTargetBlock(SectionKeys.PRELIM_DX, "初步诊断", prelimHint),
             CourseTargetBlock(SectionKeys.DX_BASIS, "诊断依据", dxHint)
         )
-        val fixedPrelimDx = PatientNotesStore.state.value.patients
-            .firstOrNull { it.id == patientId }
-            ?.let { PatientNotesStore.findAdmissionPrelimDx(it) }
-            .orEmpty()
+        val targetPatient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId }
+        val fixedPrelimDx = targetPatient?.let { PatientNotesStore.findAdmissionPrelimDx(it) }.orEmpty()
+        val effectiveAdmSummary = if (targetPatient != null && fixedPrelimDx.isNotBlank()) {
+            PatientNotesStore.buildCompactAdmissionContextSummary(targetPatient, includePrelimDx = false)
+                .ifBlank { admissionSummary }
+        } else {
+            admissionSummary
+        }
         aiBatchJob = vmScope.launch {
             try {
                 val res = AiPolishClient.generateFirstCourseFromAdmission(
                     config = cfg,
                     deptDiseaseLabel = deptDiseaseLabel,
-                    admissionSummary = admissionSummary,
+                    admissionSummary = effectiveAdmSummary,
                     targets = targets,
                     fixedPrelimDx = fixedPrelimDx
                 )
@@ -785,9 +796,15 @@ class LiteWorkspaceViewModel : ViewModel() {
         aiBatchBusyScope = scope
         aiBatchJob?.cancel()
 
-        val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
+        val admSummary = PatientNotesStore.buildCompactAdmissionContextSummary(patient, includePrelimDx = true)
         val prelimDx = PatientNotesStore.findFirstCoursePrelimDx(patient)
-        val firstCourseSummary = PatientNotesStore.buildFirstCourseContextSummary(patient)
+        val hasRealFirstCourse = PatientNotesStore.hasSubstantiveFirstCourse(patient)
+        val firstCourseSummary = if (hasRealFirstCourse) {
+            PatientNotesStore.buildFirstCourseContextSummary(patient)
+        } else ""
+        val firstCourseDdxSummary = if (hasRealFirstCourse) {
+            PatientNotesStore.buildFirstCourseDdxBaselineSummary(patient)
+        } else ""
         val sameGroupFindings = PatientNotesStore.buildCurrentCourseFindingsSummary(
             patient = patient,
             courseGroupId = group.groupId,
@@ -795,7 +812,9 @@ class LiteWorkspaceViewModel : ViewModel() {
             stage = group.stage
         )
         val allCoursesSummary = PatientNotesStore.buildAllCoursesTimelineSummary(patient)
+        val recentCoursesSummary = PatientNotesStore.buildRecentCoursesSummary(patient)
         val dischargeSummary = PatientNotesStore.buildDischargeRecordSummary(patient)
+        val hasDischargeCourse = PatientNotesStore.hasFilledDischargeCourse(patient)
         val qcItems = com.hidble.phonekeyboard.clinical.ClinicalQualityGuard.checklistFor(
             sectionKey = targetBlock.sectionKey,
             isCardiology = patient.departmentId == ClinicalTemplateCatalog.DEPT_CARDIO_ID
@@ -818,9 +837,12 @@ class LiteWorkspaceViewModel : ViewModel() {
                     admissionContext = admSummary,
                     prelimDxContext = prelimDx,
                     firstCourseContext = firstCourseSummary,
+                    firstCourseDdxContext = firstCourseDdxSummary,
                     currentCourseFindings = sameGroupFindings,
                     allCoursesContext = allCoursesSummary,
+                    recentCoursesContext = recentCoursesSummary,
                     dischargeRecordContext = dischargeSummary,
+                    hasDischargeCourse = hasDischargeCourse,
                     courseTitle = group.title
                 )
                 res.onSuccess { generated ->
