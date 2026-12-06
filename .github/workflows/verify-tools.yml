@@ -6,6 +6,7 @@ on:
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/offline_templates/**'
       - 'android/app/src/main/assets/pc_scripts/**'
       - '.github/workflows/verify-tools.yml'
   workflow_dispatch:
@@ -20,25 +21,102 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run Airkey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
+      - name: Run full Airkey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
         shell: cmd
         run: tools\windows\Airkey_Clipboard_Win.bat --self-test
 
-      - name: Run Airkey_Hook_Win.bat --self-test in native cmd + PowerShell 5.1
+      - name: Run full Airkey_Hook_Win.bat --self-test in native cmd + PowerShell 5.1
         shell: cmd
         run: tools\windows\Airkey_Hook_Win.bat --self-test
 
-      - name: Verify Windows offline bootstraps match byte-for-byte
+      - name: Extract Windows offline lite bootstraps and verify byte-for-byte against templates
         shell: cmd
         run: |
           mkdir "%TEMP%\ak_test"
           copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Win.bat"
           call "%TEMP%\ak_test\Deploy_Airkey_Win.bat" --extract-only
-          fc /b "%TEMP%\ak_test\Airkey_Clipboard_Win.bat" tools\windows\Airkey_Clipboard_Win.bat >nul
+          fc /b "%TEMP%\ak_test\Airkey_Clipboard_Win.bat" scripts\offline_templates\Airkey_Clipboard_Win_Lite.bat >nul
           copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat"
           call "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat" --extract-only
-          fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" tools\windows\Airkey_Hook_Win.bat >nul
-          echo [OK] Offline Windows clipboard and hook bootstraps verified byte-for-byte!
+          fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" scripts\offline_templates\Airkey_Hook_Win_Lite.bat >nul
+          echo [OK] Offline Windows lite bootstraps extracted and matched templates byte-for-byte!
+
+      - name: Compile and runtime-test extracted Windows offline lite C# scripts in PowerShell 5.1
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # 1. Compile and test extracted Airkey_Clipboard_Win.bat (lite)
+          $clipRaw = Get-Content -LiteralPath "$env:TEMP\ak_test\Airkey_Clipboard_Win.bat" -Raw -Encoding UTF8
+          $clipPs = ($clipRaw -split ('###A'+'KC###'), 2)[1]
+          $clipCs = [regex]::Match($clipPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
+          Add-Type -TypeDefinition $clipCs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")
+          $crc = [AKC.H]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"))
+          if ($crc -ne 0x29B1) { throw "AKC CRC mismatch: $crc" }
+          $sample = ("患者男，BP 120/80，SpO2 98%。`n" * 6)
+          $u8 = [System.Text.Encoding]::UTF8.GetBytes($sample)
+          $scrc = [AKC.H]::Crc($u8)
+          $asm = New-Object AKC.A
+          $id = [byte]0; $outBytes = $null
+          $sf = New-Object byte[] 64; $sf[0]=0xCC; $sf[1]=1; $sf[2]=7; $sf[3]=1; $sf[4]=[byte]($u8.Length -band 255); $sf[5]=[byte](($u8.Length -shr 8) -band 255)
+          if ($asm.Feed($sf, [ref]$id, [ref]$outBytes) -ne 0) { throw "AKC start failed" }
+          $sq = 0; $off = 0
+          while ($off -lt $u8.Length) {
+            $n = [Math]::Min(58, $u8.Length - $off)
+            $df = New-Object byte[] 64; $df[0]=0xCC; $df[1]=2; $df[2]=7; $df[3]=[byte]$n; $df[4]=[byte]($sq -band 255); $df[5]=[byte](($sq -shr 8) -band 255)
+            [Array]::Copy($u8, $off, $df, 6, $n)
+            if ($asm.Feed($df, [ref]$id, [ref]$outBytes) -ne 0) { throw "AKC data failed" }
+            $off += $n; $sq++
+          }
+          $ef = New-Object byte[] 64; $ef[0]=0xCC; $ef[1]=3; $ef[2]=7; $ef[3]=1; $ef[4]=[byte]($scrc -band 255); $ef[5]=[byte](($scrc -shr 8) -band 255)
+          $st = $asm.Feed($ef, [ref]$id, [ref]$outBytes)
+          if ($st -ne 10 -or [System.Text.Encoding]::UTF8.GetString($outBytes) -ne $sample) { throw "AKC reassembly failed: st=$st" }
+          Write-Host "[OK] Extracted Windows Clipboard Lite compiled & passed PastePushAssembler + CRC16!" -ForegroundColor Green
+
+          # 2. Compile and test extracted Airkey_Hook_Win.bat (lite)
+          $hookRaw = Get-Content -LiteralPath "$env:TEMP\ak_test\Airkey_Hook_Win.bat" -Raw -Encoding UTF8
+          $hookPs = ($hookRaw -split ('###A'+'KH###'), 2)[1]
+          $hookCs = [regex]::Match($hookPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
+          Add-Type -TypeDefinition $hookCs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")
+          $expSz = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
+          if ([AKH.I]::Sz() -ne $expSz) { throw "AKH INPUT size mismatch" }
+          $hcrc = [AKH.C]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"), 0, 9)
+          if ($hcrc -ne 0x29B1) { throw "AKH CRC mismatch" }
+          # Encode sample in PS using RFC4648 Base32 + CRC16-BE, feed through AKH.F FSM and decode with AKH.C.Dec
+          $txt = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。`n第一行`tTab对齐`nEmoji😀测试!"
+          $tu8 = [System.Text.Encoding]::UTF8.GetBytes($txt)
+          $tcrc = [AKH.C]::Crc($tu8, 0, $tu8.Length)
+          $full = New-Object byte[] ($tu8.Length + 2)
+          [Array]::Copy($tu8, 0, $full, 0, $tu8.Length)
+          $full[$tu8.Length] = [byte](($tcrc -shr 8) -band 255)
+          $full[$tu8.Length + 1] = [byte]($tcrc -band 255)
+          $alp = [AKH.C]::A
+          $sb = New-Object System.Text.StringBuilder
+          $bf = 0; $bc = 0
+          foreach ($b in $full) {
+            $bf = ($bf -shl 8) -bor $b; $bc += 8
+            while ($bc -ge 5) { $bc -= 5; [void]$sb.Append($alp[($bf -shr $bc) -band 31]) }
+          }
+          if ($bc -gt 0) { [void]$sb.Append($alp[($bf -shl (5 - $bc)) -band 31]) }
+          $enc = $sb.ToString()
+          $fsm = New-Object AKH.F
+          $comp = $null
+          if (-not $fsm.K(0x82, 100, [ref]$comp)) { throw "F19 not swallowed" }
+          $t = 105
+          foreach ($ch in $enc.ToCharArray()) {
+            $vk = if ($ch -ge 'a' -and $ch -le 'z') { [uint32](0x41 + ([int]$ch - [int][char]'a')) } else { [uint32](0x32 + ([int]$ch - [int][char]'2')) }
+            if (-not $fsm.K($vk, $t, [ref]$comp)) { throw "char not swallowed" }
+            $t += 5
+          }
+          if (-not $fsm.K(0x83, $t, [ref]$comp) -or $comp -ne $enc) { throw "F20 failed" }
+          $dec = $null
+          if (-not [AKH.C]::Dec($comp, [ref]$dec) -or $dec -ne $txt) { throw "AKH decode mismatch" }
+          if ([AKH.C]::Dec($comp + "a", [ref]$dec)) { throw "Non-canonical base32 should fail" }
+          [void]$fsm.K(0x82, 1000, [ref]$comp)
+          if ($fsm.K(0x1B, 1010, [ref]$comp) -or $fsm.Rx) { throw "ESC failed" }
+          [void]$fsm.K(0x82, 2000, [ref]$comp)
+          if ($fsm.K(0x41, 4000, [ref]$comp) -or $fsm.Rx) { throw "Timeout failed" }
+          Write-Host "[OK] Extracted Windows Hook Lite compiled & passed INPUT=40B, FSM, Base32/CRC16 & safety valves!" -ForegroundColor Green
 
   verify-macos-and-web:
     runs-on: macos-latest
@@ -46,47 +124,105 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run Airkey_Clipboard_Mac.command --self-test
+      - name: Run full Airkey_Clipboard_Mac.command --self-test
         run: ./tools/macos/Airkey_Clipboard_Mac.command --self-test
 
-      - name: Run Airkey_Hook_Mac.command --self-test
+      - name: Run full Airkey_Hook_Mac.command --self-test
         run: ./tools/macos/Airkey_Hook_Mac.command --self-test
 
-      - name: Verify macOS offline bootstraps and synced Android PC script assets
+      - name: Verify macOS offline lite bootstraps, runtime tests and pure-ASCII/CRLF checks
         run: |
           TMPD="$(mktemp -d)"
           for pair in \
-            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command" \
-            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command"; do
-            boot="${pair%%:*}"
-            target="${pair##*:}"
+            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
+            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do
+            IFS=: read -r boot target tpl <<< "$pair"
             cp "android/app/src/main/assets/pc_scripts/$boot" "$TMPD/$boot"
             chmod +x "$TMPD/$boot"
             "$TMPD/$boot" --extract-only
-            cmp -s "$TMPD/$target" "tools/macos/$target"
+            cmp -s "$TMPD/$target" "scripts/offline_templates/$tpl"
           done
-          python3 -c '
-          from pathlib import Path
+          python3 - "$TMPD" <<'PY'
+          import pathlib, sys
+          tdp = pathlib.Path(sys.argv[1])
+
+          # 1. Runtime test extracted macOS Clipboard Lite
+          clip_p = tdp / "Airkey_Clipboard_Mac.command"
+          clip_src = clip_p.read_text("utf-8").split("\n###AKCM###\n", 1)[1]
+          ns = {"__name__": "test"}
+          exec(compile(clip_src, str(clip_p), "exec"), ns)
+          assert ns["crc16"](b"123456789") == 0x29B1
+          sample = ("患者男，BP 120/80 mmHg，SpO₂ 98%。\n" * 6).encode("utf-8")
+          crc = ns["crc16"](sample)
+          asm = ns["PA"]()
+          sf = bytearray(64); sf[0]=0xCC; sf[1]=1; sf[2]=9; sf[3]=1; sf[4]=len(sample)&255; sf[5]=len(sample)>>8
+          assert asm.feed(bytes(sf)) is None
+          for sq, off in enumerate(range(0, len(sample), 58)):
+              ch = sample[off:off+58]
+              df = bytearray(64); df[0]=0xCC; df[1]=2; df[2]=9; df[3]=len(ch); df[4]=sq&255; df[5]=sq>>8; df[6:6+len(ch)]=ch
+              assert asm.feed(bytes(df)) is None
+          ef = bytearray(64); ef[0]=0xCC; ef[1]=3; ef[2]=9; ef[3]=1; ef[4]=crc&255; ef[5]=crc>>8
+          assert asm.feed(bytes(ef)) == ("OK", 9, sample)
+          assert ns["IO"]().i.IOHIDManagerCreate is not None
+
+          # 2. Runtime test extracted macOS Hook Lite
+          hook_p = tdp / "Airkey_Hook_Mac.command"
+          hook_src = hook_p.read_text("utf-8").split("\n###AKHM###\n", 1)[1]
+          hns = {"__name__": "test"}
+          exec(compile(hook_src, str(hook_p), "exec"), hns)
+          assert hns["crc16"](b"123456789") == 0x29B1
+          assert len(hns["KM"]) == 32 and set(hns["KM"].values()) == set(hns["ALP"])
+          full_src = pathlib.Path("tools/macos/Airkey_Hook_Mac.command").read_text("utf-8").split("\n###__AIRKEY_HOOK_PY_START__###\n", 1)[1]
+          fns = {"__name__": "test"}
+          exec(compile(full_src, "full", "exec"), fns)
+          txt = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。\n第一行\tTab对齐\nEmoji😀测试!"
+          enc = fns["encode_frame_payload"](txt)
+          fsm = hns["FSM"]()
+          inv = {v: k for k, v in hns["KM"].items()}
+          t = 10.0
+          sw, comp = fsm.key(0x50, t); assert sw and comp is None
+          for ch in enc:
+              t += 0.005
+              sw, comp = fsm.key(inv[ch], t); assert sw and comp is None
+          sw, comp = fsm.key(0x5A, t + 0.005); assert sw and comp == enc
+          assert hns["dec"](comp) == txt
+          assert hns["dec"](comp + "a") is None
+          sw, _ = fsm.key(0x50, 100.0); assert sw and fsm.rx
+          sw, _ = fsm.key(0x35, 100.1); assert not sw and not fsm.rx
+          sw, _ = fsm.key(0x50, 200.0); assert sw and fsm.rx
+          sw, _ = fsm.key(0x00, 202.0); assert not sw and not fsm.rx
+          eh = "中" * 15 + "😀" + "文" * 10
+          cks = hns["u16_chunks"](eh)
+          assert len(cks[0]) == 15 and len(cks[1]) == 12
+          nt = hns["Native"]()
+          sr = nt.src()
+          if sr: nt.c.CFRelease(sr)
+
+          # 3. Verify pure ASCII and CRLF invariants across all 4 assets and Windows sources
           win_boots = [
-              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Win.bat"),
-              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat"),
+              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Win.bat"),
+              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat"),
           ]
           mac_boots = [
-              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command"),
-              Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Mac.command"),
+              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command"),
+              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Mac.command"),
           ]
           for p in win_boots:
               raw = p.read_bytes()
               assert raw.isascii(), f"{p} is not pure ASCII"
-              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF line endings"
+              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF"
           for p in mac_boots:
+              assert p.read_bytes().isascii(), f"{p} is not pure ASCII"
+          for p in (
+              pathlib.Path("tools/windows/Airkey_Clipboard_Win.bat"),
+              pathlib.Path("tools/windows/Airkey_Hook_Win.bat"),
+              pathlib.Path("scripts/offline_templates/Airkey_Clipboard_Win_Lite.bat"),
+              pathlib.Path("scripts/offline_templates/Airkey_Hook_Win_Lite.bat"),
+          ):
               raw = p.read_bytes()
-              assert raw.isascii(), f"{p} is not pure ASCII"
-          for p in (Path("tools/windows/Airkey_Clipboard_Win.bat"), Path("tools/windows/Airkey_Hook_Win.bat")):
-              raw = p.read_bytes()
-              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF line endings"
-          '
-          echo "[OK] All 4 offline bootstraps & CRLF checks verified byte-for-byte!"
+              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF"
+          print("[OK] All 4 ultra-slim offline bootstraps, runtime tests & ASCII/CRLF checks passed!")
+          PY
 
       - name: Verify WebHID HTML CRC16 implementation
         run: |

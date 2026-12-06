@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+set -euo pipefail
+P=""
+for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do
+  [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
+done
+[ -n "$P" ]||{ echo "No python3" >&2;exit 1;}
+export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
+exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
+###AKCM###
+import ctypes,os,select,subprocess,sys,time
+from collections import deque
+VID,PID,UP=0x303A,0x4012,0xFF00
+CB=ctypes.CFUNCTYPE(None,ctypes.c_void_p,ctypes.c_int32,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint8),ctypes.c_long)
+def crc16(d):
+ c=0xFFFF
+ for b in d:
+  c^=b<<8
+  for _ in range(8):c=((c<<1)^0x1021 if c&0x8000 else c<<1)&0xFFFF
+ return c
+def mkf(cmd,mid,a=0,pl=b"",meta=None):
+ b=bytearray(64);b[0]=0xCA;b[1]=cmd&255;b[2]=mid&255;b[3]=(len(pl) if meta is None else meta)&255;b[4]=a&255;b[5]=(a>>8)&255
+ if pl:b[6:6+len(pl)]=pl
+ return bytes(b)
+class PA:
+ def __init__(s):s.R()
+ def R(s):s.on=False;s.mid=s.el=s.sq=0;s.b=bytearray()
+ def feed(s,f):
+  if len(f)<64 or f[0]!=0xCC:return None
+  c,mid,m,a=f[1],f[2],f[3],f[4]|(f[5]<<8)
+  if c==1:
+   if a==0 or a>32768:s.R();return("E",mid,2)
+   s.on=True;s.mid=mid;s.el=a;s.sq=0;s.b=bytearray();return None
+  if c==4:
+   if s.on and mid==s.mid:s.R()
+   return None
+  if c==2:
+   if not s.on or mid!=s.mid:return None
+   if a!=s.sq or m>58 or len(s.b)+m>s.el:s.R();return("E",mid,2)
+   if m:s.b.extend(f[6:6+m])
+   s.sq+=1;return None
+  if c==3:
+   if not s.on or mid!=s.mid:return None
+   r,e=bytes(s.b),s.el;s.R()
+   if len(r)!=e:return("E",mid,2)
+   return("OK",mid,r) if crc16(r)==a else("E",mid,1)
+class IO:
+ def __init__(s):
+  c=s.c=ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+  i=s.i=ctypes.CDLL("/System/Library/Frameworks/IOKit.framework/IOKit")
+  vp,lg,u32,i32=ctypes.c_void_p,ctypes.c_long,ctypes.c_uint32,ctypes.c_int32
+  c.CFRelease.argtypes=[vp];c.CFRetain.argtypes=[vp];c.CFRetain.restype=vp
+  c.CFStringCreateWithCString.argtypes=[vp,ctypes.c_char_p,u32];c.CFStringCreateWithCString.restype=vp
+  c.CFNumberCreate.argtypes=[vp,lg,vp];c.CFNumberCreate.restype=vp
+  c.CFDictionaryCreateMutable.argtypes=[vp,lg,vp,vp];c.CFDictionaryCreateMutable.restype=vp
+  c.CFDictionarySetValue.argtypes=[vp,vp,vp];c.CFSetGetCount.argtypes=[vp];c.CFSetGetCount.restype=lg
+  c.CFSetGetValues.argtypes=[vp,ctypes.POINTER(vp)];c.CFRunLoopGetCurrent.restype=vp
+  c.CFRunLoopRunInMode.argtypes=[vp,ctypes.c_double,ctypes.c_bool];c.CFRunLoopRunInMode.restype=i32
+  s.kc=vp.in_dll(c,"kCFTypeDictionaryKeyCallBacks");s.vc=vp.in_dll(c,"kCFTypeDictionaryValueCallBacks");s.dm=vp.in_dll(c,"kCFRunLoopDefaultMode")
+  i.IOHIDManagerCreate.argtypes=[vp,u32];i.IOHIDManagerCreate.restype=vp;i.IOHIDManagerSetDeviceMatching.argtypes=[vp,vp]
+  i.IOHIDManagerOpen.argtypes=[vp,u32];i.IOHIDManagerOpen.restype=i32;i.IOHIDManagerClose.argtypes=[vp,u32];i.IOHIDManagerClose.restype=i32
+  i.IOHIDManagerCopyDevices.argtypes=[vp];i.IOHIDManagerCopyDevices.restype=vp
+  i.IOHIDDeviceRegisterInputReportCallback.argtypes=[vp,ctypes.POINTER(ctypes.c_uint8),lg,CB,vp]
+  i.IOHIDDeviceScheduleWithRunLoop.argtypes=[vp,vp,vp];i.IOHIDDeviceUnscheduleFromRunLoop.argtypes=[vp,vp,vp]
+  i.IOHIDDeviceSetReport.argtypes=[vp,u32,lg,ctypes.POINTER(ctypes.c_uint8),lg];i.IOHIDDeviceSetReport.restype=i32
+class Hid:
+ _seq=0
+ def __init__(s):
+  s.io=IO();s.mg=s.dv=None;s.ib=(ctypes.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in)
+ def _in(s,_c,_r,_s,_t,_i,p,l):
+  if l>=64 and p:
+   r=bytes(p[j] for j in range(64))
+   if r[0]==0xCB:s.rq.append(r)
+   elif r[0]==0xCC:s.pq.append(r)
+ @classmethod
+ def mid(k):k._seq=(k._seq+1)&255 or 1;return k._seq
+ def __enter__(s):s.open();return s
+ def __exit__(s,*a):s.close()
+ def open(s):
+  c,i=s.io.c,s.io.i;s.mg=i.IOHIDManagerCreate(None,0)
+  d=c.CFDictionaryCreateMutable(None,0,ctypes.byref(s.io.kc),ctypes.byref(s.io.vc))
+  for kb,vi in((b"VendorID",VID),(b"ProductID",PID),(b"PrimaryUsagePage",UP)):
+   k=c.CFStringCreateWithCString(None,kb,0x08000100);n=ctypes.c_int32(vi);v=c.CFNumberCreate(None,3,ctypes.byref(n))
+   c.CFDictionarySetValue(d,k,v);c.CFRelease(k);c.CFRelease(v)
+  try:i.IOHIDManagerSetDeviceMatching(s.mg,d)
+  finally:c.CFRelease(d)
+  if i.IOHIDManagerOpen(s.mg,0)!=0:s.close();raise RuntimeError("HID open err")
+  ds=i.IOHIDManagerCopyDevices(s.mg)
+  if not ds:s.close();raise RuntimeError("No ESP32")
+  try:
+   cnt=c.CFSetGetCount(ds)
+   if cnt<=0:s.close();raise RuntimeError("No ESP32")
+   arr=(ctypes.c_void_p*cnt)();c.CFSetGetValues(ds,arr);s.dv=c.CFRetain(arr[0])
+  finally:c.CFRelease(ds)
+  i.IOHIDDeviceRegisterInputReportCallback(s.dv,s.ib,64,s.cb,None)
+  i.IOHIDDeviceScheduleWithRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm)
+ def close(s):
+  c,i=s.io.c,s.io.i
+  if s.dv:
+   for fn in(lambda:i.IOHIDDeviceRegisterInputReportCallback(s.dv,s.ib,0,CB(0),None),lambda:i.IOHIDDeviceUnscheduleFromRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm),lambda:c.CFRelease(s.dv)):
+    try:fn()
+    except:pass
+   s.dv=None
+  if s.mg:
+   for fn in(lambda:i.IOHIDManagerClose(s.mg,0),lambda:c.CFRelease(s.mg)):
+    try:fn()
+    except:pass
+   s.mg=None
+ def wf(s,f):
+  b=(ctypes.c_uint8*64).from_buffer_copy(f)
+  if s.io.i.IOHIDDeviceSetReport(s.dv,1,0,b,64)!=0:raise RuntimeError("TX err")
+ def rsp(s,mid,to=2.0):
+  dl=time.monotonic()+to
+  while time.monotonic()<dl:
+   while s.rq:
+    r=s.rq.popleft()
+    if mid==0 or r[2]==mid:return r
+   rem=dl-time.monotonic()
+   if rem<=0:break
+   s.io.c.CFRunLoopRunInMode(s.io.dm,min(0.05,rem),True)
+ def hello(s,sec=12):s.wf(mkf(0x20,s.mid(),sec,meta=2))
+ def ack(s,mid,st,ln=0):s.wf(mkf(0x21,mid,ln&65535,meta=st))
+ def poll(s):
+  if not s.pq:s.io.c.CFRunLoopRunInMode(s.io.dm,0.03,True)
+  o=[]
+  while s.pq:o.append(s.pq.popleft())
+  if len(s.rq)>32:s.rq.clear()
+  return o
+ def send(s,t):
+  if not t:return False,"Empty"
+  u=t.encode("utf-8")
+  if len(u)>32768:return False,"Too large"
+  for at in range(2):
+   s.rq.clear();mid=s.mid();c=crc16(u);s.wf(mkf(1,mid,len(u)))
+   sr=s.rsp(mid,2.0)
+   if not sr:return False,"No ACK"
+   if sr[1]!=0:
+    if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+    return False,f"Err {sr[1]}"
+   for sq,off in enumerate(range(0,len(u),58)):s.wf(mkf(2,mid,sq,u[off:off+58]))
+   s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(35.0,max(10.0,10.0+len(u)/1000.0)))
+   if not fr:return False,"Timeout"
+   if fr[1]==1:return True,f"OK {len(t)}"
+   if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+   return False,f"Err {fr[1]}"
+  return False,"Fail"
+def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
+def rclip():return subprocess.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv()).stdout.decode("utf-8","replace")
+def wclip(t):return subprocess.run(["pbcopy"],input=t.encode("utf-8"),capture_output=True,env=uenv()).returncode==0
+def main():
+ if not sys.stdin.isatty():
+  tx=sys.stdin.read()
+  if not tx or not tx.strip():
+   subprocess.run(["osascript","-e",'tell application "System Events" to keystroke "c" using {command down}'],capture_output=True);time.sleep(0.18);tx=rclip()
+  try:
+   with Hid() as h:ok,m=h.send(tx);print(m);return 0 if ok else 1
+  except Exception as e:print(e,file=sys.stderr);return 2
+ print("Airkey macOS Sync Ready ([s] send clip, [q] quit).",flush=True)
+ h=None;asm=PA();hb=tr=0.0
+ try:
+  while True:
+   now=time.monotonic()
+   if h is None:
+    if now-tr>=1.5:
+     tr=now
+     try:c=Hid();c.open();c.hello(12);h=c;asm.R();hb=now;print("[ONLINE]",flush=True)
+     except:pass
+    time.sleep(0.08)
+   else:
+    try:
+     if now-hb>=4.0:h.hello(12);hb=now
+     for pf in h.poll():
+      ev=asm.feed(pf)
+      if not ev:continue
+      if ev[0]=="OK":
+       ok=wclip(ev[2].decode("utf-8","replace"));h.ack(ev[1],0 if ok else 3,len(ev[2]) if ok else 0)
+       if ok:print(f"[PASTE] {len(ev[2])}B",flush=True)
+      else:h.ack(ev[1],ev[2],0)
+    except:
+     if h:h.close();h=None
+   r,_,_=select.select([sys.stdin],[],[],0)
+   if r:
+    raw=sys.stdin.readline()
+    if not raw:break
+    ln=raw.strip().lower()
+    if ln in("q","quit"):break
+    if ln=="s" and h:print(h.send(rclip())[1],flush=True)
+ except KeyboardInterrupt:pass
+ finally:
+  if h:
+   try:h.hello(0)
+   except:pass
+   h.close()
+ return 0
+if __name__=="__main__":raise SystemExit(main())
