@@ -66,7 +66,8 @@ data class OfflineScriptOption(
     val subtitle: String,
     val assetPath: String,
     val targetFileName: String,
-    val steps: List<String>
+    val steps: List<String>,
+    val autoTerminalRestoredFileName: String? = null
 )
 
 data class DebugReportState(
@@ -429,15 +430,27 @@ fun OfflineScriptDeploySheet(
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "目标文件：${current.targetFileName}",
+                                    text = if (current.autoTerminalRestoredFileName != null) {
+                                        "自动落盘：~/Downloads/${current.autoTerminalRestoredFileName}"
+                                    } else {
+                                        "目标文件：${current.targetFileName}"
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = cs.onSurface
                                 )
                                 Text(
-                                    text = when {
-                                        speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑记事本建议调至 6–8 档更稳"
-                                        speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快（已含防卡顿喘息）"
-                                        else -> "当前 ${speedLevel} 档，已开启极简包 + 记事本防卡顿节拍"
+                                    text = if (current.autoTerminalRestoredFileName != null) {
+                                        when {
+                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，终端自动写入建议 6–8 档防丢键"
+                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
+                                            else -> "当前 ${speedLevel} 档，免手敲命令，自动校验落盘到「下载」并定位文件"
+                                        }
+                                    } else {
+                                        when {
+                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑记事本建议调至 6–8 档更稳"
+                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快（已含防卡顿喘息）"
+                                            else -> "当前 ${speedLevel} 档，已开启极简包 + 记事本防卡顿节拍"
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (speedLevel in 5..8) ExpressiveAccents.Safe else ExpressiveAccents.Caution

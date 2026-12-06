@@ -77,14 +77,15 @@ class OutputSessionController(
             OfflineScriptOption(
                 id = "mac",
                 title = "macOS 双向剪贴板助手（极简离线版）",
-                subtitle = "$macSub · 瞬发粘贴（免编码）+ 剪贴板回传",
+                subtitle = "$macSub · 免手敲命令，自动存到「下载」",
                 assetPath = ASSET_MAC_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Mac.command",
+                autoTerminalRestoredFileName = "Airkey_Clipboard_Mac.command",
                 steps = listOf(
-                    "将 Mac 切换为【英文输入法】；",
-                    "强烈建议在终端运行 cat > ~/Desktop/Deploy_Airkey_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
-                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_Airkey_Mac.command；",
-                    "双击运行，自动校验 SHA-256 并在同目录还原出 Airkey_Clipboard_Mac.command！"
+                    "将 Mac 切换为【英文输入法（ABC）】；",
+                    "按 Cmd+空格 搜「终端」打开一个空白终端窗口（不用自己敲任何命令）；",
+                    "点下方「3秒后开始输出」，点击一下空白终端窗口坐等自动完成；",
+                    "手机会自动写入 ~/Downloads、校验还原 Airkey_Clipboard_Mac.command、清理临时文件并弹出访达定位，双击即可启动！"
                 )
             ),
             OfflineScriptOption(
@@ -103,14 +104,15 @@ class OutputSessionController(
             OfflineScriptOption(
                 id = "mac_hook",
                 title = "macOS 纯键盘翻译钩子（极简离线版）",
-                subtitle = "$macHookSub · F19/F20 零误触，无需切换输入法",
+                subtitle = "$macHookSub · 免手敲命令，自动存到「下载」",
                 assetPath = ASSET_MAC_HOOK_BOOTSTRAP,
                 targetFileName = "Deploy_Airkey_Hook_Mac.command",
+                autoTerminalRestoredFileName = "Airkey_Hook_Mac.command",
                 steps = listOf(
-                    "将 Mac 切换为【英文输入法】；",
-                    "在终端运行 cat > ~/Desktop/Deploy_Airkey_Hook_Mac.command（若用文本编辑请关闭智能引号并按 Shift+Cmd+T 切纯文本）；",
-                    "点下方「3秒后开始输出」，打完终端按 Ctrl+D 结束并执行 chmod +x ~/Desktop/Deploy_Airkey_Hook_Mac.command；",
-                    "双击运行并在「系统设置 → 隐私与安全性 → 辅助功能」勾选终端，手机选「通用 · 钩子翻译」即可直接打中文！"
+                    "将 Mac 切换为【英文输入法（ABC）】；",
+                    "按 Cmd+空格 搜「终端」打开一个空白终端窗口（不用自己敲任何命令）；",
+                    "点下方「3秒后开始输出」，点击一下空白终端窗口坐等自动完成；",
+                    "自动校验还原 ~/Downloads/Airkey_Hook_Mac.command 并弹出访达定位；双击启动后在「隐私与安全性 → 辅助功能」勾选终端，手机选「通用 · 钩子翻译」即可！"
                 )
             )
         )
@@ -302,12 +304,25 @@ class OutputSessionController(
             onToast("未找到内置脚本资源：${option.assetPath}", true)
             return
         }
-        val lines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
+        val scriptLines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
+        val restoredMacFile = option.autoTerminalRestoredFileName
+        // macOS 空白终端免手敲部署：整条 heredoc + 校验解包 + 删临时文件 + 访达定位在单条复合语句中声明，
+        // 直到 EOF_AK 回车后才访问 ~/Downloads，避免首次触发 macOS 文件夹权限弹窗时吞掉后续按键。
+        val lines = if (restoredMacFile != null) {
+            buildList(scriptLines.size + 3) {
+                add("d=\"\$HOME/Downloads\"; f=\"\$d/${option.targetFileName}\"; o=\"\$d/$restoredMacFile\"")
+                add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
+                addAll(scriptLines)
+                add("EOF_AK")
+            }
+        } else {
+            scriptLines
+        }
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始离线部署脚本：${option.targetFileName}（共 ${lines.size} 行，速度 ${speedLevel} 档）"
+            "开始离线部署脚本：${restoredMacFile ?: option.targetFileName}（共 ${lines.size} 行，速度 ${speedLevel} 档）"
         )
 
         val generation = ++outputGeneration
@@ -321,7 +336,7 @@ class OutputSessionController(
             countdownSec = 3,
             sent = 0,
             total = lines.size,
-            taskTitle = "释放 ${option.targetFileName}",
+            taskTitle = if (restoredMacFile != null) "自动部署 $restoredMacFile" else "释放 ${option.targetFileName}",
             unitLabel = "行",
             deviceLabel = targetDevice
         )
@@ -405,7 +420,12 @@ class OutputSessionController(
                         if ((index + 1) % 2 == 0) delay(50L)
                     }
                 }
-                finishOutput(generation, true, "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行")
+                val doneMessage = if (restoredMacFile != null) {
+                    "已自动落盘 ~/Downloads/$restoredMacFile！请在访达中双击启动"
+                } else {
+                    "脚本释放完成！请保存为 ${option.targetFileName} 并双击运行"
+                }
+                finishOutput(generation, true, doneMessage)
             } catch (_: CancellationException) {
                 if (generation == outputGeneration && !control.cancelled) {
                     finishOutput(generation, false, "脚本释放已中断")
