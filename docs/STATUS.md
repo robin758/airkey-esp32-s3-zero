@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-06  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `9695836` / Android `v4.2.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `e36a9bc` / Android `v4.2.1`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 SHA-256 校验）：
-> - 固件双 Profile（ESP-IDF `v5.2.2`，Commit `639bc74` / `145a994`）：Actions Run `47657447983`（`keyboard_only` + `bidirectional_hid`）
-> - Airkey 双向临床版 APK（`com.airkey.app` **v4.2.0 / versionCode 40047**，应用名 `Airkey`，Commit `145a994`）：Actions Run `47657447928`（2m56s）
-> - PC 单文件脚本、翻译钩子与 4 个离线引导脚本还原校验（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit/CoreGraphics + WebHID）：Actions Run `47657767444`（Commit `9695836`）
+> - 固件双 Profile（ESP-IDF `v5.2.2`，Commit `639bc74` / `145a994`，本次未改动沿用全绿）：Actions Run `47657447983`（`keyboard_only` + `bidirectional_hid`）
+> - Airkey 双向临床版 APK（`com.airkey.app` **v4.2.1 / versionCode 40048**，应用名 `Airkey`，Commit `c28212f`）：Actions Run `47660583414`（3m10s）
+> - PC 完整脚本 + 4 份极简离线引导脚本解压编译与运行时实测（`windows-latest` `cmd` + PS 5.1 C# 5.0 + `macos-latest` IOKit/CoreGraphics + WebHID）：Actions Run `47660690371`（Commit `e36a9bc`）
 
 ---
 
@@ -33,7 +33,7 @@
   - `tools/macos/Airkey_Clipboard_Mac.command`：macOS 双向剪贴板单文件助手（纯系统 `python3` + `ctypes` 调 `IOKit.framework`，零第三方依赖），支持后台瞬发粘贴与「快捷指令」绑定 `Control+Option+C` 回传剪贴板；
   - `tools/windows/Airkey_Hook_Win.bat`：Windows 纯键盘翻译钩子（免管理员，内嵌 `WH_KEYBOARD_LL` + 独立后台线程 `SendInput(KEYEVENTF_UNICODE)` + `dwExtraInfo=0x414B484B` 防回环 + `Esc`/1.5s 超时安全阀 + 32×32 Airkey 托盘图标），拦截 `F19 + Base32(UTF-8+CRC16) + F20` 直接上屏，彻底解决 Beta UTF-8 乱码与十六进制快捷键乱切，兼容纯键盘固件、双向固件与手机蓝牙直连；
   - `tools/macos/Airkey_Hook_Mac.command`：macOS 纯键盘翻译钩子（纯系统 `python3` + `CoreGraphics CGEventTap` + `CGEventKeyboardSetUnicodeString` ≤16 UniChar 防代理对拆分 + 首次自动引导「辅助功能」授权 + 超时自恢复），无需切换「Unicode 十六进制输入法」即可跨中文输入法直接打字；
-  - `scripts/gen_android_bootstrap_assets.py`：将 4 份 PC 单文件脚本全部封装为 100% 纯 ASCII、带 SHA-256 校验的自解压离线引导脚本打入 APK（`Deploy_Airkey_Win.bat` / `Deploy_Airkey_Mac.command` / `Deploy_Airkey_Hook_Win.bat` / `Deploy_Airkey_Hook_Mac.command`），移除已废弃的 `Airkey_Enable_Win_Hex.bat`；
+  - `scripts/gen_android_bootstrap_assets.py` + `scripts/offline_templates/*_Lite.*`：保留 `tools/` 完整可读版不变，专供离线键入部署生成 4 份极致精简的 100% 纯 ASCII + SHA-256 校验引导脚本打入 APK（Windows 改用裸 `DeflateStream`，体积均缩减约 57%–62%：`Deploy_Airkey_Win.bat` 7.5 KB / 89 行、`Deploy_Airkey_Hook_Win.bat` 5.0 KB / 62 行、`Deploy_Airkey_Mac.command` 5.3 KB / 63 行、`Deploy_Airkey_Hook_Mac.command` 4.9 KB / 60 行）；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
 - [x] **Airkey（原 CareKey Lite Clinical，Orion Material 3 Expressive）Android App（`android/` + 云端打包）**：
   - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`），支持 **4 Tab 临床分块工作台（输入 / 患者 / 收件箱 / 设置）** 与持久化记忆的 **3 Tab 极简快速输入模式**；内置三层可编辑临床模板树（科室 → 疾病谱 → 文书分类 → 分块模板，支持新增/重命名/复制衍生、模板块可选 AI 角色与上下文绑定及 SAF JSON 备份）、**病程 / 评估 / 沟通 / 其他 4 栏目按日期多条折叠时间轴**（含纯 M3 日历与表盘/键盘双模式 24h 时钟）、查房/日常/沟通/出院情况与医嘱预设底稿、入院统一语音采集 AI 拆块、首程/评估/沟通/出院诊疗经过全闭环 AI 生成与首程病例特点自动引用、**9 场景完全透明 AI 配置**（仅保留 DeepSeek 快捷预设）与编辑器「当前 AI 规则提示条（点击直达对应规则）」；
@@ -54,6 +54,9 @@
       - 彻底移除易误触快捷键的 Windows/macOS 十六进制模式及 `Airkey_Enable_Win_Hex.bat`，收敛为 **方案 B 极简 2 项编码**：`Windows · GBK（十进制）` (`UMOD:2`，默认中文 Win 零脚本) 与 `通用 · 钩子翻译（Win / Mac 零误触）` (`UMOD:4`，`F19 + Base32(UTF-8 + CRC16-BE) + F20`，全程无修饰键、无视 GBK/UTF-8 与 CapsLock/输入法)；双向瞬发粘贴在线时 UI 顶部提示自动绕过编码；
       - ESP32 固件（`bridge.c` 双 Profile 共享 `crc16_ccitt`，上报 `STATUS:CAPS=TEXTN,HOOK`，保留 `MAC_HEX` 静默兼容空操作，旧 NVS `umod=1` 平滑迁至 `4`）与手机直连蓝牙 HID（`TypingEngine.kt`）均完整实现钩子协议；
       - 新增 Win/Mac 单文件翻译钩子及 4 个纯 ASCII 离线部署包；离线部署期间自动临时切回明文态（`UMOD:2` + `ASCII_ALT:0`）并在结束后恢复用户原编码；自动系统识别更新为 `MAC → 通用 · 钩子翻译`、`WIN → Windows · GBK`。
+    - **离线 ASCII 引导脚本极致精简（~60% 瘦身）与老电脑记事本防卡顿节拍（`ef0c8b0` + `50281cb` + `c28212f` + `e36a9bc` / `v4.2.1`）**：
+      - 针对老旧 Windows 电脑记事本键入离线脚本中途卡顿的真机反馈，新增 4 份极简离线模板（保留 Overlapped I/O 缓冲钉住、CRC-16、IOKit 内存安全、防回环与 `Esc`/1.5s 安全阀，剥离 `--self-test`/GDI+ 绘图/长文案，Win 引导头改用 `DeflateStream` + 96 列折行），4 份资产全面压至 4.9–7.5 KB（60–89 行）；
+      - Android `OutputSessionController` + `BoardBleManager` 离线部署改用单批在途（`maxInFlight=1`）、每 2 行留 60ms 记事本 UI 微喘息，并补充关闭记事本「自动换行」与 `cmd copy con` 零卡顿提示。
 - [x] **真机反馈临床工作流/UI 升级 + 全栈 P0/P1/P2 深度审计修复与加固（`lite22-clinical`，云端 3 条 CI 已全绿）**：
   - **真机临床与 UI 精修**：彻底根治「评估/沟通/出院/其他」点「套用模板」因重复 ID 导致的闪退（迁移双层去重 + `itemsIndexed` 组合键）；升级首次病程诊疗计划、查房 5 块（增设「辅助检查」独立块）、日常病程 3 块默认底稿并启动无损自动迁移；实现入院/首程初步诊断自动同步与一键导入、查房一键导入首程诊断与鉴别、独立「依诊断生成诊断依据（场景 ⑤）」与「查房/日常病程分析计划生成（场景 ⑦）」；AI 配置页仅留 DeepSeek 预设并透明展示全部 7 场景触发入口/自动上下文/回填目标，修复标题截断；日期/时间选择器升级为纯 Compose Material 3 日历与 24h 时钟；
   - **固件**：移除重复注册 `ble_gap_event_listener_register` 修复 GAP/Indication 双触发竞态；限制 `MAX_CONNECTIONS=1`；超长行 `discard_until_eol` 丢弃残片；GBK 临床上下标安全降级（`SpO₂`/`kg/m²`/`•`/NBSP）；收紧 `STOP` 独立包识别、`REPORT_ID_KEYBOARD` 与 `strtok_r`；
@@ -66,14 +69,14 @@
 
 - **已在本机与云端 CI 验证**：
   - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `145a994`，Run `47657447928`，2m56s）：产出 `Airkey-Bidirectional-v4.2.0.apk`（`versionCode 40047`，6.1 MB，SHA-256 `ea3b08502f410e9c4bf407593111e8cf45ae9bd39a43b3437bad1369d423045a`）；
-    - **Build ESP32-S3-Zero Firmware**（Commit `639bc74` / `145a994`，Run `47657447983`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `5d129b8cc722174bb991dcabb6e55614b10af5929b02d972e34bc3aa943b6076`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（SHA-256 `f870db62ea7dc5d6c0bc4bf32987f7864e2a97bec46068f12408435de9ebcae7`）；
-    - **Verify PC Scripts**（Commit `9695836`，Run `47657767444`）：`windows-latest`（`Airkey_Clipboard_Win.bat` 与 `Airkey_Hook_Win.bat` 双 `--self-test` + 2 个 Windows 离线引导脚本 `fc /b` 逐字节校验）与 `macos-latest`（`Airkey_Clipboard_Mac.command` 与 `Airkey_Hook_Mac.command` 双 `--self-test` + 2 个 macOS 离线引导脚本 `cmp -s` + 4 个资产纯 ASCII/CRLF + WebHID CRC16）全绿；并已在本地用 `clang` 交叉校验固件 C Base32+CRC16 编码与 Python 钩子解码逐字节一致。
+    - **Build Airkey Android APK**（Commit `c28212f`，Run `47660583414`，3m10s）：产出 `Airkey-Bidirectional-v4.2.1.apk`（`versionCode 40048`，6.0 MB，SHA-256 `f8d8b2a7ab348ccf0059d5b0fee9df1c425fed6aa53da2dcb61e76bf6c16be90`）；
+    - **Build ESP32-S3-Zero Firmware**（Commit `639bc74` / `145a994`，Run `47657447983`，本次未改动沿用全绿）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `5d129b8cc722174bb991dcabb6e55614b10af5929b02d972e34bc3aa943b6076`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（SHA-256 `f870db62ea7dc5d6c0bc4bf32987f7864e2a97bec46068f12408435de9ebcae7`）；
+    - **Verify PC Scripts**（Commit `e36a9bc`，Run `47660690371`）：`windows-latest`（完整版双 `--self-test` + 2 个极简离线引导脚本解压 `fc /b` + PS 5.1 C# 5.0 真实编译与 `AKC`/`AKH` 运行时协议/安全阀测试）与 `macos-latest`（完整版双 `--self-test` + 2 个极简离线引导脚本解压 `cmp -s` + 运行时协议/IOKit/CoreGraphics 测试 + 纯 ASCII/CRLF + WebHID CRC16）全绿。
 - **实测问题排查与已知环境限制**：
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持纯 ASCII 离线键入部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法直接上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
   - **尚未在 ESP32-S3-Zero 真机上烧录最新 `keyboard_only` / `bidirectional_hid` 固件并完成 `UMOD:4` 钩子翻译、1000Hz 极速打字、瞬发粘贴与纯硬件 OS 识别实机联调**；
-  - 尚未在真实 Android 手机上安装 `Airkey-Bidirectional-v4.2.0.apk` 验证全部临床流程与手机直连蓝牙 HID 钩子打字，亦尚未在真实 Windows 10/11（GBK 与 Beta UTF-8）、macOS 与 Android 手机之间完成端到端翻译钩子、双向剪贴板回传与 4 个离线引导脚本的真机验收。
+  - 尚未在真实 Android 手机上安装 `Airkey-Bidirectional-v4.2.1.apk` 验证全部临床流程、老旧 Windows 电脑记事本新版极简脚本离线部署与手机直连蓝牙 HID 钩子打字，亦尚未在真实 Windows 10/11（GBK 与 Beta UTF-8）、macOS 与 Android 手机之间完成端到端翻译钩子、双向剪贴板回传实机验收。
 
 ---
 
@@ -81,7 +84,7 @@
 
 1. **刷机与装 App**：
    - 将最新 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（或纯键盘场景刷 `keyboard_only`）通过 `https://espressif.github.io/esptool-js/` 从偏移 `0x0` 刷入板子（或本地 `./scripts/flash_zero.sh`）；
-   - 安装最新 `Airkey-Bidirectional-v4.2.0.apk`（`com.airkey.app` / `versionCode 40047`，可直接覆盖旧版），核验极简 2 项编码设置、顶部速切胶囊（`GBK·5档` / `钩子·5档`）、双链路状态药丸、4 项离线部署脚本抽屉与全 9 场景临床工作流。
+   - 安装最新 `Airkey-Bidirectional-v4.2.1.apk`（`com.airkey.app` / `versionCode 40048`，可直接覆盖旧版），核验极简 2 项编码设置、顶部速切胶囊（`GBK·5档` / `钩子·5档`）、双链路状态药丸、4 项极简离线部署脚本抽屉（4.9–7.5 KB）与全 9 场景临床工作流。
 2. **纯键盘翻译钩子 & GBK 双路径验证（手机 → 电脑）**：
    - **Windows 默认 GBK 裸机**：选 `Windows · GBK（十进制）`，测试记事本 / Word / HIS 中英混排与 `SpO₂`/`kg/m²`/`•` 降级；
    - **Windows Beta UTF-8（或任意应用防快捷键乱切）**：运行 `Airkey_Hook_Win.bat`（托盘出现 Airkey 图标），手机选 `通用 · 钩子翻译`，在记事本 / Edge / Word / 中文输入法状态下连续输入多行病历、标点、上下标与 Emoji，验证零误触、零乱码、急停/按 `Esc` 立即释放不锁键；

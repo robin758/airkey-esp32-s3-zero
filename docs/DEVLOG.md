@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-06（续四）｜离线 ASCII 引导脚本极致精简（~60% 瘦身）与老电脑记事本防卡顿节拍（Commits `ef0c8b0` + `50281cb` + `c28212f` + `e36a9bc` / `v4.2.1`）
+
+- **真机反馈背景**：在配置较老的 Windows 电脑上通过记事本离线接收 `Deploy_Airkey_Win.bat`（原 18.2 KB / 249 行）时，传到一半出现卡顿并等待较久才输完。根因系 ① 离线脚本体积过大（打包了 `--self-test`、GDI+ 手绘图标与长文案）且 ② 经典 Win32 记事本在高频 `2-in-flight` 连续灌字与自动换行状态下易发生 UI 重绘队列积压。
+- **极致精简离线模板（`scripts/offline_templates/*_Lite.*` + `scripts/gen_android_bootstrap_assets.py`）**：
+  - 保留 `tools/` 目录下 4 份完整可读源码不动；另建 4 份极简离线模板，完整保留所有核心防崩溃加固（Windows `FILE_FLAG_OVERLAPPED` + `GCHandle` 钉住 + `CancelIoEx`/`GetOverlappedResult`、CRC-16、`WH_KEYBOARD_LL` 防回环 + `Esc`/1.5s 安全阀 + `BalloonTipText` 非空保护；macOS `IOKit CFRetain/CFRelease`、`CGEventTap` 超时自恢复与 ≤16 `UniChar` 代理对安全分片），剥离 `--self-test`/`--ping`/`--once`、70 行 GDI+ 手绘图标（改用 `SystemIcons.Application`）及冗余长文案；
+  - Windows 引导头由 `GZipStream` 改为裸 `DeflateStream`（显式 `[IO.Compression.CompressionMode]0` 消除 PS 5.1 构造函数重载歧义）+ 96 列折行，4 份纯 ASCII 资产全线大幅瘦身：
+    - `Deploy_Airkey_Win.bat`：`18,207` 字符 / `249` 行 → **`7,563` 字符 / `89` 行**（`-58.5%`）；
+    - `Deploy_Airkey_Hook_Win.bat`：`12,346` 字符 / `173` 行 → **`4,983` 字符 / `62` 行**（`-59.6%`）；
+    - `Deploy_Airkey_Mac.command`：`13,793` 字符 / `194` 行 → **`5,252` 字符 / `63` 行**（`-61.9%`）；
+    - `Deploy_Airkey_Hook_Mac.command`：`11,365` 字符 / `163` 行 → **`4,904` 字符 / `60` 行**（`-56.8%`）。
+- **Android 离线部署防卡顿与升版 `v4.2.1`（`BoardBleManager.kt` / `OutputSessionController.kt` / `ExpressiveSheets.kt` / `build.gradle`）**：
+  - `streamCommandsPipelined()` 新增可选 `interBatchDelayMs`（普通正文默认 `0L` 零影响）；`launchOfflineScriptDeploy` 改用单批在途（`maxInFlight = 1`）、每批 ≤ 2 行（~200 ASCII 字节）且批间留 **60ms 微喘息**（旧固件逐行回退路径每 2 行留 50ms），并在部署步骤中提示取消记事本「格式 → 自动换行」或改用 `cmd copy con` 零卡顿接收；
+  - `android/app/build.gradle` 递增至 `versionName "4.2.1"` / `versionCode 40048`。
+- **云端 CI 升级与验证结果**：
+  - 升级 `.github/workflows/verify-tools.yml`：不仅运行 `tools/` 4 份完整版 `--self-test`，还直接在 `windows-latest`（PS 5.1 `Add-Type` 编译 + `AKC`/`AKH` 运行时协议/结构体大小/安全阀断言）与 `macos-latest`（`IOKit`/`CoreGraphics` 符号与协议断言）实测解压还原出的 4 份极简离线脚本（踩坑修复：PS 5.1 内联测试块改用纯 ASCII Unicode 转义防无 BOM 编码误读）；
+  - `Verify PC Scripts`（Commit `e36a9bc`，Run `47660690371`）：全绿（Mac 9s / Win 14s）；
+  - `Build Airkey Android APK`（Commit `c28212f`，Run `47660583414`，3m10s）：`Airkey-Bidirectional-v4.2.1.apk`（6.0 MB，SHA-256 `f8d8b2a7ab348ccf0059d5b0fee9df1c425fed6aa53da2dcb61e76bf6c16be90`），已拉回本机 `dist/` 并经 `shasum -a 256 -c` 校验 `OK`（固件本次未改动，沿用全绿 Run `47657447983`；待老旧 Windows 真机实测新版离线部署流畅度）。
+
+---
+
 ## 2026-12-06（续三）｜跨平台纯键盘「翻译钩子」与极简 2 项编码方案（Commits `e3e7515` + `639bc74` + `145a994` + `9695836` / `v4.2.0`）
 
 - **架构决策与痛点根治（方案 B · 极简 2 项编码）**：
