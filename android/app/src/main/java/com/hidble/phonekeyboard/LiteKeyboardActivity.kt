@@ -69,6 +69,10 @@ import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
 import com.hidble.phonekeyboard.ui.expressive.StatusTone
 import com.hidble.phonekeyboard.ui.expressive.TemplateLibraryScreen
+import com.hidble.phonekeyboard.ui.pet.PetMotionMode
+import com.hidble.phonekeyboard.ui.pet.PetSignalSnapshot
+import com.hidble.phonekeyboard.ui.pet.PetSkins
+import com.hidble.phonekeyboard.ui.pet.PixelPetDockOverlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -253,6 +257,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
     private var paletteId by mutableStateOf(PcClipboardStore.DEFAULT_PALETTE_ID)
     private var dynamicColor by mutableStateOf(false)
+    private var pixelPetEnabled by mutableStateOf(true)
+    private var pixelPetMotionMode by mutableIntStateOf(PetMotionMode.ROAM.code)
     private var pcGuideCompleted by mutableStateOf(true)
 
     private var phoneHidState by mutableStateOf(KeyboardSnapshot())
@@ -487,7 +493,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Box(Modifier.fillMaxSize()) {
-                        val dockBottomPadding = PaddingValues(bottom = if (imeVisible) 12.dp else 92.dp)
+                        val dockBottomPadding = PaddingValues(
+                            bottom = when {
+                                imeVisible -> 12.dp
+                                pixelPetEnabled -> 112.dp
+                                else -> 92.dp
+                            }
+                        )
+                        var pillWidthPx by remember { mutableIntStateOf(0) }
+                        var pillTopFromBottomPx by remember { mutableIntStateOf(0) }
 
                         // 第一层：主 Tab 内容
                         AnimatedContent(
@@ -813,6 +827,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         themeMode = themeMode,
                                         paletteId = paletteId,
                                         dynamicColor = dynamicColor,
+                                        pixelPetEnabled = pixelPetEnabled,
+                                        pixelPetMotionMode = pixelPetMotionMode,
                                         logCount = runtimeLogs.size,
                                         logErrorCount = runtimeLogs.count { it.level == LogLevel.ERROR },
                                         templateDeptCount = departments.size,
@@ -869,7 +885,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         },
                                         onSelectThemeMode = { applyThemeMode(it) },
                                         onToggleDynamicColor = { applyDynamicColor(it) },
-                                        onSelectPalette = { applyPalette(it) }
+                                        onSelectPalette = { applyPalette(it) },
+                                        onTogglePixelPet = { applyPixelPetEnabled(it) },
+                                        onSelectPixelPetMotionMode = { applyPixelPetMotionMode(it) }
                                     )
                                 }
                             }
@@ -886,9 +904,54 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 selectedTab = vm.selectedTab,
                                 minimalMode = minimalMode,
                                 hasUnreadInbox = hasUnreadInbox,
-                                onSelectTab = { switchToTab(it) }
+                                onSelectTab = { switchToTab(it) },
+                                onPillMetricsChanged = { w, topFromBottom ->
+                                    pillWidthPx = w
+                                    pillTopFromBottomPx = topFromBottom
+                                }
                             )
                         }
+
+                        // 底部药丸上沿像素小橘猫（只读状态联动，仅本体 48×48dp 响应轻点与拖拽）
+                        val petSignals = remember(
+                            boardState.connected,
+                            boardState.usbMounted,
+                            boardState.pcPasteReady,
+                            boardState.clipboardSubscribed,
+                            phoneHidState.connected,
+                            silentReconnecting,
+                            instantPasteEnabled,
+                            outputProgress.active,
+                            outputProgress.paused,
+                            vm.aiPolishing,
+                            vm.aiBatchBusyScope,
+                            banner.tone,
+                            latestClip?.id
+                        ) {
+                            PetSignalSnapshot(
+                                connected = boardState.connected || phoneHidState.connected,
+                                reconnecting = silentReconnecting,
+                                usbMounted = if (boardState.connected) boardState.usbMounted else null,
+                                pcPasteReady = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
+                                clipboardSubscribed = boardState.connected && boardState.clipboardSubscribed,
+                                typingActive = outputProgress.active,
+                                typingPaused = outputProgress.paused,
+                                lastOutputSucceeded = banner.tone == StatusTone.SUCCESS,
+                                aiBusy = vm.aiPolishing || vm.aiBatchBusyScope != null,
+                                hasErrorAlert = banner.tone == StatusTone.DANGER,
+                                latestClipId = latestClip?.id ?: 0L
+                            )
+                        }
+                        PixelPetDockOverlay(
+                            enabled = pixelPetEnabled,
+                            visible = !imeVisible && !hasFullscreenOverlay,
+                            pausedByOverlay = vm.hasActiveModalOverlay,
+                            motionMode = PetMotionMode.fromCode(pixelPetMotionMode),
+                            skin = PetSkins.ORANGE_CAT,
+                            signals = petSignals,
+                            pillWidthPx = pillWidthPx,
+                            pillTopFromBottomPx = pillTopFromBottomPx
+                        )
 
                         // 第二层：患者全屏病历详情与标准 Markdown 导出界面
                         if (inspectingPatient != null) {
@@ -1390,6 +1453,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         themeMode = PcClipboardStore.getThemeMode(this)
         paletteId = PcClipboardStore.getPaletteId(this)
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
+        pixelPetEnabled = PcClipboardStore.isPixelPetEnabled(this)
+        pixelPetMotionMode = PcClipboardStore.getPixelPetMotionMode(this)
         pcGuideCompleted = PcClipboardStore.isPcGuideCompleted(this)
         clipboardItems = PcClipboardStore.allItems()
         clipboardLastError = PcClipboardStore.lastError()
@@ -1617,6 +1682,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
             PcClipboardStore.setDynamicColorEnabled(this, false)
         }
         PcClipboardStore.setPaletteId(this, id)
+    }
+
+    private fun applyPixelPetEnabled(enabled: Boolean) {
+        pixelPetEnabled = enabled
+        PcClipboardStore.setPixelPetEnabled(this, enabled)
+    }
+
+    private fun applyPixelPetMotionMode(mode: Int) {
+        val safe = PetMotionMode.fromCode(mode).code
+        pixelPetMotionMode = safe
+        PcClipboardStore.setPixelPetMotionMode(this, safe)
     }
 
     // ==================== 导出与日志 ====================

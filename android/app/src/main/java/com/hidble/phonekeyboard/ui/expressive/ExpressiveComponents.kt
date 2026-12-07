@@ -25,10 +25,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,6 +82,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -864,10 +868,26 @@ fun OrionFloatingPillDock(
     minimalMode: Boolean,
     hasUnreadInbox: Boolean,
     onSelectTab: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPillMetricsChanged: (pillWidthPx: Int, pillTopFromBottomPx: Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
+    val density = LocalDensity.current
+    val navBarBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val dockVerticalPadPx = with(density) { 12.dp.roundToPx() }
+    var measuredPillWidthPx by remember { mutableIntStateOf(0) }
+    var measuredPillHeightPx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(measuredPillWidthPx, measuredPillHeightPx, navBarBottomPx, dockVerticalPadPx) {
+        if (measuredPillWidthPx > 0 && measuredPillHeightPx > 0) {
+            onPillMetricsChanged(
+                measuredPillWidthPx,
+                navBarBottomPx + dockVerticalPadPx + measuredPillHeightPx
+            )
+        }
+    }
+
     val items = remember(minimalMode) {
         if (minimalMode) {
             listOf(
@@ -896,6 +916,10 @@ fun OrionFloatingPillDock(
     ) {
         Surface(
             modifier = Modifier
+                .onSizeChanged { size ->
+                    measuredPillWidthPx = size.width
+                    measuredPillHeightPx = size.height
+                }
                 .shadow(
                     elevation = 10.dp,
                     shape = CircleShape,

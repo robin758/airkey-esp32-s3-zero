@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LaptopMac
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SyncAlt
@@ -85,6 +86,9 @@ import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
+import com.hidble.phonekeyboard.ui.pet.PetMotionMode
+import com.hidble.phonekeyboard.ui.pet.PetSkins
+import com.hidble.phonekeyboard.ui.pet.PixelPetPreviewTile
 import kotlin.math.roundToInt
 
 enum class SettingsSubPage(
@@ -94,7 +98,7 @@ enum class SettingsSubPage(
     CONNECTION("连接与硬件诊断", "蓝牙双链路、硬件诊断与本次运行日志"),
     TYPING("打字、编码与速度", "中文输入模式、10 档速度、瞬发粘贴与防误触"),
     CLIPBOARD("双向剪贴板", "BLE 0x1237 接收控制、自动复制与电脑助手"),
-    APPEARANCE("外观与主题", "明暗模式、Material You 与精选调色板")
+    APPEARANCE("外观与主题", "明暗模式、调色板与像素陪伴宠物")
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -117,6 +121,8 @@ fun SettingsTabScreen(
     themeMode: Int,
     paletteId: String,
     dynamicColor: Boolean,
+    pixelPetEnabled: Boolean = true,
+    pixelPetMotionMode: Int = PetMotionMode.ROAM.code,
     logCount: Int,
     logErrorCount: Int,
     templateDeptCount: Int,
@@ -147,7 +153,9 @@ fun SettingsTabScreen(
     onOpenClipboardScript: () -> Unit = onOpenOfflineScriptDeploy,
     onSelectThemeMode: (Int) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
-    onSelectPalette: (String) -> Unit
+    onSelectPalette: (String) -> Unit,
+    onTogglePixelPet: (Boolean) -> Unit = {},
+    onSelectPixelPetMotionMode: (Int) -> Unit = {}
 ) {
     AnimatedContent(
         targetState = activeSubPage,
@@ -168,6 +176,7 @@ fun SettingsTabScreen(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor,
+                pixelPetEnabled = pixelPetEnabled,
                 logErrorCount = logErrorCount,
                 templateDeptCount = templateDeptCount,
                 templateDiseaseCount = templateDiseaseCount,
@@ -232,11 +241,15 @@ fun SettingsTabScreen(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor,
+                pixelPetEnabled = pixelPetEnabled,
+                pixelPetMotionMode = pixelPetMotionMode,
                 bottomPadding = bottomPadding,
                 onBack = onCloseSubPage,
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleDynamicColor = onToggleDynamicColor,
-                onSelectPalette = onSelectPalette
+                onSelectPalette = onSelectPalette,
+                onTogglePixelPet = onTogglePixelPet,
+                onSelectPixelPetMotionMode = onSelectPixelPetMotionMode
             )
         }
     }
@@ -257,6 +270,7 @@ private fun SettingsHomeOverview(
     themeMode: Int,
     paletteId: String,
     dynamicColor: Boolean,
+    pixelPetEnabled: Boolean = true,
     logErrorCount: Int,
     templateDeptCount: Int,
     templateDiseaseCount: Int,
@@ -310,7 +324,7 @@ private fun SettingsHomeOverview(
         else -> "接收已开启 · 仅存至收件箱"
     }
 
-    val appearanceSummary = remember(themeMode, paletteId, dynamicColor) {
+    val appearanceSummary = remember(themeMode, paletteId, dynamicColor, pixelPetEnabled) {
         val modeName = when (themeMode) {
             PcClipboardStore.THEME_DUSK -> "暮灰"
             PcClipboardStore.THEME_DARK -> "深色"
@@ -323,7 +337,7 @@ private fun SettingsHomeOverview(
         } else {
             ExpressivePalettes.byId(paletteId).name
         }
-        "$modeName · $palName"
+        if (pixelPetEnabled) "$modeName · $palName · 小橘猫" else "$modeName · $palName"
     }
 
     val pcGuideSubtitle = when {
@@ -1094,11 +1108,15 @@ private fun SettingsAppearanceSubPage(
     themeMode: Int,
     paletteId: String,
     dynamicColor: Boolean,
+    pixelPetEnabled: Boolean,
+    pixelPetMotionMode: Int,
     bottomPadding: PaddingValues,
     onBack: () -> Unit,
     onSelectThemeMode: (Int) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
-    onSelectPalette: (String) -> Unit
+    onSelectPalette: (String) -> Unit,
+    onTogglePixelPet: (Boolean) -> Unit,
+    onSelectPixelPetMotionMode: (Int) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -1270,6 +1288,117 @@ private fun SettingsAppearanceSubPage(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        OrionSection(title = "像素陪伴宠物") {
+            OrionToggleRow(
+                title = "底部像素小橘猫",
+                subtitle = "停靠在底部悬浮导航栏上沿，随连接、打字、AI 与剪贴板状态互动，支持轻点看状态与手指拎起拖拽",
+                checked = pixelPetEnabled,
+                onCheckedChange = onTogglePixelPet,
+                icon = Icons.Rounded.Pets,
+                iconAccent = ExpressiveAccents.Orange,
+                iconShape = ExpressiveShapes.Cookie6Sided
+            )
+
+            AnimatedVisibility(
+                visible = pixelPetEnabled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(cs.surfaceContainerLow)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(cs.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PixelPetPreviewTile(
+                                skin = PetSkins.ORANGE_CAT,
+                                animate = pixelPetEnabled,
+                                size = 44.dp
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = PetSkins.ORANGE_CAT.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = "打字快敲 · AI 思考 · 收剪贴板欢呼 · 空闲打盹 · 拎起可拖拽回落",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                    }
+
+                    val activeMotion = PetMotionMode.fromCode(pixelPetMotionMode)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerHigh)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PetMotionMode.entries.forEach { mode ->
+                            val selected = activeMotion == mode
+                            val bg by animateColorAsState(
+                                if (selected) cs.primaryContainer else Color.Transparent,
+                                label = "pet_motion_bg_${mode.code}"
+                            )
+                            val fg by animateColorAsState(
+                                if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                label = "pet_motion_fg_${mode.code}"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(bg)
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.Tab
+                                    ) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectPixelPetMotionMode(mode.code)
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = fg
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = activeMotion.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
                 }
             }
         }

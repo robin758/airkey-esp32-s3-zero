@@ -220,6 +220,25 @@ class LiteWorkspaceViewModel(
     var pendingTemplateImportPreview by mutableStateOf<TemplateImportPreview?>(null)
     var showStopOutputBackDialog by mutableStateOf(false)
 
+    /** 任意底部抽屉或确认对话框展开时为 true，供装饰性动效暂停省电 */
+    val hasActiveModalOverlay: Boolean
+        get() = showQuickModeSheet ||
+            showOfflineDeploySheet ||
+            outputController.debugReportState != null ||
+            addDatedRecordStage != null ||
+            editingCourseGroup != null ||
+            templateSubSheet != null ||
+            inspectingClipItem != null ||
+            showClearInboxConfirm ||
+            phraseEditorIndex != null ||
+            showPatientSwitcher ||
+            blockTitleSheetMode != null ||
+            patientMetaSheetMode != null ||
+            pendingDangerAction != null ||
+            pendingAiFillConfirm != null ||
+            pendingTemplateImportPreview != null ||
+            showStopOutputBackDialog
+
     // AI 单块/极简润色状态（按目标作用域隔离）
     var aiPolishing by mutableStateOf(false)
         private set

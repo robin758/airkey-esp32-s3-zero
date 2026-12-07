@@ -65,6 +65,9 @@ object PcClipboardStore {
     private const val KEY_MINIMAL_MODE = "lite_minimal_mode"
     private const val KEY_MINIMAL_DRAFT = "lite_minimal_draft_text"
     private const val KEY_PC_GUIDE_COMPLETED = "pc_setup_guide_completed_v1"
+    private const val KEY_PIXEL_PET_ENABLED = "pixel_pet_enabled_v1"
+    private const val KEY_PIXEL_PET_MOTION_MODE = "pixel_pet_motion_mode_v1"
+    private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
     private const val MAX_CLIP_CHUNKS = 2048
@@ -355,6 +358,53 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_PC_GUIDE_COMPLETED, completed)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 底部像素陪伴宠物开关（默认开启，仅存低频外观偏好） */
+    fun isPixelPetEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PIXEL_PET_ENABLED, true)
+
+    fun setPixelPetEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_PIXEL_PET_ENABLED, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 像素宠物行为模式：0 = 漫步互动（默认），1 = 安静停靠 */
+    fun getPixelPetMotionMode(context: Context): Int =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_PIXEL_PET_MOTION_MODE, 0)
+            .coerceIn(0, 1)
+
+    fun setPixelPetMotionMode(context: Context, mode: Int) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_PIXEL_PET_MOTION_MODE, mode.coerceIn(0, 1))
+            .apply()
+        notifyListeners()
+    }
+
+    fun getPixelPetSkinId(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PIXEL_PET_SKIN_ID, "orange_cat")
+            ?.takeIf { it.isNotBlank() }
+            ?: "orange_cat"
+
+    fun setPixelPetSkinId(context: Context, skinId: String) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PIXEL_PET_SKIN_ID, skinId)
             .apply()
         notifyListeners()
     }
