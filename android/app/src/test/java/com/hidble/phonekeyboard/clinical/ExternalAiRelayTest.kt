@@ -276,7 +276,7 @@ class ExternalAiRelayTest {
                         promptText = "20字以内",
                         prefillContent = false,
                         aiSceneMode = AiSceneModes.BLOCK_POLISH,
-                        aiContextFlags = emptySet()
+                        aiContextFlags = listOf(AiContextFlags.ADMISSION)
                     )
                 ),
                 targets = listOf(
