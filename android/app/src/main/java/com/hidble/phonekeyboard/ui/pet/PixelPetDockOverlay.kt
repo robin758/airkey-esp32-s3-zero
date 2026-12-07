@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -77,6 +78,8 @@ import kotlin.math.roundToInt
 private val PET_DISPLAY_SIZE = 48.dp
 private val PET_GROUNDING_OVERLAP = 3.dp
 private val PILL_CORNER_SAFE_INSET = 10.dp
+private val PET_DRAG_LIFT_ABOVE_FINGER = 56.dp
+private const val PET_DRAG_LIFT_SCALE = 1.15f
 
 /** 夜间深色/纯黑 OLED 下轻柔降亮，避免像素小猫在夜班屏幕过于刺眼 */
 private val NIGHT_DIM_FILTER: ColorFilter by lazy {
@@ -134,7 +137,10 @@ fun PixelPetDockOverlay(
 
     val dropDeltaX = remember(skin.id) { Animatable(0f) }
     val dropDeltaY = remember(skin.id) { Animatable(0f) }
+    val dragLiftY = remember(skin.id) { Animatable(0f) }
+    val dragScale = remember(skin.id) { Animatable(1f) }
     var dropAnimJob by remember(skin.id) { mutableStateOf<Job?>(null) }
+    var liftAnimJob by remember(skin.id) { mutableStateOf<Job?>(null) }
 
     var containerWidthPx by remember { mutableIntStateOf(0) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -143,6 +149,7 @@ fun PixelPetDockOverlay(
     val petSizePx = with(density) { PET_DISPLAY_SIZE.toPx() }
     val groundingOverlapPx = with(density) { PET_GROUNDING_OVERLAP.toPx() }
     val pillCornerInsetPx = with(density) { PILL_CORNER_SAFE_INSET.toPx() }
+    val dragLiftPx = with(density) { PET_DRAG_LIFT_ABOVE_FINGER.toPx() }
     val edgeMarginPx = with(density) { 8.dp.toPx() }
     val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
@@ -182,7 +189,10 @@ fun PixelPetDockOverlay(
     // 主帧调度循环：仅在可见、无弹窗遮挡、资源已就绪且 Activity 处于 RESUMED 时运行
     LaunchedEffect(lifecycleOwner, visible, pausedByOverlay, sheet) {
         if (!visible || pausedByOverlay || sheet == null) {
+            liftAnimJob?.cancel()
             dropAnimJob?.cancel()
+            dragLiftY.snapTo(0f)
+            dragScale.snapTo(1f)
             dropDeltaX.snapTo(0f)
             dropDeltaY.snapTo(0f)
             engine.onDragCancel(SystemClock.uptimeMillis())
@@ -200,6 +210,7 @@ fun PixelPetDockOverlay(
                     delay(engine.suggestedNextDelayMs())
                 }
             } finally {
+                liftAnimJob?.cancel()
                 engine.onDragCancel(SystemClock.uptimeMillis())
                 renderState = engine.snapshot()
             }
@@ -208,6 +219,7 @@ fun PixelPetDockOverlay(
 
     DisposableEffect(engine) {
         onDispose {
+            liftAnimJob?.cancel()
             dropAnimJob?.cancel()
             engine.onDragCancel(SystemClock.uptimeMillis())
         }
@@ -319,11 +331,36 @@ fun PixelPetDockOverlay(
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
 
                                             val startXCarry = dropDeltaX.value
-                                            val startYCarry = dropDeltaY.value
+                                            val startYCarry = dropDeltaY.value + dragLiftY.value
                                             dropAnimJob?.cancel()
+                                            liftAnimJob?.cancel()
                                             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                                 dropDeltaX.snapTo(0f)
                                                 dropDeltaY.snapTo(0f)
+                                                dragLiftY.snapTo(0f)
+                                            }
+                                            // 拎起时平滑浮升至指尖上方 56dp 并微放大，彻底避开拇指遮挡
+                                            liftAnimJob = coroutineScope.launch {
+                                                coroutineScope {
+                                                    launch {
+                                                        dragLiftY.animateTo(
+                                                            targetValue = -dragLiftPx,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.68f,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
+                                                        )
+                                                    }
+                                                    launch {
+                                                        dragScale.animateTo(
+                                                            targetValue = PET_DRAG_LIFT_SCALE,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.72f,
+                                                                stiffness = Spring.StiffnessMedium
+                                                            )
+                                                        )
+                                                    }
+                                                }
                                             }
 
                                             val now = SystemClock.uptimeMillis()
@@ -338,7 +375,8 @@ fun PixelPetDockOverlay(
                                                 petSizePx = petSizePx,
                                                 statusBarTopPx = currentStatusTop,
                                                 navBarBottomPx = currentNavBottom,
-                                                edgeMarginPx = edgeMarginPx
+                                                edgeMarginPx = edgeMarginPx,
+                                                extraTopClearancePx = dragLiftPx
                                             )
                                             renderState = engine.snapshot()
                                         }
@@ -355,7 +393,8 @@ fun PixelPetDockOverlay(
                                                 petSizePx = petSizePx,
                                                 statusBarTopPx = currentStatusTop,
                                                 navBarBottomPx = currentNavBottom,
-                                                edgeMarginPx = edgeMarginPx
+                                                edgeMarginPx = edgeMarginPx,
+                                                extraTopClearancePx = dragLiftPx
                                             )
                                             renderState = engine.snapshot()
                                         }
@@ -364,15 +403,23 @@ fun PixelPetDockOverlay(
 
                                 val endNow = SystemClock.uptimeMillis()
                                 if (dragging && cancelled) {
+                                    liftAnimJob?.cancel()
+                                    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        dragLiftY.snapTo(0f)
+                                        dragScale.snapTo(1f)
+                                    }
                                     engine.onDragCancel(endNow)
                                     renderState = engine.snapshot()
                                 } else if (dragging) {
                                     val drop = engine.onDragEnd(endNow)
+                                    val releaseLiftY = dragLiftY.value
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    liftAnimJob?.cancel()
                                     dropAnimJob?.cancel()
                                     dropAnimJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        dragLiftY.snapTo(0f)
                                         dropDeltaX.snapTo(drop.releaseTotalXPx - drop.landedTrackXPx)
-                                        dropDeltaY.snapTo(drop.releaseOffsetYPx)
+                                        dropDeltaY.snapTo(drop.releaseOffsetYPx + releaseLiftY)
                                         coroutineScope {
                                             launch {
                                                 dropDeltaX.animateTo(
@@ -388,6 +435,15 @@ fun PixelPetDockOverlay(
                                                     targetValue = 0f,
                                                     animationSpec = spring(
                                                         dampingRatio = 0.56f,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                )
+                                            }
+                                            launch {
+                                                dragScale.animateTo(
+                                                    targetValue = 1f,
+                                                    animationSpec = spring(
+                                                        dampingRatio = 0.72f,
                                                         stiffness = Spring.StiffnessMedium
                                                     )
                                                 )
@@ -412,7 +468,14 @@ fun PixelPetDockOverlay(
                     frameIndex = renderState.frameIndex,
                     facingRight = renderState.facingRight,
                     dimForNight = !isLight,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = dragLiftY.value
+                            scaleX = dragScale.value
+                            scaleY = dragScale.value
+                            clip = false
+                        }
                 )
             }
         }
@@ -429,7 +492,8 @@ private fun applyClampedDragDelta(
     petSizePx: Float,
     statusBarTopPx: Float,
     navBarBottomPx: Float,
-    edgeMarginPx: Float
+    edgeMarginPx: Float,
+    extraTopClearancePx: Float = 0f
 ) {
     val halfW = if (containerWidthPx > 0) {
         (containerWidthPx / 2f - petSizePx / 2f - edgeMarginPx).coerceAtLeast(0f)
@@ -438,7 +502,8 @@ private fun applyClampedDragDelta(
     }
     val safePillTop = if (pillTopFromBottomPx > 0) pillTopFromBottomPx.toFloat() else (navBarBottomPx + 180f)
     val maxUpPx = if (containerHeightPx > 0) {
-        (containerHeightPx - safePillTop - petSizePx - statusBarTopPx - edgeMarginPx).coerceAtLeast(0f)
+        (containerHeightPx - safePillTop - petSizePx - statusBarTopPx - edgeMarginPx - extraTopClearancePx)
+            .coerceAtLeast(0f)
     } else {
         600f
     }
