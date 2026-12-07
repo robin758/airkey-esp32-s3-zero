@@ -8,7 +8,7 @@ done
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKCM###
-import ctypes,fcntl,os,select,subprocess,sys,tempfile,threading,time
+import ctypes,fcntl,os,select,signal,subprocess,sys,tempfile,threading,time
 from collections import deque
 VID,PID,UP=0x303A,0x4012,0xFF00
 EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail"}
@@ -129,24 +129,29 @@ class Hid:
   while s.pq:o.append(s.pq.popleft())
   if len(s.rq)>32:s.rq.clear()
   return o
- def send(s,t):
+ def send(s,t,renew=False):
   if not t:return False,"Empty"
   u=t.encode("utf-8")
   if len(u)>32768:return False,"Too large"
-  for at in range(2):
-   s.rq.clear();mid=s.mid();c=crc16(u);s.wf(mkf(1,mid,len(u)))
-   sr=s.rsp(mid,2.0)
-   if not sr:return False,"No ACK"
-   if sr[1]!=0:
-    if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-    return False,EM.get(sr[1],f"Err {sr[1]}")
-   for sq,off in enumerate(range(0,len(u),58)):s.wf(mkf(2,mid,sq,u[off:off+58]))
-   s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(35.0,max(10.0,10.0+len(u)/1000.0)))
-   if not fr:return False,"Timeout"
-   if fr[1]==1:return True,f"OK {len(t)}"
-   if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-   return False,EM.get(fr[1],f"Err {fr[1]}")
-  return False,"Fail"
+  if renew and len(u)>2048:
+   try:s.hello(45)
+   except:pass
+  try:
+   for at in range(2):
+    s.rq.clear();mid=s.mid();c=crc16(u);s.wf(mkf(1,mid,len(u)))
+    sr=s.rsp(mid,2.0)
+    if not sr:return False,"No ACK"
+    if sr[1]!=0:
+     if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+     return False,EM.get(sr[1],f"Err {sr[1]}")
+    for sq,off in enumerate(range(0,len(u),58)):s.wf(mkf(2,mid,sq,u[off:off+58]))
+    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(35.0,max(10.0,10.0+len(u)/1000.0)))
+    if not fr:return False,"Timeout"
+    if fr[1]==1:return True,f"OK {len(t)}"
+    if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+    return False,EM.get(fr[1],f"Err {fr[1]}")
+   return False,"Fail"
+  finally:s.pq.clear()
 def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
 def rclip():
  try:return subprocess.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv(),timeout=2.0).stdout.decode("utf-8","replace")
@@ -171,6 +176,7 @@ def cmdc():
   g.CGEventSetFlags.argtypes=[ctypes.c_void_p,ctypes.c_uint64];g.CGEventPost.argtypes=[ctypes.c_uint32,ctypes.c_void_p];f.CFRelease.argtypes=[ctypes.c_void_p]
   dl=time.monotonic()+0.35
   while time.monotonic()<dl and (g.CGEventSourceFlagsState(0)&0xC0000):time.sleep(0.015)
+  pv=rclip()
   sr=g.CGEventSourceCreate(1)
   try:
    for dn in(True,False):
@@ -178,7 +184,8 @@ def cmdc():
     if ev:g.CGEventSetFlags(ev,0x100000);g.CGEventPost(0,ev);f.CFRelease(ev)
   finally:
    if sr:f.CFRelease(sr)
-  time.sleep(0.14)
+  pdl=time.monotonic()+0.28;time.sleep(0.06)
+  while time.monotonic()<pdl and rclip()==pv:time.sleep(0.03)
  except:pass
 class HKID(ctypes.Structure):_fields_=[("s",ctypes.c_uint32),("i",ctypes.c_uint32)]
 class ETS(ctypes.Structure):_fields_=[("c",ctypes.c_uint32),("k",ctypes.c_uint32)]
@@ -230,18 +237,21 @@ def main():
   except Exception as e:print(e,file=sys.stderr);return 2
  lk=None
  try:
-  fd=os.open(os.path.join(tempfile.gettempdir(),"airkey_clipboard_mac.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+  fd=os.open(os.path.join(tempfile.gettempdir(),f"airkey_clipboard_mac_{os.getuid()}.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
   lk=os.fdopen(fd,"r+");fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except OSError:
   if lk:lk.close()
   print("Airkey macOS Sync already running.",flush=True);return 0
+ st=[False]
+ for sg in(signal.SIGINT,signal.SIGTERM):signal.signal(sg,lambda *_:st.__setitem__(0,True))
+ if hasattr(signal,"SIGHUP"):signal.signal(signal.SIGHUP,lambda *_:st.__setitem__(0,True))
  hk=HK();hok=hk.open();ax=axok()
  print("Airkey macOS Sync Ready ([Ctrl+Opt+C] global send, [s] send clip, [q] quit).",flush=True)
  if hok and not ax:print("Tip: Cmd+C then Ctrl+Opt+C to send (or enable Accessibility for Terminal for 1-step copy+send).",flush=True)
  elif not hok:print("Warn: Ctrl+Opt+C unavailable (use [s] + Enter).",flush=True)
  h=None;asm=PA();hb=tr=ht=0.0
  try:
-  while True:
+  while not st[0]:
    now=time.monotonic()
    if h is None:
     if now-tr>=1.5:
@@ -267,7 +277,7 @@ def main():
     if h:
      try:
       if axok():cmdc()
-      ok,m=h.send(rclip());print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
+      ok,m=h.send(rclip(),True);asm.R();hb=time.monotonic();print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
      except Exception as e:
       print(f"[OFFLINE] {e}",flush=True);ntf("Airkey Offline",str(e))
       if h:h.close();h=None
@@ -279,7 +289,7 @@ def main():
     ln=raw.strip().lower()
     if ln in("q","quit"):break
     if ln=="s" and h:
-     try:print(h.send(rclip())[1],flush=True)
+     try:print(h.send(rclip(),True)[1],flush=True);asm.R();hb=time.monotonic()
      except Exception as e:
       print(f"[OFFLINE] {e}",flush=True)
       if h:h.close();h=None

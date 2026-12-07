@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableDelayedExpansion
+setlocal
 set "AIRKEY_SELF=%~f0"
 set "AIRKEY_ARG1=%~1"
-if /i "!AIRKEY_ARG1!"=="--once" goto :run_fg
-if /i "!AIRKEY_ARG1!"=="--ping" goto :run_fg
-if /i "!AIRKEY_ARG1!"=="--self-test" goto :run_fg
+if /i "%AIRKEY_ARG1%"=="--once" goto :run_fg
+if /i "%AIRKEY_ARG1%"=="--ping" goto :run_fg
+if /i "%AIRKEY_ARG1%"=="--self-test" goto :run_fg
 
 :: 默认双击静默启动托盘（仅注册 Ctrl+Alt+C 一键复制并发送到手机）
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__AIRKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
@@ -398,6 +398,13 @@ namespace AirkeyClipboard
         {
             int size = Marshal.SizeOf(typeof(NativeOverlapped));
             IntPtr ptr = Marshal.AllocHGlobal(size);
+            ResetOverlapped(ptr, eventHandle);
+            return ptr;
+        }
+
+        private static void ResetOverlapped(IntPtr ptr, IntPtr eventHandle)
+        {
+            int size = Marshal.SizeOf(typeof(NativeOverlapped));
             for (int i = 0; i < size; i++)
             {
                 Marshal.WriteByte(ptr, i, 0);
@@ -405,7 +412,6 @@ namespace AirkeyClipboard
             NativeOverlapped ov = new NativeOverlapped();
             ov.EventHandle = eventHandle;
             Marshal.StructureToPtr(ov, ptr, false);
-            return ptr;
         }
 
         private static bool WriteFrame(SafeFileHandle handle, int outReportLen, byte[] frame64, int timeoutMs)
@@ -472,12 +478,11 @@ namespace AirkeyClipboard
             public int Read(int timeoutMs, out byte[] frame64)
             {
                 frame64 = null;
-                if (_disposed) return -1;
+                if (_disposed || _ovPtr == IntPtr.Zero) return -1;
                 _evt.Reset();
                 IntPtr evtHandle = _evt.SafeWaitHandle.DangerousGetHandle();
-                Marshal.FreeHGlobal(_ovPtr);
-                _ovPtr = AllocOverlapped(evtHandle);
-                uint read;
+                ResetOverlapped(_ovPtr, evtHandle);
+                uint read = 0;
                 bool ok = ReadFile(_handle, _pin.AddrOfPinnedObject(), (uint)_buf.Length, out read, _ovPtr);
                 if (!ok)
                 {
@@ -487,11 +492,18 @@ namespace AirkeyClipboard
                     if (wait != WAIT_OBJECT_0)
                     {
                         CancelIoEx(_handle, _ovPtr);
-                        uint ignored;
-                        GetOverlappedResult(_handle, _ovPtr, out ignored, true);
-                        return 0;
+                        uint lateRead = 0;
+                        bool completed = GetOverlappedResult(_handle, _ovPtr, out lateRead, true);
+                        if (!completed || lateRead < FRAME_SIZE + 1)
+                        {
+                            return 0;
+                        }
+                        read = lateRead;
                     }
-                    if (!GetOverlappedResult(_handle, _ovPtr, out read, false)) return -1;
+                    else if (!GetOverlappedResult(_handle, _ovPtr, out read, false))
+                    {
+                        return -1;
+                    }
                 }
                 if (read >= FRAME_SIZE + 1)
                 {
@@ -562,11 +574,12 @@ namespace AirkeyClipboard
                         if (wait != WAIT_OBJECT_0)
                         {
                             CancelIoEx(handle, ovPtr);
-                            uint ignored;
-                            GetOverlappedResult(handle, ovPtr, out ignored, true);
-                            return 0;
+                            uint lateRead = 0;
+                            bool completed = GetOverlappedResult(handle, ovPtr, out lateRead, true);
+                            if (!completed || lateRead < FRAME_SIZE + 1) return 0;
+                            read = lateRead;
                         }
-                        if (!GetOverlappedResult(handle, ovPtr, out read, false)) return -1;
+                        else if (!GetOverlappedResult(handle, ovPtr, out read, false)) return -1;
                     }
                     if (read >= FRAME_SIZE + 1)
                     {
@@ -614,11 +627,12 @@ namespace AirkeyClipboard
                                 if (wait != WAIT_OBJECT_0)
                                 {
                                     CancelIoEx(handle, ovPtr);
-                                    uint ignored;
-                                    GetOverlappedResult(handle, ovPtr, out ignored, true);
-                                    return null;
+                                    uint lateRead = 0;
+                                    bool completed = GetOverlappedResult(handle, ovPtr, out lateRead, true);
+                                    if (!completed || lateRead < FRAME_SIZE + 1) return null;
+                                    read = lateRead;
                                 }
-                                if (!GetOverlappedResult(handle, ovPtr, out read, false)) return null;
+                                else if (!GetOverlappedResult(handle, ovPtr, out read, false)) return null;
                             }
                             if (read >= FRAME_SIZE + 1 && buf[1] == MAGIC_RSP)
                             {
@@ -1199,6 +1213,12 @@ namespace AirkeyClipboard
         {
             _stopListener = true;
             UnregisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND);
+            // 先等待后台监听线程退出，避免其晚于退租包再补发 Hello(12) 导致 12s 假在线
+            if (_pasteThread != null)
+            {
+                try { _pasteThread.Join(1200); } catch { }
+                _pasteThread = null;
+            }
             try
             {
                 int outLen, inLen;
@@ -1292,7 +1312,8 @@ namespace AirkeyClipboard
                             }
                             if (res.IsComplete && res.Utf8Bytes != null)
                             {
-                                string text = Encoding.UTF8.GetString(res.Utf8Bytes);
+                                string text = Encoding.UTF8.GetString(res.Utf8Bytes)
+                                    .Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
                                 bool copied = false;
                                 if (!_stopListener && !this.IsDisposed && this.IsHandleCreated)
                                 {
@@ -1383,10 +1404,18 @@ namespace AirkeyClipboard
 
                     uint seqBefore = GetClipboardSequenceNumber();
                     INPUT[] copyDown = new INPUT[] { MakeKeyInput(VK_CONTROL, false), MakeKeyInput(VK_C, false) };
-                    SendInput((uint)copyDown.Length, copyDown, cbInp);
+                    uint downSent = SendInput((uint)copyDown.Length, copyDown, cbInp);
                     Thread.Sleep(25);
                     INPUT[] copyUp = new INPUT[] { MakeKeyInput(VK_C, true), MakeKeyInput(VK_CONTROL, true) };
-                    SendInput((uint)copyUp.Length, copyUp, cbInp);
+                    uint upSent = SendInput((uint)copyUp.Length, copyUp, cbInp);
+                    if (downSent < (uint)copyDown.Length || upSent < (uint)copyUp.Length)
+                    {
+                        SafeBeginInvoke(new Action(delegate
+                        {
+                            ShowBalloon("无法自动复制（UIPI 拦截）", "前台窗口为管理员权限，请先手动按 Ctrl+C 后右键托盘发送。", ToolTipIcon.Warning);
+                        }));
+                        return;
+                    }
 
                     // 轮询剪贴板序号，一旦复制完成立即读取（最多等 300ms）
                     int poll = 0;

@@ -26,6 +26,7 @@ import com.hidble.phonekeyboard.clinical.ExternalAiApp
 import com.hidble.phonekeyboard.clinical.ExternalAiDispatchChoice
 import com.hidble.phonekeyboard.clinical.ExternalAiLaunchResult
 import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayPersistence
 import com.hidble.phonekeyboard.clinical.ExternalAiRelayTarget
 import com.hidble.phonekeyboard.clinical.ExternalAiReturnPreview
 import com.hidble.phonekeyboard.clinical.PendingExternalAiRelay
@@ -240,11 +241,44 @@ class LiteWorkspaceViewModel(
     var showStopOutputBackDialog by mutableStateOf(false)
 
     // 外部 AI App 接力状态（快捷选 App 面板 / 等待回程任务 / 回程预览确认 / 无挂起接力时的系统分享接收）
+    private var relayAppContext: Context? = null
     var pendingExternalAiPickerRequest by mutableStateOf<PendingExternalAiPickerRequest?>(null)
     var pendingExternalAiRelay by mutableStateOf<PendingExternalAiRelay?>(null)
         private set
     var pendingExternalAiReturn by mutableStateOf<ExternalAiReturnPreview?>(null)
     var incomingStandaloneShareText by mutableStateOf<String?>(null)
+
+    private fun updatePendingExternalAiRelay(context: Context?, next: PendingExternalAiRelay?) {
+        val app = context?.applicationContext ?: relayAppContext
+        if (app != null) relayAppContext = app
+        pendingExternalAiRelay = next
+        if (app != null) {
+            if (next != null) ExternalAiRelayPersistence.save(app, next)
+            else ExternalAiRelayPersistence.clear(app)
+        }
+    }
+
+    /** 冷启动/重建后恢复磁盘暂存的未过期接力任务，防止国产 ROM 杀后台丢失 JSON 拆块上下文 */
+    fun restorePersistedExternalAiRelay(context: Context) {
+        val app = context.applicationContext
+        relayAppContext = app
+        if (pendingExternalAiRelay == null) {
+            val restored = ExternalAiRelayPersistence.loadValid(app)
+            if (restored != null) {
+                pendingExternalAiRelay = restored
+            }
+        }
+    }
+
+    /** 清理超过 30 分钟的过期挂起接力，避免顶部悬浮条永久驻留或继续读取剪贴板 */
+    fun pruneExpiredExternalAiRelay(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val relay = pendingExternalAiRelay ?: return false
+        if (nowMs - relay.createdAtMs > ExternalAiRelayHelper.AUTO_DETECT_MAX_AGE_MS) {
+            cancelPendingExternalAiRelay()
+            return true
+        }
+        return false
+    }
 
     /** 任意底部抽屉或确认对话框展开时为 true，供装饰性动效暂停省电 */
     val hasActiveModalOverlay: Boolean
@@ -458,6 +492,15 @@ class LiteWorkspaceViewModel(
             activeRelayTarget.blockId in removedBlockIds
         ) {
             cancelPendingExternalAiRelay()
+        } else if (activeRelayTarget is ExternalAiRelayTarget.FirstCourseGenerate &&
+            activeRelayTarget.patientId == patientId
+        ) {
+            val stillHasGroup = PatientNotesStore.state.value.patients
+                .firstOrNull { it.id == patientId }
+                ?.blocks?.any { it.courseGroupId == activeRelayTarget.groupId } == true
+            if (!stillHasGroup) {
+                cancelPendingExternalAiRelay()
+            }
         }
     }
 
@@ -587,19 +630,19 @@ class LiteWorkspaceViewModel(
             }
 
             is ExternalAiLaunchResult.LaunchedViaShare -> {
-                pendingExternalAiRelay = relay
+                updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
                 onToast("已复制并发送至 ${launchRes.appLabel}，生成后点「复制」或「分享回 Airkey」", true)
             }
 
             is ExternalAiLaunchResult.LaunchedViaAppMain -> {
-                pendingExternalAiRelay = relay
+                updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
                 onToast("提示词已复制并打开 ${launchRes.appLabel}，粘贴发送后复制回复切回即可", true)
             }
 
             is ExternalAiLaunchResult.OpenedSystemChooser -> {
-                pendingExternalAiRelay = relay
+                updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
                 val msg = if (launchRes.fallbackFromAppLabel != null) {
                     "未检测到本机安装 ${launchRes.fallbackFromAppLabel}，已复制提示词并打开系统分享"
@@ -610,17 +653,20 @@ class LiteWorkspaceViewModel(
             }
 
             ExternalAiLaunchResult.CopiedOnly -> {
-                pendingExternalAiRelay = relay
+                updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
                 onToast("提示词已复制（${request.promptText.length} 字），粘贴到任意 AI App 后复制回复切回即可", true)
             }
         }
     }
 
-    /** 切回前台获得窗口焦点时，静默检查剪贴板是否已有新的外部 AI 回复 */
+    /** 切回前台获得窗口焦点时，静默检查剪贴板是否已有新的外部 AI 回复（排除自身与电脑回传剪贴板） */
     fun tryAutoDetectExternalAiClipboardReply(clipboardText: String) {
         if (pendingExternalAiReturn != null) return
+        if (pruneExpiredExternalAiRelay()) return
         val relay = pendingExternalAiRelay ?: return
+        val fp = ExternalAiRelayHelper.computeTextFingerprint(clipboardText)
+        if (fp == PcClipboardStore.lastAutoCopiedFingerprint) return
         if (!ExternalAiRelayHelper.shouldAutoPromptClipboardReply(relay, clipboardText)) return
         pendingExternalAiReturn = ExternalAiRelayHelper.buildReturnPreview(
             relay = relay,
@@ -698,15 +744,16 @@ class LiteWorkspaceViewModel(
     fun dismissExternalAiReturn(rememberClipAsDismissed: Boolean = true) {
         val preview = pendingExternalAiReturn
         if (rememberClipAsDismissed && preview != null) {
-            pendingExternalAiRelay = pendingExternalAiRelay?.copy(
+            val updated = pendingExternalAiRelay?.copy(
                 dismissedClipFingerprint = preview.replyFingerprint
             )
+            updatePendingExternalAiRelay(null, updated)
         }
         pendingExternalAiReturn = null
     }
 
     fun cancelPendingExternalAiRelay() {
-        pendingExternalAiRelay = null
+        updatePendingExternalAiRelay(null, null)
         pendingExternalAiReturn = null
     }
 
@@ -729,6 +776,7 @@ class LiteWorkspaceViewModel(
             return
         }
         preAiBackup = (patientId to blockId) to block.content
+        invalidateOverlappingBatchUndo(patientId, blockId)
         val nextContent = if (append && block.content.isNotBlank()) {
             "${block.content.trimEnd()}\n\n$text"
         } else {
@@ -765,7 +813,7 @@ class LiteWorkspaceViewModel(
                     onToast("回填内容为空，请重新复制或编辑", false)
                     return
                 }
-                preQuickAiBackup = target.backupText
+                preQuickAiBackup = textValue.text.ifBlank { target.backupText }
                 textValue = TextFieldValue(finalText, TextRange(finalText.length))
                 cancelPendingExternalAiRelay()
                 onToast("已回填 ${relay.targetAppLabel} 结果，可核对后发送到电脑", false)
@@ -809,6 +857,7 @@ class LiteWorkspaceViewModel(
                     )
                 } else {
                     preAiBackup = (target.patientId to target.blockId) to latestBlock.content
+                    invalidateOverlappingBatchUndo(target.patientId, target.blockId)
                 }
                 PatientNotesStore.updateBlock(
                     context = app,
@@ -840,7 +889,10 @@ class LiteWorkspaceViewModel(
                     parsedByKeyOrTitle = parsedMap,
                     overwriteExisting = overwrite
                 )
-                batchUndoPatch = patch
+                if (patch != null) {
+                    batchUndoPatch = patch
+                }
+                blockExternalSyncVersion++
                 cancelPendingExternalAiRelay()
                 onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 个入院分块，请逐块核对", true)
             }
@@ -864,11 +916,27 @@ class LiteWorkspaceViewModel(
                     generatedByKeyOrTitle = parsedMap,
                     overwriteExisting = overwrite
                 )
-                batchUndoPatch = patch
+                if (patch != null) {
+                    batchUndoPatch = patch
+                }
+                blockExternalSyncVersion++
                 cancelPendingExternalAiRelay()
-                val syncTip = if (target.fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
-                onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 项首程核心块$syncTip", true)
+                if (updated == 0 && patch == null) {
+                    onToast("目标首程记录已不存在或均已保留现有内容", true)
+                } else {
+                    val syncTip = if (target.fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
+                    onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 项首程核心块$syncTip", true)
+                }
             }
+        }
+    }
+
+    private fun invalidateOverlappingBatchUndo(patientId: String, blockId: String) {
+        val patch = batchUndoPatch ?: return
+        if (patch.patientId == patientId &&
+            (blockId in patch.previousContents || blockId in patch.addedBlockIds)
+        ) {
+            batchUndoPatch = null
         }
     }
 
@@ -1786,6 +1854,7 @@ class LiteWorkspaceViewModel(
         val patch = batchUndoPatch ?: return
         PatientNotesStore.applyBatchUndoPatch(context.applicationContext, patch)
         batchUndoPatch = null
+        blockExternalSyncVersion++
         onToast("已增量撤销本次 AI 写入，其余手动修改已保留", false)
     }
 

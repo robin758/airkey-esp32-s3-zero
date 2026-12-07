@@ -177,6 +177,8 @@
     let msgSeq = 0;
     let pendingWaiter = null;
     let busy = false;
+    let connecting = false;
+    let sessionGen = 0;
     const DEFAULT_META_HTML = '请先刷入 <code>bidirectional_hid</code> 固件并插好 USB-C，再点击「连接 ESP32 Raw HID」。';
 
     const $ = (id) => document.getElementById(id);
@@ -299,7 +301,7 @@
 
     function updateButtons() {
       const connected = Boolean(device && device.opened);
-      $("btnConnect").disabled = busy;
+      $("btnConnect").disabled = busy || connecting;
       $("btnPing").disabled = !connected || busy;
       $("btnDisconnect").disabled = !connected;
       $("btnSendText").disabled = !connected || busy;
@@ -314,6 +316,9 @@
     }
 
     async function doConnect() {
+      if (connecting || busy) return;
+      connecting = true;
+      updateButtons();
       try {
         const list = await navigator.hid.requestDevice({
           filters: [{ vendorId: VID, productId: PID, usagePage: USAGE_PAGE }],
@@ -322,29 +327,35 @@
         if (device && device.opened) await doDisconnect();
         const selected = list[0];
         await selected.open();
+        sessionGen++;
         device = selected;
         device.addEventListener("inputreport", onInputReport);
         setStatus("ok", "USB 已连接");
         $("deviceMeta").textContent = `已连接：${device.productName || "Airkey Dual HID"} (VID=0x${device.vendorId.toString(16)}, PID=0x${device.productId.toString(16)})`;
         log(`已打开 WebHID 设备: ${device.productName}`);
+        connecting = false;
         updateButtons();
         await doPing();
       } catch (err) {
         device = null;
-        updateButtons();
         log(`连接失败: ${err.message}`);
+      } finally {
+        connecting = false;
+        updateButtons();
       }
     }
 
     async function doDisconnect() {
+      sessionGen++;
       clearPendingWaiter("设备已断开");
       if (!device) return;
-      try {
-        device.removeEventListener("inputreport", onInputReport);
-        if (device.opened) await device.close();
-      } catch (_) {}
+      const old = device;
       device = null;
       busy = false;
+      try {
+        old.removeEventListener("inputreport", onInputReport);
+        if (old.opened) await old.close();
+      } catch (_) {}
       setStatus("", "未连接");
       $("deviceMeta").innerHTML = DEFAULT_META_HTML;
       updateButtons();
@@ -353,18 +364,21 @@
 
     async function doPing() {
       if (!device || !device.opened || busy) return;
+      const myGen = sessionGen;
+      const dev = device;
       busy = true;
       updateButtons();
       try {
         const msgId = nextMsgId();
         const waiter = waitResponse(msgId, 2000);
         try {
-          await device.sendReport(0, buildFrame(CMD_PING, msgId));
+          await dev.sendReport(0, buildFrame(CMD_PING, msgId));
         } catch (sendErr) {
           clearPendingWaiter();
           throw sendErr;
         }
         const rsp = await waiter;
+        if (myGen !== sessionGen) return;
         const ble = Boolean(rsp.flags & 0x01);
         const sub = Boolean(rsp.flags & 0x02);
         const typing = Boolean(rsp.flags & 0x04);
@@ -381,11 +395,15 @@
           log(`PING WARN: USB 正常，但手机 BLE 尚未连接${extra}`);
         }
       } catch (err) {
-        setStatus("warn", "PING 失败");
-        log(`PING 错误: ${err.message}`);
+        if (myGen === sessionGen) {
+          setStatus("warn", "PING 失败");
+          log(`PING 错误: ${err.message}`);
+        }
       } finally {
-        busy = false;
-        updateButtons();
+        if (myGen === sessionGen) {
+          busy = false;
+          updateButtons();
+        }
       }
     }
 
@@ -396,6 +414,8 @@
       const utf8 = new TextEncoder().encode(text);
       if (utf8.length > MAX_BYTES) { log(`发送失败：${utf8.length} 字节超过 32 KB 上限`); return; }
 
+      const myGen = sessionGen;
+      const dev = device;
       busy = true;
       updateButtons();
       const t0 = performance.now();
@@ -403,20 +423,23 @@
       const crc = crc16Ccitt(utf8);
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
+          if (myGen !== sessionGen || !dev.opened) return;
           const msgId = attempt === 0 ? firstMsgId : nextMsgId();
           const startWait = waitResponse(msgId, 2000);
           try {
-            await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+            await dev.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
           } catch (sendErr) {
             clearPendingWaiter();
             throw sendErr;
           }
           const startRsp = await startWait;
+          if (myGen !== sessionGen || !dev.opened) return;
           if (startRsp.status !== RSP_ACK_OK) {
             const retryable = [RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY].includes(startRsp.status);
             if (retryable && attempt === 0) {
               log(`START 暂遇 ${describeErr(startRsp)}，自动重试一次…`);
               await new Promise((r) => setTimeout(r, 220));
+              if (myGen !== sessionGen || !dev.opened) return;
               continue;
             }
             log(`START 被拒: ${describeErr(startRsp)}`);
@@ -425,20 +448,23 @@
 
           let seq = 0;
           for (let off = 0; off < utf8.length; off += PAYLOAD_MAX) {
+            if (myGen !== sessionGen || !dev.opened) return;
             const chunk = utf8.subarray(off, Math.min(off + PAYLOAD_MAX, utf8.length));
-            await device.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
+            await dev.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
             seq++;
           }
 
+          if (myGen !== sessionGen || !dev.opened) return;
           const finalTimeout = Math.min(35000, Math.max(10000, 10000 + utf8.length));
           const endWait = waitResponse(msgId, finalTimeout);
           try {
-            await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
+            await dev.sendReport(0, buildFrame(CMD_END, msgId, crc));
           } catch (sendErr) {
             clearPendingWaiter();
             throw sendErr;
           }
           const finalRsp = await endWait;
+          if (myGen !== sessionGen) return;
           const ms = Math.round(performance.now() - t0);
           if (finalRsp.status === RSP_OK_SENT) {
             log(`发送成功: ${text.length} 字 (${utf8.length} B, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
@@ -448,16 +474,21 @@
           if (retryable && attempt === 0) {
             log(`发送暂遇 ${describeErr(finalRsp)}，自动重试一次…`);
             await new Promise((r) => setTimeout(r, 220));
+            if (myGen !== sessionGen || !dev.opened) return;
             continue;
           }
           log(`发送失败: ${describeErr(finalRsp)}`);
           return;
         }
       } catch (err) {
-        log(`发送异常: ${err.message}`);
+        if (myGen === sessionGen) {
+          log(`发送异常: ${err.message}`);
+        }
       } finally {
-        busy = false;
-        updateButtons();
+        if (myGen === sessionGen) {
+          busy = false;
+          updateButtons();
+        }
       }
     }
 
@@ -470,7 +501,9 @@
 
     navigator.hid?.addEventListener("disconnect", (e) => {
       if (device && e.device === device) {
+        sessionGen++;
         clearPendingWaiter("USB 设备已拔出");
+        try { device.removeEventListener("inputreport", onInputReport); } catch (_) {}
         device = null;
         busy = false;
         setStatus("", "USB 已拔出");

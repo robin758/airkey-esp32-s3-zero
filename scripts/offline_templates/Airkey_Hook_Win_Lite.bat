@@ -7,7 +7,7 @@ exit /b 0
 ###AKH###
 $ErrorActionPreference="Stop"
 $cs=@'
-using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
+using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.IO;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
 namespace AKH{
 public static class C{
 public const string A="abcdefghijklmnopqrstuvwxyz234567";
@@ -26,15 +26,16 @@ try{t=U.GetString(r,0,n);return true;}catch{return false;}
 public sealed class F{
 volatile bool rx;long ts;readonly StringBuilder b=new StringBuilder(256);
 public bool Rx{get{return rx;}}
-public void R(){rx=false;ts=0;b.Length=0;}
+public bool RxAt(long now){if(!rx)return false;long t=Interlocked.Read(ref ts);return t<=0||now-t<=1500;}
+public void R(){rx=false;Interlocked.Exchange(ref ts,0);b.Length=0;}
 public bool K(uint vk,long now,out string p){
-p=null;if(rx&&ts>0&&now-ts>1500)R();
-if(vk==0x82){b.Length=0;rx=true;ts=now;return true;}
+p=null;long pt=Interlocked.Read(ref ts);if(rx&&pt>0&&now-pt>1500)R();
+if(vk==0x82){b.Length=0;rx=true;Interlocked.Exchange(ref ts,now);return true;}
 if(vk==0x83){if(rx){p=b.ToString();R();}return true;}
 if(!rx)return false;
 if(vk==0x1B){R();return false;}
 char m=vk>=0x41&&vk<=0x5A?(char)('a'+(vk-0x41)):(vk>=0x32&&vk<=0x37?(char)('2'+(vk-0x32)):'\0');
-if(m!='\0'){if(b.Length<8192)b.Append(m);else R();ts=now;return true;}
+if(m!='\0'){if(b.Length<8192){b.Append(m);Interlocked.Exchange(ref ts,now);}else R();return true;}
 R();return false;
 }
 }
@@ -46,28 +47,36 @@ public static readonly UIntPtr M=new UIntPtr(0x414B484Bu);
 [StructLayout(LayoutKind.Sequential)]struct KI{public ushort v,s;public uint f,t;public UIntPtr e;}
 [StructLayout(LayoutKind.Sequential)]struct HI{public uint m;public ushort l,h;}
 [DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint n,INP[] p,int cb);
+[DllImport("user32.dll")]static extern short GetAsyncKeyState(int v);
+static bool ModBusy(){return((GetAsyncKeyState(0x10)&0x8000)!=0)||((GetAsyncKeyState(0x12)&0x8000)!=0)||((GetAsyncKeyState(0x5B)&0x8000)!=0)||((GetAsyncKeyState(0x5C)&0x8000)!=0);}
 public static int Sz(){return Marshal.SizeOf(typeof(INP));}
 static INP Vk(ushort v,ushort sc,bool u){INP i=new INP();i.t=1;i.u.k.v=v;i.u.k.s=sc;i.u.k.f=u?2u:0u;i.u.k.e=M;return i;}
 static INP Uc(char c,bool u){INP i=new INP();i.t=1;i.u.k.s=c;i.u.k.f=u?6u:4u;i.u.k.e=M;return i;}
 public static string Nc(string raw){return string.IsNullOrEmpty(raw)?"":raw.Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");}
 public static bool Cv(){
+for(int w=0;w<240&&ModBusy();w+=15)Thread.Sleep(15);
+if(ModBusy())return false;
 int cb=Sz();
-if(SendInput(1,new INP[]{Vk(0x11,0x1D,false)},cb)<1)return false;
+if(SendInput(1,new INP[]{Vk(0xA2,0x1D,false)},cb)<1)return false;
 Thread.Sleep(5);
-if(SendInput(1,new INP[]{Vk(0x56,0x2F,false)},cb)<1){SendInput(1,new INP[]{Vk(0x11,0x1D,true)},cb);return false;}
-Thread.Sleep(15);SendInput(1,new INP[]{Vk(0x56,0x2F,true)},cb);
-Thread.Sleep(5);SendInput(1,new INP[]{Vk(0x11,0x1D,true)},cb);return true;
+if(SendInput(1,new INP[]{Vk(0x56,0x2F,false)},cb)<1){SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb);return false;}
+Thread.Sleep(15);bool vu=SendInput(1,new INP[]{Vk(0x56,0x2F,true)},cb)>=1;
+Thread.Sleep(5);bool cu=SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb)>=1;
+if(!cu){Thread.Sleep(10);cu=SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb)>=1;}
+return vu&&cu;
 }
-public static bool Go(string raw){
+public static bool Go(string raw){return Go(raw,null);}
+public static bool Go(string raw,Func<bool> ab){
 if(string.IsNullOrEmpty(raw))return true;
 string s=raw.Replace("\r\n","\n").Replace("\r","\n");int cb=Sz();List<INP> q=new List<INP>(20);
 for(int i=0;i<s.Length;i++){
+if(ab!=null&&ab())return true;
 char c=s[i];
 if(c=='\n'){q.Add(Vk(0x0D,0x1C,false));q.Add(Vk(0x0D,0x1C,true));}
 else if(c=='\t'){q.Add(Vk(0x09,0x0F,false));q.Add(Vk(0x09,0x0F,true));}
 else if(char.IsHighSurrogate(c)&&i+1<s.Length&&char.IsLowSurrogate(s[i+1])){char l=s[++i];q.Add(Uc(c,false));q.Add(Uc(l,false));q.Add(Uc(l,true));q.Add(Uc(c,true));}
 else{q.Add(Uc(c,false));q.Add(Uc(c,true));}
-if(q.Count>=16){if(SendInput((uint)q.Count,q.ToArray(),cb)<(uint)q.Count)return false;q.Clear();Thread.Sleep(12);}
+if(q.Count>=16){if(SendInput((uint)q.Count,q.ToArray(),cb)<(uint)q.Count)return false;q.Clear();if(ab!=null&&ab())return true;Thread.Sleep(12);}
 }
 if(q.Count>0){if(SendInput((uint)q.Count,q.ToArray(),cb)<(uint)q.Count)return false;if(s.Length>=4)Thread.Sleep(8);}
 return true;
@@ -76,7 +85,7 @@ return true;
 public sealed class W:Form{
 delegate IntPtr HP(int n,IntPtr w,IntPtr l);
 [StructLayout(LayoutKind.Sequential)]struct KS{public uint vk,sc,fl,tm;public UIntPtr ex;}
-[DllImport("user32.dll")]static extern IntPtr SetWindowsHookEx(int id,HP fn,IntPtr m,uint t);
+[DllImport("user32.dll",SetLastError=true)]static extern IntPtr SetWindowsHookEx(int id,HP fn,IntPtr m,uint t);
 [DllImport("user32.dll")]static extern bool UnhookWindowsHookEx(IntPtr h);
 [DllImport("user32.dll")]static extern IntPtr CallNextHookEx(IntPtr h,int n,IntPtr w,IntPtr l);
 [DllImport("kernel32.dll",CharSet=CharSet.Auto)]static extern IntPtr GetModuleHandle(string m);
@@ -88,12 +97,12 @@ public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Opacity=0;Width=1;Height=1;
 hp=new HP(Cb);ContextMenuStrip cm=new ContextMenuStrip();
 si=new ToolStripMenuItem("OK:0 Drop:0 [Paced]");
-si.Click+=delegate{long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);Bal("Airkey Hook",(en?(pm?"Paste":"Paced"):"PAUSED")+" | OK:"+o+" Drop:"+d,ToolTipIcon.Info);};
+si.Click+=delegate{long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);Bal("Airkey Hook",(hh==IntPtr.Zero?"FAIL":(en?(pm?"Paste":"Paced"):"PAUSED"))+" | OK:"+o+" Drop:"+d,ToolTipIcon.Info);};
 tg=new ToolStripMenuItem("Hook ON"){Checked=true};
-tg.Click+=delegate{en=!en;if(!en){fm.R();Array.Clear(sw,0,256);}tg.Checked=en;tg.Text=en?"Hook ON":"Hook PAUSED";Rf();};
+tg.Click+=delegate{en=!en;if(!en){fm.R();Array.Clear(sw,0,256);string dm;while(q.TryDequeue(out dm)){}ev.Set();}tg.Checked=en;tg.Text=en?"Hook ON":"Hook PAUSED";Rf();};
 pi=new ToolStripMenuItem("Paste Mode (Ctrl+V)"){Checked=false};
 pi.Click+=delegate{pm=!pm;pi.Checked=pm;Rf();Bal(pm?"Paste Mode ON":"Paced Typing ON",pm?"Coalesced Ctrl+V for long HIS text (restores clipboard).":"Paced keyboard SendInput (no clipboard use).",ToolTipIcon.Info);};
-ToolStripMenuItem rh=new ToolStripMenuItem("Rehook");rh.Click+=delegate{Hook();};
+ToolStripMenuItem rh=new ToolStripMenuItem("Rehook");rh.Click+=delegate{int er;bool r=Hook(out er);Rf();Bal(r?"Rehook OK":"Rehook FAIL",r?"Hook restored.":"Win32="+er,r?ToolTipIcon.Info:ToolTipIcon.Error);};
 ToolStripMenuItem ex=new ToolStripMenuItem("Exit");ex.Click+=delegate{Close();};
 cm.Items.Add(si);cm.Items.Add(new ToolStripSeparator());cm.Items.Add(tg);cm.Items.Add(pi);cm.Items.Add(rh);cm.Items.Add(new ToolStripSeparator());cm.Items.Add(ex);
 cm.Opening+=delegate{Rf();};
@@ -102,7 +111,7 @@ tr.DoubleClick+=delegate{si.PerformClick();};
 }
 void Rf(){
 if(st||IsDisposed)return;
-long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);string md=en?(pm?"Paste":"Paced"):"PAUSED";
+long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);string md=hh==IntPtr.Zero?"FAIL":(en?(pm?"Paste":"Paced"):"PAUSED");
 si.Text="OK:"+o+" Drop:"+d+" ["+md+"]";
 string t="Airkey Hook["+md+"] OK:"+o+" D:"+d;tr.Text=t.Length>63?t.Substring(0,63):t;
 }
@@ -120,24 +129,49 @@ if(n-Interlocked.Read(ref ld)>=15000){Interlocked.Exchange(ref ld,n);Bal("Hook F
 void Uipi(){
 long n=swc.ElapsedMilliseconds;if(n-Interlocked.Read(ref lw)>=8000){Interlocked.Exchange(ref lw,n);Bal("UIPI Blocked","Target window is elevated (Admin).",ToolTipIcon.Warning);}
 }
-static bool Bk(out string t,out bool h){t=null;h=false;for(int i=0;i<6;i++){try{if(Clipboard.ContainsText()){t=Clipboard.GetText();h=true;}return true;}catch{Thread.Sleep(20);}}return false;}
-static bool Sc(string t,out uint sq){sq=0;try{Clipboard.SetDataObject(t,true,8,25);sq=GetClipboardSequenceNumber();return true;}catch{return false;}}
-static void Rs(ref bool hb,ref bool ht,ref string bt,uint sq,int rt){if(hb&&ht&&GetClipboardSequenceNumber()==sq){try{Clipboard.SetDataObject(bt,true,rt,25);}catch{}}hb=false;ht=false;bt=null;}
-void Inj(string tx,int fc){try{if(I.Go(tx)){Interlocked.Add(ref ok,fc);Up(false);}else{Interlocked.Add(ref dr,fc);Up(true);Uipi();}}catch{Interlocked.Add(ref dr,fc);Up(true);}}
-void Hook(){if(hh!=IntPtr.Zero){UnhookWindowsHookEx(hh);hh=IntPtr.Zero;}fm.R();Array.Clear(sw,0,256);hh=SetWindowsHookEx(13,hp,GetModuleHandle(null),0);}
-void OnSw(object s,SessionSwitchEventArgs e){if(e.Reason==SessionSwitchReason.SessionUnlock)try{BeginInvoke(new Action(Hook));}catch{}}
-void OnPw(object s,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume)try{BeginInvoke(new Action(Hook));}catch{}}
+static bool Bk(out string t,out bool h,out bool ok){
+t=null;h=false;ok=false;
+for(int i=0;i<6;i++){
+try{
+if(Clipboard.ContainsImage()||Clipboard.ContainsFileDropList()){ok=false;return true;}
+if(Clipboard.ContainsText()){t=Clipboard.GetText();h=true;ok=true;return true;}
+IDataObject d=Clipboard.GetDataObject();string[] fm=d!=null?d.GetFormats():null;
+ok=(fm==null||fm.Length==0);return true;
+}catch{Thread.Sleep(20);}
+}
+return false;
+}
+static bool Sc(string t,int rt,out uint sq){
+sq=0;
+try{
+DataObject d=new DataObject();d.SetText(t,TextDataFormat.UnicodeText);
+d.SetData("ExcludeClipboardContentFromMonitorProcessing",new MemoryStream(new byte[]{1}));
+d.SetData("CanIncludeInClipboardHistory",new MemoryStream(new byte[]{0,0,0,0}));
+d.SetData("CanUploadToCloudClipboard",new MemoryStream(new byte[]{0,0,0,0}));
+Clipboard.SetDataObject(d,true,rt,25);sq=GetClipboardSequenceNumber();return true;
+}catch{try{Clipboard.SetDataObject(t,true,rt,25);sq=GetClipboardSequenceNumber();return true;}catch{return false;}}
+}
+static void Rs(ref bool hb,ref bool ht,ref string bt,uint sq,int rt){
+if(hb&&GetClipboardSequenceNumber()==sq){
+if(ht&&bt!=null){uint ig;Sc(bt,rt,out ig);}
+else{try{Clipboard.Clear();}catch{}}
+}
+hb=false;ht=false;bt=null;
+}
+void Inj(string tx,int fc){try{if(I.Go(tx,delegate{return st||!en;})){if(!st&&en){Interlocked.Add(ref ok,fc);Up(false);}}else{Interlocked.Add(ref dr,fc);Up(true);Uipi();}}catch{Interlocked.Add(ref dr,fc);Up(true);}}
+bool Hook(out int er){er=0;if(st||IsDisposed)return false;if(hh!=IntPtr.Zero){UnhookWindowsHookEx(hh);hh=IntPtr.Zero;}fm.R();Array.Clear(sw,0,256);hh=SetWindowsHookEx(13,hp,GetModuleHandle(null),0);if(hh==IntPtr.Zero)er=Marshal.GetLastWin32Error();return hh!=IntPtr.Zero;}
+void OnSw(object s,SessionSwitchEventArgs e){if((e.Reason==SessionSwitchReason.SessionUnlock||e.Reason==SessionSwitchReason.ConsoleConnect)&&!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(delegate{int er;Hook(out er);Rf();}));}catch{}}
+void OnPw(object s,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume&&!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(delegate{int er;Hook(out er);Rf();}));}catch{}}
 protected override void OnHandleCreated(EventArgs e){
 base.OnHandleCreated(e);string dm;fm.K(0,0,out dm);fm.R();
 th=new Thread(Run){IsBackground=true};th.SetApartmentState(ApartmentState.STA);th.Start();
 SystemEvents.SessionSwitch+=OnSw;SystemEvents.PowerModeChanged+=OnPw;
-Hook();
-if(hh==IntPtr.Zero){tr.Text="Airkey Hook FAIL";MessageBox.Show("Hook install failed (Win32="+Marshal.GetLastWin32Error()+")","Airkey Hook",MessageBoxButtons.OK,MessageBoxIcon.Error);}
+int er;if(!Hook(out er)){Rf();MessageBox.Show("Hook install failed (Win32="+er+")","Airkey Hook",MessageBoxButtons.OK,MessageBoxIcon.Error);}
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
 st=true;en=false;SystemEvents.SessionSwitch-=OnSw;SystemEvents.PowerModeChanged-=OnPw;
 if(hh!=IntPtr.Zero){UnhookWindowsHookEx(hh);hh=IntPtr.Zero;}
-ev.Set();bool j=true;if(th!=null){try{j=th.Join(600);}catch{j=false;}}if(j)ev.Dispose();
+ev.Set();bool j=true;if(th!=null){try{j=th.Join(1500);}catch{j=false;}}if(j)ev.Dispose();
 tr.Visible=false;ContextMenuStrip c=tr.ContextMenuStrip;tr.ContextMenuStrip=null;if(c!=null)c.Dispose();tr.Dispose();base.OnFormClosing(e);
 }
 IntPtr Cb(int n,IntPtr w,IntPtr l){
@@ -145,7 +179,7 @@ if(n>=0&&en){
 KS k=(KS)Marshal.PtrToStructure(l,typeof(KS));
 if((k.fl&0x10)!=0&&k.ex==I.M)return CallNextHookEx(hh,n,w,l);
 int m=w.ToInt32();uint v=k.vk;
-if(m==0x100||m==0x104){string p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(!string.IsNullOrEmpty(p)){q.Enqueue(p);ev.Set();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
+if(m==0x100||m==0x104){string p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(!string.IsNullOrEmpty(p)){if(q.Count<256){q.Enqueue(p);ev.Set();}else Drop();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
 else if(m==0x101||m==0x105){if((v<256&&sw[v])||v==0x82||v==0x83){if(v<256)sw[v]=false;return(IntPtr)1;}}
 }
 return CallNextHookEx(hh,n,w,l);
@@ -153,16 +187,21 @@ return CallNextHookEx(hh,n,w,l);
 void Run(){
 bool hb=false,ht=false;string bt=null;uint lq=0;long lp=0;
 while(!st){
-string p;if(!q.TryDequeue(out p)){
-if(hb&&!fm.Rx&&swc.ElapsedMilliseconds-lp>=260){Rs(ref hb,ref ht,ref bt,lq,6);Up(true);}
+string p;if(!en||!q.TryDequeue(out p)){
+if(!en){string dm;while(q.TryDequeue(out dm)){}}
+long nw=swc.ElapsedMilliseconds;
+if(hb&&(!en||!fm.RxAt(nw))&&nw-lp>=260){Rs(ref hb,ref ht,ref bt,lq,6);Up(true);}
 ev.WaitOne(hb?100:250);continue;
 }
 string t;if(!C.Dec(p,out t)){Drop();continue;}
 if(pm){
 StringBuilder sb=new StringBuilder(t);int fc=1;string ex;
-while(sb.Length<4096&&q.TryDequeue(out ex)){string et;if(C.Dec(ex,out et)){sb.Append(et);fc++;}else Drop();}
-string ck=sb.ToString();if(!hb)Bk(out bt,out ht);
-uint sq;if(Sc(I.Nc(ck),out sq)){
+while(en&&!st&&sb.Length<4096&&q.TryDequeue(out ex)){string et;if(C.Dec(ex,out et)){sb.Append(et);fc++;}else Drop();}
+string ck=sb.ToString();
+if(hb&&GetClipboardSequenceNumber()!=lq){hb=false;ht=false;bt=null;}
+bool sp=hb;
+if(!hb){bool so;sp=Bk(out bt,out ht,out so)&&so;}
+uint sq=0;if(sp&&Sc(I.Nc(ck),8,out sq)){
 hb=true;lq=sq;try{bool r=I.Cv();lp=swc.ElapsedMilliseconds;if(r){Interlocked.Add(ref ok,fc);Up(false);Thread.Sleep(110);}else{Interlocked.Add(ref dr,fc);Up(true);Uipi();}}catch{Interlocked.Add(ref dr,fc);Up(true);}
 }else{if(!hb){bt=null;ht=false;}Inj(ck,fc);}
 }else{if(hb)Rs(ref hb,ref ht,ref bt,lq,6);Inj(t,1);}

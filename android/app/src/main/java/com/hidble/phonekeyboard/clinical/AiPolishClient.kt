@@ -170,18 +170,31 @@ object AiPolishClient {
         }
     }
 
-    /** 支持协程取消即时断开底层 Socket 的 HTTP 执行封装 */
+    /** 支持协程取消即时在 IO 线程断开底层 Socket 的 HTTP 执行封装（避免主线程 disconnect 抛 NetworkOnMainThreadException） */
     private suspend fun <T> runCancellableHttp(
         block: (AtomicReference<HttpURLConnection?>) -> T
     ): T = withContext(Dispatchers.IO) {
         val connRef = AtomicReference<HttpURLConnection?>(null)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
         suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation {
-                runCatching { connRef.getAndSet(null)?.disconnect() }
+                cancelled.set(true)
+                val toClose = connRef.getAndSet(null)
+                if (toClose != null) {
+                    // invokeOnCancellation 可能在主线程执行，统一切到独立后台线程断开 Socket
+                    Thread({ runCatching { toClose.disconnect() } }, "airkey-http-cancel").apply {
+                        isDaemon = true
+                        start()
+                    }
+                }
             }
             try {
                 val result = block(connRef)
-                if (cont.isActive) cont.resume(result)
+                if (cancelled.get()) {
+                    runCatching { connRef.getAndSet(null)?.disconnect() }
+                } else if (cont.isActive) {
+                    cont.resume(result)
+                }
             } catch (e: Throwable) {
                 if (cont.isActive) cont.resumeWithException(e)
             } finally {
@@ -1421,7 +1434,8 @@ object AiPolishClient {
     internal fun cleanPlainAiText(raw: String): String =
         stripSimpleMarkdown(stripThinkingTags(raw))
 
-    private fun extractFirstBalancedJsonObject(text: String): String? {
+    private fun extractAllBalancedJsonObjects(text: String): List<String> {
+        val slices = mutableListOf<String>()
         var depth = 0
         var inString = false
         var escaped = false
@@ -1448,39 +1462,55 @@ object AiPolishClient {
                     if (depth > 0) {
                         depth--
                         if (depth == 0 && start >= 0) {
-                            return text.substring(start, i + 1)
+                            slices += text.substring(start, i + 1)
+                            start = -1
                         }
                     }
                 }
             }
         }
-        return null
+        return slices
     }
 
     internal fun parseJsonBlockMap(raw: String, keyTitlePairs: List<Pair<String, String>>): Map<String, String> {
         val stripped = stripThinkingTags(raw)
-        val fencedSlice = FENCED_JSON_REGEX.find(stripped)?.groupValues?.getOrNull(1)?.trim()
+        val candidates = linkedSetOf<String>()
+        FENCED_JSON_REGEX.findAll(stripped).forEach { m ->
+            val inner = m.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (inner.isNotEmpty()) {
+                candidates += inner
+                extractAllBalancedJsonObjects(inner).forEach { candidates += it }
+            }
+        }
         val cleaned = stripped
             .removePrefix("```json")
             .removePrefix("```JSON")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val jsonSlice = fencedSlice ?: extractFirstBalancedJsonObject(cleaned) ?: return emptyMap()
-        val obj = JSONObject(jsonSlice)
-        val result = linkedMapOf<String, String>()
-        keyTitlePairs.forEach { (key, title) ->
-            val value = when {
-                key.isNotBlank() && obj.has(key) -> obj.optFlexibleText(key)
-                title.isNotBlank() && obj.has(title) -> obj.optFlexibleText(title)
-                else -> ""
-            }.trim()
-            if (value.isNotEmpty()) {
-                val targetKey = key.ifBlank { title }
-                result[targetKey] = stripSimpleMarkdown(value)
+        extractAllBalancedJsonObjects(cleaned).forEach { candidates += it }
+
+        var bestMap: Map<String, String> = emptyMap()
+        for (slice in candidates) {
+            val obj = runCatching { JSONObject(slice) }.getOrNull() ?: continue
+            val mapped = linkedMapOf<String, String>()
+            keyTitlePairs.forEach { (key, title) ->
+                val value = when {
+                    key.isNotBlank() && obj.has(key) -> obj.optFlexibleText(key)
+                    title.isNotBlank() && obj.has(title) -> obj.optFlexibleText(title)
+                    else -> ""
+                }.trim()
+                if (value.isNotEmpty()) {
+                    val targetKey = key.ifBlank { title }
+                    mapped[targetKey] = stripSimpleMarkdown(value)
+                }
+            }
+            if (mapped.size > bestMap.size) {
+                bestMap = mapped
+                if (bestMap.size >= keyTitlePairs.size) break
             }
         }
-        return result
+        return bestMap
     }
 
     private fun JSONObject.optNullableString(key: String): String {
@@ -1488,23 +1518,32 @@ object AiPolishClient {
         return optString(key, "")
     }
 
-    /** 兼容模型输出字符串、字符串数组或 null，彻底杜绝 "null" 污染病历 */
+    private fun flattenJsonValue(raw: Any?): String = when (raw) {
+        null, JSONObject.NULL -> ""
+        is String -> raw.trim()
+        is JSONArray -> buildList {
+            for (i in 0 until raw.length()) {
+                val item = flattenJsonValue(raw.opt(i))
+                if (item.isNotEmpty()) add(item)
+            }
+        }.joinToString("\n")
+        is JSONObject -> buildList {
+            val keys = raw.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = flattenJsonValue(raw.opt(k))
+                if (v.isNotEmpty()) {
+                    add(if (k.isNotBlank()) "$k：$v" else v)
+                }
+            }
+        }.joinToString("\n")
+        else -> raw.toString().trim()
+    }
+
+    /** 兼容模型输出字符串、数组、嵌套对象或 null，杜绝嵌套子对象被静默清空或 "null" 污染病历 */
     private fun JSONObject.optFlexibleText(key: String): String {
         if (!has(key) || isNull(key)) return ""
-        val raw = opt(key) ?: return ""
-        return when (raw) {
-            is String -> raw
-            is JSONArray -> buildList {
-                for (i in 0 until raw.length()) {
-                    if (!raw.isNull(i)) {
-                        val line = raw.optString(i, "").trim()
-                        if (line.isNotEmpty()) add(line)
-                    }
-                }
-            }.joinToString("\n")
-            is JSONObject -> ""
-            else -> raw.toString()
-        }
+        return flattenJsonValue(opt(key))
     }
 
     private fun stripSimpleMarkdown(text: String): String =

@@ -313,7 +313,7 @@ class OutputSessionController(
         }
 
         if (terminal.id == TerminalRegistry.PHONE_HID) {
-            KeyboardRuntime.typeTextControlled(
+            sendJob = KeyboardRuntime.typeTextControlled(
                 text = text,
                 speed = speedLevel,
                 control = control,

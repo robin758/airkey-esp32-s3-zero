@@ -211,8 +211,15 @@ class PixelPetEngine(
         }
     }
 
-    /** 松手拖拽：返回释放点与钳制到药丸上沿的落脚点，并触发落地俏皮气泡 */
+    /** 松手拖拽：返回释放点与钳制到药丸上沿的落脚点，并触发落地俏皮气泡（非拖拽态安全空操作） */
     fun onDragEnd(nowMs: Long): PetDragDropResult {
+        if (!isDragging) {
+            return PetDragDropResult(
+                releaseTotalXPx = trackXPx,
+                releaseOffsetYPx = 0f,
+                landedTrackXPx = trackXPx
+            )
+        }
         val releaseTotalX = trackXPx + dragOffsetXPx
         val releaseY = dragOffsetYPx
         val landedX = releaseTotalX.coerceIn(-halfTrackPx, halfTrackPx)

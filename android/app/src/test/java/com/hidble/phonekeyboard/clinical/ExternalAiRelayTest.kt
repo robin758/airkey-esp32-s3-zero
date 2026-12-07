@@ -217,4 +217,96 @@ class ExternalAiRelayTest {
         assertTrue(singleMsg.contains("chief_complaint"))
         assertTrue(singleMsg.contains("仅输出单个合法 JSON 代码块"))
     }
+
+    @Test
+    fun cleanExternalPlainReplyUnwrapsSingleFencedBlockWithShortPreamble() {
+        val raw = """
+            好的，已为您润色如下：
+            ```text
+            主诉：反复咳嗽、咳痰3天，加重伴发热1天。
+            ```
+            供参考
+        """.trimIndent()
+        assertEquals(
+            "主诉：反复咳嗽、咳痰3天，加重伴发热1天。",
+            ExternalAiRelayHelper.cleanExternalPlainReply(raw)
+        )
+    }
+
+    @Test
+    fun persistenceRoundTripsAllFourTargetTypes() {
+        val quick = PendingExternalAiRelay(
+            id = "r-quick",
+            createdAtMs = 1_700_000_000_000L,
+            targetApp = ExternalAiApp.CHATGPT,
+            targetAppLabel = "ChatGPT",
+            sceneLabel = "快速润色",
+            promptText = "prompt-q",
+            promptFingerprint = ExternalAiRelayHelper.computeTextFingerprint("prompt-q"),
+            expectJsonBlocks = false,
+            target = ExternalAiRelayTarget.QuickInput(backupText = "原稿文本"),
+            dismissedClipFingerprint = "dismissed-fp"
+        )
+        assertEquals(quick, ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(quick)))
+
+        val single = quick.copy(
+            id = "r-single",
+            target = ExternalAiRelayTarget.SingleBlock(
+                patientId = "p1",
+                blockId = "b1",
+                blockTitle = "现病史",
+                startedUpdatedAtMs = 123456L,
+                originalDraft = "草稿",
+                batchScopeTag = "grp-1"
+            )
+        )
+        assertEquals(single, ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(single)))
+
+        val admission = quick.copy(
+            id = "r-adm",
+            expectJsonBlocks = true,
+            target = ExternalAiRelayTarget.AdmissionSplit(
+                patientId = "p2",
+                templates = listOf(
+                    BlockTemplateNode(
+                        id = "tpl-1",
+                        title = "主诉",
+                        stage = RecordStage.ADMISSION,
+                        sectionKey = SectionKeys.CHIEF_COMPLAINT,
+                        promptText = "20字以内",
+                        prefillContent = false,
+                        aiSceneMode = AiSceneModes.POLISH,
+                        aiContextFlags = AiContextFlags.NONE
+                    )
+                ),
+                targets = listOf(
+                    AdmissionTargetBlock(
+                        sectionKey = SectionKeys.CHIEF_COMPLAINT,
+                        title = "主诉",
+                        templateHint = "20字以内",
+                        isTemplateStandardized = true
+                    )
+                ),
+                overwriteExisting = false
+            )
+        )
+        assertEquals(admission, ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(admission)))
+
+        val firstCourse = quick.copy(
+            id = "r-fc",
+            expectJsonBlocks = true,
+            target = ExternalAiRelayTarget.FirstCourseGenerate(
+                patientId = "p3",
+                groupId = "g3",
+                groupTitle = "首次病程记录",
+                targets = listOf(CourseTargetBlock(SectionKeys.CASE_SUMMARY, "病例特点", "概括病史")),
+                fixedPrelimDx = "1. 社区获得性肺炎",
+                overwriteExisting = true
+            )
+        )
+        assertEquals(
+            firstCourse,
+            ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(firstCourse))
+        )
+    }
 }

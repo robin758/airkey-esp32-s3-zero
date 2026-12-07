@@ -2,23 +2,29 @@ name: Build Airkey Android APK
 
 on:
   push:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'android/**'
       - 'scripts/offline_templates/**'
       - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/gen_pixel_pet_sprites.py'
       - '.github/workflows/build-android.yml'
   pull_request:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'android/**'
       - 'scripts/offline_templates/**'
       - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/gen_pixel_pet_sprites.py'
       - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-lite-apk:
@@ -42,6 +48,9 @@ jobs:
       - name: Verify offline PC bootstrap assets are in sync
         run: python3 scripts/gen_android_bootstrap_assets.py --check
 
+      - name: Verify pixel pet sprite sheets are in sync
+        run: python3 scripts/gen_pixel_pet_sprites.py --check
+
       - name: Run Android JVM unit tests
         working-directory: android
         run: gradle testDebugUnitTest --no-daemon --stacktrace
@@ -60,18 +69,21 @@ jobs:
             KS_PATH="$RUNNER_TEMP/airkey-release.jks"
             printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
             chmod 600 "$KS_PATH"
-            echo "AIRKEY_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
-            echo "AIRKEY_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
-            echo "AIRKEY_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "AIRKEY_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "keystore_path=$KS_PATH" >> "$GITHUB_OUTPUT"
             echo "mode=Release Keystore (Fixed)" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Release keystore secrets not configured; falling back to temporary debug keystore (cross-run upgrades will require reinstall)."
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
             echo "mode=Debug Keystore (Temporary - configure ANDROID_KEYSTORE_* Secrets for seamless upgrades)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Assemble Airkey Bidirectional APK
         working-directory: android
+        env:
+          AIRKEY_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          AIRKEY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AIRKEY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          AIRKEY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleLite --no-daemon --stacktrace
 
       - name: Cleanup temporary keystore

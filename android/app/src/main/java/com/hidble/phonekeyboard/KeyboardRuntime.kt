@@ -185,17 +185,23 @@ object KeyboardRuntime {
         control: TextOutputControl,
         unicodeMode: Int? = null,
         onFinished: (Boolean, String) -> Unit
-    ) {
+    ): kotlinx.coroutines.Job? {
         val engine = typingEngine
         if (engine == null || !connected) {
             mainHandler.post { onFinished(false, "尚未连接到电脑") }
-            return
+            return null
         }
         val clampedSpeed = speed.coerceIn(1, 10)
-        scope.launch {
-            engine.speedLevel = clampedSpeed
-            unicodeMode?.let { engine.unicodeMode = TypingEngine.sanitizeMode(it) }
-            runCatching { engine.typeText(text, control) }
+        val sanitizedMode = unicodeMode?.let { TypingEngine.sanitizeMode(it) }
+        return scope.launch {
+            runCatching {
+                engine.typeText(
+                    text = text,
+                    control = control,
+                    speedOverride = clampedSpeed,
+                    unicodeModeOverride = sanitizedMode
+                )
+            }
                 .onSuccess {
                     mainHandler.post { onFinished(true, "输出完成") }
                 }
@@ -213,10 +219,13 @@ object KeyboardRuntime {
         unicodeMode: Int? = null
     ) {
         val engine = typingEngine ?: error("直连蓝牙键盘尚未初始化")
-        if (!connected) error("手机直连蓝牙已断开")
-        engine.speedLevel = speed.coerceIn(1, 10)
-        unicodeMode?.let { engine.unicodeMode = TypingEngine.sanitizeMode(it) }
-        engine.typeText(text, control)
+        if (!connected) error("手机蓝牙尚未连接到电脑")
+        engine.typeText(
+            text = text,
+            control = control,
+            speedOverride = speed.coerceIn(1, 10),
+            unicodeModeOverride = unicodeMode?.let { TypingEngine.sanitizeMode(it) }
+        )
     }
 
     fun releaseAll() {

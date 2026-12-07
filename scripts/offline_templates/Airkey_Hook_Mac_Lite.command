@@ -53,9 +53,9 @@ class FSM:
   if kc==0x35:s.reset();return False,None
   m=KM.get(kc)
   if m:
-   if len(s.b)<8192:s.b.append(m)
+   if len(s.b)<8192:s.b.append(m);s.ts=now
    else:s.reset()
-   s.ts=now;return True,None
+   return True,None
   s.reset();return False,None
 CB=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,ctypes.c_void_p)
 class Native:
@@ -66,11 +66,13 @@ class Native:
   a.AXIsProcessTrusted.argtypes=[];a.AXIsProcessTrusted.restype=bl;a.AXIsProcessTrustedWithOptions.argtypes=[vp];a.AXIsProcessTrustedWithOptions.restype=bl
   c.CFDictionaryCreate.argtypes=[vp,ctypes.POINTER(vp),ctypes.POINTER(vp),ctypes.c_long,vp,vp];c.CFDictionaryCreate.restype=vp
   c.CFRelease.argtypes=[vp];c.CFRelease.restype=None;c.CFMachPortCreateRunLoopSource.argtypes=[vp,vp,ctypes.c_long];c.CFMachPortCreateRunLoopSource.restype=vp
+  c.CFMachPortIsValid.argtypes=[vp];c.CFMachPortIsValid.restype=bl
   c.CFMachPortInvalidate.argtypes=[vp];c.CFMachPortInvalidate.restype=None;c.CFRunLoopGetCurrent.argtypes=[];c.CFRunLoopGetCurrent.restype=vp
   c.CFRunLoopAddSource.argtypes=[vp,vp,vp];c.CFRunLoopAddSource.restype=None;c.CFRunLoopRemoveSource.argtypes=[vp,vp,vp];c.CFRunLoopRemoveSource.restype=None
   c.CFRunLoopRunInMode.argtypes=[vp,ctypes.c_double,bl];c.CFRunLoopRunInMode.restype=ctypes.c_int32
   a.CGEventTapCreate.argtypes=[u32,u32,u32,u64,CB,vp];a.CGEventTapCreate.restype=vp
-  a.CGEventTapEnable.argtypes=[vp,bl];a.CGEventTapEnable.restype=None;a.CGEventGetIntegerValueField.argtypes=[vp,u32];a.CGEventGetIntegerValueField.restype=i64
+  a.CGEventTapEnable.argtypes=[vp,bl];a.CGEventTapEnable.restype=None;a.CGEventTapIsEnabled.argtypes=[vp];a.CGEventTapIsEnabled.restype=bl
+  a.CGEventGetIntegerValueField.argtypes=[vp,u32];a.CGEventGetIntegerValueField.restype=i64
   a.CGEventSetIntegerValueField.argtypes=[vp,u32,i64];a.CGEventSetIntegerValueField.restype=None;a.CGEventSetFlags.argtypes=[vp,u64];a.CGEventSetFlags.restype=None
   a.CGEventSourceCreate.argtypes=[ctypes.c_int32];a.CGEventSourceCreate.restype=vp;a.CGEventSourceSetUserData.argtypes=[vp,i64];a.CGEventSourceSetUserData.restype=None
   a.CGEventCreateKeyboardEvent.argtypes=[vp,ctypes.c_uint16,bl];a.CGEventCreateKeyboardEvent.restype=vp
@@ -125,51 +127,80 @@ class Native:
 def main():
  lk=None
  try:
-  fd=os.open(os.path.join(tempfile.gettempdir(),"airkey_hook_mac.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+  fd=os.open(os.path.join(tempfile.gettempdir(),f"airkey_hook_mac_{os.getuid()}.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
   lk=os.fdopen(fd,"r+");fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except OSError:
   if lk:lk.close()
   return 0
- n=Native();fm=FSM();sw=set();q=queue.Queue();st=threading.Event();tap=[None]
- signal.signal(signal.SIGINT,lambda *_:st.set());signal.signal(signal.SIGTERM,lambda *_:st.set())
- if not n.trusted():
-  print("请在 系统设置->隐私与安全性->辅助功能 勾选当前终端，授权后自动启动...",flush=True)
-  n.trusted(True)
-  while not st.is_set() and not n.trusted():time.sleep(1.0)
-  if st.is_set():return 0
- def cb(px,et,ev,rc):
-  if et in(0xFFFFFFFE,0xFFFFFFFF):
-   fm.reset();sw.clear()
-   if tap[0]:n.a.CGEventTapEnable(tap[0],True)
-   return ev
-  if n.a.CGEventGetIntegerValueField(ev,42)==MAG:return ev
-  kc=int(n.a.CGEventGetIntegerValueField(ev,9))
-  if et==10:
-   s,p=fm.key(kc,time.monotonic())
-   if p:q.put(p)
-   if s:sw.add(kc);return None
-  elif et==11 and (kc in sw or kc in(0x50,0x5A)):sw.discard(kc);return None
-  return ev
- cbf=CB(cb);mk=(1<<10)|(1<<11)
- tp=n.a.CGEventTapCreate(1,0,0,mk,cbf,None) or n.a.CGEventTapCreate(0,0,0,mk,cbf,None)
- if not tp:print("[ERR] CGEventTapCreate failed",file=sys.stderr);return 2
- tap[0]=tp;rs=n.c.CFMachPortCreateRunLoopSource(None,tp,0);rl=n.c.CFRunLoopGetCurrent()
- n.c.CFRunLoopAddSource(rl,rs,n.cm);n.a.CGEventTapEnable(tp,True)
- def wk():
-  while not st.is_set():
-   try:p=q.get(timeout=0.25)
-   except queue.Empty:continue
-   if p is None:break
-   tx=dec(p)
-   if tx:
-    try:n.inject(tx)
-    except Exception as e:print(e,file=sys.stderr)
- th=threading.Thread(target=wk,daemon=True);th.start()
- print("Airkey macOS Hook Ready (F19/F20). Ctrl+C to exit.",flush=True)
  try:
-  while not st.is_set():n.c.CFRunLoopRunInMode(n.dm,0.25,False)
+  n=Native();fm=FSM();sw=set();q=queue.Queue(maxsize=256);st=threading.Event();tap=[None];dr=[0]
+  for sg in(signal.SIGINT,signal.SIGTERM):signal.signal(sg,lambda *_:st.set())
+  if hasattr(signal,"SIGHUP"):signal.signal(signal.SIGHUP,lambda *_:st.set())
+  if not n.trusted():
+   print("请在 系统设置->隐私与安全性->辅助功能 勾选当前终端，授权后自动启动...",flush=True)
+   n.trusted(True)
+   while not st.is_set() and not n.trusted():time.sleep(1.0)
+   if st.is_set():return 0
+  def cb(px,et,ev,rc):
+   try:
+    if et in(0xFFFFFFFE,0xFFFFFFFF):
+     fm.reset();sw.clear()
+     if tap[0]:n.a.CGEventTapEnable(tap[0],True)
+     return ev
+    if n.a.CGEventGetIntegerValueField(ev,42)==MAG:return ev
+    kc=int(n.a.CGEventGetIntegerValueField(ev,9))
+    if et==10:
+     s,p=fm.key(kc,time.monotonic())
+     if p:
+      try:q.put_nowait(p)
+      except queue.Full:dr[0]+=1
+     if s:sw.add(kc);return None
+    elif et==11 and (kc in sw or kc in(0x50,0x5A)):sw.discard(kc);return None
+    return ev
+   except Exception:return ev
+  cbf=CB(cb);mk=(1<<10)|(1<<11);rl=n.c.CFRunLoopGetCurrent()
+  def mk_tap():
+   t=n.a.CGEventTapCreate(1,0,0,mk,cbf,None) or n.a.CGEventTapCreate(0,0,0,mk,cbf,None)
+   if not t:return None,None
+   r=n.c.CFMachPortCreateRunLoopSource(None,t,0)
+   if not r:n.c.CFMachPortInvalidate(t);n.c.CFRelease(t);return None,None
+   n.c.CFRunLoopAddSource(rl,r,n.cm);n.a.CGEventTapEnable(t,True);return t,r
+  def rm_tap(t,r):
+   if t:n.a.CGEventTapEnable(t,False)
+   if r:n.c.CFRunLoopRemoveSource(rl,r,n.cm);n.c.CFRelease(r)
+   if t:n.c.CFMachPortInvalidate(t);n.c.CFRelease(t)
+  tp,rs=mk_tap()
+  if not tp or not rs:print("[ERR] CGEventTapCreate failed",file=sys.stderr);return 2
+  tap[0]=tp
+  def wk():
+   while not st.is_set():
+    try:p=q.get(timeout=0.25)
+    except queue.Empty:continue
+    if p is None:break
+    tx=dec(p)
+    if tx:
+     try:n.inject(tx)
+     except Exception as e:print(e,file=sys.stderr)
+    else:dr[0]+=1;print(f"[DROP] CRC fail (total={dr[0]})",flush=True)
+  th=threading.Thread(target=wk,daemon=True);th.start()
+  print("Airkey macOS Hook Ready (F19/F20). Ctrl+C to exit.",flush=True)
+  hc=time.monotonic()
+  try:
+   while not st.is_set():
+    n.c.CFRunLoopRunInMode(n.dm,0.25,False)
+    nw=time.monotonic()
+    if nw-hc>=2.0:
+     hc=nw
+     if not tp or not n.c.CFMachPortIsValid(tp):
+      rm_tap(tp,rs);fm.reset();sw.clear();tp,rs=mk_tap();tap[0]=tp
+     elif not n.a.CGEventTapIsEnabled(tp):fm.reset();sw.clear();n.a.CGEventTapEnable(tp,True)
+  finally:
+   st.set()
+   try:q.put_nowait(None)
+   except queue.Full:pass
+   rm_tap(tp,rs);tap[0]=None;th.join(1.0)
+  return 0
  finally:
-  st.set();q.put(None);n.a.CGEventTapEnable(tp,False);n.c.CFRunLoopRemoveSource(rl,rs,n.cm)
-  n.c.CFMachPortInvalidate(tp);n.c.CFRelease(rs);n.c.CFRelease(tp);th.join(1.0);lk.close()
- return 0
+  try:lk.close()
+  except:pass
 if __name__=="__main__":raise SystemExit(main())

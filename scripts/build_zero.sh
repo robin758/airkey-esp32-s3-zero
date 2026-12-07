@@ -90,6 +90,18 @@ fi
 BUILD_PROFILE_DIR="$BUILD_DIR/${BIN_SUFFIX}-${PROFILE_NAME}"
 mkdir -p "$BUILD_PROFILE_DIR" "$OUT_DIR"
 
+# 若 sdkconfig.defaults 较构建目录中的旧 sdkconfig 更新，主动清除陈旧 sdkconfig 以免新默认值被屏蔽
+if [[ -f "$BUILD_PROFILE_DIR/sdkconfig" ]]; then
+  IFS=';' read -r -a _def_arr <<< "$DEFAULTS"
+  for _df in "${_def_arr[@]}"; do
+    if [[ -f "$_df" && "$_df" -nt "$BUILD_PROFILE_DIR/sdkconfig" ]]; then
+      echo "==> 检测到 $_df 更新，清理陈旧 sdkconfig"
+      rm -f "$BUILD_PROFILE_DIR/sdkconfig"
+      break
+    fi
+  done
+fi
+
 echo "==> 开始编译 ESP32-S3-Zero 固件 (profile=$PROFILE_NAME, serial=$SERIAL_NUMBER, rgb_order=$RGB_ORDER_RGB, ascii_alt=$ASCII_ALT, board=$BIN_SUFFIX)"
 idf.py -C "$FIRMWARE_DIR" -B "$BUILD_PROFILE_DIR" \
   "-DSDKCONFIG=$BUILD_PROFILE_DIR/sdkconfig" \

@@ -427,12 +427,16 @@ object AiPolishStore {
             if (encryptedKey != null) {
                 editor.putString(KEY_API_KEY, encryptedKey)
                 _keyStoreWarning.value = null
+                editor.apply()
+                _config.value = clean
+                return true
             } else {
+                // 加密失败时保留原有已保存的 API Key，绝不向内存写入未落盘的明文造成状态分裂
                 _keyStoreWarning.value = "系统安全密钥库异常，API Key 未能加密保存（已拒绝明文落盘），请重试保存"
+                editor.apply()
+                _config.value = clean.copy(apiKey = _config.value.apiKey)
+                return false
             }
-            editor.apply()
-            _config.value = clean
-            return encryptedKey != null
         }
     }
 
@@ -551,10 +555,25 @@ object AiPolishStore {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)
-        } catch (e: Exception) {
-            Log.w(TAG, "Decrypt API key failed, clearing invalid ciphertext", e)
+        } catch (e: javax.crypto.AEADBadTagException) {
+            Log.w(TAG, "Decrypt API key AEAD mismatch, clearing invalid ciphertext", e)
             prefs?.edit()?.remove(KEY_API_KEY)?.apply()
             _keyStoreWarning.value = "已保存的 API Key 密文已失效（可能是系统安全存储重置），已清理，请重新输入并保存"
+            ""
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.w(TAG, "Decrypt API key permanently invalidated, clearing ciphertext", e)
+            prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _keyStoreWarning.value = "系统安全密钥已失效，已清理旧 API Key 密文，请重新输入并保存"
+            ""
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "Decrypt API key malformed base64/iv, clearing ciphertext", e)
+            prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _keyStoreWarning.value = "已保存的 API Key 密文格式损坏，已清理，请重新输入并保存"
+            ""
+        } catch (e: Exception) {
+            // 瞬时 Keymaster / 息屏异常不删除合法密文，仅提示重试
+            Log.w(TAG, "Transient keystore error while decrypting API key (ciphertext preserved)", e)
+            _keyStoreWarning.value = "系统安全密钥库暂时繁忙，请重试或重新打开 AI 配置"
             ""
         }
     }

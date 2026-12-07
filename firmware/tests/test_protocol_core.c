@@ -24,14 +24,18 @@ static void test_parse_uint_strict(void)
     assert(airkey_parse_uint_strict("4E00", 16, &v) && v == 0x4E00u);
     assert(airkey_parse_uint_strict("FFFFFFFF", 16, &v) && v == 0xFFFFFFFFu);
 
-    /* Reject malformed, signed, trailing garbage, empty, overflow */
+    /* Reject malformed, signed, control whitespace (\v/\f), trailing garbage, empty, overflow */
     assert(!airkey_parse_uint_strict("", 10, &v));
     assert(!airkey_parse_uint_strict("   ", 10, &v));
     assert(!airkey_parse_uint_strict("-1", 10, &v));
     assert(!airkey_parse_uint_strict("+5", 10, &v));
+    assert(!airkey_parse_uint_strict("\v-1", 10, &v));
+    assert(!airkey_parse_uint_strict("\f+5", 10, &v));
+    assert(!airkey_parse_uint_strict("\n42", 10, &v));
     assert(!airkey_parse_uint_strict("12abc", 10, &v));
     assert(!airkey_parse_uint_strict("12 ", 10, &v));
     assert(!airkey_parse_uint_strict("100000000", 16, &v));
+    assert(airkey_parse_uint_strict("0x4E2D", 0, &v) && v == 0x4E2Du);
 }
 
 static void test_utf8_and_fallback(void)
@@ -44,6 +48,10 @@ static void test_utf8_and_fallback(void)
     const uint8_t sup2[] = {0xC2u, 0xB2u};
     assert(airkey_utf8_next(sup2, 2, &n) == 0x00B2u && n == 2u);
     assert(airkey_gbk_clinical_fallback_cp(0x00B2u) == '2');
+    assert(airkey_gbk_clinical_fallback_cp(0x207Au) == '+');
+    assert(airkey_gbk_clinical_fallback_cp(0x207Bu) == '-');
+    assert(airkey_gbk_clinical_fallback_cp(0x2085u) == '5');
+    assert(airkey_gbk_clinical_fallback_cp(0x2070u) == '0');
 
     /* 3-byte: U+4E2D (中) */
     const uint8_t zhong[] = {0xE4u, 0xB8u, 0xADu};
@@ -53,13 +61,21 @@ static void test_utf8_and_fallback(void)
     const uint8_t emoji[] = {0xF0u, 0x9Fu, 0x98u, 0x80u};
     assert(airkey_utf8_next(emoji, 4, &n) == 0x1F600u && n == 4u);
 
-    /* Reject overlong 2-byte encoding of '/' (0xC0 0xAF) */
-    const uint8_t overlong[] = {0xC0u, 0xAFu};
-    assert(airkey_utf8_next(overlong, 2, &n) == 0u && n == 1u);
+    /* Reject overlong 2/3/4-byte encodings */
+    const uint8_t overlong2[] = {0xC0u, 0xAFu};
+    assert(airkey_utf8_next(overlong2, 2, &n) == 0u && n == 1u);
+    const uint8_t overlong3[] = {0xE0u, 0x80u, 0xAFu};
+    assert(airkey_utf8_next(overlong3, 3, &n) == 0u && n == 1u);
+    const uint8_t overlong4[] = {0xF0u, 0x80u, 0x80u, 0xAFu};
+    assert(airkey_utf8_next(overlong4, 4, &n) == 0u && n == 1u);
 
-    /* Reject UTF-16 surrogate U+D800 (0xED 0xA0 0x80) */
-    const uint8_t surrogate[] = {0xEDu, 0xA0u, 0x80u};
-    assert(airkey_utf8_next(surrogate, 3, &n) == 0u && n == 1u);
+    /* Reject UTF-16 surrogates U+D800 / U+DFFF and > U+10FFFF */
+    const uint8_t surrogate_lo[] = {0xEDu, 0xA0u, 0x80u};
+    const uint8_t surrogate_hi[] = {0xEDu, 0xBFu, 0xBFu};
+    const uint8_t above_max[] = {0xF4u, 0x90u, 0x80u, 0x80u};
+    assert(airkey_utf8_next(surrogate_lo, 3, &n) == 0u && n == 1u);
+    assert(airkey_utf8_next(surrogate_hi, 3, &n) == 0u && n == 1u);
+    assert(airkey_utf8_next(above_max, 4, &n) == 0u && n == 1u);
 
     /* Reject truncated 3-byte sequence */
     assert(airkey_utf8_next(zhong, 2, &n) == 0u && n == 1u);
@@ -67,6 +83,7 @@ static void test_utf8_and_fallback(void)
     /* Encode round-trip + surrogate rejection */
     uint8_t enc[4];
     assert(airkey_encode_utf8_cp(0xD800u, enc) == 0u);
+    assert(airkey_encode_utf8_cp(0xDFFFu, enc) == 0u);
     assert(airkey_encode_utf8_cp(0x110000u, enc) == 0u);
     assert(airkey_encode_utf8_cp(0x1F600u, enc) == 4u);
     assert(memcmp(enc, emoji, 4) == 0);
@@ -95,23 +112,34 @@ static void test_ring_buffer_atomic(void)
     assert(airkey_rb_pop(&rb, &b) && b == 'E');
     assert(airkey_rb_free(&rb) == 4u);
 
-    /* Wrap-around atomic write */
+    /* Wrap-around atomic write + bulk pop across boundary */
     assert(airkey_rb_push_atomic(&rb, pkt3, 3u) == 3u);
     assert(airkey_rb_used(&rb) == 6u);
 
-    const char expected[] = "XT1ABC";
-    for (size_t i = 0; i < 6u; i++) {
-        assert(airkey_rb_pop(&rb, &b) && b == (uint8_t)expected[i]);
-    }
+    uint8_t bulk[8];
+    assert(airkey_rb_pop_bulk(&rb, bulk, sizeof(bulk)) == 6u);
+    assert(memcmp(bulk, "XT1ABC", 6u) == 0);
     assert(!airkey_rb_pop(&rb, &b));
+
+    assert(airkey_rb_push_atomic(&rb, pkt5, 5u) == 5u);
+    airkey_rb_clear(&rb);
+    assert(airkey_rb_used(&rb) == 0u && airkey_rb_free(&rb) == 7u);
 }
 
 static void test_base32_and_base64(void)
 {
+    /* RFC 4648 exact vector: "foobar" -> MZXW6YTBOI (12,25,23,22,30,24,19,1,14,8) */
+    const uint8_t rfc_in[] = "foobar";
+    const uint8_t rfc_exp[10] = {12u, 25u, 23u, 22u, 30u, 24u, 19u, 1u, 14u, 8u};
+    uint8_t syms[16];
+    assert(airkey_hook_base32_encode_syms(rfc_in, 6u, syms, sizeof(syms)) == 10u);
+    assert(memcmp(syms, rfc_exp, 10u) == 0);
+    assert(airkey_hook_base32_encode_syms(rfc_in, 6u, syms, 9u) == 0u); /* out_cap too small */
+    assert(airkey_hook_b32_to_usage(32u) == 0u); /* out-of-range sym rejected */
+
     const uint8_t payload[] = "Hi";
     uint16_t crc = airkey_crc16_ccitt(payload, 2u);
     uint8_t frame[4] = {'H', 'i', (uint8_t)(crc >> 8), (uint8_t)(crc & 0xFFu)};
-    uint8_t syms[16];
     size_t n = airkey_hook_base32_encode_syms(frame, 4u, syms, sizeof(syms));
     assert(n == 7u);
     for (size_t i = 0; i < n; i++) {
@@ -124,9 +152,16 @@ static void test_base32_and_base64(void)
     size_t dlen = 0;
     assert(airkey_b64_decode("SGVsbG8sIEFpcmtleSE=", dec, sizeof(dec), &dlen));
     assert(dlen == 14u && memcmp(dec, "Hello, Airkey!", 14u) == 0);
+    assert(airkey_b64_decode("QQ==", dec, sizeof(dec), &dlen) && dlen == 1u && dec[0] == 'A');
+    assert(airkey_b64_decode("QUI=", dec, sizeof(dec), &dlen) && dlen == 2u && memcmp(dec, "AB", 2u) == 0);
     assert(!airkey_b64_decode("SGVs!G8=", dec, sizeof(dec), &dlen));
     assert(!airkey_b64_decode("SGVs=G8=", dec, sizeof(dec), &dlen));
     assert(!airkey_b64_decode("SGVsbG8=", dec, 2u, &dlen)); /* overflow rejected */
+    assert(!airkey_b64_decode("A", dec, sizeof(dec), &dlen)); /* len % 4 == 1 rejected */
+    assert(!airkey_b64_decode("QQ", dec, sizeof(dec), &dlen)); /* missing padding rejected */
+    assert(!airkey_b64_decode("====", dec, sizeof(dec), &dlen)); /* all padding rejected */
+    assert(!airkey_b64_decode("QR==", dec, sizeof(dec), &dlen)); /* non-zero trailing pad bits rejected */
+    assert(!airkey_b64_decode("QUJ=", dec, sizeof(dec), &dlen)); /* non-zero 2-bit pad rejected */
 }
 
 static void test_stop_and_trim(void)
@@ -135,6 +170,12 @@ static void test_stop_and_trim(void)
     assert(airkey_contains_stop_command((const uint8_t *)"\nSTOP\n", 6u));
     assert(!airkey_contains_stop_command((const uint8_t *)"TEXT:STOPPED\n", 13u));
     assert(!airkey_contains_stop_command((const uint8_t *)"TEXT:STOP\n", 10u));
+
+    /* BLE chunk boundary STOP guard */
+    assert(airkey_is_ble_stop_packet((const uint8_t *)"\nSTOP\n", 6u, false));
+    assert(airkey_is_ble_stop_packet((const uint8_t *)"STOP\n", 5u, true));
+    assert(!airkey_is_ble_stop_packet((const uint8_t *)"STOP\n", 5u, false));
+    assert(!airkey_is_ble_stop_packet((const uint8_t *)"sToP\n", 5u, false));
 
     char buf[] = "KEY:ENTER \t\r";
     airkey_trim_trailing_spaces(buf);

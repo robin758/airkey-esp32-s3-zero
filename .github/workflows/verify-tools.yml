@@ -2,7 +2,7 @@ name: Verify PC Scripts
 
 on:
   push:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
@@ -12,7 +12,7 @@ on:
       - 'android/app/src/main/assets/pc_scripts/**'
       - '.github/workflows/verify-tools.yml'
   pull_request:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
@@ -25,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   verify-windows-bat:
@@ -242,7 +246,9 @@ jobs:
 
       - name: Verify macOS offline lite bootstraps, runtime tests and pure-ASCII/CRLF checks
         run: |
+          set -euo pipefail
           TMPD="$(mktemp -d)"
+          trap 'rm -rf "$TMPD"' EXIT
           for pair in \
             "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
             "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do

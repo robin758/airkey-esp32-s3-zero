@@ -27,6 +27,7 @@ static const char *LED_TAG = "AIRKEY_LED";
 static led_strip_handle_t s_led_strip = NULL;
 static portMUX_TYPE s_led_spinlock = portMUX_INITIALIZER_UNLOCKED;
 static airkey_led_status_hooks_t s_hooks = {0};
+static TaskHandle_t s_led_task = NULL;
 
 static bool s_typing_led_active = false;
 static TickType_t s_typing_led_until = 0;
@@ -37,10 +38,19 @@ static TickType_t s_err_led_until = 0;
 static bool s_clip_led_active = false;
 static TickType_t s_clip_led_until = 0;
 static TickType_t s_last_activity_tick = 0;
+static bool s_idle_sleeping = false;
 
 static inline bool led_tick_before(TickType_t now, TickType_t deadline)
 {
     return (int32_t)(now - deadline) < 0;
+}
+
+static inline void led_wake_task(void)
+{
+    TaskHandle_t t = s_led_task;
+    if (t) {
+        xTaskNotifyGive(t);
+    }
 }
 
 void airkey_rgb_led_mark_activity(void)
@@ -48,7 +58,9 @@ void airkey_rgb_led_mark_activity(void)
     TickType_t now = xTaskGetTickCount();
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    s_idle_sleeping = false;
     portEXIT_CRITICAL(&s_led_spinlock);
+    led_wake_task();
 }
 
 void airkey_rgb_led_mark_typing(uint32_t duration_ms)
@@ -56,9 +68,11 @@ void airkey_rgb_led_mark_typing(uint32_t duration_ms)
     TickType_t now = xTaskGetTickCount();
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    s_idle_sleeping = false;
     s_typing_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_typing_led_active = true;
     portEXIT_CRITICAL(&s_led_spinlock);
+    led_wake_task();
 }
 
 void airkey_rgb_led_mark_stop(uint32_t duration_ms)
@@ -66,9 +80,11 @@ void airkey_rgb_led_mark_stop(uint32_t duration_ms)
     TickType_t now = xTaskGetTickCount();
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    s_idle_sleeping = false;
     s_stop_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_stop_led_active = true;
     portEXIT_CRITICAL(&s_led_spinlock);
+    led_wake_task();
 }
 
 void airkey_rgb_led_mark_err(uint32_t duration_ms)
@@ -76,9 +92,11 @@ void airkey_rgb_led_mark_err(uint32_t duration_ms)
     TickType_t now = xTaskGetTickCount();
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    s_idle_sleeping = false;
     s_err_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_err_led_active = true;
     portEXIT_CRITICAL(&s_led_spinlock);
+    led_wake_task();
 }
 
 void airkey_rgb_led_mark_clip(uint32_t duration_ms)
@@ -86,9 +104,11 @@ void airkey_rgb_led_mark_clip(uint32_t duration_ms)
     TickType_t now = xTaskGetTickCount();
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    s_idle_sleeping = false;
     s_clip_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_clip_led_active = true;
     portEXIT_CRITICAL(&s_led_spinlock);
+    led_wake_task();
 }
 
 void airkey_rgb_led_init(void)
@@ -142,11 +162,13 @@ static void led_status_task(void *arg)
             bool err_flash = false;
             bool typing_flash = false;
             bool clip_flash = false;
+            bool idle_sleeping = false;
             TickType_t last_act = 0;
             TickType_t now = xTaskGetTickCount();
 
             portENTER_CRITICAL(&s_led_spinlock);
             last_act = s_last_activity_tick;
+            idle_sleeping = s_idle_sleeping;
             if (s_stop_led_active) {
                 if (led_tick_before(now, s_stop_led_until)) {
                     stop_flash = true;
@@ -177,6 +199,7 @@ static void led_status_task(void *arg)
             }
             portEXIT_CRITICAL(&s_led_spinlock);
 
+            uint32_t next_delay_ms = 100u;
             if (stop_flash) {
                 if ((phase & 1u) == 0) r = hi;
             } else if (err_flash) {
@@ -186,14 +209,25 @@ static void led_status_task(void *arg)
             } else {
                 bool typing_now = (s_hooks.is_typing && s_hooks.is_typing()) || typing_flash;
                 int32_t idle_ticks = (int32_t)(now - last_act);
+                if (!idle_sleeping && !typing_now && LED_IDLE_OFF_MS > 0u &&
+                    idle_ticks >= (int32_t)pdMS_TO_TICKS(LED_IDLE_OFF_MS)) {
+                    /* 锁存息灯态，彻底免疫 24.85 天 FreeRTOS 32 位 tick 回绕导致夜间自行复亮 */
+                    portENTER_CRITICAL(&s_led_spinlock);
+                    if (s_last_activity_tick == last_act) {
+                        s_idle_sleeping = true;
+                        idle_sleeping = true;
+                    }
+                    portEXIT_CRITICAL(&s_led_spinlock);
+                }
                 if (typing_now) {
                     if ((phase & 1u) == 0) g = hi;
-                } else if (LED_IDLE_OFF_MS > 0u &&
-                           idle_ticks >= (int32_t)pdMS_TO_TICKS(LED_IDLE_OFF_MS)) {
+                } else if (idle_sleeping) {
                     r = 0; g = 0; b = 0;
+                    next_delay_ms = 500u;
                 } else if (s_hooks.is_ble_connected && s_hooks.is_ble_connected()) {
                     g = mid / 2u;
                     b = hi;
+                    next_delay_ms = 500u;
                 } else if (s_hooks.is_usb_mounted && s_hooks.is_usb_mounted()) {
                     if ((phase % 12u) < 4u) { r = hi; g = mid; }
                 } else {
@@ -208,9 +242,12 @@ static void led_status_task(void *arg)
                 last_g = g;
                 last_b = b;
             }
+            phase++;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(next_delay_ms));
+            continue;
         }
         phase++;
-        vTaskDelay(pdMS_TO_TICKS(100));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
     }
 }
 
@@ -220,7 +257,7 @@ void airkey_rgb_led_start_task(const airkey_led_status_hooks_t *hooks)
         s_hooks = *hooks;
     }
     if (!s_led_strip) return;
-    if (xTaskCreate(led_status_task, "led_status", 3072, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreate(led_status_task, "led_status", 3072, NULL, 3, &s_led_task) != pdPASS) {
         ESP_LOGE(LED_TAG, "create led_status failed");
     }
 }

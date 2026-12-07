@@ -103,4 +103,27 @@ class TypingEngineHookProtocolTest {
         assertTrue("F19 should be sent", keyDowns.contains(HidKeys.KEY_F19))
         assertTrue("Closing F20 must be emitted on abort", keyDowns.contains(HidKeys.KEY_F20))
     }
+
+    @Test
+    fun typeTextAppliesModeAndSpeedOverridesAtomically() = runTest {
+        val reports = mutableListOf<ByteArray>()
+        val engine = TypingEngine(send = { report ->
+            reports.add(report.copyOf())
+            true
+        })
+        engine.unicodeMode = TypingEngine.MODE_GBK
+        engine.speedLevel = 1
+
+        engine.typeText(
+            text = "测试原子模式覆盖",
+            speedOverride = 10,
+            unicodeModeOverride = TypingEngine.MODE_HOOK
+        )
+
+        assertEquals(TypingEngine.MODE_HOOK, engine.unicodeMode)
+        assertEquals(10, engine.speedLevel)
+        val keyDowns = reports.map { it[2].toInt() and 0xFF }.filter { it != 0 }
+        assertEquals(HidKeys.KEY_F19, keyDowns.first())
+        assertEquals(HidKeys.KEY_F20, keyDowns.last())
+    }
 }

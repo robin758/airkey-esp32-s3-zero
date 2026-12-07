@@ -70,10 +70,12 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.hidble.phonekeyboard.ui.expressive.isLightSurface
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -204,6 +206,10 @@ fun PixelPetDockOverlay(
             return@LaunchedEffect
         }
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            dragLiftY.snapTo(0f)
+            dragScale.snapTo(1f)
+            dropDeltaX.snapTo(0f)
+            dropDeltaY.snapTo(0f)
             var lastTick = SystemClock.uptimeMillis()
             try {
                 while (isActive) {
@@ -215,6 +221,13 @@ fun PixelPetDockOverlay(
                 }
             } finally {
                 liftAnimJob?.cancel()
+                dropAnimJob?.cancel()
+                withContext(NonCancellable) {
+                    dragLiftY.snapTo(0f)
+                    dragScale.snapTo(1f)
+                    dropDeltaX.snapTo(0f)
+                    dropDeltaY.snapTo(0f)
+                }
                 engine.onDragCancel(SystemClock.uptimeMillis())
                 renderState = engine.snapshot()
             }
@@ -253,8 +266,13 @@ fun PixelPetDockOverlay(
         val showPet = visible && loadedSheet != null
         val bubble = renderState.bubbleText
         val maxBubbleOffsetX = ((containerWidthPx / 2f) - bubbleHalfReservePx).coerceAtLeast(0f)
+        val minBubbleOffsetY = if (containerHeightPx > 0) {
+            -(containerHeightPx - statusBarTopPx - with(density) { 56.dp.toPx() }).coerceAtLeast(0f)
+        } else {
+            Float.NEGATIVE_INFINITY
+        }
 
-        // 1. 轻量状态短气泡（独立挂载于 BottomCenter，显隐绝不影响宠物坐标）
+        // 1. 轻量状态短气泡（独立挂载于 BottomCenter，显隐绝不影响宠物坐标，并钳制在状态栏下方防出屏）
         AnimatedVisibility(
             visible = showPet && !bubble.isNullOrBlank() && !renderState.isDragging,
             enter = fadeIn() + scaleIn(initialScale = 0.9f),
@@ -262,8 +280,9 @@ fun PixelPetDockOverlay(
             modifier = Modifier.absoluteOffset {
                 val rawX = renderState.totalOffsetXPx + dropDeltaX.value
                 val clampedX = rawX.coerceIn(-maxBubbleOffsetX, maxBubbleOffsetX)
-                val bubbleY = baseOffsetYPx + renderState.dragOffsetYPx + dropDeltaY.value -
+                val rawBubbleY = baseOffsetYPx + renderState.dragOffsetYPx + dropDeltaY.value -
                     petSizePx - bubbleGapPx
+                val bubbleY = rawBubbleY.coerceAtLeast(minBubbleOffsetY)
                 IntOffset(x = clampedX.roundToInt(), y = bubbleY.roundToInt())
             }
         ) {
@@ -294,70 +313,178 @@ fun PixelPetDockOverlay(
                     .pointerInput(skin.id) {
                         val slop = viewConfig.touchSlop
                         while (true) {
-                            awaitPointerEventScope {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                var lastRootPos: Offset? = petCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
-                                var accumDx = 0f
-                                var accumDy = 0f
-                                var dragging = false
-                                var cancelled = false
+                            var gestureDragging = false
+                            try {
+                                awaitPointerEventScope {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    var lastRootPos: Offset? = petCoords?.takeIf { it.isAttached }?.localToRoot(down.position)
+                                    var accumDx = 0f
+                                    var accumDy = 0f
+                                    var dragging = false
+                                    var cancelled = false
 
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val pointer = event.changes.firstOrNull { it.id == down.id }
-                                    if (pointer == null) {
-                                        cancelled = true
-                                        break
-                                    }
-                                    if (!pointer.pressed) {
-                                        if (dragging) {
-                                            pointer.consume()
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val pointer = event.changes.firstOrNull { it.id == down.id }
+                                        if (pointer == null) {
+                                            cancelled = true
+                                            break
                                         }
-                                        break
-                                    }
+                                        if (!pointer.pressed) {
+                                            if (pointer.isConsumed && !dragging) {
+                                                cancelled = true
+                                            }
+                                            if (dragging) {
+                                                pointer.consume()
+                                            }
+                                            break
+                                        }
 
-                                    val curRootPos = petCoords?.takeIf { it.isAttached }?.localToRoot(pointer.position)
-                                    val delta = if (curRootPos != null && lastRootPos != null) {
-                                        curRootPos - lastRootPos
-                                    } else {
-                                        Offset.Zero
-                                    }
-                                    if (curRootPos != null) {
-                                        lastRootPos = curRootPos
-                                    }
+                                        val curRootPos = petCoords?.takeIf { it.isAttached }?.localToRoot(pointer.position)
+                                        val delta = if (curRootPos != null && lastRootPos != null) {
+                                            curRootPos - lastRootPos
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                        if (curRootPos != null) {
+                                            lastRootPos = curRootPos
+                                        }
 
-                                    if (!dragging) {
-                                        accumDx += delta.x
-                                        accumDy += delta.y
-                                        if (hypot(accumDx, accumDy) >= slop) {
-                                            dragging = true
+                                        if (!dragging) {
+                                            if (pointer.isConsumed) {
+                                                cancelled = true
+                                                break
+                                            }
+                                            accumDx += delta.x
+                                            accumDy += delta.y
+                                            if (hypot(accumDx, accumDy) >= slop) {
+                                                dragging = true
+                                                gestureDragging = true
+                                                pointer.consume()
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                                val startXCarry = dropDeltaX.value
+                                                val startYCarry = dropDeltaY.value + dragLiftY.value
+                                                dropAnimJob?.cancel()
+                                                liftAnimJob?.cancel()
+                                                coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    dropDeltaX.snapTo(0f)
+                                                    dropDeltaY.snapTo(0f)
+                                                    dragLiftY.snapTo(0f)
+                                                }
+                                                // 拎起时平滑浮升至指尖上方 56dp 并微放大，彻底避开拇指遮挡
+                                                liftAnimJob = coroutineScope.launch {
+                                                    coroutineScope {
+                                                        launch {
+                                                            dragLiftY.animateTo(
+                                                                targetValue = -dragLiftPx,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = 0.68f,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )
+                                                        }
+                                                        launch {
+                                                            dragScale.animateTo(
+                                                                targetValue = PET_DRAG_LIFT_SCALE,
+                                                                animationSpec = spring(
+                                                                    dampingRatio = 0.72f,
+                                                                    stiffness = Spring.StiffnessMedium
+                                                                )
+                                                            )
+                                                        }
+                                                    }
+                                                }
+
+                                                val now = SystemClock.uptimeMillis()
+                                                engine.onDragStart(now)
+                                                applyClampedDragDelta(
+                                                    engine = engine,
+                                                    dxPx = accumDx + startXCarry,
+                                                    dyPx = accumDy + startYCarry,
+                                                    containerWidthPx = currentContainerW,
+                                                    containerHeightPx = currentContainerH,
+                                                    pillTopFromBottomPx = currentPillTopFromBottom,
+                                                    petSizePx = petSizePx,
+                                                    statusBarTopPx = currentStatusTop,
+                                                    navBarBottomPx = currentNavBottom,
+                                                    edgeMarginPx = edgeMarginPx,
+                                                    extraTopClearancePx = dragLiftPx
+                                                )
+                                                renderState = engine.snapshot()
+                                            }
+                                        } else {
                                             pointer.consume()
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            if (delta != Offset.Zero) {
+                                                applyClampedDragDelta(
+                                                    engine = engine,
+                                                    dxPx = delta.x,
+                                                    dyPx = delta.y,
+                                                    containerWidthPx = currentContainerW,
+                                                    containerHeightPx = currentContainerH,
+                                                    pillTopFromBottomPx = currentPillTopFromBottom,
+                                                    petSizePx = petSizePx,
+                                                    statusBarTopPx = currentStatusTop,
+                                                    navBarBottomPx = currentNavBottom,
+                                                    edgeMarginPx = edgeMarginPx,
+                                                    extraTopClearancePx = dragLiftPx
+                                                )
+                                                renderState = engine.snapshot()
+                                            }
+                                        }
+                                    }
 
-                                            val startXCarry = dropDeltaX.value
-                                            val startYCarry = dropDeltaY.value + dragLiftY.value
-                                            dropAnimJob?.cancel()
+                                    val endNow = SystemClock.uptimeMillis()
+                                    if (dragging && cancelled) {
+                                        gestureDragging = false
+                                        liftAnimJob?.cancel()
+                                        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            dragLiftY.snapTo(0f)
+                                            dragScale.snapTo(1f)
+                                        }
+                                        engine.onDragCancel(endNow)
+                                        renderState = engine.snapshot()
+                                    } else if (dragging) {
+                                        gestureDragging = false
+                                        if (!engine.snapshot().isDragging) {
                                             liftAnimJob?.cancel()
                                             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                                dropDeltaX.snapTo(0f)
-                                                dropDeltaY.snapTo(0f)
                                                 dragLiftY.snapTo(0f)
+                                                dragScale.snapTo(1f)
                                             }
-                                            // 拎起时平滑浮升至指尖上方 56dp 并微放大，彻底避开拇指遮挡
-                                            liftAnimJob = coroutineScope.launch {
+                                            renderState = engine.snapshot()
+                                        } else {
+                                            val drop = engine.onDragEnd(endNow)
+                                            val releaseLiftY = dragLiftY.value
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            liftAnimJob?.cancel()
+                                            dropAnimJob?.cancel()
+                                            dropAnimJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                dragLiftY.snapTo(0f)
+                                                dropDeltaX.snapTo(drop.releaseTotalXPx - drop.landedTrackXPx)
+                                                dropDeltaY.snapTo(drop.releaseOffsetYPx + releaseLiftY)
                                                 coroutineScope {
                                                     launch {
-                                                        dragLiftY.animateTo(
-                                                            targetValue = -dragLiftPx,
+                                                        dropDeltaX.animateTo(
+                                                            targetValue = 0f,
                                                             animationSpec = spring(
                                                                 dampingRatio = 0.68f,
+                                                                stiffness = Spring.StiffnessMediumLow
+                                                            )
+                                                        )
+                                                    }
+                                                    launch {
+                                                        dropDeltaY.animateTo(
+                                                            targetValue = 0f,
+                                                            animationSpec = spring(
+                                                                dampingRatio = 0.56f,
                                                                 stiffness = Spring.StiffnessMedium
                                                             )
                                                         )
                                                     }
                                                     launch {
                                                         dragScale.animateTo(
-                                                            targetValue = PET_DRAG_LIFT_SCALE,
+                                                            targetValue = 1f,
                                                             animationSpec = spring(
                                                                 dampingRatio = 0.72f,
                                                                 stiffness = Spring.StiffnessMedium
@@ -366,100 +493,25 @@ fun PixelPetDockOverlay(
                                                     }
                                                 }
                                             }
-
-                                            val now = SystemClock.uptimeMillis()
-                                            engine.onDragStart(now)
-                                            applyClampedDragDelta(
-                                                engine = engine,
-                                                dxPx = accumDx + startXCarry,
-                                                dyPx = accumDy + startYCarry,
-                                                containerWidthPx = currentContainerW,
-                                                containerHeightPx = currentContainerH,
-                                                pillTopFromBottomPx = currentPillTopFromBottom,
-                                                petSizePx = petSizePx,
-                                                statusBarTopPx = currentStatusTop,
-                                                navBarBottomPx = currentNavBottom,
-                                                edgeMarginPx = edgeMarginPx,
-                                                extraTopClearancePx = dragLiftPx
-                                            )
                                             renderState = engine.snapshot()
                                         }
-                                    } else {
-                                        pointer.consume()
-                                        if (delta != Offset.Zero) {
-                                            applyClampedDragDelta(
-                                                engine = engine,
-                                                dxPx = delta.x,
-                                                dyPx = delta.y,
-                                                containerWidthPx = currentContainerW,
-                                                containerHeightPx = currentContainerH,
-                                                pillTopFromBottomPx = currentPillTopFromBottom,
-                                                petSizePx = petSizePx,
-                                                statusBarTopPx = currentStatusTop,
-                                                navBarBottomPx = currentNavBottom,
-                                                edgeMarginPx = edgeMarginPx,
-                                                extraTopClearancePx = dragLiftPx
-                                            )
+                                    } else if (!cancelled) {
+                                        if (engine.onTap(endNow)) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             renderState = engine.snapshot()
                                         }
                                     }
                                 }
-
-                                val endNow = SystemClock.uptimeMillis()
-                                if (dragging && cancelled) {
+                            } finally {
+                                // 系统手势取消（侧滑返回 / 下拉通知栏 / 三指截屏等 ACTION_CANCEL）强制复位防悬空卡死
+                                if (gestureDragging || engine.snapshot().isDragging) {
                                     liftAnimJob?.cancel()
                                     coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         dragLiftY.snapTo(0f)
                                         dragScale.snapTo(1f)
                                     }
-                                    engine.onDragCancel(endNow)
+                                    engine.onDragCancel(SystemClock.uptimeMillis())
                                     renderState = engine.snapshot()
-                                } else if (dragging) {
-                                    val drop = engine.onDragEnd(endNow)
-                                    val releaseLiftY = dragLiftY.value
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    liftAnimJob?.cancel()
-                                    dropAnimJob?.cancel()
-                                    dropAnimJob = coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                        dragLiftY.snapTo(0f)
-                                        dropDeltaX.snapTo(drop.releaseTotalXPx - drop.landedTrackXPx)
-                                        dropDeltaY.snapTo(drop.releaseOffsetYPx + releaseLiftY)
-                                        coroutineScope {
-                                            launch {
-                                                dropDeltaX.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.68f,
-                                                        stiffness = Spring.StiffnessMediumLow
-                                                    )
-                                                )
-                                            }
-                                            launch {
-                                                dropDeltaY.animateTo(
-                                                    targetValue = 0f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.56f,
-                                                        stiffness = Spring.StiffnessMedium
-                                                    )
-                                                )
-                                            }
-                                            launch {
-                                                dragScale.animateTo(
-                                                    targetValue = 1f,
-                                                    animationSpec = spring(
-                                                        dampingRatio = 0.72f,
-                                                        stiffness = Spring.StiffnessMedium
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-                                    renderState = engine.snapshot()
-                                } else if (!cancelled) {
-                                    if (engine.onTap(endNow)) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        renderState = engine.snapshot()
-                                    }
                                 }
                             }
                         }

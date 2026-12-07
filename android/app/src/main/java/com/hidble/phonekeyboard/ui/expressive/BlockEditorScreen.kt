@@ -145,9 +145,10 @@ fun ExpandedBlockEditorScreen(
     var lastCommittedText by remember(block.id) { mutableStateOf(block.content) }
     val latestOnUpdateContent by rememberUpdatedState(onUpdateContent)
 
-    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增时刷新本地编辑框，彻底避免输入法拼音组合跳光标
+    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增且目标命中当前块（或批量同步）时刷新，
+    // 防止后台批量 AI 修改其他分块时覆盖医生 200ms 防抖内的未落盘打字
     LaunchedEffect(block.id, externalSyncVersion) {
-        if (externalSyncVersion > 0L && block.content != tfv.text) {
+        if (externalSyncVersion > 0L && block.content != lastCommittedText && block.content != tfv.text) {
             tfv = TextFieldValue(text = block.content, selection = TextRange(block.content.length))
             lastCommittedText = block.content
         }
@@ -1187,12 +1188,6 @@ private fun ImmersiveTextEditorCore(
                         }
                     }
                     if (onAiPolish != null) {
-                        if (onAiExternalRelay != null && !aiPolishing) {
-                            CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
-                            }
-                        }
                         CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenAiSettings(aiRuleSceneId)

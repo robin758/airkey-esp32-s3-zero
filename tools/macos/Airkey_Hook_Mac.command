@@ -265,9 +265,9 @@ class FrameStateMachine:
         if mapped is not None:
             if len(self._buf) < MAX_FRAME_CHARS:
                 self._buf.append(mapped)
+                self._last_key_ts = now_sec
             else:
                 self.reset()
-            self._last_key_ts = now_sec
             return True, None
 
         # 收到非协议键自动退出接收态并透传
@@ -322,6 +322,9 @@ class MacNativeBridge:
         c.CFMachPortCreateRunLoopSource.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long]
         c.CFMachPortCreateRunLoopSource.restype = ctypes.c_void_p
 
+        c.CFMachPortIsValid.argtypes = [ctypes.c_void_p]
+        c.CFMachPortIsValid.restype = ctypes.c_bool
+
         c.CFMachPortInvalidate.argtypes = [ctypes.c_void_p]
         c.CFMachPortInvalidate.restype = None
 
@@ -350,6 +353,9 @@ class MacNativeBridge:
 
         a.CGEventTapEnable.argtypes = [ctypes.c_void_p, ctypes.c_bool]
         a.CGEventTapEnable.restype = None
+
+        a.CGEventTapIsEnabled.argtypes = [ctypes.c_void_p]
+        a.CGEventTapIsEnabled.restype = ctypes.c_bool
 
         a.CGEventGetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
         a.CGEventGetIntegerValueField.restype = ctypes.c_int64
@@ -485,7 +491,7 @@ class MacHookRunner:
         self.native = native
         self.fsm = FrameStateMachine()
         self.swallowed_keycodes: set[int] = set()
-        self.payload_queue: "queue.Queue[Optional[str]]" = queue.Queue()
+        self.payload_queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=256)
         self.stop_event = threading.Event()
         self.tap_ref: Optional[int] = None
         self.ok_count = 0
@@ -493,31 +499,37 @@ class MacHookRunner:
         self._callback_ref = CGEventTapCallBack(self._event_callback)
 
     def _event_callback(self, proxy: int, event_type: int, event: int, refcon: int) -> Optional[int]:
-        if event_type in (K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT, K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT):
-            self.fsm.reset()
-            self.swallowed_keycodes.clear()
-            if self.tap_ref:
-                self.native.app_svc.CGEventTapEnable(self.tap_ref, True)
+        try:
+            if event_type in (K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT, K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT):
+                self.fsm.reset()
+                self.swallowed_keycodes.clear()
+                if self.tap_ref:
+                    self.native.app_svc.CGEventTapEnable(self.tap_ref, True)
+                return event
+
+            user_data = self.native.app_svc.CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA)
+            if user_data == MAGIC_USER_DATA:
+                return event
+
+            keycode = int(self.native.app_svc.CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE))
+            if event_type == K_CG_EVENT_KEY_DOWN:
+                swallow, completed = self.fsm.on_key_down(keycode, time.monotonic())
+                if completed:
+                    try:
+                        self.payload_queue.put_nowait(completed)
+                    except queue.Full:
+                        self.err_count += 1
+                if swallow:
+                    self.swallowed_keycodes.add(keycode)
+                    return None
+            elif event_type == K_CG_EVENT_KEY_UP:
+                if keycode in self.swallowed_keycodes or keycode in (KVK_F19, KVK_F20):
+                    self.swallowed_keycodes.discard(keycode)
+                    return None
+
             return event
-
-        user_data = self.native.app_svc.CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA)
-        if user_data == MAGIC_USER_DATA:
+        except Exception:
             return event
-
-        keycode = int(self.native.app_svc.CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE))
-        if event_type == K_CG_EVENT_KEY_DOWN:
-            swallow, completed = self.fsm.on_key_down(keycode, time.monotonic())
-            if completed:
-                self.payload_queue.put(completed)
-            if swallow:
-                self.swallowed_keycodes.add(keycode)
-                return None
-        elif event_type == K_CG_EVENT_KEY_UP:
-            if keycode in self.swallowed_keycodes or keycode in (KVK_F19, KVK_F20):
-                self.swallowed_keycodes.discard(keycode)
-                return None
-
-        return event
 
     def _worker_loop(self) -> None:
         while not self.stop_event.is_set():
@@ -563,35 +575,55 @@ class MacHookRunner:
                 return 0
 
         mask = (1 << K_CG_EVENT_KEY_DOWN) | (1 << K_CG_EVENT_KEY_UP)
-        tap = self.native.app_svc.CGEventTapCreate(
-            K_CG_SESSION_EVENT_TAP,
-            K_CG_HEAD_INSERT_EVENT_TAP,
-            K_CG_EVENT_TAP_OPTION_DEFAULT,
-            mask,
-            self._callback_ref,
-            None,
-        )
-        if not tap:
-            tap = self.native.app_svc.CGEventTapCreate(
-                K_CG_HID_EVENT_TAP,
+        def create_tap_and_source(run_loop_ref):
+            t = self.native.app_svc.CGEventTapCreate(
+                K_CG_SESSION_EVENT_TAP,
                 K_CG_HEAD_INSERT_EVENT_TAP,
                 K_CG_EVENT_TAP_OPTION_DEFAULT,
                 mask,
                 self._callback_ref,
                 None,
             )
-        if not tap:
+            if not t:
+                t = self.native.app_svc.CGEventTapCreate(
+                    K_CG_HID_EVENT_TAP,
+                    K_CG_HEAD_INSERT_EVENT_TAP,
+                    K_CG_EVENT_TAP_OPTION_DEFAULT,
+                    mask,
+                    self._callback_ref,
+                    None,
+                )
+            if not t:
+                return None, None
+            s = self.native.cf.CFMachPortCreateRunLoopSource(None, t, 0)
+            if not s:
+                self.native.cf.CFMachPortInvalidate(t)
+                self.native.cf.CFRelease(t)
+                return None, None
+            self.native.cf.CFRunLoopAddSource(run_loop_ref, s, self.native.kCFRunLoopCommonModes)
+            self.native.app_svc.CGEventTapEnable(t, True)
+            return t, s
+
+        def release_tap_and_source(run_loop_ref, t, s):
+            if t:
+                self.native.app_svc.CGEventTapEnable(t, False)
+            if s:
+                self.native.cf.CFRunLoopRemoveSource(run_loop_ref, s, self.native.kCFRunLoopCommonModes)
+                self.native.cf.CFRelease(s)
+            if t:
+                self.native.cf.CFMachPortInvalidate(t)
+                self.native.cf.CFRelease(t)
+
+        run_loop = self.native.cf.CFRunLoopGetCurrent()
+        tap, source = create_tap_and_source(run_loop)
+        if not tap or not source:
             print(
-                "[ERROR] 无法创建 CGEventTap。请确认「系统设置 → 隐私与安全性 → 辅助功能」已勾选当前终端，必要时重启终端后再试。",
+                "[ERROR] 无法创建 CGEventTap/RunLoopSource。请确认「系统设置 → 隐私与安全性 → 辅助功能」已勾选当前终端，必要时重启终端后再试。",
                 file=sys.stderr,
             )
             return 2
 
         self.tap_ref = tap
-        source = self.native.cf.CFMachPortCreateRunLoopSource(None, tap, 0)
-        run_loop = self.native.cf.CFRunLoopGetCurrent()
-        self.native.cf.CFRunLoopAddSource(run_loop, source, self.native.kCFRunLoopCommonModes)
-        self.native.app_svc.CGEventTapEnable(tap, True)
 
         worker = threading.Thread(target=self._worker_loop, name="AirkeyHookInjector", daemon=True)
         worker.start()
@@ -604,17 +636,34 @@ class MacHookRunner:
         print("• 请保持本窗口开启（可最小化），按 Ctrl+C 安全退出。")
         print("", flush=True)
 
+        last_health_check = time.monotonic()
         try:
             while not self.stop_event.is_set():
                 self.native.cf.CFRunLoopRunInMode(self.native.kCFRunLoopDefaultMode, 0.25, False)
+                now = time.monotonic()
+                if now - last_health_check >= 2.0:
+                    last_health_check = now
+                    if not tap or not self.native.cf.CFMachPortIsValid(tap):
+                        # 休眠唤醒/锁屏导致 tap 失效时自动重建，避免假在线无响应
+                        release_tap_and_source(run_loop, tap, source)
+                        self.fsm.reset()
+                        self.swallowed_keycodes.clear()
+                        tap, source = create_tap_and_source(run_loop)
+                        self.tap_ref = tap
+                        if tap:
+                            print("[Airkey] 检测到系统唤醒，已自动恢复键盘翻译钩子。", flush=True)
+                    elif not self.native.app_svc.CGEventTapIsEnabled(tap):
+                        self.fsm.reset()
+                        self.swallowed_keycodes.clear()
+                        self.native.app_svc.CGEventTapEnable(tap, True)
         finally:
             self.stop_event.set()
-            self.payload_queue.put(None)
-            self.native.app_svc.CGEventTapEnable(tap, False)
-            self.native.cf.CFRunLoopRemoveSource(run_loop, source, self.native.kCFRunLoopCommonModes)
-            self.native.cf.CFMachPortInvalidate(tap)
-            self.native.cf.CFRelease(source)
-            self.native.cf.CFRelease(tap)
+            try:
+                self.payload_queue.put_nowait(None)
+            except queue.Full:
+                pass
+            release_tap_and_source(run_loop, tap, source)
+            self.tap_ref = None
             worker.join(timeout=1.0)
             print(f"\n[Airkey] 已退出翻译钩子（累计上屏 {self.ok_count} 帧，校验丢弃 {self.err_count} 帧）。")
         return 0
@@ -697,7 +746,7 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
-    lock_path = os.path.join(tempfile.gettempdir(), "airkey_hook_mac.lock")
+    lock_path = os.path.join(tempfile.gettempdir(), f"airkey_hook_mac_{os.getuid()}.lock")
     lock_fd = None
     try:
         raw_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -720,6 +769,8 @@ def main() -> int:
 
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, handle_sig)
 
     try:
         return runner.run()

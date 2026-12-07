@@ -2,6 +2,7 @@ package com.hidble.phonekeyboard
 
 import android.Manifest
 import android.bluetooth.BluetoothManager
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -249,6 +250,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var asciiAltEnabled by mutableStateOf(true)
     private var autoSwitchEncodingEnabled by mutableStateOf(true)
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
+    private var macUnsupportedHintShown by mutableStateOf(false)
     private var instantPasteEnabled by mutableStateOf(true)
     private var singleLineSafeEnabled by mutableStateOf(false)
     private var keyRollingEnabled by mutableStateOf(false)
@@ -272,6 +274,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var silentReconnectAttempted = false
     private var silentReconnectJob: Job? = null
     private var externalAiClipboardCheckJob: Job? = null
+    private var lastCheckedClipTimestamp: Long = -1L
+    private var leftForegroundSinceCheck: Boolean = false
 
     private val phoneStateListener: (KeyboardSnapshot) -> Unit = { snapshot ->
         runOnUiThread {
@@ -341,6 +345,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         offlineOptions = vm.outputController.buildOfflineScriptOptions(this)
 
         loadInitialPreferences()
+        vm.restorePersistedExternalAiRelay(this)
         if (vm.lastSeenClipId == 0L) {
             vm.lastSeenClipId = PcClipboardStore.latest()?.id ?: 0L
         }
@@ -399,19 +404,24 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 val anyConnected = boardState.connected || phoneHidState.connected
                 if (!anyConnected || effectiveDetectedOs == null) {
                     lastAutoAppliedOs = null
+                    macUnsupportedHintShown = false
                     return@LaunchedEffect
                 }
                 if (!autoSwitchEncodingEnabled) return@LaunchedEffect
                 if (lastAutoAppliedOs == effectiveDetectedOs) return@LaunchedEffect
-                if (effectiveDetectedOs == "MAC" && boardState.connected && boardState.supportsHookMode == false) {
-                    lastAutoAppliedOs = effectiveDetectedOs
-                    LogStore.append(
-                        LogChannel.PHONE_BOARD,
-                        LogLevel.WARN,
-                        "已识别 macOS，但当前开发板固件较旧不支持 UMOD:4 钩子翻译，已跳过自动切码"
-                    )
-                    if (!(boardState.pcPasteReady && instantPasteEnabled)) {
-                        showToast("已识别 macOS，当前开发板固件较旧暂不支持钩子翻译，建议更新固件", true)
+                if (effectiveDetectedOs == "MAC" && boardState.connected && boardState.supportsHookMode != true) {
+                    // 等待低 MTU 拆分帧 STATUS:CAPS=HOOK 抵达；若超时仍不支持则仅提示一次，不锁死 lastAutoAppliedOs
+                    delay(800L)
+                    if (boardState.supportsHookMode != true && !macUnsupportedHintShown) {
+                        macUnsupportedHintShown = true
+                        LogStore.append(
+                            LogChannel.PHONE_BOARD,
+                            LogLevel.WARN,
+                            "已识别 macOS，但当前开发板固件较旧不支持 UMOD:4 钩子翻译，已跳过自动切码"
+                        )
+                        if (!(boardState.pcPasteReady && instantPasteEnabled)) {
+                            showToast("已识别 macOS，当前开发板固件较旧暂不支持钩子翻译，建议更新固件", true)
+                        }
                     }
                     return@LaunchedEffect
                 }
@@ -628,7 +638,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             }
                                         },
                                         onPasteAdmissionCapture = {
-                                            activePatient?.let { p ->
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            latestPatient?.let { p ->
                                                 val clip = readSystemClipboardText(toastIfEmpty = true)
                                                 if (clip.isNotBlank()) {
                                                     val merged = if (p.admissionRawCapture.isBlank()) clip else "${p.admissionRawCapture.trimEnd()}\n$clip"
@@ -638,20 +651,26 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             }
                                         },
                                         onTriggerAdmissionAiParse = {
-                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
                                                 vm.requestAdmissionAiParse(
                                                     context = this@LiteKeyboardActivity,
-                                                    patient = activePatient,
+                                                    patient = latestPatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
                                                     disease = activeDisease
                                                 )
                                             }
                                         },
                                         onTriggerAdmissionExternalAi = {
-                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
                                                 vm.requestAdmissionAiParse(
                                                     context = this@LiteKeyboardActivity,
-                                                    patient = activePatient,
+                                                    patient = latestPatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
                                                     disease = activeDisease,
                                                     forceExternalPicker = true
@@ -659,20 +678,26 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             }
                                         },
                                         onTriggerFirstCourseAiGenerate = { grp ->
-                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
                                                 vm.requestDatedGroupAiGenerate(
                                                     context = this@LiteKeyboardActivity,
-                                                    patient = activePatient,
+                                                    patient = latestPatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
                                                     group = grp
                                                 )
                                             }
                                         },
                                         onTriggerGroupExternalAi = { grp ->
-                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
                                                 vm.requestDatedGroupAiGenerate(
                                                     context = this@LiteKeyboardActivity,
-                                                    patient = activePatient,
+                                                    patient = latestPatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
                                                     group = grp,
                                                     forceExternalPicker = true
@@ -1461,11 +1486,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             }
                         },
                         onApplySharedToQuickInput = { cleaned ->
+                            if (!minimalMode) {
+                                applyMinimalMode(true, silent = true)
+                            }
                             fillTextToInput(cleaned)
                             switchToTab(LiteTabs.INPUT)
                         },
                         onSaveSharedAsNewBlock = { cleaned ->
-                            importClipboardTextAsNewBlock(cleaned)
+                            importSharedTextAsNewBlock(cleaned)
                             switchToTab(LiteTabs.INPUT)
                         },
                         onShowToast = showToast,
@@ -1486,22 +1514,43 @@ class LiteKeyboardActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !::vm.isInitialized) return
+        if (vm.pruneExpiredExternalAiRelay()) return
         if (vm.pendingExternalAiRelay == null || vm.pendingExternalAiReturn != null) return
         externalAiClipboardCheckJob?.cancel()
         externalAiClipboardCheckJob = lifecycleScope.launch {
             // Android 10–15 仅在窗口真正获得焦点后允许读取剪贴板，稍延 140ms 确保焦点稳定
             delay(140L)
-            if (hasWindowFocus() && vm.pendingExternalAiRelay != null && vm.pendingExternalAiReturn == null) {
-                val clip = readSystemClipboardText(toastIfEmpty = false)
-                if (clip.isNotBlank()) {
-                    vm.tryAutoDetectExternalAiClipboardReply(clip)
-                }
+            if (!hasWindowFocus() || vm.pendingExternalAiRelay == null || vm.pendingExternalAiReturn != null) {
+                return@launch
+            }
+            if (vm.pruneExpiredExternalAiRelay()) return@launch
+            // 先读 primaryClipDescription 元数据去重，避免每次关闭弹窗都触发 Android 12–15 剪贴板读取提示
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@launch
+            val desc = cm.primaryClipDescription ?: return@launch
+            val hasText = desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+            if (!hasText) return@launch
+            val ts = desc.timestamp
+            if (ts > 0L && ts == lastCheckedClipTimestamp) {
+                return@launch
+            }
+            if (ts == 0L && !leftForegroundSinceCheck) {
+                return@launch
+            }
+            lastCheckedClipTimestamp = ts
+            leftForegroundSinceCheck = false
+            val clip = readSystemClipboardText(toastIfEmpty = false)
+            if (clip.isNotBlank()) {
+                vm.tryAutoDetectExternalAiClipboardReply(clip)
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (::vm.isInitialized) {
+            vm.pruneExpiredExternalAiRelay()
+        }
         KeyboardRuntime.refreshConnection()
         rememberedDevice = LiteConnectionMemory.load(this)
         rememberedDevice?.let { LiteConnectionMemory.applyToRouter(this, it) }
@@ -1518,6 +1567,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        leftForegroundSinceCheck = true
         PatientNotesStore.flushSync(this)
         KeyboardRuntime.removeStateListener(phoneStateListener)
         PcClipboardStore.removeListener(pcClipboardListener)
@@ -1632,7 +1682,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     // ==================== 偏好设置与工作模式同步 ====================
 
-    private fun applyMinimalMode(enabled: Boolean) {
+    private fun applyMinimalMode(enabled: Boolean, silent: Boolean = false) {
         minimalMode = enabled
         PcClipboardStore.setMinimalModeEnabled(this, enabled)
         if (enabled) {
@@ -1644,11 +1694,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
         } else {
             vm.showMinimalFullscreenEditor = false
         }
-        showToast(
-            if (enabled) "已开启极简模式（单框快速输入，下次打开自动记住）"
-            else "已切回临床分块模式（含患者档案与 .md 导出）",
-            false
-        )
+        if (!silent) {
+            showToast(
+                if (enabled) "已开启极简模式（单框快速输入，下次打开自动记住）"
+                else "已切回临床分块模式（含患者档案与 .md 导出）",
+                false
+            )
+        }
     }
 
     private fun applyUnicodeMode(mode: Int) {
@@ -2043,6 +2095,28 @@ class LiteKeyboardActivity : AppCompatActivity() {
         showToast("已为「${patient.displayTitle}」新建块「$title」（${text.length} 字）", false)
     }
 
+    private fun importSharedTextAsNewBlock(text: String) {
+        if (text.isBlank()) return
+        val patient = PatientNotesStore.activePatient(this)
+        if (patient == null) {
+            showToast("请先新建一位患者档案，再将手机 AI 内容存为信息块", true)
+            vm.patientMetaSheetMode = PatientMetaMode.Create(switchToInputAfter = true)
+            return
+        }
+        val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+        val title = "来自手机AI $timeLabel"
+        val stage = vm.selectedWorkspaceStage ?: RecordStage.ADMISSION
+        PatientNotesStore.addBlock(
+            context = this,
+            patientId = patient.id,
+            title = title,
+            initialContent = text,
+            stage = stage,
+            sectionKey = SectionKeys.FREE
+        )
+        showToast("已为「${patient.displayTitle}」新建块「$title」（${text.length} 字）", false)
+    }
+
     private fun handleInboxFillAction(item: ReceivedClipboardItem) {
         if (minimalMode) {
             fillTextToInput(item.text)
@@ -2196,6 +2270,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     private fun handleIncomingSharedTextIntent(intent: Intent?) {
         if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         if (intent.action != Intent.ACTION_SEND) return
         val mime = intent.type.orEmpty()
         if (!mime.startsWith("text/", ignoreCase = true)) return

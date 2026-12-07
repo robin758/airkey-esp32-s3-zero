@@ -243,7 +243,15 @@ class TypingEngine(
      */
     suspend fun typeText(text: String) = typeText(text, null)
 
-    suspend fun typeText(text: String, control: TextOutputControl?) = mutex.withLock {
+    suspend fun typeText(
+        text: String,
+        control: TextOutputControl?,
+        speedOverride: Int? = null,
+        unicodeModeOverride: Int? = null
+    ) = mutex.withLock {
+        speedOverride?.let { speedLevel = it.coerceIn(1, 10) }
+        unicodeModeOverride?.let { unicodeMode = sanitizeMode(it) }
+        val activeMode = sanitizeMode(unicodeMode)
         val cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
         val cps = cleaned.codePoints().toArray()
         var sent = 0
@@ -252,7 +260,7 @@ class TypingEngine(
             lastWasAltCombo = false
             // 发送前先清掉目标端可能残留的按键/修饰键状态（避免误触全选/快捷键导致删光文本）
             releaseAll()
-            if (sanitizeMode(unicodeMode) == MODE_HOOK) {
+            if (activeMode == MODE_HOOK) {
                 val chunkBuf = ByteArray(HOOK_CHUNK_MAX_UTF8)
                 var chunkLen = 0
                 var chunkCodepoints = 0
@@ -281,7 +289,7 @@ class TypingEngine(
             var prevAsciiKey = 0
             for (rawCp in cps) {
                 control?.checkpoint()
-                val cp = if (sanitizeMode(unicodeMode) == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
+                val cp = if (activeMode == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
                     gbkClinicalFallback(rawCp) ?: rawCp
                 } else {
                     rawCp
@@ -571,8 +579,9 @@ class TypingEngine(
         return Pair(modifier, key)
     }
 
-    /** 发送一份 8 字节报告并等待（速度缩放）；发送失败自动重试，中断则抛异常终止本次输入 */
+    /** 发送一份 8 字节报告并等待（速度缩放）；每次发送前严格检查急停标志，避免残留 Alt 序列继续输出 */
     private suspend fun queue(modifier: Int, key: Int, delayMs: Int, control: TextOutputControl?) {
+        if (control?.cancelled == true) throw CancellationException("HID output stopped")
         val report = ByteArray(8)
         report[0] = modifier.toByte()
         report[2] = key.toByte()
@@ -583,8 +592,9 @@ class TypingEngine(
 
     private suspend fun sendReportWithRetry(report: ByteArray, control: TextOutputControl?) {
         var attempts = 0
-        while (!send(report)) {
+        while (true) {
             if (control?.cancelled == true) throw CancellationException("HID output stopped")
+            if (send(report)) return
             attempts++
             if (attempts >= SEND_MAX_RETRIES) throw HidSendInterruptedException()
             delay(SEND_RETRY_WAIT_MS)

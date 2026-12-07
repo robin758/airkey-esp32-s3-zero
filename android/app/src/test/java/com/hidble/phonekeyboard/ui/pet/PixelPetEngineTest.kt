@@ -280,4 +280,22 @@ class PixelPetEngineTest {
         assertFalse(engine.onTap(1_100L))
         assertTrue(engine.onTap(1_300L))
     }
+
+    @Test
+    fun onDragEndWithoutActiveDragIsSafeNoOp() {
+        val engine = PixelPetEngine(
+            random = Random(12),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_SHINCHAN_ID
+        )
+        engine.setTrackHalfWidth(80f)
+        engine.updateSignals(PetSignalSnapshot(connected = true, usbMounted = true), nowMs = 0L)
+        val before = engine.snapshot()
+
+        val result = engine.onDragEnd(500L)
+        val after = engine.snapshot()
+        assertEquals(before.trackXPx, result.landedTrackXPx, 0.01f)
+        assertFalse(after.isDragging)
+        assertNull("Spurious onDragEnd must not emit drag-land dialogue", after.bubbleText)
+    }
 }

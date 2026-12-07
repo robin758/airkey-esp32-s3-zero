@@ -222,10 +222,21 @@ object PatientNotesStore {
             if (gen <= lastWrittenGeneration) null else (gen to snap)
         }
         if (toWrite != null) {
-            saveToDiskAtomic(app, toWrite.second)
+            val saved = saveToDiskAtomic(app, toWrite.second)
             synchronized(lock) {
-                if (toWrite.first > lastWrittenGeneration) {
-                    lastWrittenGeneration = toWrite.first
+                if (saved) {
+                    if (toWrite.first > lastWrittenGeneration) {
+                        lastWrittenGeneration = toWrite.first
+                    }
+                    if (_loadError.value?.startsWith("病历保存失败") == true) {
+                        _loadError.value = null
+                    }
+                } else {
+                    // 写盘失败时保留待落盘快照且绝不推进 lastWrittenGeneration，避免静默丢稿
+                    if (pendingDirtySnapshot == null) {
+                        pendingDirtySnapshot = toWrite.second
+                    }
+                    _loadError.value = "病历保存失败（可能是存储空间不足），请清理空间后及时导出备份"
                 }
             }
         }
@@ -1136,6 +1147,8 @@ object PatientNotesStore {
                             stage = RecordStage.ADMISSION,
                             docCategoryTitle = "入院记录",
                             sectionKey = tpl.sectionKey,
+                            aiSceneMode = tpl.aiSceneMode,
+                            aiContextFlags = tpl.aiContextFlags,
                             updatedAtMs = now
                         )
                     )
@@ -1930,9 +1943,14 @@ object PatientNotesStore {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load patient records, preserving backup", e)
             val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
-            runCatching { file.copyTo(backup, overwrite = true) }
+            val srcFile = if (file.exists()) file else File(context.filesDir, "$FILE_NAME.bak").takeIf { it.exists() }
+            val backedUp = srcFile != null && runCatching { srcFile.copyTo(backup, overwrite = true); true }.getOrDefault(false)
             pruneOldCorruptBackups(context.filesDir)
-            _loadError.value = "患者档案文件损坏，已自动备份至 ${backup.name}"
+            _loadError.value = if (backedUp) {
+                "患者档案文件损坏，已自动备份至 ${backup.name}"
+            } else {
+                "患者档案文件损坏且未能备份原文件，请检查设备存储空间"
+            }
             emptyList()
         }
     }
@@ -1951,8 +1969,8 @@ object PatientNotesStore {
         saveImmediateAsyncLocked(context, list)
     }
 
-    private fun saveToDiskAtomic(context: Context, list: List<PatientRecord>) {
-        runCatching {
+    private fun saveToDiskAtomic(context: Context, list: List<PatientRecord>): Boolean {
+        return runCatching {
             val arr = JSONArray()
             list.forEach { p ->
                 val blocksArr = JSONArray()
@@ -2004,8 +2022,9 @@ object PatientNotesStore {
                 atomic.failWrite(out)
                 throw e
             }
+            true
         }.onFailure {
             Log.e(TAG, "Failed to save patient records", it)
-        }
+        }.getOrDefault(false)
     }
 }

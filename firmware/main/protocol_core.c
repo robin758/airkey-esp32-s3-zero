@@ -1,5 +1,6 @@
 #include "protocol_core.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,10 +43,14 @@ size_t airkey_rb_push_atomic(airkey_rb_t *rb, const uint8_t *data, size_t len)
     if (!rb || !rb->buf || rb->cap < 2u || !data || len == 0u) return 0u;
     if (airkey_rb_free(rb) < len) return 0u;
     size_t head = rb->head;
-    for (size_t i = 0; i < len; i++) {
-        rb->buf[head] = data[i];
-        head = (head + 1u) % rb->cap;
+    size_t first = rb->cap - head;
+    if (first > len) first = len;
+    memcpy(rb->buf + head, data, first);
+    if (len > first) {
+        memcpy(rb->buf, data + first, len - first);
     }
+    head += len;
+    if (head >= rb->cap) head -= rb->cap;
     rb->head = head;
     return len;
 }
@@ -57,6 +62,25 @@ bool airkey_rb_pop(airkey_rb_t *rb, uint8_t *out)
     *out = rb->buf[rb->tail];
     rb->tail = (rb->tail + 1u) % rb->cap;
     return true;
+}
+
+size_t airkey_rb_pop_bulk(airkey_rb_t *rb, uint8_t *out, size_t max_len)
+{
+    if (!rb || !rb->buf || rb->cap < 2u || !out || max_len == 0u) return 0u;
+    size_t avail = airkey_rb_used(rb);
+    if (avail == 0u) return 0u;
+    size_t take = (avail < max_len) ? avail : max_len;
+    size_t tail = rb->tail;
+    size_t first = rb->cap - tail;
+    if (first > take) first = take;
+    memcpy(out, rb->buf + tail, first);
+    if (take > first) {
+        memcpy(out + first, rb->buf, take - first);
+    }
+    tail += take;
+    if (tail >= rb->cap) tail -= rb->cap;
+    rb->tail = tail;
+    return take;
 }
 
 /* ---------- CRC-16/CCITT-FALSE (256 项 .rodata 查表, poly=0x1021, init=0xFFFF) ---------- */
@@ -110,7 +134,7 @@ bool airkey_parse_uint_strict(const char *s, int base, uint32_t *out)
 {
     if (!s || !out) return false;
     while (*s == ' ' || *s == '\t') s++;
-    if (*s == '\0' || *s == '-' || *s == '+') return false;
+    if (*s == '\0' || *s == '-' || *s == '+' || isspace((unsigned char)*s)) return false;
     errno = 0;
     char *end = NULL;
     unsigned long v = strtoul(s, &end, base);
@@ -193,9 +217,23 @@ uint32_t airkey_gbk_clinical_fallback_cp(uint32_t cp)
         case 0x2082u: return '2'; /* ₂ (SpO₂ / CO₂) */
         case 0x2083u: return '3';
         case 0x2084u: return '4';
+        case 0x2085u: return '5';
+        case 0x2086u: return '6';
+        case 0x2087u: return '7';
+        case 0x2088u: return '8';
+        case 0x2089u: return '9';
+        case 0x2070u: return '0'; /* ⁰ */
         case 0x00B9u: return '1';
         case 0x00B2u: return '2'; /* ² (kg/m²) */
         case 0x00B3u: return '3'; /* ³ (cm³) */
+        case 0x2074u: return '4';
+        case 0x2075u: return '5';
+        case 0x2076u: return '6';
+        case 0x2077u: return '7';
+        case 0x2078u: return '8';
+        case 0x2079u: return '9';
+        case 0x207Au: return '+'; /* ⁺ (K⁺ / Na⁺) */
+        case 0x207Bu: return '-'; /* ⁻ (Cl⁻ / HCO₃⁻) */
         case 0x2022u: return 0x00B7u; /* • -> · */
         case 0x00A0u: return ' ';
         default: return 0u;
@@ -206,6 +244,7 @@ uint32_t airkey_gbk_clinical_fallback_cp(uint32_t cp)
 size_t airkey_hook_base32_encode_syms(const uint8_t *data, size_t len, uint8_t *out_syms, size_t out_cap)
 {
     if (!data || !out_syms || len == 0u) return 0u;
+    if (len > (SIZE_MAX - 4u) / 8u) return 0u;
     size_t needed = (len * 8u + 4u) / 5u;
     if (out_cap < needed) return 0u;
     size_t pos = 0u;
@@ -229,7 +268,8 @@ size_t airkey_hook_base32_encode_syms(const uint8_t *data, size_t len, uint8_t *
 uint8_t airkey_hook_b32_to_usage(uint8_t sym)
 {
     if (sym < 26u) return (uint8_t)(0x04u + sym); /* KEY_A .. KEY_Z */
-    return (uint8_t)(0x1Fu + (sym - 26u));        /* '2'..'7' */
+    if (sym < 32u) return (uint8_t)(0x1Fu + (sym - 26u)); /* '2'..'7' */
+    return 0u;
 }
 
 int airkey_b64_char_val(char c)
@@ -245,29 +285,44 @@ int airkey_b64_char_val(char c)
 bool airkey_b64_decode(const char *b64, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     if (!b64 || !out || !out_len) return false;
-    uint32_t accum = 0u;
-    int bits = 0;
+    char quad[4];
+    int qlen = 0;
     size_t pos = 0u;
-    bool saw_pad = false;
+    bool finished = false;
     for (const char *p = b64; *p; p++) {
         char c = *p;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
-        if (c == '=') {
-            saw_pad = true;
-            continue;
-        }
-        if (saw_pad) return false;
-        int v = airkey_b64_char_val(c);
-        if (v < 0) return false;
-        accum = (accum << 6) | (uint32_t)v;
-        bits += 6;
-        if (bits >= 8) {
-            bits -= 8;
-            if (pos >= out_cap) return false;
-            out[pos++] = (uint8_t)((accum >> bits) & 0xFFu);
-            accum &= (bits > 0) ? ((1u << bits) - 1u) : 0u;
+        if (finished) return false; /* '=' 填充后严禁出现任何非空白字符 */
+        quad[qlen++] = c;
+        if (qlen == 4) {
+            int v0 = airkey_b64_char_val(quad[0]);
+            int v1 = airkey_b64_char_val(quad[1]);
+            if (v0 < 0 || v1 < 0) return false;
+            if (quad[2] == '=') {
+                if (quad[3] != '=' || (v1 & 0x0F) != 0) return false;
+                if (pos >= out_cap) return false;
+                out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
+                finished = true;
+            } else if (quad[3] == '=') {
+                int v2 = airkey_b64_char_val(quad[2]);
+                if (v2 < 0 || (v2 & 0x03) != 0) return false;
+                if (pos + 2u > out_cap) return false;
+                out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
+                out[pos++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));
+                finished = true;
+            } else {
+                int v2 = airkey_b64_char_val(quad[2]);
+                int v3 = airkey_b64_char_val(quad[3]);
+                if (v2 < 0 || v3 < 0) return false;
+                if (pos + 3u > out_cap) return false;
+                out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
+                out[pos++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));
+                out[pos++] = (uint8_t)(((v2 & 0x03) << 6) | v3);
+            }
+            qlen = 0;
         }
     }
+    if (qlen != 0) return false; /* 非 4 字节整数倍长度拒绝 */
     *out_len = pos;
     return true;
 }
@@ -288,6 +343,14 @@ bool airkey_contains_stop_command(const uint8_t *data, size_t len)
         if (ch != (uint8_t)expected[i]) return false;
     }
     return true;
+}
+
+bool airkey_is_ble_stop_packet(const uint8_t *data, size_t len, bool at_line_start)
+{
+    if (!data || len < 4u) return false;
+    bool has_leading_eol = (data[0] == '\n' || data[0] == '\r');
+    if (!has_leading_eol && !at_line_start) return false;
+    return airkey_contains_stop_command(data, len);
 }
 
 void airkey_trim_trailing_spaces(char *s)

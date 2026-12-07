@@ -1,11 +1,14 @@
 package com.hidble.phonekeyboard.clinical
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.AtomicFile
 import com.hidble.phonekeyboard.PcClipboardStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -155,6 +158,7 @@ object ExternalAiRelayHelper {
     const val AUTO_DETECT_MAX_AGE_MS: Long = 30 * 60 * 1000L
 
     private val OUTER_FENCE_REGEX = Regex("(?s)^```[a-zA-Z0-9_-]*[ \\t]*\\n(.*?)\\n```$")
+    private val SINGLE_FENCE_REGEX = Regex("(?s)```[a-zA-Z0-9_-]*[ \\t]*\\n(.*?)\\n```")
     private val MD_HEADING_PREFIX_REGEX = Regex("(?m)^[ \\t]*#{1,6}[ \\t]+")
     private val MD_QUOTE_PREFIX_REGEX = Regex("(?m)^[ \\t]*>[ \\t]?")
     private val EXCESS_BLANK_LINES_REGEX = Regex("\\n{3,}")
@@ -191,6 +195,18 @@ object ExternalAiRelayHelper {
             val inner = fenced.groupValues[1].trim()
             if (!inner.contains("```")) {
                 text = inner
+            }
+        } else {
+            // 消费级 AI 常在代码块前后附带简短开场白/结语（如「好的，以下是润色结果：」），单块围栏且外围极短时自动解包
+            val allFences = SINGLE_FENCE_REGEX.findAll(text).toList()
+            if (allFences.size == 1) {
+                val match = allFences.first()
+                val inner = match.groupValues[1].trim()
+                val before = text.substring(0, match.range.first).trim()
+                val after = text.substring(match.range.last + 1).trim()
+                if (inner.isNotEmpty() && !inner.contains("```") && (before.length + after.length) <= 64) {
+                    text = inner
+                }
             }
         }
 
@@ -326,7 +342,8 @@ object ExternalAiRelayHelper {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, promptText)
                 setPackage(pkg)
-                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                // 始终在新任务栈打开外部 AI App，避免将其压入 Airkey 自身任务栈导致返回/分享错乱
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val matches = querySendActivities(pm, sendIntent)
             if (matches.isNotEmpty()) {
@@ -342,9 +359,7 @@ object ExternalAiRelayHelper {
 
         val launcherIntent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
         if (launcherIntent != null) {
-            if (context !is Activity) {
-                launcherIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            launcherIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val launched = runCatching {
                 context.startActivity(launcherIntent)
                 true
@@ -367,7 +382,7 @@ object ExternalAiRelayHelper {
             putExtra(Intent.EXTRA_TEXT, promptText)
         }
         val chooser = Intent.createChooser(baseIntent, "选择手机 AI App 接力").apply {
-            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val launched = runCatching {
             context.startActivity(chooser)
@@ -389,4 +404,235 @@ object ExternalAiRelayHelper {
                 pm.queryIntentActivities(intent, 0)
             }
         }.getOrDefault(emptyList())
+}
+
+/**
+ * 挂起外部 AI 接力任务的轻量本地原子持久化：
+ * 避免国产 ROM 切去 ChatGPT / Gemini / DeepSeek / 豆包时在后台回收 Airkey 进程导致接力上下文与 JSON 拆块协议丢失。
+ */
+object ExternalAiRelayPersistence {
+    private const val FILE_NAME = "airkey_pending_relay_v1.json"
+
+    fun save(context: Context, relay: PendingExternalAiRelay) {
+        runCatching {
+            val json = serialize(relay)
+            val atomic = AtomicFile(File(context.applicationContext.filesDir, FILE_NAME))
+            val out = atomic.startWrite()
+            try {
+                out.write(json.toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
+            }
+        }
+    }
+
+    fun clear(context: Context) {
+        runCatching {
+            val f = File(context.applicationContext.filesDir, FILE_NAME)
+            if (f.exists()) f.delete()
+            val bak = File(context.applicationContext.filesDir, "$FILE_NAME.bak")
+            if (bak.exists()) bak.delete()
+        }
+    }
+
+    fun loadValid(context: Context, nowMs: Long = System.currentTimeMillis()): PendingExternalAiRelay? {
+        val file = File(context.applicationContext.filesDir, FILE_NAME)
+        val raw = runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
+            ?: return null
+        val parsed = runCatching { deserialize(raw) }.getOrNull()
+        if (parsed == null || nowMs - parsed.createdAtMs > ExternalAiRelayHelper.AUTO_DETECT_MAX_AGE_MS) {
+            clear(context)
+            return null
+        }
+        return parsed
+    }
+
+    internal fun serialize(relay: PendingExternalAiRelay): String {
+        val root = JSONObject().apply {
+            put("id", relay.id)
+            put("createdAtMs", relay.createdAtMs)
+            put("targetAppId", relay.targetApp.id)
+            put("targetAppLabel", relay.targetAppLabel)
+            put("sceneLabel", relay.sceneLabel)
+            put("promptText", relay.promptText)
+            put("promptFingerprint", relay.promptFingerprint)
+            put("expectJsonBlocks", relay.expectJsonBlocks)
+            if (relay.dismissedClipFingerprint != null) {
+                put("dismissedClipFingerprint", relay.dismissedClipFingerprint)
+            }
+            val tObj = JSONObject()
+            when (val t = relay.target) {
+                is ExternalAiRelayTarget.QuickInput -> {
+                    tObj.put("type", "quick")
+                    tObj.put("backupText", t.backupText)
+                }
+                is ExternalAiRelayTarget.SingleBlock -> {
+                    tObj.put("type", "single")
+                    tObj.put("patientId", t.patientId)
+                    tObj.put("blockId", t.blockId)
+                    tObj.put("blockTitle", t.blockTitle)
+                    tObj.put("startedUpdatedAtMs", t.startedUpdatedAtMs)
+                    tObj.put("originalDraft", t.originalDraft)
+                    if (t.batchScopeTag != null) tObj.put("batchScopeTag", t.batchScopeTag)
+                }
+                is ExternalAiRelayTarget.AdmissionSplit -> {
+                    tObj.put("type", "admission")
+                    tObj.put("patientId", t.patientId)
+                    tObj.put("overwriteExisting", t.overwriteExisting)
+                    tObj.put("templates", JSONArray().apply {
+                        t.templates.forEach { tpl ->
+                            put(JSONObject().apply {
+                                put("id", tpl.id)
+                                put("title", tpl.title)
+                                put("stage", tpl.stage.id)
+                                put("sectionKey", tpl.sectionKey)
+                                put("promptText", tpl.promptText)
+                                put("prefillContent", tpl.prefillContent)
+                                put("aiSceneMode", tpl.aiSceneMode)
+                                put("aiContextFlags", JSONArray(tpl.aiContextFlags))
+                            })
+                        }
+                    })
+                    tObj.put("targets", JSONArray().apply {
+                        t.targets.forEach { at ->
+                            put(JSONObject().apply {
+                                put("sectionKey", at.sectionKey)
+                                put("title", at.title)
+                                put("templateHint", at.templateHint)
+                                put("isTemplateStandardized", at.isTemplateStandardized)
+                            })
+                        }
+                    })
+                }
+                is ExternalAiRelayTarget.FirstCourseGenerate -> {
+                    tObj.put("type", "first_course")
+                    tObj.put("patientId", t.patientId)
+                    tObj.put("groupId", t.groupId)
+                    tObj.put("groupTitle", t.groupTitle)
+                    tObj.put("fixedPrelimDx", t.fixedPrelimDx)
+                    tObj.put("overwriteExisting", t.overwriteExisting)
+                    tObj.put("targets", JSONArray().apply {
+                        t.targets.forEach { ct ->
+                            put(JSONObject().apply {
+                                put("sectionKey", ct.sectionKey)
+                                put("title", ct.title)
+                                put("templateHint", ct.templateHint)
+                            })
+                        }
+                    })
+                }
+            }
+            put("target", tObj)
+        }
+        return root.toString()
+    }
+
+    internal fun deserialize(raw: String): PendingExternalAiRelay? {
+        val root = JSONObject(raw)
+        val tObj = root.optJSONObject("target") ?: return null
+        val target: ExternalAiRelayTarget = when (tObj.optString("type")) {
+            "quick" -> ExternalAiRelayTarget.QuickInput(
+                backupText = tObj.optString("backupText", "")
+            )
+            "single" -> ExternalAiRelayTarget.SingleBlock(
+                patientId = tObj.optString("patientId", ""),
+                blockId = tObj.optString("blockId", ""),
+                blockTitle = tObj.optString("blockTitle", ""),
+                startedUpdatedAtMs = tObj.optLong("startedUpdatedAtMs", -1L),
+                originalDraft = tObj.optString("originalDraft", ""),
+                batchScopeTag = if (tObj.has("batchScopeTag") && !tObj.isNull("batchScopeTag")) {
+                    tObj.optString("batchScopeTag")
+                } else null
+            )
+            "admission" -> {
+                val tplArr = tObj.optJSONArray("templates") ?: JSONArray()
+                val templates = buildList {
+                    for (i in 0 until tplArr.length()) {
+                        val o = tplArr.optJSONObject(i) ?: continue
+                        val flagArr = o.optJSONArray("aiContextFlags")
+                        val flags = buildList {
+                            if (flagArr != null) {
+                                for (j in 0 until flagArr.length()) {
+                                    val f = flagArr.optString(j).trim()
+                                    if (f.isNotEmpty()) add(f)
+                                }
+                            }
+                        }
+                        add(
+                            BlockTemplateNode(
+                                id = o.optString("id"),
+                                title = o.optString("title"),
+                                stage = RecordStage.fromId(o.optString("stage")),
+                                sectionKey = o.optString("sectionKey"),
+                                promptText = o.optString("promptText"),
+                                prefillContent = o.optBoolean("prefillContent", false),
+                                aiSceneMode = o.optString("aiSceneMode", AiSceneModes.AUTO),
+                                aiContextFlags = flags
+                            )
+                        )
+                    }
+                }
+                val tgtArr = tObj.optJSONArray("targets") ?: JSONArray()
+                val targets = buildList {
+                    for (i in 0 until tgtArr.length()) {
+                        val o = tgtArr.optJSONObject(i) ?: continue
+                        add(
+                            AdmissionTargetBlock(
+                                sectionKey = o.optString("sectionKey"),
+                                title = o.optString("title"),
+                                templateHint = o.optString("templateHint"),
+                                isTemplateStandardized = o.optBoolean("isTemplateStandardized", false)
+                            )
+                        )
+                    }
+                }
+                ExternalAiRelayTarget.AdmissionSplit(
+                    patientId = tObj.optString("patientId"),
+                    templates = templates,
+                    targets = targets,
+                    overwriteExisting = tObj.optBoolean("overwriteExisting", false)
+                )
+            }
+            "first_course" -> {
+                val tgtArr = tObj.optJSONArray("targets") ?: JSONArray()
+                val targets = buildList {
+                    for (i in 0 until tgtArr.length()) {
+                        val o = tgtArr.optJSONObject(i) ?: continue
+                        add(
+                            CourseTargetBlock(
+                                sectionKey = o.optString("sectionKey"),
+                                title = o.optString("title"),
+                                templateHint = o.optString("templateHint")
+                            )
+                        )
+                    }
+                }
+                ExternalAiRelayTarget.FirstCourseGenerate(
+                    patientId = tObj.optString("patientId"),
+                    groupId = tObj.optString("groupId"),
+                    groupTitle = tObj.optString("groupTitle"),
+                    targets = targets,
+                    fixedPrelimDx = tObj.optString("fixedPrelimDx"),
+                    overwriteExisting = tObj.optBoolean("overwriteExisting", false)
+                )
+            }
+            else -> return null
+        }
+        return PendingExternalAiRelay(
+            id = root.optString("id", UUID.randomUUID().toString()),
+            createdAtMs = root.optLong("createdAtMs", 0L),
+            targetApp = ExternalAiApp.fromId(root.optString("targetAppId")),
+            targetAppLabel = root.optString("targetAppLabel", "手机 AI"),
+            sceneLabel = root.optString("sceneLabel", "AI 接力"),
+            promptText = root.optString("promptText", ""),
+            promptFingerprint = root.optString("promptFingerprint", ""),
+            expectJsonBlocks = root.optBoolean("expectJsonBlocks", false),
+            target = target,
+            dismissedClipFingerprint = if (root.has("dismissedClipFingerprint") && !root.isNull("dismissedClipFingerprint")) {
+                root.optString("dismissedClipFingerprint")
+            } else null
+        )
+    }
 }

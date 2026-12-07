@@ -164,13 +164,18 @@ class BoardBleManager(private val context: Context) {
 
     private class PendingAck(
         val deferred: CompletableDeferred<String>,
-        val filter: ((String) -> Boolean)?
+        val filter: ((String) -> Boolean)?,
+        val epoch: Long = 0L
     )
 
     // 以下状态均在 gattLock 下读写
     private var pendingSubscribeStep = SUB_STEP_NONE
     private var gattOpBusy = false
     private var activeOp: GattOp? = null
+    private var activeOpToken = 0L
+    private var activeOpTimeoutRunnable: Runnable? = null
+    private var stopEpoch = 0L
+    private var pendingStopAckCount = 0
     private var servicesDiscoveryStarted = false
     private val gattOpQueue = ArrayDeque<GattOp>()
     private val pendingCommandAcks = ArrayDeque<PendingAck>()
@@ -273,10 +278,26 @@ class BoardBleManager(private val context: Context) {
         runCatching { currentGatt.discoverServices() }
     }
 
-    private val gattOpTimeoutRunnable = Runnable {
+    private fun cancelActiveOpTimeoutLocked() {
+        activeOpToken++
+        activeOpTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        activeOpTimeoutRunnable = null
+    }
+
+    private fun scheduleActiveOpTimeoutLocked() {
+        val token = ++activeOpToken
+        activeOpTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { onGattOpTimeout(token) }
+        activeOpTimeoutRunnable = r
+        handler.postDelayed(r, GATT_OP_TIMEOUT_MS)
+    }
+
+    private fun onGattOpTimeout(token: Long) {
         var timedOutWriteChar = false
         synchronized(gattLock) {
-            if (!gattOpBusy) return@Runnable
+            // 代次校验：若主线程队列中的旧超时任务晚于回调抵达，绝不误杀已启动的新 GATT 操作
+            if (!gattOpBusy || token != activeOpToken) return
+            activeOpTimeoutRunnable = null
             val op = activeOp
             gattOpBusy = false
             activeOp = null
@@ -527,6 +548,8 @@ class BoardBleManager(private val context: Context) {
                 return false
             }
             cancelAllPendingAcksLocked("Board output stopped")
+            stopEpoch++
+            pendingStopAckCount++
             // 只移除排队中的字符写入，保留可能存在的 CCCD 切换操作
             val retainedDescs = gattOpQueue.filterIsInstance<GattOp.WriteDesc>()
             gattOpQueue.clear()
@@ -567,8 +590,7 @@ class BoardBleManager(private val context: Context) {
                         dispatchError("发送命令失败")
                         continue
                     }
-                    handler.removeCallbacks(gattOpTimeoutRunnable)
-                    handler.postDelayed(gattOpTimeoutRunnable, GATT_OP_TIMEOUT_MS)
+                    scheduleActiveOpTimeoutLocked()
                     return
                 }
                 is GattOp.WriteDesc -> {
@@ -585,8 +607,7 @@ class BoardBleManager(private val context: Context) {
                         handleDescriptorDispatchFailureLocked(op.targetGatt, failedStep)
                         continue
                     }
-                    handler.removeCallbacks(gattOpTimeoutRunnable)
-                    handler.postDelayed(gattOpTimeoutRunnable, GATT_OP_TIMEOUT_MS)
+                    scheduleActiveOpTimeoutLocked()
                     return
                 }
             }
@@ -742,7 +763,9 @@ class BoardBleManager(private val context: Context) {
     /** 必须在 gattLock 内调用：完整清空 GATT 状态、写队列与挂起 ACK，杜绝重连卡死 */
     private fun resetConnectionFieldsLocked(cancelReason: String) {
         handler.removeCallbacks(mtuFallbackRunnable)
-        handler.removeCallbacks(gattOpTimeoutRunnable)
+        cancelActiveOpTimeoutLocked()
+        stopEpoch++
+        pendingStopAckCount = 0
         gatt = null
         cmdCharacteristic = null
         notifyCharacteristic = null
@@ -1061,12 +1084,13 @@ class BoardBleManager(private val context: Context) {
 
         fun enqueueNext() {
             val cmd = commands[nextSendIdx]
-            val entry = PendingAck(CompletableDeferred(), ackFilter)
+            lateinit var entry: PendingAck
             val cmdId: Long
             synchronized(gattLock) {
                 if (!ready || cmdCharacteristic == null || gatt == null) {
                     error("外接键盘板未连接")
                 }
+                entry = PendingAck(CompletableDeferred(), ackFilter, epoch = stopEpoch)
                 pendingCommandAcks.addLast(entry)
                 val pair = enqueueSingleCommandDeferredPumpLocked(cmd)
                 if (pair == null) {
@@ -1173,9 +1197,7 @@ class BoardBleManager(private val context: Context) {
         )
 
         val enqueuedCmdIds = HashSet<Long>()
-        val entry = PendingAck(CompletableDeferred()) { resp ->
-            resp == "OK:PASTED" || resp.startsWith("ERR")
-        }
+        lateinit var entry: PendingAck
         var totalGattPackets = 0
         val currentMtu: Int
 
@@ -1185,6 +1207,11 @@ class BoardBleManager(private val context: Context) {
             }
             currentMtu = mtu
             cancelAllPendingAcksLocked("Superseded")
+            entry = PendingAck(
+                deferred = CompletableDeferred(),
+                filter = { resp -> resp == "OK:PASTED" || resp.startsWith("ERR") },
+                epoch = stopEpoch
+            )
             pendingCommandAcks.addLast(entry)
 
             fun enqueuePasteLine(line: String) {
@@ -1233,13 +1260,32 @@ class BoardBleManager(private val context: Context) {
         } finally {
             synchronized(gattLock) {
                 pendingCommandAcks.remove(entry)
-                if (!completedNormally && enqueuedCmdIds.isNotEmpty()) {
-                    val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
-                    val kept = gattOpQueue.filterNot { op ->
-                        op is GattOp.WriteChar && op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
+                if (!completedNormally) {
+                    if (enqueuedCmdIds.isNotEmpty()) {
+                        val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
+                        val kept = gattOpQueue.filterNot { op ->
+                            op is GattOp.WriteChar && op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
+                        }
+                        gattOpQueue.clear()
+                        kept.forEach { gattOpQueue.addLast(it) }
                     }
-                    gattOpQueue.clear()
-                    kept.forEach { gattOpQueue.addLast(it) }
+                    // 瞬发粘贴超时/取消时向固件下发 \nSTOP\n 同步中止在途 PASTE_END，杜绝降级打字时触发“粘贴+打字”双倍上屏或滞后 ERR 串包
+                    val currentGatt = gatt
+                    val characteristic = cmdCharacteristic
+                    if (ready && currentGatt != null && characteristic != null) {
+                        stopEpoch++
+                        pendingStopAckCount++
+                        val stopId = cmdSeq.getAndIncrement()
+                        gattOpQueue.addLast(
+                            GattOp.WriteChar(
+                                currentGatt,
+                                characteristic,
+                                "\nSTOP\n".toByteArray(Charsets.UTF_8),
+                                stopId
+                            )
+                        )
+                        pumpNextGattOpLocked()
+                    }
                 }
             }
         }
@@ -1250,13 +1296,14 @@ class BoardBleManager(private val context: Context) {
         timeoutMs: Long,
         accept: (String) -> Boolean = { it == "OK" || it.startsWith("ERR") }
     ): String {
-        val entry = PendingAck(CompletableDeferred(), accept)
+        lateinit var entry: PendingAck
         val dispatched: Boolean
         synchronized(gattLock) {
             if (!ready || cmdCharacteristic == null || gatt == null) {
                 error("外接键盘板未连接")
             }
             cancelAllPendingAcksLocked("Superseded")
+            entry = PendingAck(CompletableDeferred(), accept, epoch = stopEpoch)
             pendingCommandAcks.addLast(entry)
             dispatched = enqueueSingleCommandLocked(command)
             if (!dispatched) {
@@ -1329,7 +1376,7 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    /** 发起重连并等待真正就绪或失败（先关旧连接再挂 waiter，失败立即返回不空等） */
+    /** 发起重连并等待真正就绪或失败（先关旧连接再挂 waiter，超时主动断开避免后台 15s 超时再弹红条） */
     suspend fun connectAndWait(device: BluetoothDevice, timeoutMs: Long = 6000): Boolean {
         if (ready) return true
         val waiter = CompletableDeferred<Boolean>()
@@ -1337,9 +1384,15 @@ class BoardBleManager(private val context: Context) {
         return try {
             withTimeout(timeoutMs) { waiter.await() }
         } catch (_: TimeoutCancellationException) {
+            if (!ready) {
+                closeCurrentGatt()
+            }
             false
-        } catch (_: CancellationException) {
-            false
+        } catch (ce: CancellationException) {
+            if (!ready) {
+                closeCurrentGatt()
+            }
+            throw ce
         } finally {
             synchronized(gattLock) {
                 if (pendingConnectResult === waiter) pendingConnectResult = null
@@ -1579,17 +1632,15 @@ class BoardBleManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
-            if (callbackGatt !== gatt) return
-            handleCharacteristicChanged(characteristic.uuid, value)
+            handleCharacteristicChanged(callbackGatt, characteristic.uuid, value)
         }
 
         @Deprecated("Deprecated in Java")
         override fun onCharacteristicChanged(callbackGatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) return
-            if (callbackGatt !== gatt) return
             @Suppress("DEPRECATION")
             val raw = characteristic.value ?: return
-            handleCharacteristicChanged(characteristic.uuid, raw)
+            handleCharacteristicChanged(callbackGatt, characteristic.uuid, raw)
         }
 
         @Deprecated("Deprecated in Java")
@@ -1601,7 +1652,7 @@ class BoardBleManager(private val context: Context) {
             var writeErr = false
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
-                handler.removeCallbacks(gattOpTimeoutRunnable)
+                cancelActiveOpTimeoutLocked()
                 val finished = activeOp as? GattOp.WriteChar
                 gattOpBusy = false
                 activeOp = null
@@ -1629,7 +1680,7 @@ class BoardBleManager(private val context: Context) {
             var logEntry: Pair<LogLevel, String>? = null
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
-                handler.removeCallbacks(gattOpTimeoutRunnable)
+                cancelActiveOpTimeoutLocked()
                 val step = pendingSubscribeStep
                 pendingSubscribeStep = SUB_STEP_NONE
                 gattOpBusy = false
@@ -1692,20 +1743,22 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    private fun handleCharacteristicChanged(uuid: UUID, raw: ByteArray) {
+    private fun handleCharacteristicChanged(callbackGatt: BluetoothGatt, uuid: UUID, raw: ByteArray) {
         if (uuid == NOTIFY_CHAR_UUID) {
             val data = raw.toString(Charsets.UTF_8)
-            if (data.isNotEmpty()) {
+            if (data.isEmpty()) return
+            var pendingKeyRollSync: Boolean? = null
+            var logEntry: Triple<LogChannel, LogLevel, String>? = null
+            val validConn = synchronized(gattLock) {
+                if (callbackGatt !== gatt) return@synchronized false
                 when {
                     data.startsWith("STATUS:USB=1") -> {
                         val changed = usbMounted != true
                         usbMounted = true
-                        if (supportsHookMode == null) {
-                            supportsHookMode = false
-                        }
+                        // 切勿在 STATUS:USB=1 时抢先将 supportsHookMode 置为 false，避免与随后抵达的 STATUS:CAPS 竞态锁死 macOS 自动切码
                         publishState()
                         if (changed) {
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
                         }
                     }
                     data.startsWith("STATUS:USB=0") -> {
@@ -1714,29 +1767,32 @@ class BoardBleManager(private val context: Context) {
                         pcPasteReady = false
                         pcHelperOs = null
                         detectedHostOs = null
-                        if (supportsHookMode == null) {
-                            supportsHookMode = false
-                        }
                         publishState()
                         if (changed) {
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
                         }
                     }
                     data.startsWith("STATUS:CAPS=") -> {
                         val hasHook = data.contains("HOOK", ignoreCase = true)
-                        supportsHookMode = hasHook
-                        if (data.contains("TEXTN", ignoreCase = true) && !supportsTextEscaped) {
+                        val hasTextN = data.contains("TEXTN", ignoreCase = true)
+                        // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN 与 STATUS:CAPS=HOOK
+                        if (hasHook) {
+                            supportsHookMode = true
+                        } else if (supportsHookMode == null) {
+                            supportsHookMode = false
+                        }
+                        if (hasTextN && !supportsTextEscaped) {
                             supportsTextEscaped = true
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
                             val pendingRoll = synchronized(configLock) { desiredKeyRolling }
                             if (pendingRoll != null && syncedKeyRolling != pendingRoll) {
-                                scheduleConfigSync(keyRollingEnabled = pendingRoll)
+                                pendingKeyRollSync = pendingRoll
                             }
                         }
                         publishState()
                     }
-                    data.startsWith("STATUS:NUMLOCK=UNKNOWN") -> {
-                        LogStore.append(
+                    data.startsWith("STATUS:NUMLOCK=UNKNOWN") || data.startsWith("STATUS:NUMLOCK=UNK") -> {
+                        logEntry = Triple(
                             LogChannel.BOARD_PC,
                             LogLevel.WARN,
                             "电脑未回报 NumLock 状态，已跳过自动切换防误关；若出现方向跳转请手动确认电脑 NumLock 开启"
@@ -1753,7 +1809,7 @@ class BoardBleManager(private val context: Context) {
                         publishState()
                         if (changed && nextOs != null) {
                             val osLabel = if (nextOs == "MAC") "macOS" else "Windows"
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel ($data)")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel ($data)")
                         }
                     }
                     data.startsWith("STATUS:PASTE=1") -> {
@@ -1762,18 +1818,20 @@ class BoardBleManager(private val context: Context) {
                             data.contains("OS=WIN", ignoreCase = true) -> "WIN"
                             else -> null
                         }
-                        val changed = !pcPasteReady || pcHelperOs != nextOs
+                        val changed = !pcPasteReady || (nextOs != null && pcHelperOs != nextOs)
                         pcPasteReady = true
-                        pcHelperOs = nextOs
-                        if (nextOs != null) detectedHostOs = nextOs
+                        if (nextOs != null) {
+                            pcHelperOs = nextOs
+                            detectedHostOs = nextOs
+                        }
                         publishState()
                         if (changed) {
-                            val osLabel = when (nextOs) {
+                            val osLabel = when (pcHelperOs) {
                                 "MAC" -> "macOS"
                                 "WIN" -> "Windows"
                                 else -> "PC"
                             }
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
                         }
                     }
                     data.startsWith("STATUS:PASTE=0") -> {
@@ -1782,7 +1840,7 @@ class BoardBleManager(private val context: Context) {
                         pcHelperOs = null
                         publishState()
                         if (changed) {
-                            LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
                         }
                     }
                     data.startsWith("DBG:") -> {
@@ -1803,41 +1861,56 @@ class BoardBleManager(private val context: Context) {
                         }
                         if (data.contains("HOOK", ignoreCase = true) && data.contains("caps=", ignoreCase = true)) {
                             supportsHookMode = true
-                        } else if (supportsHookMode == null) {
+                        } else if (data.contains("caps=", ignoreCase = true) && supportsHookMode == null) {
                             supportsHookMode = false
                         }
                         publishState()
-                        LogStore.append(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
+                        logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
                     }
                     data == "OK:STOPPED" -> {
-                        LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "硬件确认已急停并释放全部按键 (OK:STOPPED)")
+                        logEntry = Triple(LogChannel.BOARD_PC, LogLevel.WARN, "硬件确认已急停并释放全部按键 (OK:STOPPED)")
                     }
                     data.startsWith("ERR") -> {
                         val ch = if (data.contains("HID")) LogChannel.BOARD_PC else LogChannel.PHONE_BOARD
-                        LogStore.append(ch, LogLevel.ERROR, "固件返回错误：$data")
+                        logEntry = Triple(ch, LogLevel.ERROR, "固件返回错误：$data")
                     }
                 }
-                dispatchData(data)
                 if (data == "OK:STOPPED") {
-                    synchronized(gattLock) {
-                        cancelAllPendingAcksLocked("Board output stopped")
-                    }
-                } else if (!data.startsWith("STATUS")) {
-                    synchronized(gattLock) {
+                    if (pendingStopAckCount > 0) {
+                        pendingStopAckCount--
+                        // 仅取消本次 STOP 之前入队的旧 ACK，保留急停后立即下发的配置恢复指令 ACK
                         val it = pendingCommandAcks.iterator()
                         while (it.hasNext()) {
                             val entry = it.next()
-                            if (entry.filter == null || entry.filter.invoke(data)) {
+                            if (entry.epoch < stopEpoch) {
                                 it.remove()
-                                entry.deferred.complete(data)
-                                break
+                                entry.deferred.cancel(CancellationException("Board output stopped"))
                             }
+                        }
+                    } else {
+                        // 物理 BOOT 键触发的外部急停，取消全部在途 ACK
+                        cancelAllPendingAcksLocked("Board output stopped")
+                    }
+                } else if (!data.startsWith("STATUS")) {
+                    val it = pendingCommandAcks.iterator()
+                    while (it.hasNext()) {
+                        val entry = it.next()
+                        if (entry.filter == null || entry.filter.invoke(data)) {
+                            it.remove()
+                            entry.deferred.complete(data)
+                            break
                         }
                     }
                 }
+                true
             }
+            if (!validConn) return
+            logEntry?.let { (ch, lv, msg) -> LogStore.append(ch, lv, msg) }
+            pendingKeyRollSync?.let { scheduleConfigSync(keyRollingEnabled = it) }
+            dispatchData(data)
         } else if (uuid == CLIPBOARD_CHAR_UUID) {
-            if (raw.isNotEmpty()) {
+            val active = synchronized(gattLock) { callbackGatt === gatt }
+            if (active && raw.isNotEmpty()) {
                 onClipboardPacketReceived?.invoke(raw.copyOf())
             }
         }

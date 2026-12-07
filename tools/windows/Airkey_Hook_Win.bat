@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
-setlocal EnableDelayedExpansion
+setlocal
 set "AIRKEY_SELF=%~f0"
 set "AIRKEY_ARG1=%~1"
-if /i "!AIRKEY_ARG1!"=="--self-test" goto :run_fg
+if /i "%AIRKEY_ARG1%"=="--self-test" goto :run_fg
 
 :: 默认双击静默驻留托盘（零管理员权限、纯键盘 F19..F20 翻译钩子，抗 UTF-8 与输入法抢字）
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__AIRKEY_HOOK_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
@@ -196,10 +196,21 @@ namespace AirkeyHook
 
         public bool IsReceiving { get { return _receiving; } }
 
+        public bool IsReceivingAt(long nowMs)
+        {
+            if (!_receiving) return false;
+            long last = Interlocked.Read(ref _lastKeyTickMs);
+            if (last > 0 && (nowMs - last) > FRAME_TIMEOUT_MS)
+            {
+                return false;
+            }
+            return true;
+        }
+
         public void Reset()
         {
             _receiving = false;
-            _lastKeyTickMs = 0;
+            Interlocked.Exchange(ref _lastKeyTickMs, 0);
             _buf.Length = 0;
         }
 
@@ -210,7 +221,8 @@ namespace AirkeyHook
         public bool OnKeyDown(uint vkCode, long nowMs, out string completedPayload)
         {
             completedPayload = null;
-            if (_receiving && _lastKeyTickMs > 0 && (nowMs - _lastKeyTickMs) > FRAME_TIMEOUT_MS)
+            long prevTs = Interlocked.Read(ref _lastKeyTickMs);
+            if (_receiving && prevTs > 0 && (nowMs - prevTs) > FRAME_TIMEOUT_MS)
             {
                 Reset();
             }
@@ -219,7 +231,7 @@ namespace AirkeyHook
             {
                 _buf.Length = 0;
                 _receiving = true;
-                _lastKeyTickMs = nowMs;
+                Interlocked.Exchange(ref _lastKeyTickMs, nowMs);
                 return true;
             }
 
@@ -251,12 +263,12 @@ namespace AirkeyHook
                 if (_buf.Length < HookCodec.MAX_FRAME_CHARS)
                 {
                     _buf.Append(mapped);
+                    Interlocked.Exchange(ref _lastKeyTickMs, nowMs);
                 }
                 else
                 {
                     Reset();
                 }
-                _lastKeyTickMs = nowMs;
                 return true;
             }
 
@@ -291,7 +303,11 @@ namespace AirkeyHook
         private const uint KEYEVENTF_UNICODE = 0x0004;
         private const ushort VK_TAB = 0x09;
         private const ushort VK_RETURN = 0x0D;
-        private const ushort VK_CONTROL = 0x11;
+        private const ushort VK_SHIFT = 0x10;
+        private const ushort VK_MENU = 0x12;
+        private const ushort VK_LCONTROL = 0xA2;
+        private const ushort VK_LWIN = 0x5B;
+        private const ushort VK_RWIN = 0x5C;
         private const ushort VK_V = 0x56;
         private const ushort SCAN_TAB = 0x0F;
         private const ushort SCAN_RETURN = 0x1C;
@@ -345,6 +361,17 @@ namespace AirkeyHook
         [DllImport("user32.dll", SetLastError = true)]
         private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        private static bool HasConflictingPhysicalModifiers()
+        {
+            return ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) ||
+                   ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) ||
+                   ((GetAsyncKeyState(VK_LWIN) & 0x8000) != 0) ||
+                   ((GetAsyncKeyState(VK_RWIN) & 0x8000) != 0);
+        }
+
         public static int InputStructSize()
         {
             return Marshal.SizeOf(typeof(INPUT));
@@ -383,8 +410,19 @@ namespace AirkeyHook
         public static bool SendCtrlV(out int win32Err)
         {
             win32Err = 0;
+            // 等待用户松开物理 Shift/Alt/Win，避免 Ctrl+V 被串扰成 Ctrl+Shift+V / Ctrl+Alt+V
+            int waitMs = 0;
+            while (waitMs < 240 && HasConflictingPhysicalModifiers())
+            {
+                Thread.Sleep(15);
+                waitMs += 15;
+            }
+            if (HasConflictingPhysicalModifiers())
+            {
+                return false;
+            }
             int cbSize = Marshal.SizeOf(typeof(INPUT));
-            INPUT[] ctrlDown = new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, false) };
+            INPUT[] ctrlDown = new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, false) };
             if (SendInput(1, ctrlDown, cbSize) < 1)
             {
                 win32Err = Marshal.GetLastWin32Error();
@@ -395,17 +433,32 @@ namespace AirkeyHook
             if (SendInput(1, vDown, cbSize) < 1)
             {
                 win32Err = Marshal.GetLastWin32Error();
-                SendInput(1, new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, true) }, cbSize);
+                SendInput(1, new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, true) }, cbSize);
                 return false;
             }
             Thread.Sleep(15);
-            SendInput(1, new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, true) }, cbSize);
+            bool upOk = SendInput(1, new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, true) }, cbSize) >= 1;
             Thread.Sleep(5);
-            SendInput(1, new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, true) }, cbSize);
+            bool ctrlUpOk = SendInput(1, new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, true) }, cbSize) >= 1;
+            if (!ctrlUpOk)
+            {
+                Thread.Sleep(10);
+                ctrlUpOk = SendInput(1, new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, true) }, cbSize) >= 1;
+            }
+            if (!upOk || !ctrlUpOk)
+            {
+                win32Err = Marshal.GetLastWin32Error();
+                return false;
+            }
             return true;
         }
 
         public static bool InjectText(string rawText, out int win32Err)
+        {
+            return InjectText(rawText, null, out win32Err);
+        }
+
+        public static bool InjectText(string rawText, Func<bool> shouldAbort, out int win32Err)
         {
             win32Err = 0;
             if (string.IsNullOrEmpty(rawText)) return true;
@@ -415,6 +468,7 @@ namespace AirkeyHook
 
             for (int i = 0; i < text.Length; i++)
             {
+                if (shouldAbort != null && shouldAbort()) return true;
                 char ch = text[i];
                 if (ch == '\n')
                 {
@@ -449,6 +503,7 @@ namespace AirkeyHook
                         return false;
                     }
                     batch.Clear();
+                    if (shouldAbort != null && shouldAbort()) return true;
                     Thread.Sleep(PACED_BATCH_DELAY_MS);
                 }
             }
@@ -570,6 +625,9 @@ namespace AirkeyHook
                 {
                     _fsm.Reset();
                     Array.Clear(_swallowedVks, 0, _swallowedVks.Length);
+                    string dump;
+                    while (_queue.TryDequeue(out dump)) { }
+                    _queueEvent.Set();
                 }
                 _toggleItem.Checked = _enabled;
                 _toggleItem.Text = _enabled ? "翻译钩子已开启（点击暂停）" : "翻译钩子已暂停（点击恢复）";
@@ -623,8 +681,9 @@ namespace AirkeyHook
             if (this.IsDisposed || _stopping) return;
             long ok = Interlocked.Read(ref _okCount);
             long err = Interlocked.Read(ref _errCount);
-            string modeFull = _enabled ? (_pasteMode ? "监听中·粘贴加速" : "监听中·平滑逐字") : "已暂停";
-            string modeShort = _enabled ? (_pasteMode ? "粘贴" : "逐字") : "暂停";
+            bool hookAlive = _hookHandle != IntPtr.Zero;
+            string modeFull = !hookAlive ? "钩子未挂载" : (_enabled ? (_pasteMode ? "监听中·粘贴加速" : "监听中·平滑逐字") : "已暂停");
+            string modeShort = !hookAlive ? "异常" : (_enabled ? (_pasteMode ? "粘贴" : "逐字") : "暂停");
             _statsItem.Text = string.Format("状态：{0} | OK {1} / 丢弃 {2}", modeFull, ok, err);
             string tip = string.Format("Airkey钩子[{0}] OK:{1} 丢:{2}", modeShort, ok, err);
             if (tip.Length > 63) tip = tip.Substring(0, 63);
@@ -691,11 +750,13 @@ namespace AirkeyHook
         {
             if (this.IsDisposed || _stopping) return;
             bool ok = InstallHookInternal();
+            int err = ok ? 0 : Marshal.GetLastWin32Error();
+            RefreshStatusUi();
             if (notify)
             {
                 ShowBalloon(
                     ok ? "键盘钩子已重新挂载" : "键盘钩子挂载失败",
-                    ok ? "已恢复 F19/F20 翻译监听。" : "无法安装键盘钩子 (Win32=" + Marshal.GetLastWin32Error() + ")。",
+                    ok ? "已恢复 F19/F20 翻译监听。" : "无法安装键盘钩子 (Win32=" + err + ")。",
                     ok ? ToolTipIcon.Info : ToolTipIcon.Error
                 );
             }
@@ -746,7 +807,7 @@ namespace AirkeyHook
             bool joined = true;
             if (_workerThread != null)
             {
-                try { joined = _workerThread.Join(600); } catch { joined = false; }
+                try { joined = _workerThread.Join(1500); } catch { joined = false; }
                 _workerThread = null;
             }
             if (joined) _queueEvent.Dispose();
@@ -779,8 +840,15 @@ namespace AirkeyHook
                     bool swallow = _fsm.OnKeyDown(vk, _clock.ElapsedMilliseconds, out completed);
                     if (completed != null && completed.Length > 0)
                     {
-                        _queue.Enqueue(completed);
-                        _queueEvent.Set();
+                        if (_queue.Count < 256)
+                        {
+                            _queue.Enqueue(completed);
+                            _queueEvent.Set();
+                        }
+                        else
+                        {
+                            OnFrameDropped();
+                        }
                     }
                     if (swallow)
                     {
@@ -802,19 +870,37 @@ namespace AirkeyHook
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }
 
-        private static bool TryBackupClipboardText(out string prevText, out bool hadText)
+        private static bool TryBackupClipboardText(out string prevText, out bool hadText, out bool safeToOverwrite)
         {
             prevText = null;
             hadText = false;
+            safeToOverwrite = false;
             for (int i = 0; i < 6; i++)
             {
                 try
                 {
+                    // 严禁破坏用户剪贴板中的图片或文件列表，遇非纯文本时自动回落平滑逐字
+                    if (Clipboard.ContainsImage() || Clipboard.ContainsFileDropList())
+                    {
+                        safeToOverwrite = false;
+                        return true;
+                    }
                     if (Clipboard.ContainsText())
                     {
                         prevText = Clipboard.GetText();
                         hadText = true;
+                        safeToOverwrite = true;
+                        return true;
                     }
+                    IDataObject dobj = Clipboard.GetDataObject();
+                    string[] fmts = dobj != null ? dobj.GetFormats() : null;
+                    if (fmts == null || fmts.Length == 0)
+                    {
+                        hadText = false;
+                        safeToOverwrite = true;
+                        return true;
+                    }
+                    safeToOverwrite = false;
                     return true;
                 }
                 catch
@@ -825,19 +911,54 @@ namespace AirkeyHook
             return false;
         }
 
-        private static bool TrySetClipboardText(string text, out uint seqAfter)
+        private static bool TrySetClipboardTextPrivate(string text, int retryTimes, int retryDelayMs, out uint seqAfter)
         {
             seqAfter = 0;
             try
             {
-                Clipboard.SetDataObject(text, true, 8, 25);
+                DataObject data = new DataObject();
+                data.SetText(text, TextDataFormat.UnicodeText);
+                // 附带 Windows 剪贴板隐私标记，避免病历粘贴污染 Win+V 历史与云剪贴板同步
+                data.SetData("ExcludeClipboardContentFromMonitorProcessing", new System.IO.MemoryStream(new byte[] { 1 }));
+                data.SetData("CanIncludeInClipboardHistory", new System.IO.MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                data.SetData("CanUploadToCloudClipboard", new System.IO.MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                Clipboard.SetDataObject(data, true, retryTimes, retryDelayMs);
                 seqAfter = GetClipboardSequenceNumber();
                 return true;
             }
             catch
             {
-                return false;
+                try
+                {
+                    Clipboard.SetDataObject(text, true, retryTimes, retryDelayMs);
+                    seqAfter = GetClipboardSequenceNumber();
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
             }
+        }
+
+        private static void RestoreOrClearClipboard(ref bool hasBackup, ref bool backupHadText, ref string backupText, uint lastClipSeq, int retryTimes)
+        {
+            if (hasBackup && GetClipboardSequenceNumber() == lastClipSeq)
+            {
+                if (backupHadText && backupText != null)
+                {
+                    uint ignoredSeq;
+                    TrySetClipboardTextPrivate(backupText, retryTimes, 25, out ignoredSeq);
+                }
+                else
+                {
+                    // 原剪贴板本为空时清空，防止临床敏感病历文本永久残留系统剪贴板
+                    try { Clipboard.Clear(); } catch { }
+                }
+            }
+            hasBackup = false;
+            backupHadText = false;
+            backupText = null;
         }
 
         private void WarnUipiIfNeeded()
@@ -881,10 +1002,13 @@ namespace AirkeyHook
             try
             {
                 int win32Err;
-                if (UnicodeInjector.InjectText(text, out win32Err))
+                if (UnicodeInjector.InjectText(text, delegate { return _stopping || !_enabled; }, out win32Err))
                 {
-                    Interlocked.Add(ref _okCount, frameCount);
-                    ScheduleStatusRefresh(false);
+                    if (!_stopping && _enabled)
+                    {
+                        Interlocked.Add(ref _okCount, frameCount);
+                        ScheduleStatusRefresh(false);
+                    }
                 }
                 else
                 {
@@ -911,18 +1035,18 @@ namespace AirkeyHook
             while (!_stopping)
             {
                 string payload;
-                if (!_queue.TryDequeue(out payload))
+                if (!_enabled || !_queue.TryDequeue(out payload))
                 {
-                    if (hasBackup && !_fsm.IsReceiving &&
-                        (_clock.ElapsedMilliseconds - lastPasteTick) >= 260)
+                    if (!_enabled)
                     {
-                        if (backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
-                        {
-                            try { Clipboard.SetDataObject(backupText, true, 6, 25); } catch { }
-                        }
-                        hasBackup = false;
-                        backupHadText = false;
-                        backupText = null;
+                        string dump;
+                        while (_queue.TryDequeue(out dump)) { }
+                    }
+                    long nowMs = _clock.ElapsedMilliseconds;
+                    if (hasBackup && (!_enabled || !_fsm.IsReceivingAt(nowMs)) &&
+                        (nowMs - lastPasteTick) >= 260)
+                    {
+                        RestoreOrClearClipboard(ref hasBackup, ref backupHadText, ref backupText, lastClipSeq, 6);
                         ScheduleStatusRefresh(true);
                     }
                     _queueEvent.WaitOne(hasBackup ? 100 : 250);
@@ -943,7 +1067,7 @@ namespace AirkeyHook
                     StringBuilder burst = new StringBuilder(firstText);
                     int frameCount = 1;
                     string extra;
-                    while (burst.Length < 4096 && _queue.TryDequeue(out extra))
+                    while (_enabled && !_stopping && burst.Length < 4096 && _queue.TryDequeue(out extra))
                     {
                         string extraText;
                         string extraErr;
@@ -959,13 +1083,24 @@ namespace AirkeyHook
                     }
 
                     string chunk = burst.ToString();
-                    if (!hasBackup)
+                    // 若用户在连续批间隙手动复制了新内容，立即放弃过期备份并重新备份
+                    if (hasBackup && GetClipboardSequenceNumber() != lastClipSeq)
                     {
-                        TryBackupClipboardText(out backupText, out backupHadText);
+                        hasBackup = false;
+                        backupHadText = false;
+                        backupText = null;
                     }
 
-                    uint seqAfter;
-                    if (TrySetClipboardText(UnicodeInjector.NormalizeForClipboard(chunk), out seqAfter))
+                    bool safeToPaste = hasBackup;
+                    if (!hasBackup)
+                    {
+                        bool safeOverwrite;
+                        bool backedUp = TryBackupClipboardText(out backupText, out backupHadText, out safeOverwrite);
+                        safeToPaste = backedUp && safeOverwrite;
+                    }
+
+                    uint seqAfter = 0;
+                    if (safeToPaste && TrySetClipboardTextPrivate(UnicodeInjector.NormalizeForClipboard(chunk), 8, 25, out seqAfter))
                     {
                         hasBackup = true;
                         lastClipSeq = seqAfter;
@@ -985,7 +1120,7 @@ namespace AirkeyHook
                             {
                                 Interlocked.Add(ref _errCount, frameCount);
                                 ScheduleStatusRefresh(true);
-                                WarnUipiIfNeeded();
+                                if (win32Err != 0) WarnUipiIfNeeded();
                             }
                         }
                         catch
@@ -1001,7 +1136,7 @@ namespace AirkeyHook
                             backupText = null;
                             backupHadText = false;
                         }
-                        // 剪贴板临时被占用时无感降级为平滑逐字输入，绝不丢字
+                        // 剪贴板锁定、含图片/文件或粘贴冲突时无感降级为平滑逐字输入，绝不丢字不毁数据
                         InjectPacedWithAccounting(chunk, frameCount);
                     }
                 }
@@ -1009,21 +1144,15 @@ namespace AirkeyHook
                 {
                     if (hasBackup)
                     {
-                        if (backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
-                        {
-                            try { Clipboard.SetDataObject(backupText, true, 6, 25); } catch { }
-                        }
-                        hasBackup = false;
-                        backupHadText = false;
-                        backupText = null;
+                        RestoreOrClearClipboard(ref hasBackup, ref backupHadText, ref backupText, lastClipSeq, 6);
                     }
                     InjectPacedWithAccounting(firstText, 1);
                 }
             }
 
-            if (hasBackup && backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
+            if (hasBackup)
             {
-                try { Clipboard.SetDataObject(backupText, true, 3, 20); } catch { }
+                RestoreOrClearClipboard(ref hasBackup, ref backupHadText, ref backupText, lastClipSeq, 3);
             }
         }
 

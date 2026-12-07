@@ -63,8 +63,10 @@ if(ok){if(!HidD_SetNumInputBuffers(h,512))HidD_SetNumInputBuffers(h,256);return 
 }finally{SetupDiDestroyDeviceInfoList(di);}
 return null;
 }
-static IntPtr Ov(IntPtr ev){int sz=Marshal.SizeOf(typeof(NativeOverlapped));IntPtr p=Marshal.AllocHGlobal(sz);for(int i=0;i<sz;i++)Marshal.WriteByte(p,i,0);NativeOverlapped o=new NativeOverlapped{EventHandle=ev};Marshal.StructureToPtr(o,p,false);return p;}
+static IntPtr Ov(IntPtr ev){int sz=Marshal.SizeOf(typeof(NativeOverlapped));IntPtr p=Marshal.AllocHGlobal(sz);Rov(p,ev);return p;}
+static void Rov(IntPtr p,IntPtr ev){int sz=Marshal.SizeOf(typeof(NativeOverlapped));for(int i=0;i<sz;i++)Marshal.WriteByte(p,i,0);NativeOverlapped o=new NativeOverlapped{EventHandle=ev};Marshal.StructureToPtr(o,p,false);}
 static bool Wf(SafeFileHandle h,int ol,byte[] f,int ms){
+lock(olk){
 byte[] b=new byte[ol];Buffer.BlockCopy(f,0,b,1,Math.Min(64,ol-1));
 GCHandle pin=GCHandle.Alloc(b,GCHandleType.Pinned);IntPtr ov=IntPtr.Zero;
 try{using(ManualResetEvent e=new ManualResetEvent(false)){
@@ -77,34 +79,42 @@ if(!GetOverlappedResult(h,ov,out wr,false))return false;
 return wr>0;
 }}finally{if(ov!=IntPtr.Zero)Marshal.FreeHGlobal(ov);if(pin.IsAllocated)pin.Free();}
 }
-public static bool Hello(SafeFileHandle h,int ol,ushort sec){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x20;f[2]=Mid();f[3]=1;f[4]=(byte)(sec&255);f[5]=(byte)(sec>>8);lock(olk)return Wf(h,ol,f,600);}
-public static bool Ack(SafeFileHandle h,int ol,byte mid,byte st,ushort len){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x21;f[2]=mid;f[3]=st;f[4]=(byte)(len&255);f[5]=(byte)(len>>8);lock(olk)return Wf(h,ol,f,600);}
-public static int Rf(SafeFileHandle h,int il,int ms,out byte[] f){
-f=null;byte[] b=new byte[il];GCHandle pin=GCHandle.Alloc(b,GCHandleType.Pinned);IntPtr ov=IntPtr.Zero;
-try{using(ManualResetEvent e=new ManualResetEvent(false)){
-IntPtr eh=e.SafeWaitHandle.DangerousGetHandle();ov=Ov(eh);uint rd;
+}
+public static bool Hello(SafeFileHandle h,int ol,ushort sec){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x20;f[2]=Mid();f[3]=1;f[4]=(byte)(sec&255);f[5]=(byte)(sec>>8);return Wf(h,ol,f,600);}
+public static bool Ack(SafeFileHandle h,int ol,byte mid,byte st,ushort len){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x21;f[2]=mid;f[3]=st;f[4]=(byte)(len&255);f[5]=(byte)(len>>8);return Wf(h,ol,f,600);}
+public sealed class Rd:IDisposable{
+readonly SafeFileHandle h;readonly byte[] b;GCHandle pin;readonly ManualResetEvent e;IntPtr ov;bool dis;
+public Rd(SafeFileHandle h,int il){this.h=h;b=new byte[il];pin=GCHandle.Alloc(b,GCHandleType.Pinned);e=new ManualResetEvent(false);ov=Ov(e.SafeWaitHandle.DangerousGetHandle());}
+public int Read(int ms,out byte[] f){
+f=null;if(dis||ov==IntPtr.Zero)return -1;
+e.Reset();IntPtr eh=e.SafeWaitHandle.DangerousGetHandle();Rov(ov,eh);uint rd=0;
 if(!ReadFile(h,pin.AddrOfPinnedObject(),(uint)b.Length,out rd,ov)){
 if(Marshal.GetLastWin32Error()!=997)return -1;
-if(WaitForSingleObject(eh,(uint)ms)!=0){CancelIoEx(h,ov);uint ig;GetOverlappedResult(h,ov,out ig,true);return 0;}
-if(!GetOverlappedResult(h,ov,out rd,false))return -1;
+if(WaitForSingleObject(eh,(uint)ms)!=0){CancelIoEx(h,ov);uint lr=0;if(!GetOverlappedResult(h,ov,out lr,true)||lr<65)return 0;rd=lr;}
+else if(!GetOverlappedResult(h,ov,out rd,false))return -1;
 }
 if(rd>=65){f=new byte[64];Buffer.BlockCopy(b,1,f,0,64);return 1;}return 0;
-}}finally{if(ov!=IntPtr.Zero)Marshal.FreeHGlobal(ov);if(pin.IsAllocated)pin.Free();}
 }
+public void Dispose(){if(dis)return;dis=true;if(ov!=IntPtr.Zero){Marshal.FreeHGlobal(ov);ov=IntPtr.Zero;}e.Dispose();if(pin.IsAllocated)pin.Free();}
+}
+public static int Rf(SafeFileHandle h,int il,int ms,out byte[] f){using(Rd r=new Rd(h,il))return r.Read(ms,out f);}
 static byte[] Rsp(SafeFileHandle h,int il,int ms,byte mid){
 Stopwatch sw=Stopwatch.StartNew();
+using(Rd r=new Rd(h,il)){
 while(sw.ElapsedMilliseconds<ms){
 int rem=ms-(int)sw.ElapsedMilliseconds;if(rem<=0)break;
-byte[] f;int r=Rf(h,il,rem,out f);if(r<0)return null;
-if(r==1&&f[0]==0xCB&&(mid==0||f[2]==mid))return f;
+byte[] f;int st=r.Read(rem,out f);if(st<0)return null;
+if(st==1&&f[0]==0xCB&&(mid==0||f[2]==mid))return f;
+}
 }return null;
 }
-public static bool Send(string t,out string msg){
+public static bool Send(string t,bool pen,out string msg){
 msg="";if(string.IsNullOrEmpty(t)){msg="Empty";return false;}
 byte[] u=Encoding.UTF8.GetBytes(t);if(u.Length>32768){msg="Too large";return false;}
 for(int at=0;at<2;at++){
 int ol,il;using(SafeFileHandle h=Open(out ol,out il)){
 if(h==null){msg="No ESP32";return false;}
+if(pen&&u.Length>2048)Hello(h,ol,45);
 byte mid=Mid();ushort crc=Crc(u);byte[] f=new byte[64];
 f[0]=0xCA;f[1]=1;f[2]=mid;f[4]=(byte)(u.Length&255);f[5]=(byte)(u.Length>>8);
 if(!Wf(h,ol,f,1500)){msg="TX err";return false;}
@@ -113,11 +123,11 @@ if(sr[1]!=0){if((sr[1]==4||sr[1]==5||sr[1]==6)&&at==0){Thread.Sleep(220);continu
 ushort sq=0;for(int off=0;off<u.Length;){
 int n=Math.Min(58,u.Length-off);Array.Clear(f,0,64);
 f[0]=0xCA;f[1]=2;f[2]=mid;f[3]=(byte)n;f[4]=(byte)(sq&255);f[5]=(byte)(sq>>8);
-Buffer.BlockCopy(u,off,f,6,n);lock(olk){if(!Wf(h,ol,f,2000)){msg="Data err";return false;}}
+Buffer.BlockCopy(u,off,f,6,n);if(!Wf(h,ol,f,2000)){msg="Data err";return false;}
 off+=n;sq++;
 }
 Array.Clear(f,0,64);f[0]=0xCA;f[1]=3;f[2]=mid;f[4]=(byte)(crc&255);f[5]=(byte)(crc>>8);
-lock(olk){if(!Wf(h,ol,f,2000)){msg="End err";return false;}}
+if(!Wf(h,ol,f,2000)){msg="End err";return false;}
 byte[] fr=Rsp(h,il,Math.Min(35000,Math.Max(10000,10000+u.Length)),mid);
 if(fr==null){msg="Timeout";return false;}
 if(fr[1]==1){msg="OK "+t.Length;return true;}
@@ -141,11 +151,18 @@ return 0;
 }
 }
 public sealed class W:Form{
+[StructLayout(LayoutKind.Sequential)]struct INP{public uint t;public IU u;}
+[StructLayout(LayoutKind.Explicit)]struct IU{[FieldOffset(0)]public MI m;[FieldOffset(0)]public KI k;[FieldOffset(0)]public HI h;}
+[StructLayout(LayoutKind.Sequential)]struct MI{public int x,y;public uint d,f,t;public UIntPtr e;}
+[StructLayout(LayoutKind.Sequential)]struct KI{public ushort v,s;public uint f,t;public UIntPtr e;}
+[StructLayout(LayoutKind.Sequential)]struct HI{public uint m;public ushort l,h;}
 [DllImport("user32.dll")]static extern bool RegisterHotKey(IntPtr h,int id,uint m,uint v);
 [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr h,int id);
 [DllImport("user32.dll")]static extern short GetAsyncKeyState(int v);
 [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
-[DllImport("user32.dll")]static extern void keybd_event(byte v,byte s,uint f,UIntPtr e);
+[DllImport("user32.dll")]static extern uint MapVirtualKey(uint c,uint m);
+[DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint n,INP[] p,int cb);
+static INP Ki(ushort vk,bool up){INP i=new INP();i.t=1;i.u.k.v=vk;i.u.k.s=(ushort)(MapVirtualKey(vk,0)&255);i.u.k.f=up?2u:0u;return i;}
 readonly NotifyIcon tr;readonly ToolStripMenuItem tg;int busy;volatile bool stop,pen=true;Thread th;
 public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Size=new Size(0,0);Opacity=0;
@@ -164,6 +181,7 @@ if(!hk)Tip("Airkey Sync","Ctrl+Alt+C busy; use tray menu",ToolTipIcon.Warning);
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
 stop=true;UnregisterHotKey(Handle,1);
+if(th!=null){try{th.Join(1200);}catch{}th=null;}
 try{int ol,il;using(SafeFileHandle h=H.Open(out ol,out il)){if(h!=null)H.Hello(h,ol,0);}}catch{}
 tr.Visible=false;ContextMenuStrip c=tr.ContextMenuStrip;tr.ContextMenuStrip=null;if(c!=null)c.Dispose();tr.Dispose();base.OnFormClosing(e);
 }
@@ -173,18 +191,20 @@ while(!stop){
 int ol,il;SafeFileHandle h=H.Open(out ol,out il);
 if(h==null){for(int i=0;i<15&&!stop;i++)Thread.Sleep(100);continue;}
 try{
+using(H.Rd rd=new H.Rd(h,il)){
 asm.R();bool le=pen;Stopwatch hb=Stopwatch.StartNew();H.Hello(h,ol,le?(ushort)12:(ushort)0);
 while(!stop){
 bool ce=pen;
-if(ce!=le){le=ce;if(!H.Hello(h,ol,ce?(ushort)12:(ushort)0))break;hb.Restart();}
+if(ce!=le&&Thread.VolatileRead(ref busy)==0){le=ce;if(!H.Hello(h,ol,ce?(ushort)12:(ushort)0))break;hb.Restart();}
 else if(ce&&hb.ElapsedMilliseconds>=4000&&Thread.VolatileRead(ref busy)==0){if(!H.Hello(h,ol,12))break;hb.Restart();}
-byte[] rf;int r=H.Rf(h,il,250,out rf);if(r<0)break;if(r==0||rf==null||rf[0]!=0xCC||!ce)continue;
+byte[] rf;int r=rd.Read(250,out rf);if(r<0)break;if(r==0||rf==null||rf[0]!=0xCC||!ce)continue;
 byte id;byte[] raw;int st=asm.Feed(rf,out id,out raw);
 if(st==1||st==2){H.Ack(h,ol,id,(byte)st,0);continue;}
 if(st==10&&raw!=null){
-string tx=Encoding.UTF8.GetString(raw);bool cp=false;
+string tx=Encoding.UTF8.GetString(raw).Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");bool cp=false;
 if(!stop&&!IsDisposed&&IsHandleCreated){try{Invoke(new Action(delegate{cp=H.SetClip(tx);}));}catch{}}
 H.Ack(h,ol,id,cp?(byte)0:(byte)3,cp?(ushort)raw.Length:(ushort)0);
+}
 }
 }
 }catch{}finally{h.Dispose();}
@@ -197,19 +217,23 @@ void CopySend(){
 if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
 ThreadPool.QueueUserWorkItem(delegate{
 try{
-for(int w=0;w<260&&(GetAsyncKeyState(0x12)&0x8000)!=0;w+=20)Thread.Sleep(20);
-keybd_event(0xA4,0,2,UIntPtr.Zero);keybd_event(0xA5,0,2,UIntPtr.Zero);keybd_event(0x12,0,2,UIntPtr.Zero);keybd_event(0x43,0,2,UIntPtr.Zero);Thread.Sleep(25);
-uint sq=GetClipboardSequenceNumber();keybd_event(0x11,0,0,UIntPtr.Zero);keybd_event(0x43,0,0,UIntPtr.Zero);Thread.Sleep(25);keybd_event(0x43,0,2,UIntPtr.Zero);keybd_event(0x11,0,2,UIntPtr.Zero);
+for(int w=0;w<400&&(((GetAsyncKeyState(0x12)&0x8000)!=0)||((GetAsyncKeyState(0x11)&0x8000)!=0));w+=20)Thread.Sleep(20);
+int cb=Marshal.SizeOf(typeof(INP));
+if((GetAsyncKeyState(0xA4)&0x8000)!=0||(GetAsyncKeyState(0xA5)&0x8000)!=0){SendInput(2,new INP[]{Ki(0xA4,true),Ki(0xA5,true)},cb);Thread.Sleep(20);}
+uint sq=GetClipboardSequenceNumber();
+uint d1=SendInput(2,new INP[]{Ki(0x11,false),Ki(0x43,false)},cb);Thread.Sleep(25);
+uint d2=SendInput(2,new INP[]{Ki(0x43,true),Ki(0x11,true)},cb);
+if(d1<2||d2<2){Tip("UIPI Blocked","Admin window: copy manually then tray Send.",ToolTipIcon.Warning);return;}
 for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);
 string tx="";if(!IsDisposed&&IsHandleCreated)Invoke(new Action(delegate{tx=H.GetClip();}));
-string msg;bool ok=H.Send(tx,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
+string msg;bool ok=H.Send(tx,pen,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
 }catch{}finally{Interlocked.Exchange(ref busy,0);}
 });
 }
 void SendNow(){
 if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
 string tx=H.GetClip();
-ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok=H.Send(tx,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch{}finally{Interlocked.Exchange(ref busy,0);}});
+ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok=H.Send(tx,pen,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch{}finally{Interlocked.Exchange(ref busy,0);}});
 }
 }
 }

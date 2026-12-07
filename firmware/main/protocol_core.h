@@ -33,6 +33,7 @@ size_t airkey_rb_used(const airkey_rb_t *rb);
 /** 原子整包入队：仅当剩余空间 >= len 时全部写入并返回 len，否则返回 0 不写入任何字节 */
 size_t airkey_rb_push_atomic(airkey_rb_t *rb, const uint8_t *data, size_t len);
 bool airkey_rb_pop(airkey_rb_t *rb, uint8_t *out);
+size_t airkey_rb_pop_bulk(airkey_rb_t *rb, uint8_t *out, size_t max_len);
 
 uint16_t airkey_crc16_ccitt(const uint8_t *data, size_t len);
 
@@ -44,14 +45,16 @@ uint32_t airkey_gbk_clinical_fallback_cp(uint32_t cp);
 
 /** 将 data[0..len) 编码为 RFC 4648 Base32 符号索引序列（0..31），返回输出符号数（缓冲区不足返回 0） */
 size_t airkey_hook_base32_encode_syms(const uint8_t *data, size_t len, uint8_t *out_syms, size_t out_cap);
-/** 将 5-bit Base32 符号（0..31）映射为标准 USB HID Usage（'a'..'z'=0x04..0x1D, '2'..'7'=0x1F..0x24） */
+/** 将 5-bit Base32 符号（0..31）映射为标准 USB HID Usage（'a'..'z'=0x04..0x1D, '2'..'7'=0x1F..0x24；越界返回 0） */
 uint8_t airkey_hook_b32_to_usage(uint8_t sym);
 
 int airkey_b64_char_val(char c);
-/** 解码一段单行 Base64（忽略空白，拒绝非法字符/非法长度/溢出），成功返回 true 并写入 *out_len */
+/** 解码一段单行 Base64（忽略空白，严格校验 RFC 4648 长度/填充/尾部零位与溢出），成功返回 true 并写入 *out_len */
 bool airkey_b64_decode(const char *b64, uint8_t *out, size_t out_cap, size_t *out_len);
 
 bool airkey_contains_stop_command(const uint8_t *data, size_t len);
+/** 判定 BLE 单个写包是否应触发快速急停：显式以 \n/\r 开头或当前处于行首时才匹配 STOP，杜绝长文/Base64 分包误触 */
+bool airkey_is_ble_stop_packet(const uint8_t *data, size_t len, bool at_line_start);
 void airkey_trim_trailing_spaces(char *s);
 
 #ifdef __cplusplus

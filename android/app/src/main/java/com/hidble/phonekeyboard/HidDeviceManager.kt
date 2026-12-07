@@ -112,6 +112,7 @@ class HidDeviceManager(private val context: Context) {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
             if (profile == BluetoothProfile.HID_DEVICE && proxy is BluetoothHidDevice) {
                 runOnMain {
+                    proxyConnecting = false
                     hidDevice = proxy
                     Log.d(TAG, "HID_DEVICE service connected")
                     if (pendingRegisterAfterProxy && !registered && !userDisconnected) {
@@ -126,6 +127,7 @@ class HidDeviceManager(private val context: Context) {
             if (profile == BluetoothProfile.HID_DEVICE) {
                 runOnMain {
                     val wasRegistered = registered
+                    proxyConnecting = false
                     hidDevice = null
                     registered = false
                     hostDevice = null
@@ -215,12 +217,21 @@ class HidDeviceManager(private val context: Context) {
         }
     }
 
-    /** 初始化：获取 HID_DEVICE profile（蓝牙开启后再调用更可靠） */
+    @Volatile
+    private var proxyConnecting = false
+
+    /** 初始化：获取 HID_DEVICE profile（幂等防重入，杜绝每次 onResume 泄漏系统蓝牙 ServiceConnection） */
     fun init() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+        if (hidDevice != null || proxyConnecting) return
+        proxyConnecting = true
         try {
-            bluetoothAdapter?.getProfileProxy(context, profileListener, BluetoothProfile.HID_DEVICE)
+            val started = bluetoothAdapter?.getProfileProxy(context, profileListener, BluetoothProfile.HID_DEVICE) ?: false
+            if (!started) {
+                proxyConnecting = false
+            }
         } catch (e: SecurityException) {
+            proxyConnecting = false
             // 首次启动可能权限尚未授予，静默忽略；授予后 onResume 会再次 init()
             Log.d(TAG, "getProfileProxy permission not ready: ${e.message}")
         }

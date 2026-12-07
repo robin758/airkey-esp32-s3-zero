@@ -45,6 +45,7 @@ import ctypes
 import fcntl
 import os
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -373,6 +374,8 @@ class AirkeyMacHid:
             ctypes.byref(self.api.kCFTypeDictionaryKeyCallBacks),
             ctypes.byref(self.api.kCFTypeDictionaryValueCallBacks),
         )
+        if not d:
+            raise RuntimeError("无法创建 macOS HID 匹配字典")
         for key_bytes, val_int in (
             (b"VendorID", self.vid),
             (b"ProductID", self.pid),
@@ -506,14 +509,24 @@ class AirkeyMacHid:
             self._rx_queue.clear()
         return out
 
-    def send_text(self, text: str) -> tuple[bool, str]:
+    def clear_stale_push(self) -> None:
+        self._push_queue.clear()
+
+    def send_text(self, text: str, renew_paste_lease: bool = False) -> tuple[bool, str]:
+        if renew_paste_lease and len(text.encode("utf-8")) > 2048:
+            try:
+                self.send_helper_hello(45)
+            except Exception:
+                pass
         last_res = (False, "发送失败")
         for attempt in range(2):
             ok, msg, retryable = self._send_text_once(text)
             if ok or not retryable or attempt == 1:
+                self._push_queue.clear()
                 return ok, msg
             last_res = (ok, msg)
             time.sleep(0.22)
+        self._push_queue.clear()
         return last_res
 
     def _send_text_once(self, text: str) -> tuple[bool, str, bool]:
@@ -564,7 +577,7 @@ def read_clipboard() -> str:
     try:
         res = subprocess.run(["pbpaste", "-Prefer", "txt"], capture_output=True, check=False, env=env, timeout=2.0)
         return res.stdout.decode("utf-8", errors="replace")
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError):
         return ""
 
 
@@ -576,7 +589,7 @@ def write_clipboard(text: str) -> bool:
     try:
         res = subprocess.run(["pbcopy"], input=text.encode("utf-8"), capture_output=True, check=False, env=env, timeout=2.0)
         return res.returncode == 0
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError):
         return False
 
 
@@ -644,6 +657,7 @@ def post_clean_cmd_c() -> bool:
                 break
             time.sleep(0.015)
 
+        prev_clip = read_clipboard()
         src = cg.CGEventSourceCreate(1)  # kCGEventSourceStateHIDSystemState
         try:
             for down in (True, False):
@@ -655,7 +669,13 @@ def post_clean_cmd_c() -> bool:
         finally:
             if src:
                 cf.CFRelease(src)
-        time.sleep(0.14)
+        # 轮询剪贴板变化（最长 280ms），兼顾重型应用复制延迟与快速响应
+        poll_dl = time.monotonic() + 0.28
+        time.sleep(0.06)
+        while time.monotonic() < poll_dl:
+            if read_clipboard() != prev_clip:
+                break
+            time.sleep(0.03)
         return True
     except Exception:
         return False
@@ -902,7 +922,7 @@ def run_self_test() -> int:
 
 def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
     lock_file = None
-    lock_path = os.path.join(tempfile.gettempdir(), "airkey_clipboard_mac.lock")
+    lock_path = os.path.join(tempfile.gettempdir(), f"airkey_clipboard_mac_{os.getuid()}.lock")
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         lock_file = os.fdopen(fd, "r+", encoding="utf-8")
@@ -915,6 +935,16 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                 pass
         print("[INFO] Airkey macOS 双向助手已在运行，无需重复打开。", flush=True)
         return 0
+
+    stop_requested = [False]
+
+    def _on_stop_sig(_signum, _frame):
+        stop_requested[0] = True
+
+    signal.signal(signal.SIGINT, _on_stop_sig)
+    signal.signal(signal.SIGTERM, _on_stop_sig)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _on_stop_sig)
 
     hk = MacGlobalHotkey()
     hk_ok, hk_msg = hk.open()
@@ -961,7 +991,7 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
             hid = None
 
     try:
-        while True:
+        while not stop_requested[0]:
             now = time.monotonic()
 
             if hid is None:
@@ -1017,7 +1047,9 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                         cur = read_clipboard()
                         if cur and cur != last_clip and cur != last_pasted_text:
                             last_clip = cur
-                            ok, msg = hid.send_text(cur)
+                            ok, msg = hid.send_text(cur, renew_paste_lease=True)
+                            asm.reset()
+                            last_hb = time.monotonic()
                             print(f"[{'OK' if ok else 'FAIL'}] Cmd+C 自动发送：{msg}", flush=True)
                             notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
                 except Exception as e:
@@ -1036,7 +1068,10 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                         if is_accessibility_trusted():
                             post_clean_cmd_c()
                         txt = read_clipboard()
-                        ok, msg = hid.send_text(txt)
+                        last_clip = txt
+                        ok, msg = hid.send_text(txt, renew_paste_lease=True)
+                        asm.reset()
+                        last_hb = time.monotonic()
                         print(f"[{'OK' if ok else 'FAIL'}] Control+Option+C：{msg}", flush=True)
                         notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
                     except Exception as e:
@@ -1063,7 +1098,11 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                             print("[WARN] 板子未连接，无法发送", flush=True)
                         else:
                             try:
-                                ok, msg = hid.send_text(read_clipboard())
+                                cur_txt = read_clipboard()
+                                last_clip = cur_txt
+                                ok, msg = hid.send_text(cur_txt, renew_paste_lease=True)
+                                asm.reset()
+                                last_hb = time.monotonic()
                                 print(f"[{'OK' if ok else 'FAIL'}] {msg}", flush=True)
                             except Exception as e:
                                 print(f"[WARN] 发送时 USB 中断，将自动重连... ({e})", flush=True)

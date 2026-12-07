@@ -556,6 +556,7 @@ object PcClipboardStore {
                 val toastText = if (autoCopy) {
                     val copied = copyToSystemClipboard(appContext, item.text)
                     if (copied) {
+                        lastAutoCopiedFingerprint = com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper.computeTextFingerprint(item.text)
                         "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
                     } else {
                         "已收到电脑剪贴板（${item.text.length} 字），请点击复制"
@@ -569,6 +570,10 @@ object PcClipboardStore {
             }
         }
     }
+
+    @Volatile
+    var lastAutoCopiedFingerprint: String? = null
+        private set
 
     fun copyToSystemClipboard(context: Context, text: String): Boolean {
         return try {

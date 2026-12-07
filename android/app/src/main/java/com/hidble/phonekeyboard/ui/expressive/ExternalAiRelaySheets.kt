@@ -351,7 +351,8 @@ fun PendingExternalAiRelayBanner(
         modifier = modifier
             .fillMaxWidth()
             .statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            // 下移避开顶部标题/返回/连接药丸栏，防止分屏或切回后遮挡顶部操作按钮
+            .padding(top = 56.dp, start = 12.dp, end = 12.dp, bottom = 4.dp)
     ) {
         if (relay != null) {
             Surface(
@@ -548,17 +549,26 @@ fun ExternalAiRelayReturnSheet(
                             }
                         }
 
-                        // 分块解析预览列表
+                        // 分块解析预览列表（点击任意分块卡片可展开/收起全文核对）
+                        var expandedBlockKeys by remember(preview.replyFingerprint) { mutableStateOf(emptySet<String>()) }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 260.dp)
+                                .heightIn(max = 280.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             preview.parsedBlockMap.forEach { (key, value) ->
                                 val blockTitle = preview.blockKeyToTitle[key] ?: key
+                                val isExpanded = key in expandedBlockKeys
                                 Surface(
+                                    onClick = {
+                                        expandedBlockKeys = if (isExpanded) {
+                                            expandedBlockKeys - key
+                                        } else {
+                                            expandedBlockKeys + key
+                                        }
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(14.dp),
                                     color = cs.surfaceContainerHigh
@@ -575,7 +585,7 @@ fun ExternalAiRelayReturnSheet(
                                                 modifier = Modifier.weight(1f)
                                             )
                                             Text(
-                                                text = "${value.length} 字",
+                                                text = "${value.length} 字 · ${if (isExpanded) "收起" else "展开"}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = cs.onSurfaceVariant
                                             )
@@ -584,7 +594,7 @@ fun ExternalAiRelayReturnSheet(
                                             text = value,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = cs.onSurface,
-                                            maxLines = 3,
+                                            maxLines = if (isExpanded) Int.MAX_VALUE else 3,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -833,7 +843,7 @@ fun IncomingSharedTextSheet(
                 }
 
                 OrionActionButton(
-                    text = "填入快速输入框",
+                    text = if (minimalMode) "填入快速输入框" else "切到极简模式并填入",
                     icon = Icons.Rounded.AutoAwesome,
                     tonal = !editingBlockTitle.isNullOrBlank() || (!minimalMode && !activePatientTitle.isNullOrBlank()),
                     enabled = valid,
