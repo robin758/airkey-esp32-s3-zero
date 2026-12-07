@@ -255,6 +255,8 @@ static bool pc_helper_is_online(void);
 static void pc_helper_snapshot(bool *online, uint8_t *os);
 static void pc_helper_clear_lease(void);
 static void raw_rsp_queue_reset(void);
+static void paste_wakeup_ack_on_stop(void);
+static void clip_clear_rx_on_usb_reset(void);
 static const char *paste_state_msg(void);
 static void notify_paste_state(void);
 static void notify_paste_state_paced(void);
@@ -660,7 +662,7 @@ static void trigger_emergency_stop(const char *why)
     if (s_rx_sem) xSemaphoreGive(s_rx_sem);
     if (s_hid_tx_done_sem) xSemaphoreGive(s_hid_tx_done_sem);
 #if ENABLE_BIDIRECTIONAL_HID
-    if (s_paste_ack_sem) xSemaphoreGive(s_paste_ack_sem);
+    paste_wakeup_ack_on_stop();
 #endif
     ESP_LOGW(TAG, "EMERGENCY STOP requested (%s)", why ? why : "manual");
 }
@@ -865,17 +867,7 @@ static void usb_keepalive_task(void *arg)
             }
             if (!now_mounted || saw_umount) {
 #if ENABLE_BIDIRECTIONAL_HID
-                if (s_clip_mtx) {
-                    xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
-                    if (s_clip_state == CLIP_STATE_RECEIVING) {
-                        if (s_clip_buf && s_clip_received_len > 0) {
-                            memset(s_clip_buf, 0, s_clip_received_len);
-                        }
-                        s_clip_state = CLIP_STATE_IDLE;
-                        s_clip_received_len = 0;
-                    }
-                    xSemaphoreGive(s_clip_mtx);
-                }
+                clip_clear_rx_on_usb_reset();
 #endif
                 if (s_hid_mtx) {
                     xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
@@ -1942,6 +1934,27 @@ static void raw_rsp_queue_reset(void)
     if (s_raw_rsp_queue) {
         xQueueReset(s_raw_rsp_queue);
     }
+}
+
+static void paste_wakeup_ack_on_stop(void)
+{
+    if (s_paste_ack_sem) {
+        xSemaphoreGive(s_paste_ack_sem);
+    }
+}
+
+static void clip_clear_rx_on_usb_reset(void)
+{
+    if (!s_clip_mtx) return;
+    xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+    if (s_clip_state == CLIP_STATE_RECEIVING) {
+        if (s_clip_buf && s_clip_received_len > 0) {
+            memset(s_clip_buf, 0, s_clip_received_len);
+        }
+        s_clip_state = CLIP_STATE_IDLE;
+        s_clip_received_len = 0;
+    }
+    xSemaphoreGive(s_clip_mtx);
 }
 
 static bool pc_helper_is_online(void)

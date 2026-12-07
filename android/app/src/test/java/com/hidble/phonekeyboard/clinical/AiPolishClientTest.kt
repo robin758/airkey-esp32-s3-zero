@@ -95,7 +95,7 @@ class AiPolishClientTest {
             实际病历拆分如下：
             {
               "chief_complaint": "发热伴咳嗽3天",
-              "physical_exam": {
+              "pe": {
                 "生命体征": "T 38.5℃，P 96次/分",
                 "肺部": ["双肺呼吸音粗", "右下肺可闻及湿啰音"]
               }
@@ -103,11 +103,11 @@ class AiPolishClientTest {
         """.trimIndent()
         val pairs = listOf(
             SectionKeys.CHIEF_COMPLAINT to "主诉",
-            SectionKeys.PHYSICAL_EXAM to "体格检查"
+            SectionKeys.PE to "体格检查"
         )
         val parsed = AiPolishClient.parseJsonBlockMap(raw, pairs)
         assertEquals("发热伴咳嗽3天", parsed[SectionKeys.CHIEF_COMPLAINT])
-        val pe = parsed[SectionKeys.PHYSICAL_EXAM].orEmpty()
+        val pe = parsed[SectionKeys.PE].orEmpty()
         assertTrue("Nested object keys should be flattened", pe.contains("生命体征：T 38.5℃，P 96次/分"))
         assertTrue("Nested array items should be flattened", pe.contains("右下肺可闻及湿啰音"))
     }

@@ -116,6 +116,7 @@ class TypingEngineHookProtocolTest {
 
         engine.typeText(
             text = "测试原子模式覆盖",
+            control = null,
             speedOverride = 10,
             unicodeModeOverride = TypingEngine.MODE_HOOK
         )
