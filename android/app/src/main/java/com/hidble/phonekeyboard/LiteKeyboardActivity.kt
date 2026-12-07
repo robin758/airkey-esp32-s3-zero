@@ -241,7 +241,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var phrases by mutableStateOf<List<String>>(emptyList())
     private var unicodeMode by mutableIntStateOf(TypingEngine.MODE_GBK)
     private var speedLevel by mutableIntStateOf(TypingEngine.DEFAULT_SPEED_LEVEL)
-    private var asciiAltEnabled by mutableStateOf(false)
+    private var asciiAltEnabled by mutableStateOf(true)
     private var autoSwitchEncodingEnabled by mutableStateOf(true)
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
     private var instantPasteEnabled by mutableStateOf(true)

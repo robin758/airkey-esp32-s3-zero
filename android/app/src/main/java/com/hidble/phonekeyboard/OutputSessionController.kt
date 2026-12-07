@@ -442,7 +442,7 @@ class OutputSessionController(
                     board.ensureTypingConfigSynced(
                         speedLevel = probeSpeed,
                         unicodeMode = TypingEngine.MODE_GBK,
-                        asciiAltEnabled = false,
+                        asciiAltEnabled = true,
                         keyRollingEnabled = false
                     )
                     val resp = board.sendTextAwait(sampleText, timeoutMs = 10_000L)

@@ -12,8 +12,8 @@ android {
         applicationId "com.airkey.app"
         minSdk 28
         targetSdk 35
-        versionCode 40055
-        versionName "4.5.0"
+        versionCode 40056
+        versionName "4.5.1"
         resValue "bool", "lite_edition", "false"
     }
 

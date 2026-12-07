@@ -937,7 +937,7 @@ private fun SettingsTypingSubPage(
                 if (singleLineSafeEnabled) add("单行防回车")
                 if (asciiAltEnabled) add("ASCII_ALT")
                 if (keyRollingEnabled) add("滚键极速")
-            }.joinToString(" · ").ifEmpty { "当前均为默认关闭" }
+            }.joinToString(" · ").ifEmpty { "当前均为关闭" }
         }
         OrionSection(title = "进阶与防误触微调") {
             OrionRow(
@@ -988,7 +988,7 @@ private fun SettingsTypingSubPage(
 
                     OrionToggleRow(
                         title = "防中文输入法截胡 (ASCII_ALT)",
-                        subtitle = "GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
+                        subtitle = "默认开启。GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
                         checked = asciiAltEnabled,
                         onCheckedChange = onToggleAsciiAlt,
                         icon = Icons.Rounded.Shield,

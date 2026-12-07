@@ -199,7 +199,7 @@ object PcClipboardStore {
     fun isAsciiAltEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ASCII_ALT_ENABLED, false)
+            .getBoolean(KEY_ASCII_ALT_ENABLED, true)
 
     fun setAsciiAltEnabled(context: Context, enabled: Boolean) {
         context.applicationContext
