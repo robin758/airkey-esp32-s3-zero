@@ -122,17 +122,34 @@ fun expressiveTonalPair(accent: Color): Pair<Color, Color> {
     }
 }
 
-/** 全局缓存的 M3 Expressive 有机几何 Shape，避免重组期反复 MaterialShapes.*.toShape() 分配对象 */
+/** 将 MaterialShapes 归一化多边形缓存为纯单例 Shape（零 @Composable 依赖，复用单位 Path） */
+private class CachedPolygonShape(polygon: RoundedPolygon) : Shape {
+    private val unitPath: android.graphics.Path = polygon.toPath()
+
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val scaled = android.graphics.Path(unitPath)
+        val matrix = Matrix()
+        matrix.setScale(size.width, size.height)
+        scaled.transform(matrix)
+        return Outline.Generic(scaled.asComposePath())
+    }
+}
+
+/** 全局缓存的 M3 Expressive 有机几何 Shape，避免重组期反复分配对象 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object ExpressiveShapes {
-    val Cookie6Sided: Shape by lazy { MaterialShapes.Cookie6Sided.toShape() }
-    val Cookie9Sided: Shape by lazy { MaterialShapes.Cookie9Sided.toShape() }
-    val Flower: Shape by lazy { MaterialShapes.Flower.toShape() }
-    val Clover4Leaf: Shape by lazy { MaterialShapes.Clover4Leaf.toShape() }
-    val SoftBurst: Shape by lazy { MaterialShapes.SoftBurst.toShape() }
-    val Pill: Shape by lazy { MaterialShapes.Pill.toShape() }
-    val Sunny: Shape by lazy { MaterialShapes.Sunny.toShape() }
-    val Gem: Shape by lazy { MaterialShapes.Gem.toShape() }
+    val Cookie6Sided: Shape by lazy { CachedPolygonShape(MaterialShapes.Cookie6Sided) }
+    val Cookie9Sided: Shape by lazy { CachedPolygonShape(MaterialShapes.Cookie9Sided) }
+    val Flower: Shape by lazy { CachedPolygonShape(MaterialShapes.Flower) }
+    val Clover4Leaf: Shape by lazy { CachedPolygonShape(MaterialShapes.Clover4Leaf) }
+    val SoftBurst: Shape by lazy { CachedPolygonShape(MaterialShapes.SoftBurst) }
+    val Pill: Shape by lazy { CachedPolygonShape(MaterialShapes.Pill) }
+    val Sunny: Shape by lazy { CachedPolygonShape(MaterialShapes.Sunny) }
+    val Gem: Shape by lazy { CachedPolygonShape(MaterialShapes.Gem) }
 }
 
 /** 实时在两种 MaterialShapes 多边形之间平滑形变（复用 Path 与 Matrix 减少帧内 GC 分配） */
