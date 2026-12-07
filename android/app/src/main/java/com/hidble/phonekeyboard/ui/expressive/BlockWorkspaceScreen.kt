@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -128,6 +129,7 @@ fun BlockWorkspaceScreen(
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiBatchBusyTag: String?,
     aiBatchErrorTag: String?,
     aiBatchErrorMessage: String?,
@@ -140,7 +142,9 @@ fun BlockWorkspaceScreen(
     onUpdateAdmissionCapture: (String) -> Unit,
     onPasteAdmissionCapture: () -> Unit,
     onTriggerAdmissionAiParse: () -> Unit,
+    onTriggerAdmissionExternalAi: () -> Unit = {},
     onTriggerFirstCourseAiGenerate: (CourseNoteGroup) -> Unit,
+    onTriggerGroupExternalAi: (CourseNoteGroup) -> Unit = {},
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
@@ -486,6 +490,7 @@ fun BlockWorkspaceScreen(
                         captureText = patient.admissionRawCapture,
                         hasFilledAdmissionBlocks = visibleBlocks.any { it.content.isNotBlank() },
                         aiConfigured = aiConfigured,
+                        externalAiRelayTag = externalAiRelayTag,
                         parsing = aiBatchBusyTag == "admission",
                         otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != "admission",
                         errorText = if (aiBatchBusyTag == null && aiBatchErrorTag == "admission") aiBatchErrorMessage else null,
@@ -494,6 +499,7 @@ fun BlockWorkspaceScreen(
                         onPaste = onPasteAdmissionCapture,
                         onClear = { onUpdateAdmissionCapture("") },
                         onTriggerParse = onTriggerAdmissionAiParse,
+                        onTriggerExternalRelay = onTriggerAdmissionExternalAi,
                         onCancel = onCancelBatchAi,
                         onUndo = onUndoBatchAi,
                         onDismissError = onDismissBatchAiError,
@@ -639,11 +645,13 @@ fun BlockWorkspaceScreen(
                             accent = accent,
                             sendingBusy = outputProgress.active,
                             aiConfigured = aiConfigured,
+                            externalAiRelayTag = externalAiRelayTag,
                             aiGeneratingThis = aiBatchBusyTag == group.groupId,
                             otherAiBusy = aiBatchBusyTag != null && aiBatchBusyTag != group.groupId,
                             aiErrorText = if (aiBatchBusyTag == null && aiBatchErrorTag == group.groupId) aiBatchErrorMessage else null,
                             canUndoThis = canUndoBatchTag == group.groupId,
                             onTriggerFirstCourseAi = { onTriggerFirstCourseAiGenerate(group) },
+                            onTriggerExternalRelay = { onTriggerGroupExternalAi(group) },
                             onCancelBatchAi = onCancelBatchAi,
                             onUndoBatchAi = onUndoBatchAi,
                             onDismissBatchAiError = onDismissBatchAiError,
@@ -848,6 +856,7 @@ private fun AdmissionUnifiedCaptureCard(
     captureText: String,
     hasFilledAdmissionBlocks: Boolean,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     parsing: Boolean,
     otherAiBusy: Boolean,
     errorText: String?,
@@ -856,6 +865,7 @@ private fun AdmissionUnifiedCaptureCard(
     onPaste: () -> Unit,
     onClear: () -> Unit,
     onTriggerParse: () -> Unit,
+    onTriggerExternalRelay: () -> Unit = {},
     onCancel: () -> Unit,
     onUndo: () -> Unit,
     onDismissError: () -> Unit,
@@ -1131,6 +1141,36 @@ private fun AdmissionUnifiedCaptureCard(
                             })
                         }
                         Spacer(Modifier.weight(1f))
+                        if (!parsing) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    flushCaptureNow()
+                                    onTriggerExternalRelay()
+                                },
+                                enabled = !otherAiBusy && localCapture.isNotBlank(),
+                                shape = CircleShape,
+                                color = if (!otherAiBusy && localCapture.isNotBlank()) cs.secondaryContainer else cs.surfaceContainerHighest
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhoneAndroid,
+                                        contentDescription = "手机 AI 接力拆块",
+                                        tint = if (!otherAiBusy && localCapture.isNotBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "手机AI",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!otherAiBusy && localCapture.isNotBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1142,11 +1182,11 @@ private fun AdmissionUnifiedCaptureCard(
                             color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.primary else cs.surfaceContainerHighest
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
                                     contentDescription = null,
                                     tint = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant,
                                     modifier = Modifier.size(15.dp)
@@ -1155,8 +1195,9 @@ private fun AdmissionUnifiedCaptureCard(
                                 Text(
                                     text = when {
                                         parsing -> "拆解中…"
+                                        !externalAiRelayTag.isNullOrBlank() -> "接力拆块"
                                         !aiConfigured -> "先配置 AI"
-                                        else -> "AI 拆解填入各块"
+                                        else -> "AI 拆解填入"
                                     },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant
@@ -1207,11 +1248,13 @@ private fun CourseNoteGroupCard(
     accent: Color,
     sendingBusy: Boolean,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiGeneratingThis: Boolean,
     otherAiBusy: Boolean,
     aiErrorText: String?,
     canUndoThis: Boolean,
     onTriggerFirstCourseAi: () -> Unit,
+    onTriggerExternalRelay: () -> Unit = {},
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
@@ -1427,7 +1470,31 @@ private fun CourseNoteGroupCard(
                                             color = cs.onSurfaceVariant
                                         )
                                     }
-                                    Spacer(Modifier.width(8.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    if (!aiGeneratingThis) {
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onTriggerExternalRelay()
+                                            },
+                                            enabled = !otherAiBusy,
+                                            shape = CircleShape,
+                                            color = cs.secondaryContainer
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(32.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PhoneAndroid,
+                                                    contentDescription = "选择手机 AI 接力生成",
+                                                    tint = cs.onSecondaryContainer,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(6.dp))
+                                    }
                                     Surface(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1454,10 +1521,19 @@ private fun CourseNoteGroupCard(
                                                 Spacer(Modifier.width(5.dp))
                                                 Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
                                             } else {
-                                                Icon(Icons.Rounded.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                                Icon(
+                                                    imageVector = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    text = if (aiConfigured) "AI 生成" else "配 AI",
+                                                    text = when {
+                                                        !externalAiRelayTag.isNullOrBlank() -> "接力生成"
+                                                        aiConfigured -> "AI 生成"
+                                                        else -> "配 AI"
+                                                    },
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                     color = Color.White
                                                 )

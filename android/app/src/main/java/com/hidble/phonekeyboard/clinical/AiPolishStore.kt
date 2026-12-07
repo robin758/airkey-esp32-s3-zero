@@ -50,6 +50,9 @@ enum class ThinkingEffort(
 }
 
 data class AiPolishConfig(
+    val executionMode: AiExecutionMode = AiExecutionMode.API,
+    val externalAiApp: ExternalAiApp = ExternalAiApp.CHATGPT,
+    val preferShareIntentForRelay: Boolean = true,
     val baseUrl: String = AiPolishStore.DEFAULT_BASE_URL,
     val apiKey: String = "",
     val model: String = AiPolishStore.DEFAULT_MODEL,
@@ -67,8 +70,17 @@ data class AiPolishConfig(
     val temperature: Float = 0.2f,
     val cachedModels: List<String> = emptyList()
 ) {
-    val isConfigured: Boolean
+    val isApiConfigured: Boolean
         get() = baseUrl.trim().isNotEmpty() && apiKey.trim().isNotEmpty() && model.trim().isNotEmpty()
+
+    val isExternalRelayMode: Boolean
+        get() = executionMode == AiExecutionMode.EXTERNAL_APP
+
+    val isConfigured: Boolean
+        get() = isApiConfigured
+
+    val isReadyForDefaultAction: Boolean
+        get() = isExternalRelayMode || isApiConfigured
 }
 
 /**
@@ -83,6 +95,9 @@ object AiPolishStore {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEYSTORE_ALIAS = "airkey_ai_api_key_aes_v1"
     private const val ENC_PREFIX = "enc_v1:"
+    private const val KEY_EXECUTION_MODE = "execution_mode_v1"
+    private const val KEY_EXTERNAL_AI_APP = "external_ai_app_v1"
+    private const val KEY_PREFER_SHARE_INTENT = "prefer_share_intent_relay_v1"
     private const val KEY_BASE_URL = "base_url"
     private const val KEY_API_KEY = "api_key"
     private const val KEY_MODEL = "model"
@@ -330,6 +345,9 @@ object AiPolishStore {
             }
 
             _config.value = AiPolishConfig(
+                executionMode = AiExecutionMode.fromId(prefs.getString(KEY_EXECUTION_MODE, AiExecutionMode.API.id)),
+                externalAiApp = ExternalAiApp.fromId(prefs.getString(KEY_EXTERNAL_AI_APP, ExternalAiApp.CHATGPT.id)),
+                preferShareIntentForRelay = prefs.getBoolean(KEY_PREFER_SHARE_INTENT, true),
                 baseUrl = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL).orEmpty().ifBlank { DEFAULT_BASE_URL },
                 apiKey = decodedKey,
                 model = prefs.getString(KEY_MODEL, DEFAULT_MODEL).orEmpty().ifBlank { DEFAULT_MODEL },
@@ -386,6 +404,9 @@ object AiPolishStore {
             clean.cachedModels.forEach(arr::put)
             val editor = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
+                .putString(KEY_EXECUTION_MODE, clean.executionMode.id)
+                .putString(KEY_EXTERNAL_AI_APP, clean.externalAiApp.id)
+                .putBoolean(KEY_PREFER_SHARE_INTENT, clean.preferShareIntentForRelay)
                 .putString(KEY_BASE_URL, clean.baseUrl)
                 .putString(KEY_MODEL, clean.model)
                 .putString(KEY_THINKING_EFFORT, clean.thinkingEffort.id)

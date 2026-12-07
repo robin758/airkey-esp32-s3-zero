@@ -467,10 +467,15 @@ private fun SettingsHomeOverview(
             }
             OrionRow(
                 title = "AI 配置",
-                subtitle = if (aiConfig.isConfigured) {
-                    "已配置 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}）"
-                } else {
-                    "配置接口、API Key、模型及全部场景提示词"
+                subtitle = when {
+                    aiConfig.isExternalRelayMode -> {
+                        val apiSuffix = if (aiConfig.isApiConfigured) " · 已备 API" else ""
+                        "手机 AI 接力 · ${aiConfig.externalAiApp.label}$apiSuffix"
+                    }
+                    aiConfig.isApiConfigured ->
+                        "API 直连 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}）"
+                    else ->
+                        "配置 DeepSeek API，或切换为手机 AI（GPT / Gemini / 豆包）接力"
                 },
                 icon = Icons.Rounded.AutoAwesome,
                 iconAccent = ExpressiveAccents.Indigo,
@@ -479,16 +484,20 @@ private fun SettingsHomeOverview(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = if (aiConfig.isConfigured) {
+                    color = if (aiConfig.isReadyForDefaultAction) {
                         ExpressiveAccents.Safe.copy(alpha = 0.16f)
                     } else {
                         cs.surfaceContainerHigh
                     }
                 ) {
                     Text(
-                        text = if (aiConfig.isConfigured) "已就绪" else "未配置",
+                        text = when {
+                            aiConfig.isExternalRelayMode -> "接力就绪"
+                            aiConfig.isApiConfigured -> "已就绪"
+                            else -> "未配置"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (aiConfig.isConfigured) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
+                        color = if (aiConfig.isReadyForDefaultAction) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }

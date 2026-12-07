@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
@@ -43,6 +44,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,15 +57,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.clinical.AiExecutionMode
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.clinical.AiPolishStore
+import com.hidble.phonekeyboard.clinical.ExternalAiApp
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import com.hidble.phonekeyboard.clinical.ThinkingEffort
 
 /**
@@ -94,11 +100,16 @@ fun AiSettingsScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
+    val context = LocalContext.current
+    val installedExternalApps = remember(context) { ExternalAiRelayHelper.installedStates(context) }
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
 
     // 关键修复：草稿编辑状态仅在进入页面时初始化一次，不绑定 remember(config)，
     // 彻底避免点「获取可用模型」更新缓存时把刚填还没保存的 API Key / Base URL 清空。
+    var executionMode by remember { mutableStateOf(config.executionMode) }
+    var externalAiApp by remember { mutableStateOf(config.externalAiApp) }
+    var preferShareIntentForRelay by remember { mutableStateOf(config.preferShareIntentForRelay) }
     var baseUrl by remember { mutableStateOf(config.baseUrl) }
     var apiKey by remember { mutableStateOf(config.apiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -133,7 +144,10 @@ fun AiSettingsScreen(
         )
     }
 
-    val isDirty = baseUrl.trim() != config.baseUrl.trim() ||
+    val isDirty = executionMode != config.executionMode ||
+        externalAiApp != config.externalAiApp ||
+        preferShareIntentForRelay != config.preferShareIntentForRelay ||
+        baseUrl.trim() != config.baseUrl.trim() ||
         apiKey.trim() != config.apiKey.trim() ||
         model.trim() != config.model.trim() ||
         thinkingEffort != config.thinkingEffort ||
@@ -151,7 +165,12 @@ fun AiSettingsScreen(
     val trimmedBaseUrl = baseUrl.trim()
     val baseUrlInvalid = trimmedBaseUrl.isNotEmpty() && !trimmedBaseUrl.startsWith("https://", ignoreCase = true)
     val apiKeyHasControlChars = apiKey.trim().any { it == '\r' || it == '\n' || it.code < 0x20 || it.code == 0x7F }
-    val canSaveOrTest = !baseUrlInvalid && !apiKeyHasControlChars && model.trim().isNotEmpty()
+    val canTestApi = !baseUrlInvalid && !apiKeyHasControlChars && model.trim().isNotEmpty() && apiKey.trim().isNotEmpty()
+    val canSaveOrTest = if (executionMode == AiExecutionMode.EXTERNAL_APP) {
+        !baseUrlInvalid && !apiKeyHasControlChars
+    } else {
+        !baseUrlInvalid && !apiKeyHasControlChars && model.trim().isNotEmpty()
+    }
 
     fun requestBack() {
         if (isDirty) showUnsavedConfirm = true else onBack()
@@ -182,6 +201,9 @@ fun AiSettingsScreen(
     }
 
     fun currentDraftConfig(): AiPolishConfig = AiPolishConfig(
+        executionMode = executionMode,
+        externalAiApp = externalAiApp,
+        preferShareIntentForRelay = preferShareIntentForRelay,
         baseUrl = baseUrl.trim(),
         apiKey = apiKey.trim(),
         model = model.trim(),
@@ -279,15 +301,150 @@ fun AiSettingsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "API Key 仅保存于本机私有目录，绝不上传第三方或写入运行日志；仅在您手动点击「AI 润色 / 获取模型 / 测试连接」时发起请求。临床使用请务必脱敏。",
+                            text = "API Key 仅保存于本机私有目录，绝不上传第三方或写入运行日志；无论使用 API 直连还是接力至手机 AI App（GPT / Gemini / DeepSeek / 豆包），临床使用请务必脱敏。",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurface
                         )
                     }
                 }
 
+                // 0. AI 运行方式与手机 AI App 接力设置
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("0. 默认 AI 运行方式（双模式共存）", style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                    Text(
+                        text = "默认可保持 DeepSeek API 直连，各病历页 AI 按钮旁也随时提供「手机 AI」快捷按钮单次接力 GPT / Gemini / 豆包。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AiExecutionMode.entries.forEach { mode ->
+                        val active = executionMode == mode
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                executionMode = mode
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                            border = if (active) BorderStroke(1.4.dp, cs.primary) else null
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurface
+                                )
+                                Text(
+                                    text = if (mode == AiExecutionMode.API) "应用内一步自动出字" else "零 API 唤起手机 App",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (executionMode == AiExecutionMode.EXTERNAL_APP) cs.primary.copy(alpha = 0.35f)
+                        else cs.outlineVariant.copy(alpha = 0.28f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 13.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.PhoneAndroid, null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "手机 AI 接力默认目标 App",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onSurface
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            ExternalAiApp.entries.forEach { app ->
+                                val active = externalAiApp == app
+                                val installed = installedExternalApps[app]
+                                val chipLabel = when {
+                                    !app.isConcreteApp -> app.label
+                                    installed == true -> "${app.label} · 已装"
+                                    else -> "${app.label} · 未装"
+                                }
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        externalAiApp = app
+                                    },
+                                    shape = CircleShape,
+                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                                    border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                ) {
+                                    Text(
+                                        text = chipLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "优先通过系统分享自动预填文本",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = "关闭则直接打开目标 App 并粘贴剪贴板；无论开关均同步复制提示词兜底",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = preferShareIntentForRelay,
+                                onCheckedChange = { preferShareIntentForRelay = it }
+                            )
+                        }
+
+                        Text(
+                            text = "三步闭环：① 点 AI 自动拼好病历上下文并打开目标 App → ② 发送并点「复制」（或「分享 → 回填到 Airkey 病历」）→ ③ 切回 Airkey 自动弹窗一键回填（支持入院 JSON 拆块与撤销）。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+
                 // 1. 常用服务商预设
-                Text("1. 服务商预设", style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                Text("1. API 直连配置（当前 DeepSeek / OpenAI 兼容）", style = MaterialTheme.typography.titleSmall, color = cs.primary)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -764,8 +921,8 @@ fun AiSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            onClick = { if (!testing && canSaveOrTest) onTestConnection(currentDraftConfig()) },
-                            enabled = !testing && apiKey.trim().isNotEmpty() && canSaveOrTest,
+                            onClick = { if (!testing && canTestApi) onTestConnection(currentDraftConfig()) },
+                            enabled = !testing && canTestApi,
                             shape = CircleShape,
                             color = cs.secondaryContainer,
                             modifier = Modifier.weight(0.9f)

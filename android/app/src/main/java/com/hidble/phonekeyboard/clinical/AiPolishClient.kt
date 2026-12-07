@@ -248,34 +248,52 @@ object AiPolishClient {
         }
     }
 
-    /** 场景 ①：极简 / 快速输入润色（读取「AI 配置」里的 quickPolishPrompt） */
-    suspend fun polishQuickText(
+    /** 构建场景 ① 提示词载荷（供 API 直连与手机 AI App 接力共用） */
+    fun buildQuickPolishPrompt(
         config: AiPolishConfig,
         rawText: String
-    ): Result<String> {
-        if (!config.isConfigured) {
-            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
-        }
+    ): Result<AiPromptPayload> {
         val clean = rawText.trim()
         if (clean.isEmpty()) {
             return Result.failure(IllegalStateException("输入框为空，请先输入或粘贴需要润色的文字"))
         }
         val rule = config.quickPolishPrompt.trim()
         val userContent = if (rule.isNotEmpty()) "$rule\n\n$clean" else clean
-        val messages = JSONArray().apply {
-            if (config.systemPrompt.isNotBlank()) {
-                put(JSONObject().put("role", "system").put("content", config.systemPrompt.trim()))
-            }
-            put(JSONObject().put("role", "user").put("content", userContent))
-        }
         val dynamicMaxTokens = (clean.length * 2).coerceIn(256, 1800)
+        return Result.success(
+            AiPromptPayload(
+                systemPrompt = config.systemPrompt.trim(),
+                userPrompt = userContent,
+                maxTokens = dynamicMaxTokens,
+                expectJsonObject = false
+            )
+        )
+    }
+
+    /** 场景 ①：极简 / 快速输入润色（读取「AI 配置」里的 quickPolishPrompt） */
+    suspend fun polishQuickText(
+        config: AiPolishConfig,
+        rawText: String
+    ): Result<String> {
+        if (!config.isApiConfigured) {
+            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
+        }
+        val payload = buildQuickPolishPrompt(config, rawText).getOrElse { return Result.failure(it) }
+        val messages = buildChatMessages(payload)
         return callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = dynamicMaxTokens,
+            maxTokens = payload.maxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = false
         ).map { cleanPlainAiText(it) }
+    }
+
+    private fun buildChatMessages(payload: AiPromptPayload): JSONArray = JSONArray().apply {
+        if (payload.systemPrompt.isNotBlank()) {
+            put(JSONObject().put("role", "system").put("content", payload.systemPrompt))
+        }
+        put(JSONObject().put("role", "user").put("content", payload.userPrompt))
     }
 
     private fun stripReferenceExamples(hint: String): String =
@@ -636,9 +654,9 @@ object AiPolishClient {
     }
 
     /**
-     * 单块临床 AI 引擎（完整覆盖全部 9 大场景及自定义模板块的 AI 角色与上下文绑定）
+     * 构建单块临床 AI 提示词载荷（完整覆盖全部 9 大场景，供 API 直连与手机 AI App 接力 100% 共用）
      */
-    suspend fun polishClinicalBlock(
+    fun buildClinicalBlockPrompt(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
         blockTitle: String,
@@ -659,10 +677,7 @@ object AiPolishClient {
         dischargeRecordContext: String = "",
         hasDischargeCourse: Boolean = false,
         courseTitle: String = ""
-    ): Result<String> {
-        if (!config.isConfigured) {
-            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
-        }
+    ): Result<AiPromptPayload> {
         val draft = rawDraft.trim()
         val hasAdm = admissionContext.isNotBlank()
         val hasPrelimDx = prelimDxContext.isNotBlank()
@@ -1085,32 +1100,84 @@ object AiPolishClient {
             else -> if (draft.isNotEmpty()) (draft.length * 2).coerceIn(600, 1400) else 900
         }
 
-        val messages = JSONArray().apply {
-            if (config.systemPrompt.isNotBlank()) {
-                put(JSONObject().put("role", "system").put("content", config.systemPrompt.trim()))
-            }
-            put(JSONObject().put("role", "user").put("content", userPrompt))
-        }
+        return Result.success(
+            AiPromptPayload(
+                systemPrompt = config.systemPrompt.trim(),
+                userPrompt = userPrompt,
+                maxTokens = sceneMaxTokens,
+                expectJsonObject = false
+            )
+        )
+    }
 
+    /**
+     * 单块临床 AI 引擎（完整覆盖全部 9 大场景及自定义模板块的 AI 角色与上下文绑定）
+     */
+    suspend fun polishClinicalBlock(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        blockTitle: String,
+        templateHint: String,
+        qcItems: List<String>,
+        rawDraft: String,
+        stage: RecordStage = RecordStage.ADMISSION,
+        sectionKey: String = SectionKeys.FREE,
+        aiSceneMode: String = AiSceneModes.AUTO,
+        aiContextFlags: List<String> = emptyList(),
+        admissionContext: String = "",
+        prelimDxContext: String = "",
+        firstCourseContext: String = "",
+        firstCourseDdxContext: String = "",
+        currentCourseFindings: String = "",
+        allCoursesContext: String = "",
+        recentCoursesContext: String = "",
+        dischargeRecordContext: String = "",
+        hasDischargeCourse: Boolean = false,
+        courseTitle: String = ""
+    ): Result<String> {
+        if (!config.isApiConfigured) {
+            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
+        }
+        val payload = buildClinicalBlockPrompt(
+            config = config,
+            deptDiseaseLabel = deptDiseaseLabel,
+            blockTitle = blockTitle,
+            templateHint = templateHint,
+            qcItems = qcItems,
+            rawDraft = rawDraft,
+            stage = stage,
+            sectionKey = sectionKey,
+            aiSceneMode = aiSceneMode,
+            aiContextFlags = aiContextFlags,
+            admissionContext = admissionContext,
+            prelimDxContext = prelimDxContext,
+            firstCourseContext = firstCourseContext,
+            firstCourseDdxContext = firstCourseDdxContext,
+            currentCourseFindings = currentCourseFindings,
+            allCoursesContext = allCoursesContext,
+            recentCoursesContext = recentCoursesContext,
+            dischargeRecordContext = dischargeRecordContext,
+            hasDischargeCourse = hasDischargeCourse,
+            courseTitle = courseTitle
+        ).getOrElse { return Result.failure(it) }
+
+        val messages = buildChatMessages(payload)
         return callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = sceneMaxTokens,
+            maxTokens = payload.maxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = false
         ).map { cleanPlainAiText(it) }
     }
 
-    /** 场景 ③：入院统一采集 → AI 拆解填入各块（自动剥离模板虚构范例省 token，并附带严格 JSON 填回协议） */
-    suspend fun parseAdmissionCapture(
+    /** 构建场景 ③ 提示词载荷（供 API 直连与手机 AI App 接力共用） */
+    fun buildAdmissionSplitPrompt(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
         rawCapture: String,
         targets: List<AdmissionTargetBlock>
-    ): Result<Map<String, String>> {
-        if (!config.isConfigured) {
-            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
-        }
+    ): Result<AiPromptPayload> {
         val capture = rawCapture.trim()
         if (capture.isEmpty()) {
             return Result.failure(IllegalStateException("请先在统一语音采集框中输入或粘贴病史内容"))
@@ -1143,38 +1210,64 @@ object AiPolishClient {
             appendLine("【程序自动填回格式要求】严格仅输出一个合法的 JSON 对象，键名为上述每个分块的 key（如 \"chief_complaint\"、\"hpi\"、\"past_history\" 等），键值为纯文本字符串（若未提及输出空字符串 \"\"，勿输出 null，不要在正文里使用 Markdown # 或 **，不要在 JSON 外输出任何解释）。")
         }
 
-        val messages = JSONArray().apply {
-            if (config.systemPrompt.isNotBlank()) {
-                put(JSONObject().put("role", "system").put("content", config.systemPrompt.trim()))
-            }
-            put(JSONObject().put("role", "user").put("content", userPrompt))
-        }
+        return Result.success(
+            AiPromptPayload(
+                systemPrompt = config.systemPrompt.trim(),
+                userPrompt = userPrompt,
+                maxTokens = 2000,
+                expectJsonObject = true
+            )
+        )
+    }
 
+    /** 统一解析入院拆块 JSON 返回（供 API 直连与手机 AI App 接力共用） */
+    fun parseAdmissionJsonResult(
+        content: String,
+        targets: List<AdmissionTargetBlock>
+    ): Map<String, String> = runCatching {
+        parseJsonBlockMap(content, targets.map { it.sectionKey to it.title })
+    }.getOrDefault(emptyMap())
+
+    /** 场景 ③：入院统一采集 → AI 拆解填入各块（自动剥离模板虚构范例省 token，并附带严格 JSON 填回协议） */
+    suspend fun parseAdmissionCapture(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        rawCapture: String,
+        targets: List<AdmissionTargetBlock>
+    ): Result<Map<String, String>> {
+        if (!config.isApiConfigured) {
+            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
+        }
+        val payload = buildAdmissionSplitPrompt(
+            config = config,
+            deptDiseaseLabel = deptDiseaseLabel,
+            rawCapture = rawCapture,
+            targets = targets
+        ).getOrElse { return Result.failure(it) }
+
+        val messages = buildChatMessages(payload)
         val rawRes = callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = 2000,
+            maxTokens = payload.maxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = true
         )
         return rawRes.mapCatching { content ->
-            val map = parseJsonBlockMap(content, targets.map { it.sectionKey to it.title })
+            val map = parseAdmissionJsonResult(content, targets)
             if (map.isEmpty()) error("AI 返回格式未能解析出分块内容，请重试或检查拆块提示词")
             map
         }
     }
 
-    /** 场景 ④：首次病程联动入院记录一键生成「病例特点 / 初步诊断 / 诊断依据」（入院已填初步诊断时直接复用，不再重复消耗输出 token） */
-    suspend fun generateFirstCourseFromAdmission(
+    /** 构建场景 ④ 提示词载荷（供 API 直连与手机 AI App 接力共用） */
+    fun buildFirstCoursePrompt(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
         admissionSummary: String,
         targets: List<CourseTargetBlock>,
         fixedPrelimDx: String = ""
-    ): Result<Map<String, String>> {
-        if (!config.isConfigured) {
-            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
-        }
+    ): Result<AiPromptPayload> {
         val summary = admissionSummary.trim()
         if (summary.isEmpty()) {
             return Result.failure(IllegalStateException("当前患者尚未录入入院记录（或入院统一采集内容），请先完善入院病史"))
@@ -1223,26 +1316,68 @@ object AiPolishClient {
             appendLine("【程序自动填回格式要求】严格仅输出一个合法的 JSON 对象，键名为 $keyListText，键值为纯文本字符串（不要 Markdown # 或 **，不要输出 JSON 以外的解释）。")
         }
 
-        val messages = JSONArray().apply {
-            if (config.systemPrompt.isNotBlank()) {
-                put(JSONObject().put("role", "system").put("content", config.systemPrompt.trim()))
-            }
-            put(JSONObject().put("role", "user").put("content", userPrompt))
-        }
+        return Result.success(
+            AiPromptPayload(
+                systemPrompt = config.systemPrompt.trim(),
+                userPrompt = userPrompt,
+                maxTokens = 1400,
+                expectJsonObject = true
+            )
+        )
+    }
 
+    /** 统一解析首次病程 JSON 返回并强制对齐入院初步诊断（供 API 直连与手机 AI App 接力共用） */
+    fun parseFirstCourseJsonResult(
+        content: String,
+        targets: List<CourseTargetBlock>,
+        fixedPrelimDx: String = ""
+    ): Map<String, String> {
+        val lockedDx = fixedPrelimDx.trim()
+        val effectiveTargets = if (lockedDx.isNotEmpty()) {
+            targets.filterNot { it.sectionKey == SectionKeys.PRELIM_DX }
+        } else {
+            targets
+        }.ifEmpty { targets }
+        val parsed = runCatching {
+            parseJsonBlockMap(content, effectiveTargets.map { it.sectionKey to it.title })
+        }.getOrDefault(emptyMap())
+        if (parsed.isEmpty()) return emptyMap()
+        val merged = parsed.toMutableMap()
+        if (lockedDx.isNotEmpty()) {
+            merged[SectionKeys.PRELIM_DX] = lockedDx
+        }
+        return merged
+    }
+
+    /** 场景 ④：首次病程联动入院记录一键生成「病例特点 / 初步诊断 / 诊断依据」（入院已填初步诊断时直接复用，不再重复消耗输出 token） */
+    suspend fun generateFirstCourseFromAdmission(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        admissionSummary: String,
+        targets: List<CourseTargetBlock>,
+        fixedPrelimDx: String = ""
+    ): Result<Map<String, String>> {
+        if (!config.isApiConfigured) {
+            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
+        }
+        val payload = buildFirstCoursePrompt(
+            config = config,
+            deptDiseaseLabel = deptDiseaseLabel,
+            admissionSummary = admissionSummary,
+            targets = targets,
+            fixedPrelimDx = fixedPrelimDx
+        ).getOrElse { return Result.failure(it) }
+
+        val messages = buildChatMessages(payload)
         val rawRes = callChatCompletionsWithFallback(
             config = config,
             messages = messages,
-            maxTokens = 1400,
+            maxTokens = payload.maxTokens,
             readTimeoutMs = READ_TIMEOUT_MS,
             expectJsonObject = true
         )
         return rawRes.mapCatching { content ->
-            val map = parseJsonBlockMap(content, effectiveTargets.map { it.sectionKey to it.title }).toMutableMap()
-            if (lockedDx.isNotEmpty()) {
-                // 强制确保首程「初步诊断」与入院记录已确认的初步诊断逐字一致
-                map[SectionKeys.PRELIM_DX] = lockedDx
-            }
+            val map = parseFirstCourseJsonResult(content, targets, fixedPrelimDx)
             if (map.isEmpty()) error("AI 返回格式未能解析出首程分块，请重试")
             map
         }
@@ -1373,7 +1508,9 @@ object AiPolishClient {
     }
 
     private fun stripSimpleMarkdown(text: String): String =
-        text.replace("**", "").trim()
+        text.replace("**", "")
+            .replace(Regex("(?m)^[ \\t]*#{1,6}[ \\t]+"), "")
+            .trim()
 
     private suspend fun callChatCompletionsWithFallback(
         config: AiPolishConfig,

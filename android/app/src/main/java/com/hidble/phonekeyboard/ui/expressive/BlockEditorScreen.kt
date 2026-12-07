@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -114,6 +115,7 @@ fun ExpandedBlockEditorScreen(
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
@@ -121,6 +123,7 @@ fun ExpandedBlockEditorScreen(
     onUpdateContent: (String) -> Unit,
     onRenameTitle: () -> Unit,
     onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
+    onAiExternalRelay: ((currentDraft: String, qcItems: List<String>) -> Unit)? = null,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
     onOpenAiSettings: (sceneId: String?) -> Unit,
@@ -281,6 +284,7 @@ fun ExpandedBlockEditorScreen(
         phrases = phrases,
         outputProgress = outputProgress,
         aiConfigured = aiConfigured,
+        externalAiRelayTag = externalAiRelayTag,
         aiPolishing = aiPolishing,
         aiError = aiError,
         canUndoAiPolish = canUndoAiPolish,
@@ -291,6 +295,12 @@ fun ExpandedBlockEditorScreen(
         onAiPolish = { draft, qc ->
             flushDraftNow()
             onAiPolish(draft, qc)
+        },
+        onAiExternalRelay = onAiExternalRelay?.let { relayCb ->
+            { draft, qc ->
+                flushDraftNow()
+                relayCb(draft, qc)
+            }
         },
         onCancelAiPolish = onCancelAiPolish,
         onUndoAiPolish = onUndoAiPolish,
@@ -329,10 +339,12 @@ fun MinimalImmersiveEditorScreen(
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
     onAiPolish: (String) -> Unit,
+    onAiExternalRelay: ((String) -> Unit)? = null,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
     onOpenAiSettings: (sceneId: String?) -> Unit,
@@ -371,11 +383,15 @@ fun MinimalImmersiveEditorScreen(
         phrases = phrases,
         outputProgress = outputProgress,
         aiConfigured = aiConfigured,
+        externalAiRelayTag = externalAiRelayTag,
         aiPolishing = aiPolishing,
         aiError = aiError,
         canUndoAiPolish = canUndoAiPolish,
         onRenameTitle = null,
         onAiPolish = { draft, _ -> onAiPolish(draft) },
+        onAiExternalRelay = onAiExternalRelay?.let { relayCb ->
+            { draft, _ -> relayCb(draft) }
+        },
         onCancelAiPolish = onCancelAiPolish,
         onUndoAiPolish = onUndoAiPolish,
         onOpenAiSettings = onOpenAiSettings,
@@ -418,11 +434,13 @@ private fun ImmersiveTextEditorCore(
     phrases: List<String>,
     outputProgress: OutputProgressState,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
     onRenameTitle: (() -> Unit)?,
     onAiPolish: ((currentDraft: String, qcItems: List<String>) -> Unit)?,
+    onAiExternalRelay: ((currentDraft: String, qcItems: List<String>) -> Unit)? = null,
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
     onOpenAiSettings: (sceneId: String?) -> Unit,
@@ -1069,6 +1087,12 @@ private fun ImmersiveTextEditorCore(
                             requestClearText()
                         }
                     }
+                    if (onAiExternalRelay != null && !aiPolishing) {
+                        CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
+                        }
+                    }
                     EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
                         onSendQuickKey("ENTER", "回车")
                     }
@@ -1156,7 +1180,19 @@ private fun ImmersiveTextEditorCore(
                             requestClearText()
                         }
                     }
+                    if (onAiExternalRelay != null && !aiPolishing) {
+                        CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
+                        }
+                    }
                     if (onAiPolish != null) {
+                        if (onAiExternalRelay != null && !aiPolishing) {
+                            CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
+                            }
+                        }
                         CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenAiSettings(aiRuleSceneId)
@@ -1229,17 +1265,20 @@ private fun ImmersiveTextEditorCore(
                 }
 
                 if (onAiPolish != null) {
+                    val primaryAiLabel = when {
+                        aiPolishing -> "处理中…"
+                        !externalAiRelayTag.isNullOrBlank() -> "接力·$externalAiRelayTag"
+                        !aiConfigured -> "配置 AI"
+                        else -> aiActionLabel
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionActionButton(
-                            text = when {
-                                aiPolishing -> "处理中…"
-                                !aiConfigured -> "配置 AI"
-                                else -> aiActionLabel
-                            },
-                            icon = Icons.Rounded.AutoAwesome,
+                            text = primaryAiLabel,
+                            icon = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
                             tonal = true,
                             enabled = !aiPolishing,
                             onClick = {
@@ -1247,14 +1286,35 @@ private fun ImmersiveTextEditorCore(
                                 if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             },
-                            modifier = Modifier.weight(0.88f)
+                            modifier = Modifier.weight(0.84f)
                         )
+                        if (onAiExternalRelay != null) {
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
+                                },
+                                enabled = !aiPolishing,
+                                shape = CircleShape,
+                                color = cs.secondaryContainer,
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhoneAndroid,
+                                        contentDescription = "选择手机 AI App 接力",
+                                        tint = if (!aiPolishing) cs.onSecondaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        }
                         OrionActionButton(
                             text = "发送到电脑",
                             icon = Icons.AutoMirrored.Rounded.Send,
                             enabled = textValue.text.isNotBlank() && !aiPolishing,
                             onClick = { onSendText(textValue.text) },
-                            modifier = Modifier.weight(1.12f)
+                            modifier = Modifier.weight(1.04f)
                         )
                     }
                 } else {

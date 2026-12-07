@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.hidble.phonekeyboard.clinical.AdmissionTargetBlock
+import com.hidble.phonekeyboard.clinical.AiExecutionMode
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.clinical.AiPolishStore
@@ -21,6 +22,13 @@ import com.hidble.phonekeyboard.clinical.CourseTargetBlock
 import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
+import com.hidble.phonekeyboard.clinical.ExternalAiApp
+import com.hidble.phonekeyboard.clinical.ExternalAiDispatchChoice
+import com.hidble.phonekeyboard.clinical.ExternalAiLaunchResult
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayTarget
+import com.hidble.phonekeyboard.clinical.ExternalAiReturnPreview
+import com.hidble.phonekeyboard.clinical.PendingExternalAiRelay
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy
@@ -85,13 +93,22 @@ sealed class DangerAction {
 
 enum class TemplatePickerMode { APPLY, MANAGE }
 
+data class PendingExternalAiPickerRequest(
+    val sceneLabel: String,
+    val promptText: String,
+    val expectJsonBlocks: Boolean,
+    val target: ExternalAiRelayTarget,
+    val apiFallbackAction: (() -> Unit)? = null
+)
+
 sealed class PendingAiFillConfirm {
     data class AdmissionParse(
         val patientId: String,
         val deptDiseaseLabel: String,
         val rawCapture: String,
         val templates: List<BlockTemplateNode>,
-        val filledCount: Int
+        val filledCount: Int,
+        val forceExternalPicker: Boolean = false
     ) : PendingAiFillConfirm()
 
     data class FirstCourseGenerate(
@@ -99,14 +116,16 @@ sealed class PendingAiFillConfirm {
         val deptDiseaseLabel: String,
         val group: CourseNoteGroup,
         val admissionSummary: String,
-        val filledCount: Int
+        val filledCount: Int,
+        val forceExternalPicker: Boolean = false
     ) : PendingAiFillConfirm()
 
     data class GroupSingleBlockGenerate(
         val patientId: String,
         val deptDiseaseLabel: String,
         val group: CourseNoteGroup,
-        val targetBlock: PatientBlock
+        val targetBlock: PatientBlock,
+        val forceExternalPicker: Boolean = false
     ) : PendingAiFillConfirm()
 
     /** AI 处理期间医生手动修改了同一分块，避免静默覆盖手改内容 */
@@ -220,6 +239,13 @@ class LiteWorkspaceViewModel(
     var pendingTemplateImportPreview by mutableStateOf<TemplateImportPreview?>(null)
     var showStopOutputBackDialog by mutableStateOf(false)
 
+    // 外部 AI App 接力状态（快捷选 App 面板 / 等待回程任务 / 回程预览确认 / 无挂起接力时的系统分享接收）
+    var pendingExternalAiPickerRequest by mutableStateOf<PendingExternalAiPickerRequest?>(null)
+    var pendingExternalAiRelay by mutableStateOf<PendingExternalAiRelay?>(null)
+        private set
+    var pendingExternalAiReturn by mutableStateOf<ExternalAiReturnPreview?>(null)
+    var incomingStandaloneShareText by mutableStateOf<String?>(null)
+
     /** 任意底部抽屉或确认对话框展开时为 true，供装饰性动效暂停省电 */
     val hasActiveModalOverlay: Boolean
         get() = showQuickModeSheet ||
@@ -237,7 +263,10 @@ class LiteWorkspaceViewModel(
             pendingDangerAction != null ||
             pendingAiFillConfirm != null ||
             pendingTemplateImportPreview != null ||
-            showStopOutputBackDialog
+            showStopOutputBackDialog ||
+            pendingExternalAiPickerRequest != null ||
+            pendingExternalAiReturn != null ||
+            incomingStandaloneShareText != null
 
     // AI 单块/极简润色状态（按目标作用域隔离）
     var aiPolishing by mutableStateOf(false)
@@ -423,6 +452,13 @@ class LiteWorkspaceViewModel(
         ) {
             batchUndoPatch = null
         }
+        val activeRelayTarget = pendingExternalAiRelay?.target
+        if (activeRelayTarget is ExternalAiRelayTarget.SingleBlock &&
+            activeRelayTarget.patientId == patientId &&
+            activeRelayTarget.blockId in removedBlockIds
+        ) {
+            cancelPendingExternalAiRelay()
+        }
     }
 
     fun onPatientRemoved(patientId: String) {
@@ -432,6 +468,9 @@ class LiteWorkspaceViewModel(
         if (batchUndoPatch?.patientId == patientId) batchUndoPatch = null
         if (aiBatchErrorScope?.patientId == patientId) dismissBatchAiError()
         if (aiBatchBusyScope?.patientId == patientId) cancelBatchAi()
+        if (relayBelongsToPatient(pendingExternalAiRelay?.target, patientId)) {
+            cancelPendingExternalAiRelay()
+        }
     }
 
     fun onAllPatientsCleared() {
@@ -443,25 +482,440 @@ class LiteWorkspaceViewModel(
         batchUndoPatch = null
         dismissBatchAiError()
         cancelBatchAi()
+        if (pendingExternalAiRelay?.target !is ExternalAiRelayTarget.QuickInput) {
+            cancelPendingExternalAiRelay()
+        }
+    }
+
+    private fun relayBelongsToPatient(target: ExternalAiRelayTarget?, patientId: String): Boolean = when (target) {
+        is ExternalAiRelayTarget.SingleBlock -> target.patientId == patientId
+        is ExternalAiRelayTarget.AdmissionSplit -> target.patientId == patientId
+        is ExternalAiRelayTarget.FirstCourseGenerate -> target.patientId == patientId
+        is ExternalAiRelayTarget.QuickInput, null -> false
+    }
+
+    private fun routeExternalAiRequest(
+        context: Context,
+        cfg: AiPolishConfig,
+        request: PendingExternalAiPickerRequest,
+        forcePicker: Boolean,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        if (forcePicker || cfg.externalAiApp == ExternalAiApp.ASK_EVERY_TIME) {
+            pendingExternalAiPickerRequest = request
+        } else {
+            dispatchExternalAiRelay(
+                context = context,
+                app = cfg.externalAiApp,
+                request = request,
+                copyOnly = false,
+                onToast = onToast
+            )
+        }
+    }
+
+    /** 处理用户在「手机 AI 接力快捷面板」中的选择 */
+    fun handleExternalAiPickerChoice(
+        context: Context,
+        choice: ExternalAiDispatchChoice,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val request = pendingExternalAiPickerRequest ?: return
+        pendingExternalAiPickerRequest = null
+        when (choice) {
+            ExternalAiDispatchChoice.UseConfiguredApi -> {
+                val apiAction = request.apiFallbackAction
+                if (apiAction != null) {
+                    apiAction.invoke()
+                } else {
+                    val cfg = AiPolishStore.current(context.applicationContext)
+                    openAiSettings(cfg.cachedModels)
+                    onToast("请先在 AI 配置中填入 API Key", false)
+                }
+            }
+
+            is ExternalAiDispatchChoice.UseExternalApp -> {
+                dispatchExternalAiRelay(
+                    context = context,
+                    app = choice.app,
+                    request = request,
+                    copyOnly = false,
+                    onToast = onToast
+                )
+            }
+
+            ExternalAiDispatchChoice.CopyPromptOnly -> {
+                dispatchExternalAiRelay(
+                    context = context,
+                    app = ExternalAiApp.SYSTEM_SHARE,
+                    request = request,
+                    copyOnly = true,
+                    onToast = onToast
+                )
+            }
+        }
+    }
+
+    private fun dispatchExternalAiRelay(
+        context: Context,
+        app: ExternalAiApp,
+        request: PendingExternalAiPickerRequest,
+        copyOnly: Boolean,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val cfg = AiPolishStore.current(context.applicationContext)
+        val relay = PendingExternalAiRelay(
+            targetApp = app,
+            targetAppLabel = if (copyOnly) "外部 AI" else app.label,
+            sceneLabel = request.sceneLabel,
+            promptText = request.promptText,
+            promptFingerprint = ExternalAiRelayHelper.computeTextFingerprint(request.promptText),
+            expectJsonBlocks = request.expectJsonBlocks,
+            target = request.target
+        )
+        val launchRes = ExternalAiRelayHelper.launchExternalApp(
+            context = context,
+            app = app,
+            promptText = request.promptText,
+            preferShareIntent = cfg.preferShareIntentForRelay,
+            copyOnly = copyOnly
+        )
+        when (launchRes) {
+            is ExternalAiLaunchResult.ClipboardFailed -> {
+                onToast(launchRes.reason, true)
+                return
+            }
+
+            is ExternalAiLaunchResult.LaunchedViaShare -> {
+                pendingExternalAiRelay = relay
+                pendingExternalAiReturn = null
+                onToast("已复制并发送至 ${launchRes.appLabel}，生成后点「复制」或「分享回 Airkey」", true)
+            }
+
+            is ExternalAiLaunchResult.LaunchedViaAppMain -> {
+                pendingExternalAiRelay = relay
+                pendingExternalAiReturn = null
+                onToast("提示词已复制并打开 ${launchRes.appLabel}，粘贴发送后复制回复切回即可", true)
+            }
+
+            is ExternalAiLaunchResult.OpenedSystemChooser -> {
+                pendingExternalAiRelay = relay
+                pendingExternalAiReturn = null
+                val msg = if (launchRes.fallbackFromAppLabel != null) {
+                    "未检测到本机安装 ${launchRes.fallbackFromAppLabel}，已复制提示词并打开系统分享"
+                } else {
+                    "提示词已复制，请选择 AI App 发送，生成后复制或分享回 Airkey"
+                }
+                onToast(msg, true)
+            }
+
+            ExternalAiLaunchResult.CopiedOnly -> {
+                pendingExternalAiRelay = relay
+                pendingExternalAiReturn = null
+                onToast("提示词已复制（${request.promptText.length} 字），粘贴到任意 AI App 后复制回复切回即可", true)
+            }
+        }
+    }
+
+    /** 切回前台获得窗口焦点时，静默检查剪贴板是否已有新的外部 AI 回复 */
+    fun tryAutoDetectExternalAiClipboardReply(clipboardText: String) {
+        if (pendingExternalAiReturn != null) return
+        val relay = pendingExternalAiRelay ?: return
+        if (!ExternalAiRelayHelper.shouldAutoPromptClipboardReply(relay, clipboardText)) return
+        pendingExternalAiReturn = ExternalAiRelayHelper.buildReturnPreview(
+            relay = relay,
+            rawReply = clipboardText,
+            sourceLabel = "剪贴板"
+        )
+    }
+
+    /** 用户手动点击顶部横幅「从剪贴板回填」或预览页「重新读取剪贴板」 */
+    fun openExternalAiReturnFromClipboard(
+        clipboardText: String,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val relay = pendingExternalAiRelay ?: return
+        val trimmed = clipboardText.trim()
+        if (trimmed.isEmpty()) {
+            onToast("手机剪贴板为空，请先在 ${relay.targetAppLabel} 中复制 AI 回复", false)
+            return
+        }
+        if (ExternalAiRelayHelper.computeTextFingerprint(trimmed) == relay.promptFingerprint) {
+            onToast("剪贴板里仍是刚发出的提示词，请先在 ${relay.targetAppLabel} 复制 AI 生成的回复", true)
+            return
+        }
+        pendingExternalAiReturn = ExternalAiRelayHelper.buildReturnPreview(
+            relay = relay,
+            rawReply = trimmed,
+            sourceLabel = "剪贴板"
+        )
+    }
+
+    /** 接收通过 Android 系统「分享 → 回填到 Airkey 病历」回传的文本 */
+    fun receiveSharedTextFromExternalApp(
+        rawText: String,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return
+        val relay = pendingExternalAiRelay
+        if (relay != null) {
+            pendingExternalAiReturn = ExternalAiRelayHelper.buildReturnPreview(
+                relay = relay,
+                rawReply = trimmed,
+                sourceLabel = "系统分享"
+            )
+        } else {
+            incomingStandaloneShareText = trimmed
+        }
+    }
+
+    /** 重新复制并再次唤起挂起的接力任务 */
+    fun relaunchPendingExternalAiRelay(
+        context: Context,
+        overrideApp: ExternalAiApp? = null,
+        copyOnly: Boolean = false,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val relay = pendingExternalAiRelay ?: return
+        val targetApp = overrideApp ?: relay.targetApp
+        val request = PendingExternalAiPickerRequest(
+            sceneLabel = relay.sceneLabel,
+            promptText = relay.promptText,
+            expectJsonBlocks = relay.expectJsonBlocks,
+            target = relay.target,
+            apiFallbackAction = null
+        )
+        dispatchExternalAiRelay(
+            context = context,
+            app = targetApp,
+            request = request,
+            copyOnly = copyOnly,
+            onToast = onToast
+        )
+    }
+
+    fun dismissExternalAiReturn(rememberClipAsDismissed: Boolean = true) {
+        val preview = pendingExternalAiReturn
+        if (rememberClipAsDismissed && preview != null) {
+            pendingExternalAiRelay = pendingExternalAiRelay?.copy(
+                dismissedClipFingerprint = preview.replyFingerprint
+            )
+        }
+        pendingExternalAiReturn = null
+    }
+
+    fun cancelPendingExternalAiRelay() {
+        pendingExternalAiRelay = null
+        pendingExternalAiReturn = null
+    }
+
+    /** 将独立通过系统分享发回 Airkey 的文本写入指定信息块（支持一键撤销与编辑器光标同步） */
+    fun applyIncomingSharedTextToBlock(
+        context: Context,
+        patientId: String,
+        blockId: String,
+        cleanedText: String,
+        append: Boolean,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val text = cleanedText.trim()
+        if (text.isEmpty()) return
+        val block = PatientNotesStore.state.value.patients
+            .firstOrNull { it.id == patientId }
+            ?.blocks?.firstOrNull { it.id == blockId }
+        if (block == null) {
+            onToast("目标信息块已不存在", false)
+            return
+        }
+        preAiBackup = (patientId to blockId) to block.content
+        val nextContent = if (append && block.content.isNotBlank()) {
+            "${block.content.trimEnd()}\n\n$text"
+        } else {
+            text
+        }
+        PatientNotesStore.updateBlock(
+            context = context.applicationContext,
+            patientId = patientId,
+            blockId = blockId,
+            content = nextContent
+        )
+        blockExternalSyncVersion++
+        onToast(
+            if (append) "已追加到「${block.title}」（支持一键撤销）"
+            else "已回填到「${block.title}」（支持一键撤销）",
+            false
+        )
+    }
+
+    /** 确认将外部 AI 回复正式回填到目标输入框或病历分块（保留全部冲突校验与撤销能力） */
+    fun applyExternalAiReturn(
+        context: Context,
+        editedPlainText: String,
+        overwriteExistingOverride: Boolean? = null,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val preview = pendingExternalAiReturn ?: return
+        val relay = preview.relay
+        val app = context.applicationContext
+        when (val target = relay.target) {
+            is ExternalAiRelayTarget.QuickInput -> {
+                val finalText = editedPlainText.trim()
+                if (finalText.isEmpty()) {
+                    onToast("回填内容为空，请重新复制或编辑", false)
+                    return
+                }
+                preQuickAiBackup = target.backupText
+                textValue = TextFieldValue(finalText, TextRange(finalText.length))
+                cancelPendingExternalAiRelay()
+                onToast("已回填 ${relay.targetAppLabel} 结果，可核对后发送到电脑", false)
+            }
+
+            is ExternalAiRelayTarget.SingleBlock -> {
+                val finalText = editedPlainText.trim()
+                if (finalText.isEmpty()) {
+                    onToast("回填内容为空，请重新复制或编辑", false)
+                    return
+                }
+                val latestBlock = PatientNotesStore.state.value.patients
+                    .firstOrNull { it.id == target.patientId }
+                    ?.blocks?.firstOrNull { it.id == target.blockId }
+                if (latestBlock == null) {
+                    cancelPendingExternalAiRelay()
+                    onToast("目标信息块已不存在，已取消回填", false)
+                    return
+                }
+                if (target.startedUpdatedAtMs >= 0L &&
+                    latestBlock.updatedAtMs != target.startedUpdatedAtMs &&
+                    latestBlock.content != target.originalDraft
+                ) {
+                    cancelPendingExternalAiRelay()
+                    pendingAiFillConfirm = PendingAiFillConfirm.BlockConflict(
+                        patientId = target.patientId,
+                        blockId = target.blockId,
+                        blockTitle = latestBlock.title,
+                        manualContent = latestBlock.content,
+                        aiResult = finalText,
+                        batchScopeTag = target.batchScopeTag
+                    )
+                    onToast("期间检测到您手改了正文，请确认是否替换", true)
+                    return
+                }
+                if (target.batchScopeTag != null) {
+                    batchUndoPatch = BatchUndoPatch(
+                        patientId = target.patientId,
+                        scopeTag = target.batchScopeTag,
+                        previousContents = mapOf(target.blockId to latestBlock.content)
+                    )
+                } else {
+                    preAiBackup = (target.patientId to target.blockId) to latestBlock.content
+                }
+                PatientNotesStore.updateBlock(
+                    context = app,
+                    patientId = target.patientId,
+                    blockId = target.blockId,
+                    content = finalText
+                )
+                blockExternalSyncVersion++
+                cancelPendingExternalAiRelay()
+                onToast("已回填「${latestBlock.title}」（支持一键撤销）", false)
+            }
+
+            is ExternalAiRelayTarget.AdmissionSplit -> {
+                if (PatientNotesStore.state.value.patients.none { it.id == target.patientId }) {
+                    cancelPendingExternalAiRelay()
+                    onToast("原患者档案已删除，已取消回填", false)
+                    return
+                }
+                val parsedMap = preview.parsedBlockMap
+                if (parsedMap.isEmpty()) {
+                    onToast("未能从回复中解析出 JSON 入院分块，请确认外部 AI 完整输出了 JSON 代码块", true)
+                    return
+                }
+                val overwrite = overwriteExistingOverride ?: target.overwriteExisting
+                val (patch, updated) = PatientNotesStore.applyParsedAdmissionBlocks(
+                    context = app,
+                    patientId = target.patientId,
+                    templates = target.templates,
+                    parsedByKeyOrTitle = parsedMap,
+                    overwriteExisting = overwrite
+                )
+                batchUndoPatch = patch
+                cancelPendingExternalAiRelay()
+                onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 个入院分块，请逐块核对", true)
+            }
+
+            is ExternalAiRelayTarget.FirstCourseGenerate -> {
+                if (PatientNotesStore.state.value.patients.none { it.id == target.patientId }) {
+                    cancelPendingExternalAiRelay()
+                    onToast("原患者档案已删除，已取消回填", false)
+                    return
+                }
+                val parsedMap = preview.parsedBlockMap
+                if (parsedMap.isEmpty()) {
+                    onToast("未能从回复中解析出 JSON 首程分块，请确认外部 AI 完整输出了 JSON 代码块", true)
+                    return
+                }
+                val overwrite = overwriteExistingOverride ?: target.overwriteExisting
+                val (patch, updated) = PatientNotesStore.applyGeneratedFirstCourseBlocks(
+                    context = app,
+                    patientId = target.patientId,
+                    courseGroupId = target.groupId,
+                    generatedByKeyOrTitle = parsedMap,
+                    overwriteExisting = overwrite
+                )
+                batchUndoPatch = patch
+                cancelPendingExternalAiRelay()
+                val syncTip = if (target.fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
+                onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 项首程核心块$syncTip", true)
+            }
+        }
     }
 
     fun startQuickAiPolish(
         context: Context,
         rawText: String,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiPolishing) return
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             openAiSettings(cfg.cachedModels)
-            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         if (rawText.isBlank()) {
             onToast("输入框为空，请先输入或粘贴需要润色的文字", false)
             return
         }
+        if (forceExternalPicker || cfg.isExternalRelayMode) {
+            val payload = AiPolishClient.buildQuickPolishPrompt(cfg, rawText).getOrElse { err ->
+                onToast(err.message ?: "生成提示词失败", false)
+                return
+            }
+            val request = PendingExternalAiPickerRequest(
+                sceneLabel = "快速输入润色",
+                promptText = payload.toExternalSingleMessage(),
+                expectJsonBlocks = false,
+                target = ExternalAiRelayTarget.QuickInput(backupText = rawText),
+                apiFallbackAction = if (cfg.isApiConfigured) {
+                    { executeQuickAiPolishViaApi(app, cfg, rawText, onToast) }
+                } else null
+            )
+            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            return
+        }
+        executeQuickAiPolishViaApi(app, cfg, rawText, onToast)
+    }
+
+    private fun executeQuickAiPolishViaApi(
+        app: Context,
+        cfg: AiPolishConfig,
+        rawText: String,
+        onToast: (String, Boolean) -> Unit
+    ) {
         dismissAiPolishError()
         aiPolishing = true
         val backup = rawText
@@ -515,6 +969,7 @@ class LiteWorkspaceViewModel(
         dischargeRecordContext: String = "",
         hasDischargeCourse: Boolean = false,
         courseTitle: String = "",
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiPolishing) return
@@ -524,9 +979,9 @@ class LiteWorkspaceViewModel(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             openAiSettings(cfg.cachedModels)
-            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val resolvedPlan = AiPolishClient.resolveBlockAiPlan(
@@ -549,11 +1004,116 @@ class LiteWorkspaceViewModel(
             onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容后再点击 AI", false)
             return
         }
-        val scopeKey = "$patientId:$blockId"
         val startedUpdatedAtMs = PatientNotesStore.state.value.patients
             .firstOrNull { it.id == patientId }
             ?.blocks?.firstOrNull { it.id == blockId }
             ?.updatedAtMs ?: -1L
+
+        val runViaApi: () -> Unit = {
+            executeBlockAiViaApi(
+                app = app,
+                cfg = cfg,
+                patientId = patientId,
+                blockId = blockId,
+                startedUpdatedAtMs = startedUpdatedAtMs,
+                deptDiseaseLabel = deptDiseaseLabel,
+                blockTitle = blockTitle,
+                templateHint = templateHint,
+                qcItems = qcItems,
+                rawDraft = rawDraft,
+                stage = stage,
+                sectionKey = sectionKey,
+                aiSceneMode = aiSceneMode,
+                aiContextFlags = aiContextFlags,
+                admissionContext = admissionContext,
+                prelimDxContext = prelimDxContext,
+                firstCourseContext = firstCourseContext,
+                firstCourseDdxContext = firstCourseDdxContext,
+                currentCourseFindings = currentCourseFindings,
+                allCoursesContext = allCoursesContext,
+                recentCoursesContext = recentCoursesContext,
+                dischargeRecordContext = dischargeRecordContext,
+                hasDischargeCourse = hasDischargeCourse,
+                courseTitle = courseTitle,
+                onToast = onToast
+            )
+        }
+
+        if (forceExternalPicker || cfg.isExternalRelayMode) {
+            val payload = AiPolishClient.buildClinicalBlockPrompt(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                blockTitle = blockTitle,
+                templateHint = templateHint,
+                qcItems = qcItems,
+                rawDraft = rawDraft,
+                stage = stage,
+                sectionKey = sectionKey,
+                aiSceneMode = aiSceneMode,
+                aiContextFlags = aiContextFlags,
+                admissionContext = admissionContext,
+                prelimDxContext = prelimDxContext,
+                firstCourseContext = firstCourseContext,
+                firstCourseDdxContext = firstCourseDdxContext,
+                currentCourseFindings = currentCourseFindings,
+                allCoursesContext = allCoursesContext,
+                recentCoursesContext = recentCoursesContext,
+                dischargeRecordContext = dischargeRecordContext,
+                hasDischargeCourse = hasDischargeCourse,
+                courseTitle = courseTitle
+            ).getOrElse { err ->
+                onToast(err.message ?: "生成病历提示词失败", false)
+                return
+            }
+            val request = PendingExternalAiPickerRequest(
+                sceneLabel = "病历块 · $blockTitle",
+                promptText = payload.toExternalSingleMessage(),
+                expectJsonBlocks = false,
+                target = ExternalAiRelayTarget.SingleBlock(
+                    patientId = patientId,
+                    blockId = blockId,
+                    blockTitle = blockTitle,
+                    startedUpdatedAtMs = startedUpdatedAtMs,
+                    originalDraft = rawDraft,
+                    batchScopeTag = null
+                ),
+                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+            )
+            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            return
+        }
+
+        runViaApi()
+    }
+
+    private fun executeBlockAiViaApi(
+        app: Context,
+        cfg: AiPolishConfig,
+        patientId: String,
+        blockId: String,
+        startedUpdatedAtMs: Long,
+        deptDiseaseLabel: String,
+        blockTitle: String,
+        templateHint: String,
+        qcItems: List<String>,
+        rawDraft: String,
+        stage: RecordStage,
+        sectionKey: String,
+        aiSceneMode: String,
+        aiContextFlags: List<String>,
+        admissionContext: String,
+        prelimDxContext: String,
+        firstCourseContext: String,
+        firstCourseDdxContext: String,
+        currentCourseFindings: String,
+        allCoursesContext: String,
+        recentCoursesContext: String,
+        dischargeRecordContext: String,
+        hasDischargeCourse: Boolean,
+        courseTitle: String,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val scopeKey = "$patientId:$blockId"
         dismissAiPolishError()
         aiPolishing = true
         aiPolishTargetPatientId = patientId
@@ -632,6 +1192,7 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         disease: DiseaseNode,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
@@ -640,9 +1201,9 @@ class LiteWorkspaceViewModel(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             openAiSettings(cfg.cachedModels)
-            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val raw = patient.admissionRawCapture.trim()
@@ -658,10 +1219,20 @@ class LiteWorkspaceViewModel(
                 deptDiseaseLabel = deptDiseaseLabel,
                 rawCapture = raw,
                 templates = templates,
-                filledCount = existingFilled
+                filledCount = existingFilled,
+                forceExternalPicker = forceExternalPicker
             )
         } else {
-            executeAdmissionAiParse(app, patient.id, deptDiseaseLabel, raw, templates, overwriteExisting = true, onToast = onToast)
+            executeAdmissionAiParse(
+                context = context,
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                rawCapture = raw,
+                templates = templates,
+                overwriteExisting = true,
+                forceExternalPicker = forceExternalPicker,
+                onToast = onToast
+            )
         }
     }
 
@@ -672,14 +1243,11 @@ class LiteWorkspaceViewModel(
         rawCapture: String,
         templates: List<BlockTemplateNode>,
         overwriteExisting: Boolean,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        val scope = BatchAiScope(patientId = patientId, scopeTag = "admission")
-        dismissBatchAiError()
-        aiBatchBusyScope = scope
-        aiBatchJob?.cancel()
         val targets = templates.map { tpl ->
             AdmissionTargetBlock(
                 sectionKey = tpl.sectionKey.ifBlank { tpl.title },
@@ -688,40 +1256,74 @@ class LiteWorkspaceViewModel(
                 isTemplateStandardized = tpl.sectionKey in ClinicalTemplateCatalog.STANDARDIZED_ADMISSION_KEYS
             )
         }
-        aiBatchJob = vmScope.launch {
-            try {
-                val res = AiPolishClient.parseAdmissionCapture(
-                    config = cfg,
-                    deptDiseaseLabel = deptDiseaseLabel,
-                    rawCapture = rawCapture,
-                    targets = targets
-                )
-                res.onSuccess { parsedMap ->
-                    if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
-                        onToast("原患者档案已删除，已取消回填", false)
-                        return@onSuccess
-                    }
-                    val (patch, updated) = PatientNotesStore.applyParsedAdmissionBlocks(
-                        context = app,
-                        patientId = patientId,
-                        templates = templates,
-                        parsedByKeyOrTitle = parsedMap,
-                        overwriteExisting = overwriteExisting
+        val runViaApi: () -> Unit = {
+            val scope = BatchAiScope(patientId = patientId, scopeTag = "admission")
+            dismissBatchAiError()
+            aiBatchBusyScope = scope
+            aiBatchJob?.cancel()
+            aiBatchJob = vmScope.launch {
+                try {
+                    val res = AiPolishClient.parseAdmissionCapture(
+                        config = cfg,
+                        deptDiseaseLabel = deptDiseaseLabel,
+                        rawCapture = rawCapture,
+                        targets = targets
                     )
-                    batchUndoPatch = patch
-                    onToast("已自动拆解填入 $updated 个入院分块，请逐块核对后发送", true)
-                }.onFailure { err ->
-                    if (err !is CancellationException) {
-                        aiBatchErrorScope = scope
-                        aiBatchErrorMessage = err.message ?: "入院病史拆解失败"
+                    res.onSuccess { parsedMap ->
+                        if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
+                            onToast("原患者档案已删除，已取消回填", false)
+                            return@onSuccess
+                        }
+                        val (patch, updated) = PatientNotesStore.applyParsedAdmissionBlocks(
+                            context = app,
+                            patientId = patientId,
+                            templates = templates,
+                            parsedByKeyOrTitle = parsedMap,
+                            overwriteExisting = overwriteExisting
+                        )
+                        batchUndoPatch = patch
+                        onToast("已自动拆解填入 $updated 个入院分块，请逐块核对后发送", true)
+                    }.onFailure { err ->
+                        if (err !is CancellationException) {
+                            aiBatchErrorScope = scope
+                            aiBatchErrorMessage = err.message ?: "入院病史拆解失败"
+                        }
                     }
-                }
-            } finally {
-                if (aiBatchBusyScope == scope) {
-                    aiBatchBusyScope = null
+                } finally {
+                    if (aiBatchBusyScope == scope) {
+                        aiBatchBusyScope = null
+                    }
                 }
             }
         }
+
+        if (forceExternalPicker || cfg.isExternalRelayMode) {
+            val payload = AiPolishClient.buildAdmissionSplitPrompt(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                rawCapture = rawCapture,
+                targets = targets
+            ).getOrElse { err ->
+                onToast(err.message ?: "生成入院拆块提示词失败", false)
+                return
+            }
+            val request = PendingExternalAiPickerRequest(
+                sceneLabel = "入院大框拆解（JSON 多块）",
+                promptText = payload.toExternalSingleMessage(),
+                expectJsonBlocks = true,
+                target = ExternalAiRelayTarget.AdmissionSplit(
+                    patientId = patientId,
+                    templates = templates,
+                    targets = targets,
+                    overwriteExisting = overwriteExisting
+                ),
+                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+            )
+            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            return
+        }
+
+        runViaApi()
     }
 
     fun requestFirstCourseAiGenerate(
@@ -729,6 +1331,7 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
@@ -737,9 +1340,9 @@ class LiteWorkspaceViewModel(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             openAiSettings(cfg.cachedModels)
-            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val admSummary = PatientNotesStore.buildAdmissionContextSummary(patient)
@@ -761,10 +1364,20 @@ class LiteWorkspaceViewModel(
                 deptDiseaseLabel = deptDiseaseLabel,
                 group = group,
                 admissionSummary = admSummary,
-                filledCount = existingFilled
+                filledCount = existingFilled,
+                forceExternalPicker = forceExternalPicker
             )
         } else {
-            executeFirstCourseAiGenerate(app, patient.id, deptDiseaseLabel, group, admSummary, overwriteExisting = true, onToast = onToast)
+            executeFirstCourseAiGenerate(
+                context = context,
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                admissionSummary = admSummary,
+                overwriteExisting = true,
+                forceExternalPicker = forceExternalPicker,
+                onToast = onToast
+            )
         }
     }
 
@@ -775,14 +1388,11 @@ class LiteWorkspaceViewModel(
         group: CourseNoteGroup,
         admissionSummary: String,
         overwriteExisting: Boolean,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
-        dismissBatchAiError()
-        aiBatchBusyScope = scope
-        aiBatchJob?.cancel()
         val summaryHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.CASE_SUMMARY }?.templateHint.orEmpty()
         val prelimHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.PRELIM_DX }?.templateHint.orEmpty()
         val dxHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.DX_BASIS }?.templateHint.orEmpty()
@@ -799,42 +1409,80 @@ class LiteWorkspaceViewModel(
         } else {
             admissionSummary
         }
-        aiBatchJob = vmScope.launch {
-            try {
-                val res = AiPolishClient.generateFirstCourseFromAdmission(
-                    config = cfg,
-                    deptDiseaseLabel = deptDiseaseLabel,
-                    admissionSummary = effectiveAdmSummary,
-                    targets = targets,
-                    fixedPrelimDx = fixedPrelimDx
-                )
-                res.onSuccess { generatedMap ->
-                    if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
-                        onToast("原患者档案已删除，已取消回填", false)
-                        return@onSuccess
-                    }
-                    val (patch, updated) = PatientNotesStore.applyGeneratedFirstCourseBlocks(
-                        context = app,
-                        patientId = patientId,
-                        courseGroupId = group.groupId,
-                        generatedByKeyOrTitle = generatedMap,
-                        overwriteExisting = overwriteExisting
+
+        val runViaApi: () -> Unit = {
+            val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
+            dismissBatchAiError()
+            aiBatchBusyScope = scope
+            aiBatchJob?.cancel()
+            aiBatchJob = vmScope.launch {
+                try {
+                    val res = AiPolishClient.generateFirstCourseFromAdmission(
+                        config = cfg,
+                        deptDiseaseLabel = deptDiseaseLabel,
+                        admissionSummary = effectiveAdmSummary,
+                        targets = targets,
+                        fixedPrelimDx = fixedPrelimDx
                     )
-                    batchUndoPatch = patch
-                    val syncTip = if (fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
-                    onToast("已依据入院记录生成 $updated 项首程核心块$syncTip", true)
-                }.onFailure { err ->
-                    if (err !is CancellationException) {
-                        aiBatchErrorScope = scope
-                        aiBatchErrorMessage = err.message ?: "首程核心块生成失败"
+                    res.onSuccess { generatedMap ->
+                        if (PatientNotesStore.state.value.patients.none { it.id == patientId }) {
+                            onToast("原患者档案已删除，已取消回填", false)
+                            return@onSuccess
+                        }
+                        val (patch, updated) = PatientNotesStore.applyGeneratedFirstCourseBlocks(
+                            context = app,
+                            patientId = patientId,
+                            courseGroupId = group.groupId,
+                            generatedByKeyOrTitle = generatedMap,
+                            overwriteExisting = overwriteExisting
+                        )
+                        batchUndoPatch = patch
+                        val syncTip = if (fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
+                        onToast("已依据入院记录生成 $updated 项首程核心块$syncTip", true)
+                    }.onFailure { err ->
+                        if (err !is CancellationException) {
+                            aiBatchErrorScope = scope
+                            aiBatchErrorMessage = err.message ?: "首程核心块生成失败"
+                        }
                     }
-                }
-            } finally {
-                if (aiBatchBusyScope == scope) {
-                    aiBatchBusyScope = null
+                } finally {
+                    if (aiBatchBusyScope == scope) {
+                        aiBatchBusyScope = null
+                    }
                 }
             }
         }
+
+        if (forceExternalPicker || cfg.isExternalRelayMode) {
+            val payload = AiPolishClient.buildFirstCoursePrompt(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                admissionSummary = effectiveAdmSummary,
+                targets = targets,
+                fixedPrelimDx = fixedPrelimDx
+            ).getOrElse { err ->
+                onToast(err.message ?: "生成首程提示词失败", false)
+                return
+            }
+            val request = PendingExternalAiPickerRequest(
+                sceneLabel = "首次病程生成（JSON 多块）",
+                promptText = payload.toExternalSingleMessage(),
+                expectJsonBlocks = true,
+                target = ExternalAiRelayTarget.FirstCourseGenerate(
+                    patientId = patientId,
+                    groupId = group.groupId,
+                    groupTitle = group.title,
+                    targets = targets,
+                    fixedPrelimDx = fixedPrelimDx,
+                    overwriteExisting = overwriteExisting
+                ),
+                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+            )
+            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            return
+        }
+
+        runViaApi()
     }
 
     /**
@@ -847,10 +1495,18 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (group.stage == RecordStage.COURSE) {
-            requestFirstCourseAiGenerate(context, patient, deptDiseaseLabel, group, onToast)
+            requestFirstCourseAiGenerate(
+                context = context,
+                patient = patient,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                forceExternalPicker = forceExternalPicker,
+                onToast = onToast
+            )
             return
         }
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
@@ -859,9 +1515,9 @@ class LiteWorkspaceViewModel(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             openAiSettings(cfg.cachedModels, com.hidble.phonekeyboard.clinical.AiSceneModes.ASSESS_COMM)
-            onToast("请先填入 DeepSeek / OpenAI 兼容 API Key", false)
+            onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val targetBlock = group.blocks.firstOrNull() ?: return
@@ -894,14 +1550,23 @@ class LiteWorkspaceViewModel(
                 patientId = patient.id,
                 deptDiseaseLabel = deptDiseaseLabel,
                 group = group,
-                targetBlock = targetBlock
+                targetBlock = targetBlock,
+                forceExternalPicker = forceExternalPicker
             )
         } else {
-            executeGroupSingleBlockAiGenerate(app, patient.id, deptDiseaseLabel, group, targetBlock, onToast)
+            executeGroupSingleBlockAiGenerate(
+                context = context,
+                patientId = patient.id,
+                deptDiseaseLabel = deptDiseaseLabel,
+                group = group,
+                targetBlock = targetBlock,
+                forceExternalPicker = forceExternalPicker,
+                onToast = onToast
+            )
         }
     }
 
-    /** 新建「入院首次谈话 / 出院前沟通」且开启自动生成开关时自动触发 AI（未配置或无前文时静默保留预设底稿） */
+    /** 新建「入院首次谈话 / 出院前沟通」且开启自动生成开关时自动触发 AI（仅在 API 直连且已配 Key 时自动执行，接力模式不突兀跳出） */
     fun triggerAutoAiForNewCommGroup(
         context: Context,
         patientId: String,
@@ -912,7 +1577,11 @@ class LiteWorkspaceViewModel(
         if (aiBatchBusyScope != null || isPatientAiBusy(patientId)) return
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!cfg.isConfigured) {
+        if (cfg.isExternalRelayMode) {
+            onToast("已套用预设沟通底稿，可点击卡片「AI 生成」接力至手机 AI", false)
+            return
+        }
+        if (!cfg.isApiConfigured) {
             onToast("已套用预设沟通底稿（配置 AI Key 后可自动结合病历生成）", false)
             return
         }
@@ -935,7 +1604,15 @@ class LiteWorkspaceViewModel(
             onToast("尚未录入前文病历，已保留标准沟通底稿供直接编辑", false)
             return
         }
-        executeGroupSingleBlockAiGenerate(app, patientId, deptDiseaseLabel, group, targetBlock, onToast)
+        executeGroupSingleBlockAiGenerate(
+            context = context,
+            patientId = patientId,
+            deptDiseaseLabel = deptDiseaseLabel,
+            group = group,
+            targetBlock = targetBlock,
+            forceExternalPicker = false,
+            onToast = onToast
+        )
     }
 
     fun executeGroupSingleBlockAiGenerate(
@@ -944,15 +1621,12 @@ class LiteWorkspaceViewModel(
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
         targetBlock: PatientBlock,
+        forceExternalPicker: Boolean = false,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         val patient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId } ?: return
-        val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
-        dismissBatchAiError()
-        aiBatchBusyScope = scope
-        aiBatchJob?.cancel()
 
         val admSummary = PatientNotesStore.buildCompactAdmissionContextSummary(patient, includePrelimDx = true)
         val prelimDx = PatientNotesStore.findFirstCoursePrelimDx(patient)
@@ -979,75 +1653,127 @@ class LiteWorkspaceViewModel(
         val previousContent = targetBlock.content
         val startedUpdatedAtMs = targetBlock.updatedAtMs
 
-        aiBatchJob = vmScope.launch {
-            try {
-                val res = AiPolishClient.polishClinicalBlock(
-                    config = cfg,
-                    deptDiseaseLabel = deptDiseaseLabel,
-                    blockTitle = targetBlock.title,
-                    templateHint = targetBlock.templateHint,
-                    qcItems = qcItems,
-                    rawDraft = targetBlock.content,
-                    stage = targetBlock.stage,
-                    sectionKey = targetBlock.sectionKey,
-                    aiSceneMode = targetBlock.aiSceneMode,
-                    aiContextFlags = targetBlock.aiContextFlags,
-                    admissionContext = admSummary,
-                    prelimDxContext = prelimDx,
-                    firstCourseContext = firstCourseSummary,
-                    firstCourseDdxContext = firstCourseDdxSummary,
-                    currentCourseFindings = sameGroupFindings,
-                    allCoursesContext = allCoursesSummary,
-                    recentCoursesContext = recentCoursesSummary,
-                    dischargeRecordContext = dischargeSummary,
-                    hasDischargeCourse = hasDischargeCourse,
-                    courseTitle = group.title
-                )
-                res.onSuccess { generated ->
-                    val latestBlock = PatientNotesStore.state.value.patients
-                        .firstOrNull { it.id == patientId }
-                        ?.blocks?.firstOrNull { it.id == targetBlock.id }
-                    if (latestBlock == null) {
-                        onToast("目标记录已不存在，已跳过回填", false)
-                        return@onSuccess
-                    }
-                    if (latestBlock.updatedAtMs != startedUpdatedAtMs && latestBlock.content != previousContent) {
-                        pendingAiFillConfirm = PendingAiFillConfirm.BlockConflict(
+        val runViaApi: () -> Unit = {
+            val scope = BatchAiScope(patientId = patientId, scopeTag = group.groupId)
+            dismissBatchAiError()
+            aiBatchBusyScope = scope
+            aiBatchJob?.cancel()
+            aiBatchJob = vmScope.launch {
+                try {
+                    val res = AiPolishClient.polishClinicalBlock(
+                        config = cfg,
+                        deptDiseaseLabel = deptDiseaseLabel,
+                        blockTitle = targetBlock.title,
+                        templateHint = targetBlock.templateHint,
+                        qcItems = qcItems,
+                        rawDraft = targetBlock.content,
+                        stage = targetBlock.stage,
+                        sectionKey = targetBlock.sectionKey,
+                        aiSceneMode = targetBlock.aiSceneMode,
+                        aiContextFlags = targetBlock.aiContextFlags,
+                        admissionContext = admSummary,
+                        prelimDxContext = prelimDx,
+                        firstCourseContext = firstCourseSummary,
+                        firstCourseDdxContext = firstCourseDdxSummary,
+                        currentCourseFindings = sameGroupFindings,
+                        allCoursesContext = allCoursesSummary,
+                        recentCoursesContext = recentCoursesSummary,
+                        dischargeRecordContext = dischargeSummary,
+                        hasDischargeCourse = hasDischargeCourse,
+                        courseTitle = group.title
+                    )
+                    res.onSuccess { generated ->
+                        val latestBlock = PatientNotesStore.state.value.patients
+                            .firstOrNull { it.id == patientId }
+                            ?.blocks?.firstOrNull { it.id == targetBlock.id }
+                        if (latestBlock == null) {
+                            onToast("目标记录已不存在，已跳过回填", false)
+                            return@onSuccess
+                        }
+                        if (latestBlock.updatedAtMs != startedUpdatedAtMs && latestBlock.content != previousContent) {
+                            pendingAiFillConfirm = PendingAiFillConfirm.BlockConflict(
+                                patientId = patientId,
+                                blockId = targetBlock.id,
+                                blockTitle = group.title,
+                                manualContent = latestBlock.content,
+                                aiResult = generated,
+                                batchScopeTag = group.groupId
+                            )
+                            onToast("「${group.title}」AI 已完成，但期间检测到手改内容，请确认是否替换", true)
+                            return@onSuccess
+                        }
+                        batchUndoPatch = BatchUndoPatch(
+                            patientId = patientId,
+                            scopeTag = group.groupId,
+                            previousContents = mapOf(targetBlock.id to latestBlock.content)
+                        )
+                        PatientNotesStore.updateBlock(
+                            context = app,
                             patientId = patientId,
                             blockId = targetBlock.id,
-                            blockTitle = group.title,
-                            manualContent = latestBlock.content,
-                            aiResult = generated,
-                            batchScopeTag = group.groupId
+                            content = generated
                         )
-                        onToast("「${group.title}」AI 已完成，但期间检测到手改内容，请确认是否替换", true)
-                        return@onSuccess
+                        blockExternalSyncVersion++
+                        onToast("已自动生成「${group.title}」，请核对临床事实后再发送", true)
+                    }.onFailure { err ->
+                        if (err !is CancellationException) {
+                            aiBatchErrorScope = scope
+                            aiBatchErrorMessage = err.message ?: "生成失败"
+                        }
                     }
-                    batchUndoPatch = BatchUndoPatch(
-                        patientId = patientId,
-                        scopeTag = group.groupId,
-                        previousContents = mapOf(targetBlock.id to latestBlock.content)
-                    )
-                    PatientNotesStore.updateBlock(
-                        context = app,
-                        patientId = patientId,
-                        blockId = targetBlock.id,
-                        content = generated
-                    )
-                    blockExternalSyncVersion++
-                    onToast("已自动生成「${group.title}」，请核对临床事实后再发送", true)
-                }.onFailure { err ->
-                    if (err !is CancellationException) {
-                        aiBatchErrorScope = scope
-                        aiBatchErrorMessage = err.message ?: "生成失败"
+                } finally {
+                    if (aiBatchBusyScope == scope) {
+                        aiBatchBusyScope = null
                     }
-                }
-            } finally {
-                if (aiBatchBusyScope == scope) {
-                    aiBatchBusyScope = null
                 }
             }
         }
+
+        if (forceExternalPicker || cfg.isExternalRelayMode) {
+            val payload = AiPolishClient.buildClinicalBlockPrompt(
+                config = cfg,
+                deptDiseaseLabel = deptDiseaseLabel,
+                blockTitle = targetBlock.title,
+                templateHint = targetBlock.templateHint,
+                qcItems = qcItems,
+                rawDraft = targetBlock.content,
+                stage = targetBlock.stage,
+                sectionKey = targetBlock.sectionKey,
+                aiSceneMode = targetBlock.aiSceneMode,
+                aiContextFlags = targetBlock.aiContextFlags,
+                admissionContext = admSummary,
+                prelimDxContext = prelimDx,
+                firstCourseContext = firstCourseSummary,
+                firstCourseDdxContext = firstCourseDdxSummary,
+                currentCourseFindings = sameGroupFindings,
+                allCoursesContext = allCoursesSummary,
+                recentCoursesContext = recentCoursesSummary,
+                dischargeRecordContext = dischargeSummary,
+                hasDischargeCourse = hasDischargeCourse,
+                courseTitle = group.title
+            ).getOrElse { err ->
+                onToast(err.message ?: "生成提示词失败", false)
+                return
+            }
+            val request = PendingExternalAiPickerRequest(
+                sceneLabel = "记录 · ${group.title}",
+                promptText = payload.toExternalSingleMessage(),
+                expectJsonBlocks = false,
+                target = ExternalAiRelayTarget.SingleBlock(
+                    patientId = patientId,
+                    blockId = targetBlock.id,
+                    blockTitle = group.title,
+                    startedUpdatedAtMs = startedUpdatedAtMs,
+                    originalDraft = previousContent,
+                    batchScopeTag = group.groupId
+                ),
+                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+            )
+            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            return
+        }
+
+        runViaApi()
     }
 
     fun cancelBatchAi() {

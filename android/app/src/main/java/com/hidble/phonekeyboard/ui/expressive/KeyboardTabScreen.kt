@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -102,6 +103,7 @@ fun KeyboardTabScreen(
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
     aiConfigured: Boolean,
+    externalAiRelayTag: String? = null,
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
@@ -113,6 +115,7 @@ fun KeyboardTabScreen(
     onOpenQuickModeSheet: () -> Unit,
     onOpenFullscreenEditor: () -> Unit,
     onAiPolish: () -> Unit,
+    onAiExternalRelay: () -> Unit = {},
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
     onOpenAiSettings: () -> Unit,
@@ -511,29 +514,50 @@ fun KeyboardTabScreen(
             if (!isSending) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OrionActionButton(
                         text = when {
                             aiPolishing -> "润色中…"
+                            !externalAiRelayTag.isNullOrBlank() -> "接力·$externalAiRelayTag"
                             !aiConfigured -> "配置 AI"
                             else -> "AI 润色"
                         },
-                        icon = Icons.Rounded.AutoAwesome,
+                        icon = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
                         tonal = true,
                         enabled = !aiPolishing,
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (!aiConfigured) onOpenAiSettings() else onAiPolish()
                         },
-                        modifier = Modifier.weight(0.78f)
+                        modifier = Modifier.weight(0.76f)
                     )
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAiExternalRelay()
+                        },
+                        enabled = !aiPolishing,
+                        shape = CircleShape,
+                        color = cs.secondaryContainer,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.PhoneAndroid,
+                                contentDescription = "选择手机 AI App 接力",
+                                tint = if (!aiPolishing) cs.onSecondaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                     OrionActionButton(
                         text = "发送到电脑",
                         icon = Icons.AutoMirrored.Rounded.Send,
                         enabled = !aiPolishing,
                         onClick = onSendPrimary,
-                        modifier = Modifier.weight(1.22f)
+                        modifier = Modifier.weight(1.06f)
                     )
                 }
             } else {

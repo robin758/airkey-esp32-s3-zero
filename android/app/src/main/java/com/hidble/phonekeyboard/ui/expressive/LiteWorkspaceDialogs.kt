@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontWeight
 import com.hidble.phonekeyboard.BlockTitleMode
 import com.hidble.phonekeyboard.BoardLinkSnapshot
@@ -20,10 +21,12 @@ import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.PendingAiFillConfirm
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TemplateSubSheet
+import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.clinical.AiPolishStore
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
 import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 
 /**
  * 工作台统一底部抽屉与确认弹窗宿主（从 LiteKeyboardActivity 抽离，纯 UI 编排、零逻辑变更）。
@@ -50,6 +53,7 @@ fun LiteWorkspaceDialogsHost(
     phrases: List<String>,
     offlineOptions: List<OfflineScriptOption>,
     outputProgress: OutputProgressState,
+    aiConfig: AiPolishConfig,
     onSelectUnicodeMode: (Int) -> Unit,
     onRememberWinPreferredMode: (Int) -> Unit = {},
     onChangeSpeed: (Int) -> Unit,
@@ -63,6 +67,11 @@ fun LiteWorkspaceDialogsHost(
     onCopyClipboardItem: (ReceivedClipboardItem) -> Unit,
     onHandleInboxFill: (ReceivedClipboardItem) -> Unit,
     onSavePhrases: (List<String>) -> Unit,
+    onReadClipboardText: () -> String,
+    onOpenAiSettings: () -> Unit,
+    onApplySharedToEditingBlock: (cleanedText: String, append: Boolean) -> Unit,
+    onApplySharedToQuickInput: (cleanedText: String) -> Unit,
+    onSaveSharedAsNewBlock: (cleanedText: String) -> Unit,
     onShowToast: (String, Boolean) -> Unit,
     onFinishActivity: () -> Unit
 ) {
@@ -658,7 +667,8 @@ fun LiteWorkspaceDialogsHost(
                                 req.patientId,
                                 req.deptDiseaseLabel,
                                 req.group,
-                                req.targetBlock
+                                req.targetBlock,
+                                forceExternalPicker = req.forceExternalPicker
                             )
                         }) {
                             Text("覆盖重生成", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
@@ -724,7 +734,8 @@ fun LiteWorkspaceDialogsHost(
                                         req.deptDiseaseLabel,
                                         req.rawCapture,
                                         req.templates,
-                                        overwriteExisting = false
+                                        overwriteExisting = false,
+                                        forceExternalPicker = req.forceExternalPicker
                                     )
                                 is PendingAiFillConfirm.FirstCourseGenerate ->
                                     vm.executeFirstCourseAiGenerate(
@@ -733,7 +744,8 @@ fun LiteWorkspaceDialogsHost(
                                         req.deptDiseaseLabel,
                                         req.group,
                                         req.admissionSummary,
-                                        overwriteExisting = false
+                                        overwriteExisting = false,
+                                        forceExternalPicker = req.forceExternalPicker
                                     )
                                 else -> Unit
                             }
@@ -756,7 +768,8 @@ fun LiteWorkspaceDialogsHost(
                                             req.deptDiseaseLabel,
                                             req.rawCapture,
                                             req.templates,
-                                            overwriteExisting = true
+                                            overwriteExisting = true,
+                                            forceExternalPicker = req.forceExternalPicker
                                         )
                                     is PendingAiFillConfirm.FirstCourseGenerate ->
                                         vm.executeFirstCourseAiGenerate(
@@ -765,7 +778,8 @@ fun LiteWorkspaceDialogsHost(
                                             req.deptDiseaseLabel,
                                             req.group,
                                             req.admissionSummary,
-                                            overwriteExisting = true
+                                            overwriteExisting = true,
+                                            forceExternalPicker = req.forceExternalPicker
                                         )
                                     else -> Unit
                                 }
@@ -824,6 +838,66 @@ fun LiteWorkspaceDialogsHost(
                 onShowToast("已清空历史记录", false)
             },
             onDismiss = { vm.showClearInboxConfirm = false }
+        )
+    }
+
+    vm.pendingExternalAiPickerRequest?.let { req ->
+        val installedMap = remember(req.promptText) { ExternalAiRelayHelper.installedStates(context) }
+        ExternalAiAppPickerSheet(
+            request = req,
+            installedMap = installedMap,
+            defaultRelayApp = aiConfig.externalAiApp,
+            apiModelName = if (aiConfig.isApiConfigured) aiConfig.model else null,
+            onSelectChoice = { choice ->
+                vm.handleExternalAiPickerChoice(context, choice)
+            },
+            onOpenAiSettings = onOpenAiSettings,
+            onDismiss = { vm.pendingExternalAiPickerRequest = null }
+        )
+    }
+
+    vm.pendingExternalAiReturn?.let { preview ->
+        ExternalAiRelayReturnSheet(
+            preview = preview,
+            onRefreshClipboard = {
+                val clip = onReadClipboardText()
+                vm.openExternalAiReturnFromClipboard(clip)
+            },
+            onConfirmApply = { editedPlain, overwriteOverride ->
+                vm.applyExternalAiReturn(
+                    context = context,
+                    editedPlainText = editedPlain,
+                    overwriteExistingOverride = overwriteOverride
+                )
+            },
+            onDismissKeepWaiting = { vm.dismissExternalAiReturn(rememberClipAsDismissed = true) },
+            onCancelRelay = { vm.cancelPendingExternalAiRelay() }
+        )
+    }
+
+    vm.incomingStandaloneShareText?.let { sharedText ->
+        val editingBlockTitle = vm.expandedBlockTarget?.let { (pid, bid) ->
+            patientState.patients.firstOrNull { it.id == pid }
+                ?.blocks?.firstOrNull { it.id == bid }?.title
+        }
+        IncomingSharedTextSheet(
+            rawSharedText = sharedText,
+            editingBlockTitle = editingBlockTitle,
+            activePatientTitle = activePatient?.displayTitle,
+            minimalMode = minimalMode,
+            onApplyToEditingBlock = { cleaned, append ->
+                vm.incomingStandaloneShareText = null
+                onApplySharedToEditingBlock(cleaned, append)
+            },
+            onFillToQuickInput = { cleaned ->
+                vm.incomingStandaloneShareText = null
+                onApplySharedToQuickInput(cleaned)
+            },
+            onSaveAsNewPatientBlock = { cleaned ->
+                vm.incomingStandaloneShareText = null
+                onSaveSharedAsNewBlock(cleaned)
+            },
+            onDismiss = { vm.incomingStandaloneShareText = null }
         )
     }
 

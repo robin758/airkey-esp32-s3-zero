@@ -64,6 +64,7 @@ import com.hidble.phonekeyboard.ui.expressive.OfflineScriptOption
 import com.hidble.phonekeyboard.ui.expressive.OrionFloatingPillDock
 import com.hidble.phonekeyboard.ui.expressive.PatientDetailScreen
 import com.hidble.phonekeyboard.ui.expressive.PatientsTabScreen
+import com.hidble.phonekeyboard.ui.expressive.PendingExternalAiRelayBanner
 import com.hidble.phonekeyboard.ui.expressive.RuntimeLogScreen
 import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
@@ -270,6 +271,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     private var silentReconnectAttempted = false
     private var silentReconnectJob: Job? = null
+    private var externalAiClipboardCheckJob: Job? = null
 
     private val phoneStateListener: (KeyboardSnapshot) -> Unit = { snapshot ->
         runOnUiThread {
@@ -343,6 +345,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             vm.lastSeenClipId = PcClipboardStore.latest()?.id ?: 0L
         }
         handleIncomingClipboardIntent(intent)
+        handleIncomingSharedTextIntent(intent)
         requestRuntimePermissions()
 
         BoardLink.get(this).apply {
@@ -447,6 +450,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
             } else null
             val imeVisible = WindowInsets.isImeVisible
 
+            val aiDefaultReady = aiConfig.isReadyForDefaultAction
+            val externalAiTag = if (aiConfig.isExternalRelayMode) aiConfig.externalAiApp.shortLabel else null
             val latestClip = clipboardItems.firstOrNull()
             val hasUnreadInbox = vm.selectedTab != LiteTabs.INBOX &&
                 latestClip != null &&
@@ -529,7 +534,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         phrases = phrases,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
-                                        aiConfigured = aiConfig.isConfigured,
+                                        aiConfigured = aiDefaultReady,
+                                        externalAiRelayTag = externalAiTag,
                                         aiPolishing = vm.aiPolishing,
                                         aiError = vm.quickAiError(),
                                         canUndoAiPolish = vm.preQuickAiBackup != null,
@@ -541,6 +547,13 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onOpenQuickModeSheet = { vm.showQuickModeSheet = true },
                                         onOpenFullscreenEditor = { vm.showMinimalFullscreenEditor = true },
                                         onAiPolish = { vm.startQuickAiPolish(this@LiteKeyboardActivity, vm.textValue.text) },
+                                        onAiExternalRelay = {
+                                            vm.startQuickAiPolish(
+                                                context = this@LiteKeyboardActivity,
+                                                rawText = vm.textValue.text,
+                                                forceExternalPicker = true
+                                            )
+                                        },
                                         onCancelAiPolish = { vm.cancelAiPolish() },
                                         onUndoAiPolish = { vm.undoQuickAiPolish() },
                                         onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
@@ -595,7 +608,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         speedLevel = speedLevel,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
-                                        aiConfigured = aiConfig.isConfigured,
+                                        aiConfigured = aiDefaultReady,
+                                        externalAiRelayTag = externalAiTag,
                                         aiBatchBusyTag = scopedBusyTag,
                                         aiBatchErrorTag = scopedErrTag,
                                         aiBatchErrorMessage = scopedErrMsg,
@@ -633,6 +647,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                                 )
                                             }
                                         },
+                                        onTriggerAdmissionExternalAi = {
+                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                                vm.requestAdmissionAiParse(
+                                                    context = this@LiteKeyboardActivity,
+                                                    patient = activePatient,
+                                                    deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
+                                                    disease = activeDisease,
+                                                    forceExternalPicker = true
+                                                )
+                                            }
+                                        },
                                         onTriggerFirstCourseAiGenerate = { grp ->
                                             if (activePatient != null && activeDept != null && activeDisease != null) {
                                                 vm.requestDatedGroupAiGenerate(
@@ -640,6 +665,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                                     patient = activePatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
                                                     group = grp
+                                                )
+                                            }
+                                        },
+                                        onTriggerGroupExternalAi = { grp ->
+                                            if (activePatient != null && activeDept != null && activeDisease != null) {
+                                                vm.requestDatedGroupAiGenerate(
+                                                    context = this@LiteKeyboardActivity,
+                                                    patient = activePatient,
+                                                    deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
+                                                    group = grp,
+                                                    forceExternalPicker = true
                                                 )
                                             }
                                         },
@@ -1046,7 +1082,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
                                 outputProgress = outputProgress,
-                                aiConfigured = aiConfig.isConfigured,
+                                aiConfigured = aiDefaultReady,
+                                externalAiRelayTag = externalAiTag,
                                 aiPolishing = vm.aiPolishing,
                                 aiError = vm.blockAiError(expPatient.id, expBlock.id),
                                 canUndoAiPolish = vm.preAiBackup?.first == (expPatient.id to expBlock.id),
@@ -1100,6 +1137,41 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         dischargeRecordContext = aiPayload.dischargeRecordContext,
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
                                         courseTitle = latestBlock.courseTitle
+                                    )
+                                },
+                                onAiExternalRelay = { draftText, qcItems ->
+                                    val latestPatient = PatientNotesStore.state.value.patients
+                                        .firstOrNull { it.id == expPatient.id } ?: expPatient
+                                    val latestBlock = latestPatient.blocks
+                                        .firstOrNull { it.id == expBlock.id } ?: expBlock
+                                    val aiPayload = PatientNotesStore.buildBlockAiContextPayload(
+                                        patient = latestPatient,
+                                        block = latestBlock
+                                    )
+                                    vm.startAiPolishForBlock(
+                                        context = this@LiteKeyboardActivity,
+                                        patientId = latestPatient.id,
+                                        blockId = latestBlock.id,
+                                        deptDiseaseLabel = deptDisLabel,
+                                        blockTitle = latestBlock.title,
+                                        templateHint = latestBlock.templateHint,
+                                        qcItems = qcItems,
+                                        rawDraft = draftText,
+                                        stage = latestBlock.stage,
+                                        sectionKey = latestBlock.sectionKey,
+                                        aiSceneMode = latestBlock.aiSceneMode,
+                                        aiContextFlags = latestBlock.aiContextFlags,
+                                        admissionContext = aiPayload.admissionContext,
+                                        prelimDxContext = aiPayload.prelimDxContext,
+                                        firstCourseContext = aiPayload.firstCourseContext,
+                                        firstCourseDdxContext = aiPayload.firstCourseDdxContext,
+                                        currentCourseFindings = aiPayload.currentCourseFindings,
+                                        allCoursesContext = aiPayload.allCoursesContext,
+                                        recentCoursesContext = aiPayload.recentCoursesContext,
+                                        dischargeRecordContext = aiPayload.dischargeRecordContext,
+                                        hasDischargeCourse = aiPayload.hasDischargeCourse,
+                                        courseTitle = latestBlock.courseTitle,
+                                        forceExternalPicker = true
                                     )
                                 },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
@@ -1232,11 +1304,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
                                 outputProgress = outputProgress,
-                                aiConfigured = aiConfig.isConfigured,
+                                aiConfigured = aiDefaultReady,
+                                externalAiRelayTag = externalAiTag,
                                 aiPolishing = vm.aiPolishing,
                                 aiError = vm.quickAiError(),
                                 canUndoAiPolish = vm.preQuickAiBackup != null,
                                 onAiPolish = { draft -> vm.startQuickAiPolish(this@LiteKeyboardActivity, draft) },
+                                onAiExternalRelay = { draft ->
+                                    vm.startQuickAiPolish(
+                                        context = this@LiteKeyboardActivity,
+                                        rawText = draft,
+                                        forceExternalPicker = true
+                                    )
+                                },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
                                 onUndoAiPolish = { vm.undoQuickAiPolish() },
                                 onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
@@ -1312,6 +1392,20 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 onBack = { vm.closeAiSettings() }
                             )
                         }
+
+                        // 顶层悬浮：外部 AI App 接力等待条（全屏编辑/分屏小窗下均可见，一键读取剪贴板或重发）
+                        PendingExternalAiRelayBanner(
+                            relay = if (!vm.showAiSettingsScreen) vm.pendingExternalAiRelay else null,
+                            onReadClipboard = {
+                                val clip = readSystemClipboardText(toastIfEmpty = false)
+                                vm.openExternalAiReturnFromClipboard(clip)
+                            },
+                            onRelaunch = {
+                                vm.relaunchPendingExternalAiRelay(this@LiteKeyboardActivity)
+                            },
+                            onCancel = { vm.cancelPendingExternalAiRelay() },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
                     }
 
                     // ==================== 底部抽屉与确认对话框 ====================
@@ -1336,6 +1430,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         phrases = phrases,
                         offlineOptions = offlineOptions,
                         outputProgress = outputProgress,
+                        aiConfig = aiConfig,
                         onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
                         onRememberWinPreferredMode = { mode ->
                             PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
@@ -1352,6 +1447,27 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         onCopyClipboardItem = { copyItemToClipboard(it) },
                         onHandleInboxFill = { handleInboxFillAction(it) },
                         onSavePhrases = { savePhrases(it) },
+                        onReadClipboardText = { readSystemClipboardText(toastIfEmpty = false) },
+                        onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                        onApplySharedToEditingBlock = { cleaned, append ->
+                            vm.expandedBlockTarget?.let { (pid, bid) ->
+                                vm.applyIncomingSharedTextToBlock(
+                                    context = this@LiteKeyboardActivity,
+                                    patientId = pid,
+                                    blockId = bid,
+                                    cleanedText = cleaned,
+                                    append = append
+                                )
+                            }
+                        },
+                        onApplySharedToQuickInput = { cleaned ->
+                            fillTextToInput(cleaned)
+                            switchToTab(LiteTabs.INPUT)
+                        },
+                        onSaveSharedAsNewBlock = { cleaned ->
+                            importClipboardTextAsNewBlock(cleaned)
+                            switchToTab(LiteTabs.INPUT)
+                        },
                         onShowToast = showToast,
                         onFinishActivity = { finish() }
                     )
@@ -1364,6 +1480,24 @@ class LiteKeyboardActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingClipboardIntent(intent)
+        handleIncomingSharedTextIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !::vm.isInitialized) return
+        if (vm.pendingExternalAiRelay == null || vm.pendingExternalAiReturn != null) return
+        externalAiClipboardCheckJob?.cancel()
+        externalAiClipboardCheckJob = lifecycleScope.launch {
+            // Android 10–15 仅在窗口真正获得焦点后允许读取剪贴板，稍延 140ms 确保焦点稳定
+            delay(140L)
+            if (hasWindowFocus() && vm.pendingExternalAiRelay != null && vm.pendingExternalAiReturn == null) {
+                val clip = readSystemClipboardText(toastIfEmpty = false)
+                if (clip.isNotBlank()) {
+                    vm.tryAutoDetectExternalAiClipboardReply(clip)
+                }
+            }
+        }
     }
 
     override fun onResume() {
@@ -1391,6 +1525,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         silentReconnectJob?.cancel()
+        externalAiClipboardCheckJob?.cancel()
         BoardLink.get(this).apply {
             removeConnectionListener(boardConnectionListener)
             removeDataListener(boardDataListener)
@@ -2057,6 +2192,19 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
         vm.onManualQuickTextChange(TextFieldValue(text = text, selection = TextRange(text.length)))
         showToast("已填入输入框（${text.length} 字）", false)
+    }
+
+    private fun handleIncomingSharedTextIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty()
+        if (!mime.startsWith("text/", ignoreCase = true)) return
+        val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        intent.removeExtra(Intent.EXTRA_TEXT)
+        intent.action = Intent.ACTION_MAIN
+        if (shared.isNotBlank()) {
+            vm.receiveSharedTextFromExternalApp(shared)
+        }
     }
 
     private fun handleIncomingClipboardIntent(intent: Intent?) {
