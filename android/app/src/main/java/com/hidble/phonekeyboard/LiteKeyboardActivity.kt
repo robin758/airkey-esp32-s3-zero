@@ -31,12 +31,12 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextRange
@@ -345,12 +345,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
 
         setContent {
-            val boardState by BoardLink.stateFlow(this@LiteKeyboardActivity).collectAsState()
-            val patientState by PatientNotesStore.state.collectAsState()
-            val patientLoadError by PatientNotesStore.loadError.collectAsState()
-            val departments by ClinicalTemplateStore.departments.collectAsState()
-            val templateLoadError by ClinicalTemplateStore.loadError.collectAsState()
-            val aiConfig by AiPolishStore.config.collectAsState()
+            val boardState by BoardLink.stateFlow(this@LiteKeyboardActivity).collectAsStateWithLifecycle()
+            val patientState by PatientNotesStore.state.collectAsStateWithLifecycle()
+            val patientLoadError by PatientNotesStore.loadError.collectAsStateWithLifecycle()
+            val departments by ClinicalTemplateStore.departments.collectAsStateWithLifecycle()
+            val templateLoadError by ClinicalTemplateStore.loadError.collectAsStateWithLifecycle()
+            val aiConfig by AiPolishStore.config.collectAsStateWithLifecycle()
+            val aiKeyStoreWarning by AiPolishStore.keyStoreWarning.collectAsStateWithLifecycle()
+
+            LaunchedEffect(vm.textValue.text) {
+                delay(350L)
+                PcClipboardStore.setMinimalDraft(this@LiteKeyboardActivity, vm.textValue.text)
+            }
 
             val effectiveDetectedOs = when {
                 boardState.connected -> boardState.detectedHostOs ?: boardState.pcHelperOs
@@ -775,7 +781,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 )
 
                                 else -> {
-                                    val runtimeLogs by LogStore.entries.collectAsState()
+                                    val runtimeLogs by LogStore.entries.collectAsStateWithLifecycle()
                                     SettingsTabScreen(
                                         boardState = boardState,
                                         phoneHidState = phoneHidState,
@@ -967,6 +973,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 aiPolishing = vm.aiPolishing,
                                 aiError = vm.blockAiError(expPatient.id, expBlock.id),
                                 canUndoAiPolish = vm.preAiBackup?.first == (expPatient.id to expBlock.id),
+                                externalSyncVersion = vm.blockExternalSyncVersion,
                                 onUpdateContent = { nextText ->
                                     vm.onManualBlockContentEdited(expPatient.id, expBlock.id)
                                     PatientNotesStore.updateBlock(
@@ -1177,7 +1184,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
                         // 第五层：运行诊断日志全屏页
                         if (vm.showRuntimeLogScreen) {
-                            val runtimeLogs by LogStore.entries.collectAsState()
+                            val runtimeLogs by LogStore.entries.collectAsStateWithLifecycle()
                             RuntimeLogScreen(
                                 entries = runtimeLogs,
                                 onCopyLog = {
@@ -1200,6 +1207,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         if (vm.showAiSettingsScreen) {
                             AiSettingsScreen(
                                 config = aiConfig,
+                                keyStoreWarning = aiKeyStoreWarning,
                                 availableModels = vm.aiFetchedModels.ifEmpty { aiConfig.cachedModels },
                                 fetchingModels = vm.aiFetchingModels,
                                 modelsFetchStatus = vm.aiModelsFetchStatus,
@@ -1348,6 +1356,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
         speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
         phrases = loadPhrases()
+        if (vm.textValue.text.isEmpty()) {
+            val savedDraft = PcClipboardStore.getMinimalDraft(this)
+            if (savedDraft.isNotEmpty()) {
+                vm.textValue = TextFieldValue(savedDraft, TextRange(savedDraft.length))
+            }
+        }
         rememberedDevice = LiteConnectionMemory.load(this)
         phoneHidState = KeyboardRuntime.snapshot()
         syncStoreState()

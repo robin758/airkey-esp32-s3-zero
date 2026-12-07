@@ -162,9 +162,31 @@ fun PatientsTabScreen(
         }
     }
 
-    // 与模板库一致的两级联动筛选：先点选具体科室，下方才展开该科室下的疾病统计筛选；「全部」时不平铺满屏病种
+    // 与模板库一致的两级联动筛选：缓存科室/病种人数计数，避免每次重组 O(P×D) 遍历
     val activeFilterDept = remember(departments, selectedDeptFilter) {
         selectedDeptFilter?.let { id -> departments.firstOrNull { it.id == id } }
+    }
+    val deptPatientCounts = remember(patients, departments) {
+        val counts = HashMap<String, Int>()
+        patients.forEach { p ->
+            val effId = resolveEffectiveDept(departments, p.departmentId)?.id ?: return@forEach
+            counts[effId] = (counts[effId] ?: 0) + 1
+        }
+        counts
+    }
+    val diseasePatientCounts = remember(patients, departments, activeFilterDept) {
+        if (activeFilterDept == null) emptyMap()
+        else {
+            val counts = HashMap<String, Int>()
+            patients.forEach { p ->
+                val effDept = resolveEffectiveDept(departments, p.departmentId)
+                if (effDept?.id == activeFilterDept.id) {
+                    val disId = resolveEffectiveDisease(effDept, p.diseaseId)?.id ?: return@forEach
+                    counts[disId] = (counts[disId] ?: 0) + 1
+                }
+            }
+            counts
+        }
     }
 
     val filtered = remember(patients, departments, query, selectedDeptFilter, selectedDiseaseFilter) {
@@ -335,7 +357,7 @@ fun PatientsTabScreen(
                             selectedDiseaseFilter = null
                         }
                         departments.forEach { dept ->
-                            val cnt = patients.count { resolveEffectiveDept(departments, it.departmentId)?.id == dept.id }
+                            val cnt = deptPatientCounts[dept.id] ?: 0
                             FilterPillChip(
                                 label = if (cnt > 0) "${dept.name} ($cnt)" else dept.name,
                                 selected = selectedDeptFilter == dept.id
@@ -352,19 +374,13 @@ fun PatientsTabScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            val deptTotal = patients.count {
-                                resolveEffectiveDept(departments, it.departmentId)?.id == activeFilterDept.id
-                            }
+                            val deptTotal = deptPatientCounts[activeFilterDept.id] ?: 0
                             FilterPillChip(
                                 label = "全部病种 ($deptTotal)",
                                 selected = selectedDiseaseFilter == null
                             ) { selectedDiseaseFilter = null }
                             activeFilterDept.diseases.forEach { dis ->
-                                val cnt = patients.count { p ->
-                                    val effDept = resolveEffectiveDept(departments, p.departmentId)
-                                    effDept?.id == activeFilterDept.id &&
-                                        resolveEffectiveDisease(effDept, p.diseaseId)?.id == dis.id
-                                }
+                                val cnt = diseasePatientCounts[dis.id] ?: 0
                                 FilterPillChip(
                                     label = if (cnt > 0) "${dis.name} ($cnt)" else dis.name,
                                     selected = selectedDiseaseFilter == dis.id
@@ -439,7 +455,7 @@ fun PatientsTabScreen(
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
-                                    .background(avatarBg, MaterialShapes.Cookie6Sided.toShape()),
+                                    .background(avatarBg, ExpressiveShapes.Cookie6Sided),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -63,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -602,6 +604,14 @@ fun AddCourseNoteSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .toggleable(
+                                    value = autoAiComm,
+                                    role = Role.Switch,
+                                    onValueChange = {
+                                        autoAiComm = it
+                                        onAutoAiCommPrefChange(it)
+                                    }
+                                )
                                 .padding(horizontal = 13.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -631,10 +641,7 @@ fun AddCourseNoteSheet(
                             Spacer(Modifier.width(8.dp))
                             Switch(
                                 checked = autoAiComm,
-                                onCheckedChange = {
-                                    autoAiComm = it
-                                    onAutoAiCommPrefChange(it)
-                                }
+                                onCheckedChange = null
                             )
                         }
                     }

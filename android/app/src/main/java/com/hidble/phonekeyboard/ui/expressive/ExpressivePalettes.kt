@@ -42,6 +42,10 @@ object ExpressiveAccents {
     val Pink = Color(0xFFEC4899)
     val Green = Color(0xFF22C55E)
     val Sky = Color(0xFF38BDF8)
+
+    /** 浅色背景下 WCAG AA ≥ 4.5:1 对比度的语义文字色（深色背景保留高饱和亮色） */
+    fun safeText(isLightSurface: Boolean): Color = if (isLightSurface) Color(0xFF047857) else Safe
+    fun cautionText(isLightSurface: Boolean): Color = if (isLightSurface) Color(0xFFB45309) else Caution
 }
 
 private fun ColorScheme.toDusk(

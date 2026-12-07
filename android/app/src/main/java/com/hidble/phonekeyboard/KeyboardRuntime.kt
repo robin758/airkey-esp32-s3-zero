@@ -36,6 +36,7 @@ object KeyboardRuntime {
     private var typingEngine: TypingEngine? = null
     private var appContext: Context? = null
     private val stateListeners = CopyOnWriteArraySet<(KeyboardSnapshot) -> Unit>()
+    private val errorListeners = CopyOnWriteArraySet<(String) -> Unit>()
 
     @Volatile
     var registered: Boolean = false
@@ -108,6 +109,7 @@ object KeyboardRuntime {
             }
             hidManager.onError = { error ->
                 LogStore.append("蓝牙错误：$error")
+                errorListeners.forEach { l -> runCatching { l(error) } }
                 notifyState()
             }
             hidManager.onLedState = { led -> protocol?.onLedReport(led) }
@@ -122,6 +124,14 @@ object KeyboardRuntime {
 
     fun removeStateListener(listener: (KeyboardSnapshot) -> Unit) {
         stateListeners.remove(listener)
+    }
+
+    fun addErrorListener(listener: (String) -> Unit) {
+        errorListeners.add(listener)
+    }
+
+    fun removeErrorListener(listener: (String) -> Unit) {
+        errorListeners.remove(listener)
     }
 
     fun hidProtocol(): HidProtocol? = protocol

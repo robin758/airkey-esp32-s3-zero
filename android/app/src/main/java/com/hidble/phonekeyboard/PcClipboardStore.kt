@@ -63,6 +63,7 @@ object PcClipboardStore {
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
     private const val KEY_MINIMAL_MODE = "lite_minimal_mode"
+    private const val KEY_MINIMAL_DRAFT = "lite_minimal_draft_text"
     private const val KEY_PC_GUIDE_COMPLETED = "pc_setup_guide_completed_v1"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = 32 * 1024
@@ -326,6 +327,21 @@ object PcClipboardStore {
             .putBoolean(KEY_MINIMAL_MODE, enabled)
             .apply()
         notifyListeners()
+    }
+
+    /** 极简模式单框输入草稿持久化，防后台回收丢稿 */
+    fun getMinimalDraft(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MINIMAL_DRAFT, "")
+            .orEmpty()
+
+    fun setMinimalDraft(context: Context, text: String) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_MINIMAL_DRAFT, text.take(32_000))
+            .apply()
     }
 
     /** 是否已完成首次使用电脑适配引导（完成后不再自动展示首次轻引导条，但仍可随时从设置手动打开） */

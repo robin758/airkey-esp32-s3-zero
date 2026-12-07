@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -56,18 +57,21 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -259,7 +263,7 @@ fun BlockWorkspaceScreen(
                         OrionTonalIcon(
                             icon = Icons.Rounded.PersonAdd,
                             accent = cs.primary,
-                            shape = MaterialShapes.Cookie9Sided.toShape(),
+                            shape = ExpressiveShapes.Cookie9Sided,
                             size = 56.dp,
                             iconSize = 26.dp
                         )
@@ -331,7 +335,7 @@ fun BlockWorkspaceScreen(
                             Box(
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .background(bg, MaterialShapes.Cookie6Sided.toShape()),
+                                    .background(bg, ExpressiveShapes.Cookie6Sided),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -529,7 +533,7 @@ fun BlockWorkspaceScreen(
                                 OrionTonalIcon(
                                     icon = Icons.Rounded.EditNote,
                                     accent = cs.primary,
-                                    shape = MaterialShapes.Cookie9Sided.toShape(),
+                                    shape = ExpressiveShapes.Cookie9Sided,
                                     size = 50.dp,
                                     iconSize = 24.dp
                                 )
@@ -676,7 +680,7 @@ fun BlockWorkspaceScreen(
                             OrionTonalIcon(
                                 icon = Icons.Rounded.AutoAwesome,
                                 accent = cs.primary,
-                                shape = MaterialShapes.Cookie9Sided.toShape(),
+                                shape = ExpressiveShapes.Cookie9Sided,
                                 size = 50.dp,
                                 iconSize = 24.dp
                             )
@@ -858,8 +862,48 @@ private fun AdmissionUnifiedCaptureCard(
     onOpenAiSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
     var expanded by remember(patientId) { mutableStateOf(!hasFilledAdmissionBlocks) }
+    var localCapture by remember(patientId) { mutableStateOf(captureText) }
+    var lastCommittedCapture by remember(patientId) { mutableStateOf(captureText) }
+    var showClearCaptureConfirm by remember(patientId) { mutableStateOf(false) }
+    val latestOnCaptureChange by rememberUpdatedState(onCaptureChange)
+
+    // 仅在外部粘贴/清空改变 captureText 时同步本地草稿，消除拼音输入跳光标与逐字重组
+    LaunchedEffect(patientId, captureText) {
+        if (captureText != lastCommittedCapture) {
+            localCapture = captureText
+            lastCommittedCapture = captureText
+        }
+    }
+
+    LaunchedEffect(patientId, localCapture) {
+        val current = localCapture
+        if (current != lastCommittedCapture) {
+            delay(200L)
+            lastCommittedCapture = current
+            latestOnCaptureChange(current)
+        }
+    }
+
+    DisposableEffect(patientId) {
+        onDispose {
+            val pending = localCapture
+            if (pending != lastCommittedCapture) {
+                lastCommittedCapture = pending
+                latestOnCaptureChange(pending)
+            }
+        }
+    }
+
+    fun flushCaptureNow() {
+        val pending = localCapture
+        if (pending != lastCommittedCapture) {
+            lastCommittedCapture = pending
+            latestOnCaptureChange(pending)
+        }
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -881,7 +925,7 @@ private fun AdmissionUnifiedCaptureCard(
                 OrionTonalIcon(
                     icon = Icons.Rounded.AutoAwesome,
                     accent = ExpressiveAccents.Indigo,
-                    shape = MaterialShapes.SoftBurst.toShape(),
+                    shape = ExpressiveShapes.SoftBurst,
                     size = 36.dp,
                     iconSize = 18.dp
                 )
@@ -895,10 +939,10 @@ private fun AdmissionUnifiedCaptureCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (captureText.isBlank()) {
+                        text = if (localCapture.isBlank()) {
                             "一次性语音录入全部病史/查体，一键按模板拆填下方各块"
                         } else {
-                            "已暂存 ${captureText.length} 字 · 点开可继续语音补充或重新拆解"
+                            "已暂存 ${localCapture.length} 字 · 点开可继续语音补充或重新拆解"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
@@ -939,8 +983,8 @@ private fun AdmissionUnifiedCaptureCard(
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     OutlinedTextField(
-                        value = captureText,
-                        onValueChange = onCaptureChange,
+                        value = localCapture,
+                        onValueChange = { localCapture = it },
                         enabled = !parsing,
                         placeholder = {
                             Text("床边一次性语音录入主诉、现病史、既往/个人/婚育/家族史、体格检查与辅助检查；AI 拆块时会自动把阳性特异性发现放在最前面，后面按标准模板去冲突补全…")
@@ -1017,16 +1061,20 @@ private fun AdmissionUnifiedCaptureCard(
                                         }
                                         .padding(horizontal = 6.dp, vertical = 3.dp)
                                 )
-                                Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = "关闭错误",
-                                    tint = cs.onErrorContainer,
+                                Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .size(20.dp)
                                         .clip(CircleShape)
-                                        .clickable { onDismissError() }
-                                )
+                                        .clickable { onDismissError() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = "关闭错误",
+                                        tint = cs.onErrorContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     } else if (canUndo) {
@@ -1041,12 +1089,12 @@ private fun AdmissionUnifiedCaptureCard(
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, null, tint = ExpressiveAccents.Safe, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "已填入下方入院各块，请点开核对后发送",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = ExpressiveAccents.Safe,
+                                    color = safeFg,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
@@ -1067,19 +1115,31 @@ private fun AdmissionUnifiedCaptureCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !parsing, onClick = onPaste)
-                        if (captureText.isNotEmpty() && !parsing) {
-                            BlockTinyAction(Icons.Rounded.Clear, "清空", enabled = true, onClick = onClear)
+                        BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !parsing, onClick = {
+                            flushCaptureNow()
+                            onPaste()
+                        })
+                        if (localCapture.isNotEmpty() && !parsing) {
+                            BlockTinyAction(Icons.Rounded.Clear, "清空", enabled = true, onClick = {
+                                if (localCapture.length >= 10) {
+                                    showClearCaptureConfirm = true
+                                } else {
+                                    localCapture = ""
+                                    lastCommittedCapture = ""
+                                    onClear()
+                                }
+                            })
                         }
                         Spacer(Modifier.weight(1f))
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                flushCaptureNow()
                                 if (!aiConfigured) onOpenAiSettings() else onTriggerParse()
                             },
-                            enabled = !parsing && !otherAiBusy && (captureText.isNotBlank() || !aiConfigured),
+                            enabled = !parsing && !otherAiBusy && (localCapture.isNotBlank() || !aiConfigured),
                             shape = CircleShape,
-                            color = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.primary else cs.surfaceContainerHighest
+                            color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.primary else cs.surfaceContainerHighest
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
@@ -1088,7 +1148,7 @@ private fun AdmissionUnifiedCaptureCard(
                                 Icon(
                                     imageVector = Icons.Rounded.AutoAwesome,
                                     contentDescription = null,
-                                    tint = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant,
+                                    tint = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(5.dp))
@@ -1099,7 +1159,7 @@ private fun AdmissionUnifiedCaptureCard(
                                         else -> "AI 拆解填入各块"
                                     },
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (!parsing && (captureText.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant
+                                    color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant
                                 )
                             }
                         }
@@ -1113,6 +1173,29 @@ private fun AdmissionUnifiedCaptureCard(
                 }
             }
         }
+    }
+
+    if (showClearCaptureConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearCaptureConfirm = false },
+            title = { Text("清空采集内容？") },
+            text = { Text("当前统一语音采集框已有 ${localCapture.length} 字，清空后无法恢复，确定清空吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearCaptureConfirm = false
+                    localCapture = ""
+                    lastCommittedCapture = ""
+                    onClear()
+                }) {
+                    Text("确认清空", color = cs.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCaptureConfirm = false }) {
+                    Text("取消")
+                }
+            }
+        )
     }
 }
 
@@ -1397,20 +1480,35 @@ private fun CourseNoteGroupCard(
                                                 }
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
-                                        Icon(
-                                            imageVector = Icons.Rounded.Clear,
-                                            contentDescription = "关闭",
-                                            tint = cs.error,
+                                        Box(
                                             modifier = Modifier
                                                 .minimumInteractiveComponentSize()
-                                                .size(18.dp)
                                                 .clip(CircleShape)
-                                                .clickable { onDismissBatchAiError() }
-                                        )
+                                                .clickable { onDismissBatchAiError() },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Clear,
+                                                contentDescription = "关闭",
+                                                tint = cs.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 } else if (canUndoThis) {
+                                    val undoBannerText = when (group.stage) {
+                                        RecordStage.COURSE -> "已依据入院记录填入首程，请核对后发送"
+                                        RecordStage.ASSESSMENT -> "已自动生成评估正文，请核对后发送"
+                                        RecordStage.COMMUNICATION -> "已自动生成沟通正文，请核对后发送"
+                                        else -> "已由 AI 生成本组正文，请核对后发送"
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("已依据入院记录填入，请核对后发送", style = MaterialTheme.typography.labelSmall, color = ExpressiveAccents.Safe, modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = undoBannerText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ExpressiveAccents.safeText(cs.isLightSurface),
+                                            modifier = Modifier.weight(1f)
+                                        )
                                         Text(
                                             text = "整批撤销",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -1518,7 +1616,7 @@ private fun PatientBlockCard(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .background(badgeBg, MaterialShapes.Cookie6Sided.toShape()),
+                        .background(badgeBg, ExpressiveShapes.Cookie6Sided),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -1757,7 +1855,7 @@ fun ActiveSendingProgressCard(
             ) {
                 val titleText = when {
                     outputProgress.countdownSec > 0 ->
-                        "请将电脑光标点入空白记事本… ${outputProgress.countdownSec}s"
+                        "${outputProgress.taskTitle} · 请切到电脑目标窗口 ${outputProgress.countdownSec}s"
                     outputProgress.paused ->
                         "已暂停 · ${outputProgress.sent} / ${outputProgress.total} ${outputProgress.unitLabel}"
                     else ->

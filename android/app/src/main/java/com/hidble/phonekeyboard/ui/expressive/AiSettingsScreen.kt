@@ -3,9 +3,12 @@ package com.hidble.phonekeyboard.ui.expressive
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +34,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -68,10 +72,15 @@ import com.hidble.phonekeyboard.clinical.ThinkingEffort
  *  - 5 档思考强度选择（默认 / 关闭思考 / 轻度 / 中度 / 深度）；
  *  - 测试连接结果固定显示在底部按钮正上方，一眼可见。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class,
+    ExperimentalFoundationApi::class
+)
 @Composable
 fun AiSettingsScreen(
     config: AiPolishConfig,
+    keyStoreWarning: String? = null,
     availableModels: List<String>,
     fetchingModels: Boolean,
     modelsFetchStatus: Pair<Boolean, String>?,
@@ -83,9 +92,8 @@ fun AiSettingsScreen(
     onSave: (AiPolishConfig) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
-
     val cs = MaterialTheme.colorScheme
+    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
 
@@ -109,11 +117,55 @@ fun AiSettingsScreen(
     var expandedSceneId by remember(initialExpandedSceneId) { mutableStateOf(initialExpandedSceneId) }
     var modelSearch by remember { mutableStateOf("") }
     var showAllModels by remember { mutableStateOf(false) }
+    var showUnsavedConfirm by remember { mutableStateOf(false) }
+
+    val sceneRequesters = remember {
+        mapOf(
+            "quick" to BringIntoViewRequester(),
+            "block" to BringIntoViewRequester(),
+            "admission" to BringIntoViewRequester(),
+            "first_course" to BringIntoViewRequester(),
+            "dx_basis" to BringIntoViewRequester(),
+            "ddx" to BringIntoViewRequester(),
+            "course_analysis_plan" to BringIntoViewRequester(),
+            "assess_comm" to BringIntoViewRequester(),
+            "discharge_course" to BringIntoViewRequester()
+        )
+    }
+
+    val isDirty = baseUrl.trim() != config.baseUrl.trim() ||
+        apiKey.trim() != config.apiKey.trim() ||
+        model.trim() != config.model.trim() ||
+        thinkingEffort != config.thinkingEffort ||
+        systemPrompt.trim() != config.systemPrompt.trim() ||
+        quickPolishPrompt.trim() != config.quickPolishPrompt.trim() ||
+        blockPolishPrompt.trim() != config.blockPolishPrompt.trim() ||
+        admissionSplitPrompt.trim() != config.admissionSplitPrompt.trim() ||
+        firstCoursePrompt.trim() != config.firstCoursePrompt.trim() ||
+        dxBasisPrompt.trim() != config.dxBasisPrompt.trim() ||
+        ddxPrompt.trim() != config.ddxPrompt.trim() ||
+        courseAnalysisPlanPrompt.trim() != config.courseAnalysisPlanPrompt.trim() ||
+        assessCommPrompt.trim() != config.assessCommPrompt.trim() ||
+        dischargeCoursePrompt.trim() != config.dischargeCoursePrompt.trim()
+
+    val trimmedBaseUrl = baseUrl.trim()
+    val baseUrlInvalid = trimmedBaseUrl.isNotEmpty() && !trimmedBaseUrl.startsWith("https://", ignoreCase = true)
+    val apiKeyHasControlChars = apiKey.trim().any { it == '\r' || it == '\n' || it.code < 0x20 || it.code == 0x7F }
+    val canSaveOrTest = !baseUrlInvalid && !apiKeyHasControlChars && model.trim().isNotEmpty()
+
+    fun requestBack() {
+        if (isDirty) showUnsavedConfirm = true else onBack()
+    }
+
+    BackHandler { requestBack() }
 
     LaunchedEffect(initialExpandedSceneId) {
-        if (!initialExpandedSceneId.isNullOrBlank()) {
-            // 从编辑器规则标签直达时自动滚动至底部 7 场景规则区
-            kotlinx.coroutines.delay(120)
+        val targetId = initialExpandedSceneId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(140)
+        val requester = sceneRequesters[targetId]
+        if (requester != null) {
+            requester.bringIntoView()
+        } else {
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
@@ -169,7 +221,7 @@ fun AiSettingsScreen(
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onBack()
+                        requestBack()
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
@@ -194,6 +246,21 @@ fun AiSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!keyStoreWarning.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.errorContainer
+                    ) {
+                        Text(
+                            text = keyStoreWarning,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
                 // 隐私与安全说明卡
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -254,7 +321,14 @@ fun AiSettingsScreen(
                     onValueChange = { baseUrl = it },
                     label = { Text("API Base URL") },
                     placeholder = { Text("https://api.deepseek.com") },
-                    supportingText = { Text("接口：${AiPolishClient.resolveCompletionsUrl(baseUrl)}") },
+                    isError = baseUrlInvalid,
+                    supportingText = {
+                        if (baseUrlInvalid) {
+                            Text("Android 禁止明文 HTTP，请填写以 https:// 开头的接口地址", color = cs.error)
+                        } else {
+                            Text("接口：${AiPolishClient.resolveCompletionsUrl(baseUrl)}")
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -265,6 +339,10 @@ fun AiSettingsScreen(
                     onValueChange = { apiKey = it },
                     label = { Text("API Key（如 sk-...）") },
                     placeholder = { Text("填入 API Key") },
+                    isError = apiKeyHasControlChars,
+                    supportingText = if (apiKeyHasControlChars) {
+                        { Text("API Key 包含换行或非法控制字符，请重新粘贴", color = cs.error) }
+                    } else null,
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -324,7 +402,7 @@ fun AiSettingsScreen(
                     Text(
                         text = msg,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (ok) ExpressiveAccents.Safe else cs.error
+                        color = if (ok) safeFg else cs.error
                     )
                 }
 
@@ -545,7 +623,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
                     expanded = expandedSceneId == "quick",
                     onToggle = { expandedSceneId = if (expandedSceneId == "quick") null else "quick" },
-                    onValueChange = { quickPolishPrompt = it }
+                    onValueChange = { quickPolishPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("quick"))
                 )
 
                 ScenePromptAccordionCard(
@@ -557,7 +636,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
                     expanded = expandedSceneId == "block",
                     onToggle = { expandedSceneId = if (expandedSceneId == "block") null else "block" },
-                    onValueChange = { blockPolishPrompt = it }
+                    onValueChange = { blockPolishPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("block"))
                 )
 
                 ScenePromptAccordionCard(
@@ -569,7 +649,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
                     expanded = expandedSceneId == "admission",
                     onToggle = { expandedSceneId = if (expandedSceneId == "admission") null else "admission" },
-                    onValueChange = { admissionSplitPrompt = it }
+                    onValueChange = { admissionSplitPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("admission"))
                 )
 
                 ScenePromptAccordionCard(
@@ -581,7 +662,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
                     expanded = expandedSceneId == "first_course",
                     onToggle = { expandedSceneId = if (expandedSceneId == "first_course") null else "first_course" },
-                    onValueChange = { firstCoursePrompt = it }
+                    onValueChange = { firstCoursePrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("first_course"))
                 )
 
                 ScenePromptAccordionCard(
@@ -593,7 +675,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
                     expanded = expandedSceneId == "dx_basis",
                     onToggle = { expandedSceneId = if (expandedSceneId == "dx_basis") null else "dx_basis" },
-                    onValueChange = { dxBasisPrompt = it }
+                    onValueChange = { dxBasisPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("dx_basis"))
                 )
 
                 ScenePromptAccordionCard(
@@ -605,7 +688,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_DDX_PROMPT,
                     expanded = expandedSceneId == "ddx",
                     onToggle = { expandedSceneId = if (expandedSceneId == "ddx") null else "ddx" },
-                    onValueChange = { ddxPrompt = it }
+                    onValueChange = { ddxPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("ddx"))
                 )
 
                 ScenePromptAccordionCard(
@@ -617,7 +701,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
                     expanded = expandedSceneId == "course_analysis_plan",
                     onToggle = { expandedSceneId = if (expandedSceneId == "course_analysis_plan") null else "course_analysis_plan" },
-                    onValueChange = { courseAnalysisPlanPrompt = it }
+                    onValueChange = { courseAnalysisPlanPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("course_analysis_plan"))
                 )
 
                 ScenePromptAccordionCard(
@@ -629,7 +714,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
                     expanded = expandedSceneId == "assess_comm",
                     onToggle = { expandedSceneId = if (expandedSceneId == "assess_comm") null else "assess_comm" },
-                    onValueChange = { assessCommPrompt = it }
+                    onValueChange = { assessCommPrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("assess_comm"))
                 )
 
                 ScenePromptAccordionCard(
@@ -641,7 +727,8 @@ fun AiSettingsScreen(
                     defaultValue = AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
                     expanded = expandedSceneId == "discharge_course",
                     onToggle = { expandedSceneId = if (expandedSceneId == "discharge_course") null else "discharge_course" },
-                    onValueChange = { dischargeCoursePrompt = it }
+                    onValueChange = { dischargeCoursePrompt = it },
+                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("discharge_course"))
                 )
             }
 
@@ -667,7 +754,7 @@ fun AiSettingsScreen(
                             Text(
                                 text = msg,
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (ok) ExpressiveAccents.Safe else cs.onErrorContainer,
+                                color = if (ok) safeFg else cs.onErrorContainer,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             )
                         }
@@ -677,8 +764,8 @@ fun AiSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            onClick = { if (!testing) onTestConnection(currentDraftConfig()) },
-                            enabled = !testing && apiKey.trim().isNotEmpty(),
+                            onClick = { if (!testing && canSaveOrTest) onTestConnection(currentDraftConfig()) },
+                            enabled = !testing && apiKey.trim().isNotEmpty() && canSaveOrTest,
                             shape = CircleShape,
                             color = cs.secondaryContainer,
                             modifier = Modifier.weight(0.9f)
@@ -706,6 +793,7 @@ fun AiSettingsScreen(
                         OrionActionButton(
                             text = "保存配置",
                             icon = Icons.Rounded.Save,
+                            enabled = canSaveOrTest,
                             onClick = { onSave(currentDraftConfig()) },
                             modifier = Modifier.weight(1.1f)
                         )
@@ -713,6 +801,38 @@ fun AiSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showUnsavedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedConfirm = false },
+            title = { Text("有未保存的 AI 配置修改") },
+            text = { Text("离开页面将丢失刚才修改的接口、模型或提示词规则，是否先保存再返回？") },
+            confirmButton = {
+                TextButton(
+                    enabled = canSaveOrTest,
+                    onClick = {
+                        showUnsavedConfirm = false
+                        onSave(currentDraftConfig())
+                    }
+                ) {
+                    Text("保存并返回", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { showUnsavedConfirm = false }) {
+                        Text("继续编辑")
+                    }
+                    TextButton(onClick = {
+                        showUnsavedConfirm = false
+                        onBack()
+                    }) {
+                        Text("不保存离开", color = cs.error)
+                    }
+                }
+            }
+        )
     }
 }
 
@@ -727,9 +847,11 @@ private fun ScenePromptAccordionCard(
     defaultValue: String,
     expanded: Boolean,
     onToggle: () -> Unit,
-    onValueChange: (String) -> Unit
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
     val statusBadge = when {
         value.trim().isEmpty() -> "已留空"
@@ -739,11 +861,11 @@ private fun ScenePromptAccordionCard(
     val badgeColor = when {
         value.trim().isEmpty() -> cs.onSurfaceVariant
         value.trim() == defaultValue.trim() -> cs.primary
-        else -> ExpressiveAccents.Safe
+        else -> safeFg
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = cs.surfaceContainerLow,
         border = BorderStroke(

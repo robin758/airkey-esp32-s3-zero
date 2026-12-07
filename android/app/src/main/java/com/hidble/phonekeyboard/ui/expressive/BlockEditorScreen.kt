@@ -62,11 +62,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,6 +118,7 @@ fun ExpandedBlockEditorScreen(
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
+    externalSyncVersion: Long = 0L,
     onUpdateContent: (String) -> Unit,
     onRenameTitle: () -> Unit,
     onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
@@ -136,9 +140,42 @@ fun ExpandedBlockEditorScreen(
     var tfv by remember(block.id) {
         mutableStateOf(TextFieldValue(text = block.content, selection = TextRange(block.content.length)))
     }
-    LaunchedEffect(block.content) {
-        if (block.content != tfv.text) {
+    var lastCommittedText by remember(block.id) { mutableStateOf(block.content) }
+    val latestOnUpdateContent by rememberUpdatedState(onUpdateContent)
+
+    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增时刷新本地编辑框，彻底避免输入法拼音组合跳光标
+    LaunchedEffect(block.id, externalSyncVersion) {
+        if (externalSyncVersion > 0L && block.content != tfv.text) {
             tfv = TextFieldValue(text = block.content, selection = TextRange(block.content.length))
+            lastCommittedText = block.content
+        }
+    }
+
+    // 200ms 防抖写回 Store，消除逐字全树重组；离开或触发 AI/发送前立即刷盘
+    LaunchedEffect(block.id, tfv.text) {
+        val currentText = tfv.text
+        if (currentText != lastCommittedText) {
+            delay(200L)
+            lastCommittedText = currentText
+            latestOnUpdateContent(currentText)
+        }
+    }
+
+    DisposableEffect(block.id) {
+        onDispose {
+            val pending = tfv.text
+            if (pending != lastCommittedText) {
+                lastCommittedText = pending
+                latestOnUpdateContent(pending)
+            }
+        }
+    }
+
+    fun flushDraftNow() {
+        val pending = tfv.text
+        if (pending != lastCommittedText) {
+            lastCommittedText = pending
+            latestOnUpdateContent(pending)
         }
     }
 
@@ -233,11 +270,7 @@ fun ExpandedBlockEditorScreen(
         aiRuleCustomBound = resolvedPlan.isCustomBound,
         textValue = tfv,
         onTextValueChange = { next ->
-            val textChanged = next.text != tfv.text
             tfv = next
-            if (textChanged) {
-                onUpdateContent(next.text)
-            }
         },
         templateHint = block.templateHint,
         sectionKey = block.sectionKey,
@@ -253,22 +286,37 @@ fun ExpandedBlockEditorScreen(
         aiPolishing = aiPolishing,
         aiError = aiError,
         canUndoAiPolish = canUndoAiPolish,
-        onRenameTitle = onRenameTitle,
-        onAiPolish = onAiPolish,
+        onRenameTitle = {
+            flushDraftNow()
+            onRenameTitle()
+        },
+        onAiPolish = { draft, qc ->
+            flushDraftNow()
+            onAiPolish(draft, qc)
+        },
         onCancelAiPolish = onCancelAiPolish,
         onUndoAiPolish = onUndoAiPolish,
-        onOpenAiSettings = onOpenAiSettings,
+        onOpenAiSettings = { sceneId ->
+            flushDraftNow()
+            onOpenAiSettings(sceneId)
+        },
         onDismissAiError = onDismissAiError,
         onReadClipboard = onReadClipboard,
         onCopyText = onCopyBlock,
-        onSendText = onSendThisBlock,
+        onSendText = { txt ->
+            flushDraftNow()
+            onSendThisBlock(txt)
+        },
         onSendQuickKey = onSendQuickKey,
         onSendQuickMod = onSendQuickMod,
         onLongPressPhrase = onLongPressPhrase,
         onAddPhrase = onAddPhrase,
         onTogglePause = onTogglePause,
         onEmergencyStop = onEmergencyStop,
-        onClose = onClose
+        onClose = {
+            flushDraftNow()
+            onClose()
+        }
     )
 }
 
@@ -394,9 +442,29 @@ private fun ImmersiveTextEditorCore(
     onEmergencyStop: () -> Unit,
     onClose: () -> Unit
 ) {
-    BackHandler { onClose() }
+    var showClearConfirm by remember(editorKey) { mutableStateOf(false) }
+    var showCancelAiOnBackDialog by remember(editorKey) { mutableStateOf(false) }
+
+    fun requestCloseEditor() {
+        if (aiPolishing) {
+            showCancelAiOnBackDialog = true
+        } else {
+            onClose()
+        }
+    }
+
+    fun requestClearText() {
+        if (textValue.text.length >= 10) {
+            showClearConfirm = true
+        } else {
+            onTextValueChange(TextFieldValue(""))
+        }
+    }
+
+    BackHandler { requestCloseEditor() }
 
     val cs = MaterialTheme.colorScheme
+    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
     val isMacShortcut = isMacHost
     val imeVisible = WindowInsets.isImeVisible
@@ -470,7 +538,7 @@ private fun ImmersiveTextEditorCore(
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClose()
+                        requestCloseEditor()
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
@@ -547,7 +615,7 @@ private fun ImmersiveTextEditorCore(
                 Surface(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onClose()
+                        requestCloseEditor()
                     },
                     shape = CircleShape,
                     color = cs.primaryContainer
@@ -904,16 +972,20 @@ private fun ImmersiveTextEditorCore(
                                     }
                                     .padding(horizontal = 6.dp, vertical = 3.dp)
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "关闭提示",
-                                tint = cs.onErrorContainer,
+                            Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(20.dp)
                                     .clip(CircleShape)
-                                    .clickable { onDismissAiError() }
-                            )
+                                    .clickable { onDismissAiError() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "关闭提示",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 } else if (canUndoAiPolish) {
@@ -931,14 +1003,14 @@ private fun ImmersiveTextEditorCore(
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
                                 contentDescription = null,
-                                tint = ExpressiveAccents.Safe,
+                                tint = safeFg,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "AI 已润色，请核对事实无误后再发送",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = ExpressiveAccents.Safe,
+                                color = safeFg,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
@@ -1039,7 +1111,7 @@ private fun ImmersiveTextEditorCore(
                         }
                         CompactIconTextPill(Icons.Rounded.Clear, "清空") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTextValueChange(TextFieldValue(""))
+                            requestClearText()
                         }
                     }
                     EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
@@ -1126,7 +1198,7 @@ private fun ImmersiveTextEditorCore(
                         }
                         CompactIconTextPill(Icons.Rounded.Clear, "清空") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTextValueChange(TextFieldValue(""))
+                            requestClearText()
                         }
                     }
                     if (onAiPolish != null) {
@@ -1241,6 +1313,48 @@ private fun ImmersiveTextEditorCore(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("清空当前正文？") },
+            text = { Text("当前已录入 ${textValue.text.length} 字，清空后无法直接恢复，确定要清空吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    onTextValueChange(TextFieldValue(""))
+                }) {
+                    Text("确认清空", color = cs.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    if (showCancelAiOnBackDialog) {
+        AlertDialog(
+            onDismissRequest = { showCancelAiOnBackDialog = false },
+            title = { Text("AI 正在处理中") },
+            text = { Text("此时退出编辑页将中止本次 AI 生成。确定要中断并返回吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCancelAiOnBackDialog = false
+                    onClose()
+                }) {
+                    Text("中断并返回", color = cs.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCancelAiOnBackDialog = false }) {
+                    Text("继续等待")
+                }
+            }
+        )
     }
 
     pendingQuickImportText?.let { importContent ->

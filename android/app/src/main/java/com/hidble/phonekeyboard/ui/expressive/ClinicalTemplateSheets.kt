@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -371,11 +373,11 @@ fun TemplateLibraryScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                itemsIndexed(
+                                items(
                                     items = currentDisease.categories,
-                                    key = { idx, cat -> "${cat.id}_$idx" },
-                                    contentType = { _, _ -> "doc_category_chip" }
-                                ) { _, cat ->
+                                    key = { cat -> cat.id },
+                                    contentType = { "doc_category_chip" }
+                                ) { cat ->
                                     val active = cat.id == currentCategory?.id
                                     Surface(
                                         onClick = {
@@ -1331,6 +1333,11 @@ fun EditBlockTemplateSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .toggleable(
+                                value = prefillContent,
+                                role = Role.Switch,
+                                onValueChange = { prefillContent = it }
+                            )
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1343,7 +1350,7 @@ fun EditBlockTemplateSheet(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Switch(checked = prefillContent, onCheckedChange = { prefillContent = it })
+                        Switch(checked = prefillContent, onCheckedChange = null)
                     }
                 }
                 val hasCustomAiBinding = aiSceneMode != AiSceneModes.AUTO || aiContextFlags.isNotEmpty()

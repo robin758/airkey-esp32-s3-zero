@@ -393,7 +393,7 @@ private fun SettingsHomeOverview(
                 subtitle = pcGuideSubtitle,
                 icon = Icons.Rounded.LaptopMac,
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Pink,
-                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenOfflineScriptDeploy
             ) {
                 val badgeText = when {
@@ -410,7 +410,7 @@ private fun SettingsHomeOverview(
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isOk) ExpressiveAccents.Safe else cs.onTertiaryContainer,
+                            color = if (isOk) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onTertiaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
@@ -431,7 +431,7 @@ private fun SettingsHomeOverview(
                 subtitle = "$templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持编辑与 JSON 备份",
                 icon = Icons.Rounded.Description,
                 iconAccent = ExpressiveAccents.Teal,
-                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenTemplateManager
             ) {
                 Icon(
@@ -449,7 +449,7 @@ private fun SettingsHomeOverview(
                 },
                 icon = Icons.Rounded.AutoAwesome,
                 iconAccent = ExpressiveAccents.Indigo,
-                iconShape = MaterialShapes.SoftBurst.toShape(),
+                iconShape = ExpressiveShapes.SoftBurst,
                 onClick = onOpenAiSettings
             ) {
                 Surface(
@@ -463,7 +463,7 @@ private fun SettingsHomeOverview(
                     Text(
                         text = if (aiConfig.isConfigured) "已就绪" else "未配置",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (aiConfig.isConfigured) ExpressiveAccents.Safe else cs.onSurfaceVariant,
+                        color = if (aiConfig.isConfigured) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -481,7 +481,7 @@ private fun SettingsHomeOverview(
                 onCheckedChange = onToggleMinimalMode,
                 icon = Icons.Rounded.Bolt,
                 iconAccent = ExpressiveAccents.Ocean,
-                iconShape = MaterialShapes.SoftBurst.toShape()
+                iconShape = ExpressiveShapes.SoftBurst
             )
         }
 
@@ -492,7 +492,7 @@ private fun SettingsHomeOverview(
                 subtitle = connSummary,
                 icon = Icons.Rounded.Bluetooth,
                 iconAccent = ExpressiveAccents.Ocean,
-                iconShape = MaterialShapes.Cookie9Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie9Sided,
                 onClick = { onOpenSubPage(SettingsSubPage.CONNECTION) }
             ) {
                 if (logErrorCount > 0) {
@@ -518,7 +518,7 @@ private fun SettingsHomeOverview(
                 subtitle = typingSummary,
                 icon = Icons.Rounded.Keyboard,
                 iconAccent = ExpressiveAccents.Indigo,
-                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = { onOpenSubPage(SettingsSubPage.TYPING) }
             ) {
                 Icon(
@@ -533,7 +533,7 @@ private fun SettingsHomeOverview(
                 subtitle = clipboardSummary,
                 icon = Icons.Rounded.SyncAlt,
                 iconAccent = ExpressiveAccents.Teal,
-                iconShape = MaterialShapes.Clover4Leaf.toShape(),
+                iconShape = ExpressiveShapes.Clover4Leaf,
                 onClick = { onOpenSubPage(SettingsSubPage.CLIPBOARD) }
             ) {
                 Icon(
@@ -548,7 +548,7 @@ private fun SettingsHomeOverview(
                 subtitle = appearanceSummary,
                 icon = Icons.Rounded.Palette,
                 iconAccent = ExpressiveAccents.Purple,
-                iconShape = MaterialShapes.Flower.toShape(),
+                iconShape = ExpressiveShapes.Flower,
                 onClick = { onOpenSubPage(SettingsSubPage.APPEARANCE) }
             ) {
                 Icon(
@@ -658,7 +658,7 @@ private fun SettingsConnectionSubPage(
                 subtitle = connDesc,
                 icon = Icons.Rounded.Bluetooth,
                 iconAccent = ExpressiveAccents.Ocean,
-                iconShape = MaterialShapes.Cookie9Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie9Sided,
                 onClick = onOpenConnection
             ) {
                 Icon(
@@ -673,7 +673,7 @@ private fun SettingsConnectionSubPage(
                 subtitle = "检测 Windows GBK 或一键部署 Win / Mac 离线脚本",
                 icon = Icons.Rounded.Terminal,
                 iconAccent = ExpressiveAccents.Pink,
-                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenOfflineScriptDeploy
             ) {
                 Icon(
@@ -690,7 +690,7 @@ private fun SettingsConnectionSubPage(
                 subtitle = "查询固件 USB 挂载、NumLock/CapsLock、模式与序列号",
                 icon = Icons.Rounded.BugReport,
                 iconAccent = ExpressiveAccents.Orange,
-                iconShape = MaterialShapes.SoftBurst.toShape(),
+                iconShape = ExpressiveShapes.SoftBurst,
                 onClick = onRunDiagnostics
             ) {
                 Icon(
@@ -710,7 +710,7 @@ private fun SettingsConnectionSubPage(
                 subtitle = logSub,
                 icon = Icons.Rounded.Article,
                 iconAccent = if (logErrorCount > 0) ExpressiveAccents.Danger else ExpressiveAccents.Indigo,
-                iconShape = MaterialShapes.Pill.toShape(),
+                iconShape = ExpressiveShapes.Pill,
                 onClick = onOpenRuntimeLog
             ) {
                 if (logErrorCount > 0) {
@@ -779,7 +779,7 @@ private fun SettingsTypingSubPage(
                     OrionTonalIcon(
                         icon = Icons.Rounded.Translate,
                         accent = ExpressiveAccents.Indigo,
-                        shape = MaterialShapes.Cookie6Sided.toShape(),
+                        shape = ExpressiveShapes.Cookie6Sided,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
@@ -803,7 +803,7 @@ private fun SettingsTypingSubPage(
                         Text(
                             text = "双向瞬发粘贴已就绪：发送时自动绕过键盘编码（以下仅用于未开助手时的纯键盘打字）",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ExpressiveAccents.Safe,
+                            color = ExpressiveAccents.safeText(cs.isLightSurface),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -870,7 +870,7 @@ private fun SettingsTypingSubPage(
                     OrionTonalIcon(
                         icon = Icons.Rounded.Speed,
                         accent = ExpressiveAccents.Teal,
-                        shape = MaterialShapes.Sunny.toShape(),
+                        shape = ExpressiveShapes.Sunny,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
@@ -926,7 +926,7 @@ private fun SettingsTypingSubPage(
                 onCheckedChange = onToggleInstantPaste,
                 icon = Icons.Rounded.Bolt,
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
-                iconShape = MaterialShapes.SoftBurst.toShape()
+                iconShape = ExpressiveShapes.SoftBurst
             )
         }
 
@@ -945,7 +945,7 @@ private fun SettingsTypingSubPage(
                 subtitle = "已开启：$advancedActiveTags",
                 icon = Icons.Rounded.Tune,
                 iconAccent = ExpressiveAccents.Sky,
-                iconShape = MaterialShapes.Pill.toShape(),
+                iconShape = ExpressiveShapes.Pill,
                 onClick = { showAdvanced = !showAdvanced }
             ) {
                 Icon(
@@ -973,7 +973,7 @@ private fun SettingsTypingSubPage(
                         onCheckedChange = onToggleAutoSwitchEncoding,
                         icon = Icons.Rounded.SyncAlt,
                         iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                        iconShape = MaterialShapes.Clover4Leaf.toShape()
+                        iconShape = ExpressiveShapes.Clover4Leaf
                     )
 
                     OrionToggleRow(
@@ -983,7 +983,7 @@ private fun SettingsTypingSubPage(
                         onCheckedChange = onToggleSingleLineSafe,
                         icon = Icons.Rounded.Description,
                         iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                        iconShape = MaterialShapes.Pill.toShape()
+                        iconShape = ExpressiveShapes.Pill
                     )
 
                     OrionToggleRow(
@@ -993,7 +993,7 @@ private fun SettingsTypingSubPage(
                         onCheckedChange = onToggleAsciiAlt,
                         icon = Icons.Rounded.Shield,
                         iconAccent = ExpressiveAccents.Green,
-                        iconShape = MaterialShapes.Gem.toShape()
+                        iconShape = ExpressiveShapes.Gem
                     )
 
                     OrionToggleRow(
@@ -1003,7 +1003,7 @@ private fun SettingsTypingSubPage(
                         onCheckedChange = onToggleKeyRolling,
                         icon = Icons.Rounded.Speed,
                         iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
-                        iconShape = MaterialShapes.SoftBurst.toShape()
+                        iconShape = ExpressiveShapes.SoftBurst
                     )
                 }
             }
@@ -1039,7 +1039,7 @@ private fun SettingsClipboardSubPage(
                 onCheckedChange = onToggleReceive,
                 icon = Icons.Rounded.SyncAlt,
                 iconAccent = ExpressiveAccents.Teal,
-                iconShape = MaterialShapes.Clover4Leaf.toShape()
+                iconShape = ExpressiveShapes.Clover4Leaf
             )
 
             OrionToggleRow(
@@ -1050,7 +1050,7 @@ private fun SettingsClipboardSubPage(
                 enabled = receiveEnabled,
                 icon = Icons.Rounded.ContentPasteGo,
                 iconAccent = ExpressiveAccents.Purple,
-                iconShape = MaterialShapes.Flower.toShape()
+                iconShape = ExpressiveShapes.Flower
             )
 
             OrionToggleRow(
@@ -1061,7 +1061,7 @@ private fun SettingsClipboardSubPage(
                 enabled = receiveEnabled,
                 icon = Icons.Rounded.Shield,
                 iconAccent = ExpressiveAccents.Indigo,
-                iconShape = MaterialShapes.Pill.toShape()
+                iconShape = ExpressiveShapes.Pill
             )
         }
 
@@ -1075,7 +1075,7 @@ private fun SettingsClipboardSubPage(
                 },
                 icon = Icons.Rounded.Terminal,
                 iconAccent = ExpressiveAccents.Pink,
-                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenClipboardScript
             ) {
                 Icon(
@@ -1120,7 +1120,7 @@ private fun SettingsAppearanceSubPage(
                     OrionTonalIcon(
                         icon = Icons.Rounded.DarkMode,
                         accent = ExpressiveAccents.Indigo,
-                        shape = MaterialShapes.Cookie6Sided.toShape(),
+                        shape = ExpressiveShapes.Cookie6Sided,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
@@ -1190,7 +1190,7 @@ private fun SettingsAppearanceSubPage(
                     onCheckedChange = onToggleDynamicColor,
                     icon = Icons.Rounded.Palette,
                     iconAccent = ExpressiveAccents.Ocean,
-                    iconShape = MaterialShapes.Flower.toShape()
+                    iconShape = ExpressiveShapes.Flower
                 )
             }
 
@@ -1232,7 +1232,7 @@ private fun SettingsAppearanceSubPage(
                             Box(
                                 modifier = Modifier
                                     .size(52.dp)
-                                    .clip(MaterialShapes.Cookie6Sided.toShape())
+                                    .clip(ExpressiveShapes.Cookie6Sided)
                                     .background(
                                         Brush.linearGradient(
                                             listOf(pal.previewSeed, pal.previewAccent)
@@ -1243,7 +1243,7 @@ private fun SettingsAppearanceSubPage(
                                             Modifier.border(
                                                 width = 2.5.dp,
                                                 color = cs.onSurface,
-                                                shape = MaterialShapes.Cookie6Sided.toShape()
+                                                shape = ExpressiveShapes.Cookie6Sided
                                             )
                                         } else {
                                             Modifier

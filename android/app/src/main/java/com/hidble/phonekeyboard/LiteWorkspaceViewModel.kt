@@ -212,6 +212,9 @@ class LiteWorkspaceViewModel(
         private set
     var preAiBackup by mutableStateOf<Pair<Pair<String, String>, String>?>(null)
     var preQuickAiBackup by mutableStateOf<String?>(null)
+    /** 仅在 AI 回填 / 撤销等外部修改分块正文时递增，供编辑器精准同步而不打断用户输入法光标 */
+    var blockExternalSyncVersion by mutableLongStateOf(0L)
+        private set
 
     // 批量 AI（入院拆块 / 首程生成）状态（严格绑定 patientId + scopeTag）
     var aiBatchBusyScope by mutableStateOf<BatchAiScope?>(null)
@@ -275,6 +278,7 @@ class LiteWorkspaceViewModel(
             blockId = conflict.blockId,
             content = conflict.aiResult
         )
+        blockExternalSyncVersion++
         onToast("已采用 AI 结果（支持一键撤销恢复手改）", false)
     }
 
@@ -571,6 +575,7 @@ class LiteWorkspaceViewModel(
                         blockId = blockId,
                         content = polished
                     )
+                    blockExternalSyncVersion++
                     onToast("AI 处理完成，请核对临床事实后再发送", false)
                 }.onFailure { err ->
                     if (err !is CancellationException) {
@@ -993,6 +998,7 @@ class LiteWorkspaceViewModel(
                         blockId = targetBlock.id,
                         content = generated
                     )
+                    blockExternalSyncVersion++
                     onToast("已自动生成「${group.title}」，请核对临床事实后再发送", true)
                 }.onFailure { err ->
                     if (err !is CancellationException) {
@@ -1037,6 +1043,7 @@ class LiteWorkspaceViewModel(
             blockId = target.second,
             content = oldText
         )
+        blockExternalSyncVersion++
         preAiBackup = null
         onToast("已恢复 AI 润色前原稿", false)
     }

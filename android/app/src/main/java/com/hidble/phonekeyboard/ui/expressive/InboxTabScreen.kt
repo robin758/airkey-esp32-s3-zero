@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -165,7 +166,7 @@ fun InboxTabScreen(
                     OrionTonalIcon(
                         icon = bannerIcon,
                         accent = bannerAccent,
-                        shape = MaterialShapes.Flower.toShape(),
+                        shape = ExpressiveShapes.Flower,
                         size = 42.dp,
                         iconSize = 20.dp
                     )
@@ -334,20 +335,23 @@ fun InboxTabScreen(
                                 Spacer(Modifier.width(6.dp))
                                 CompactPillAction(if (minimalMode) "填入" else "存新块", Icons.Rounded.EditNote) { onFillItem(item) }
                                 Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "删除",
-                                    tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .size(32.dp)
                                         .clip(CircleShape)
                                         .clickable {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onDeleteItem(item)
-                                        }
-                                        .padding(6.dp)
-                                )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "删除",
+                                        tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = item.text,

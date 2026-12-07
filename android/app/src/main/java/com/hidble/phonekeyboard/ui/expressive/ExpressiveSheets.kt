@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.ReceivedClipboardItem
@@ -141,7 +143,7 @@ fun QuickModeSpeedSheet(
                         Text(
                             text = "双向瞬发粘贴已就绪：发送时自动绕过键盘编码（下方仅用于纯键盘打字）",
                             style = MaterialTheme.typography.bodySmall,
-                            color = ExpressiveAccents.Safe,
+                            color = ExpressiveAccents.safeText(cs.isLightSurface),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
@@ -238,13 +240,21 @@ fun QuickModeSpeedSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .toggleable(
+                                value = autoSwitchEncodingEnabled,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleAutoSwitchEncoding(it)
+                                }
+                            )
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
                             icon = Icons.Rounded.LaptopMac,
                             accent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                            shape = MaterialShapes.Pill.toShape(),
+                            shape = ExpressiveShapes.Pill,
                             size = 36.dp,
                             iconSize = 18.dp
                         )
@@ -262,16 +272,13 @@ fun QuickModeSpeedSheet(
                                     else -> "确认宿主机系统时自动切码，未确认时保持当前模式不误切"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (detectedHostOs != null) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                                color = if (detectedHostOs != null) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = autoSwitchEncodingEnabled,
-                            onCheckedChange = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleAutoSwitchEncoding(it)
-                            }
+                            onCheckedChange = null
                         )
                     }
                 }
@@ -284,13 +291,21 @@ fun QuickModeSpeedSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .toggleable(
+                                value = instantPasteEnabled,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleInstantPaste(it)
+                                }
+                            )
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
                             icon = Icons.Rounded.Bolt,
                             accent = if (pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
-                            shape = MaterialShapes.SoftBurst.toShape(),
+                            shape = ExpressiveShapes.SoftBurst,
                             size = 36.dp,
                             iconSize = 18.dp
                         )
@@ -313,16 +328,13 @@ fun QuickModeSpeedSheet(
                                     "未检测到电脑助手，将自动走极速打字"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (pcPasteReady) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                                color = if (pcPasteReady) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = instantPasteEnabled,
-                            onCheckedChange = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleInstantPaste(it)
-                            }
+                            onCheckedChange = null
                         )
                     }
                 }
@@ -335,13 +347,21 @@ fun QuickModeSpeedSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .toggleable(
+                                value = singleLineSafeEnabled,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleSingleLineSafe(it)
+                                }
+                            )
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
                             icon = Icons.Rounded.EditNote,
                             accent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                            shape = MaterialShapes.Pill.toShape(),
+                            shape = ExpressiveShapes.Pill,
                             size = 36.dp,
                             iconSize = 18.dp
                         )
@@ -359,164 +379,15 @@ fun QuickModeSpeedSheet(
                                     "往浏览器搜索框/聊天框输入时可开启，防止换行触发回车提交"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (singleLineSafeEnabled) ExpressiveAccents.Safe else cs.onSurfaceVariant
+                                color = if (singleLineSafeEnabled) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = singleLineSafeEnabled,
-                            onCheckedChange = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleSingleLineSafe(it)
-                            }
+                            onCheckedChange = null
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun OfflineScriptDeploySheet(
-    options: List<OfflineScriptOption>,
-    speedLevel: Int,
-    initialOptionId: String? = null,
-    onStartDeploy: (OfflineScriptOption) -> Unit,
-    onCopySource: (OfflineScriptOption) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val initialIndex = remember(options, initialOptionId) {
-        initialOptionId?.let { id -> options.indexOfFirst { it.id == id }.takeIf { it >= 0 } } ?: 0
-    }
-    var selectedIdx by remember(initialIndex) { mutableIntStateOf(initialIndex) }
-    val current = options.getOrNull(selectedIdx) ?: return
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            OrionSheetHeader(
-                title = "离线部署电脑脚本",
-                subtitle = "100% 纯 ASCII 自校验 · 空白终端/cmd 免手敲自动落盘「下载」",
-                icon = Icons.Rounded.Terminal,
-                accent = ExpressiveAccents.Pink
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    options.forEachIndexed { index, opt ->
-                        OrionSelectableCard(
-                            selected = selectedIdx == index,
-                            title = opt.title,
-                            subtitle = opt.subtitle,
-                            onClick = { selectedIdx = index },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OrionTonalIcon(
-                                icon = Icons.Rounded.LaptopMac,
-                                accent = cs.primary,
-                                shape = MaterialShapes.Cookie6Sided.toShape(),
-                                size = 34.dp,
-                                iconSize = 17.dp
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = when (current.autoDeployMode) {
-                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                                            "自动落盘：下载\\${current.restoredFileName ?: current.targetFileName}"
-                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
-                                            "自动落盘：~/Downloads/${current.restoredFileName ?: current.targetFileName}"
-                                        OfflineAutoDeployMode.NONE ->
-                                            "目标文件：${current.targetFileName}"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = cs.onSurface
-                                )
-                                Text(
-                                    text = when (current.autoDeployMode) {
-                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
-                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白 cmd 自动写入建议调至 6–8 档防丢键"
-                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
-                                            else -> "当前 ${speedLevel} 档，空白 cmd 免手敲，自动落盘「下载」并弹窗定位"
-                                        }
-                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
-                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白终端自动写入建议调至 6–8 档防丢键"
-                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
-                                            else -> "当前 ${speedLevel} 档，空白终端免手敲，自动落盘「下载」并弹出访达定位"
-                                        }
-                                        OfflineAutoDeployMode.NONE -> when {
-                                            speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，老旧电脑建议调至 6–8 档更稳"
-                                            speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–7 档释放更快"
-                                            else -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (speedLevel in 5..8) ExpressiveAccents.Safe else ExpressiveAccents.Caution
-                                )
-                            }
-                        }
-                        current.steps.forEachIndexed { idx, step ->
-                            Text(
-                                text = "${idx + 1}. $step",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OrionActionButton(
-                        text = "复制源码",
-                        icon = Icons.Rounded.ContentCopy,
-                        tonal = true,
-                        onClick = { onCopySource(current) },
-                        modifier = Modifier.weight(0.9f)
-                    )
-                    OrionActionButton(
-                        text = "3秒后开始输出",
-                        icon = Icons.Rounded.PlayArrow,
-                        onClick = { onStartDeploy(current) },
-                        modifier = Modifier.weight(1.3f)
-                    )
                 }
             }
         }

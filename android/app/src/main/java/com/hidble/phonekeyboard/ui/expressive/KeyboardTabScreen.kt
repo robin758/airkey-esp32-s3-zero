@@ -357,19 +357,24 @@ fun KeyboardTabScreen(
                                     }
                                     .padding(horizontal = 6.dp, vertical = 3.dp)
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.Clear,
-                                contentDescription = "关闭",
-                                tint = cs.onErrorContainer,
+                            Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .size(20.dp)
                                     .clip(CircleShape)
-                                    .clickable { onDismissAiError() }
-                            )
+                                    .clickable { onDismissAiError() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Clear,
+                                    contentDescription = "关闭",
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 } else if (canUndoAiPolish) {
+                    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -381,9 +386,9 @@ fun KeyboardTabScreen(
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = ExpressiveAccents.Safe, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Rounded.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("AI 已润色，可核对后发送到电脑", style = MaterialTheme.typography.labelSmall, color = ExpressiveAccents.Safe, modifier = Modifier.weight(1f))
+                            Text("AI 已润色，可核对后发送到电脑", style = MaterialTheme.typography.labelSmall, color = safeFg, modifier = Modifier.weight(1f))
                             Text(
                                 text = "撤销还原",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),

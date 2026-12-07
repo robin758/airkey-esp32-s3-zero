@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -121,23 +122,42 @@ fun expressiveTonalPair(accent: Color): Pair<Color, Color> {
     }
 }
 
-/** 实时在两种 MaterialShapes 多边形之间平滑形变 */
+/** 全局缓存的 M3 Expressive 有机几何 Shape，避免重组期反复 MaterialShapes.*.toShape() 分配对象 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+object ExpressiveShapes {
+    val Cookie6Sided: Shape by lazy { MaterialShapes.Cookie6Sided.toShape() }
+    val Cookie9Sided: Shape by lazy { MaterialShapes.Cookie9Sided.toShape() }
+    val Flower: Shape by lazy { MaterialShapes.Flower.toShape() }
+    val Clover4Leaf: Shape by lazy { MaterialShapes.Clover4Leaf.toShape() }
+    val SoftBurst: Shape by lazy { MaterialShapes.SoftBurst.toShape() }
+    val Pill: Shape by lazy { MaterialShapes.Pill.toShape() }
+    val Sunny: Shape by lazy { MaterialShapes.Sunny.toShape() }
+    val Gem: Shape by lazy { MaterialShapes.Gem.toShape() }
+}
+
+/** 实时在两种 MaterialShapes 多边形之间平滑形变（复用 Path 与 Matrix 减少帧内 GC 分配） */
 class ExpressiveMorphShape(
     private val morph: Morph,
     private val progress: Float
 ) : Shape {
+    private val scratchPath = android.graphics.Path()
+    private val scratchMatrix = Matrix()
+
     override fun createOutline(
         size: Size,
         layoutDirection: LayoutDirection,
         density: Density
     ): Outline {
-        val path = morph.toPath(progress)
-        path.transform(Matrix().apply { setScale(size.width, size.height) })
-        return Outline.Generic(path.asComposePath())
+        scratchPath.rewind()
+        morph.toPath(progress, scratchPath)
+        scratchMatrix.reset()
+        scratchMatrix.setScale(size.width, size.height)
+        scratchPath.transform(scratchMatrix)
+        return Outline.Generic(scratchPath.asComposePath())
     }
 }
 
-/** Orion 同款状态形变徽章：状态切换时伴随 90° 弹簧形变，可选缓慢呼吸自转 */
+/** Orion 同款状态形变徽章：状态切换时伴随 90° 弹簧形变，缓慢自转仅在 graphicsLayer 绘制阶段读取，零 60fps 重组 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OrionMorphHero(
@@ -163,7 +183,7 @@ fun OrionMorphHero(
         }
     }
 
-    val spinAngle = if (slowSpin) {
+    val spinAngleState: State<Float>? = if (slowSpin) {
         val spinTransition = rememberInfiniteTransition(label = "hero_spin")
         spinTransition.animateFloat(
             initialValue = 0f,
@@ -173,9 +193,9 @@ fun OrionMorphHero(
                 repeatMode = RepeatMode.Restart
             ),
             label = "hero_spin_angle"
-        ).value
+        )
     } else {
-        0f
+        null
     }
 
     val animatedColor by animateColorAsState(
@@ -196,7 +216,7 @@ fun OrionMorphHero(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    rotationZ = ((to + progress.value - 1f) * 90f) + spinAngle
+                    rotationZ = ((to + progress.value - 1f) * 90f) + (spinAngleState?.value ?: 0f)
                 }
                 .background(animatedColor, shape)
         )
@@ -210,7 +230,7 @@ fun OrionMorphHero(
 fun OrionTonalIcon(
     icon: ImageVector,
     accent: Color,
-    shape: Shape = MaterialShapes.Cookie6Sided.toShape(),
+    shape: Shape = ExpressiveShapes.Cookie6Sided,
     size: Dp = 42.dp,
     iconSize: Dp = 21.dp
 ) {
@@ -285,7 +305,7 @@ fun OrionRow(
     subtitle: String? = null,
     icon: ImageVector? = null,
     iconAccent: Color = MaterialTheme.colorScheme.primary,
-    iconShape: Shape = MaterialShapes.Cookie6Sided.toShape(),
+    iconShape: Shape = ExpressiveShapes.Cookie6Sided,
     enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
@@ -352,7 +372,7 @@ fun OrionToggleRow(
     onCheckedChange: (Boolean) -> Unit,
     icon: ImageVector,
     iconAccent: Color,
-    iconShape: Shape = MaterialShapes.Cookie6Sided.toShape(),
+    iconShape: Shape = ExpressiveShapes.Cookie6Sided,
     enabled: Boolean = true
 ) {
     val haptic = LocalHapticFeedback.current
@@ -440,13 +460,19 @@ fun OrionSelectableCard(
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "selectable_fg"
     )
+    val cardShape = RoundedCornerShape(corner)
     Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        modifier = modifier,
-        shape = RoundedCornerShape(corner),
+        modifier = modifier
+            .clip(cardShape)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            ),
+        shape = cardShape,
         color = bg,
         border = if (selected) BorderStroke(1.5.dp, cs.primary.copy(alpha = 0.55f)) else null
     ) {
@@ -567,7 +593,7 @@ fun OrionSheetHeader(
         OrionTonalIcon(
             icon = icon,
             accent = accent,
-            shape = MaterialShapes.Cookie6Sided.toShape(),
+            shape = ExpressiveShapes.Cookie6Sided,
             size = 46.dp,
             iconSize = 23.dp
         )
@@ -1039,7 +1065,7 @@ fun SharedClipboardMiniCard(
                 OrionTonalIcon(
                     icon = Icons.Rounded.ContentCopy,
                     accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
-                    shape = MaterialShapes.Cookie6Sided.toShape(),
+                    shape = ExpressiveShapes.Cookie6Sided,
                     size = 36.dp,
                     iconSize = 18.dp
                 )

@@ -1,5 +1,6 @@
 package com.hidble.phonekeyboard.ui.expressive
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,18 +36,17 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,7 +107,7 @@ fun FirstUsePcGuideBanner(
                 OrionTonalIcon(
                     icon = Icons.Rounded.LaptopMac,
                     accent = cs.primary,
-                    shape = MaterialShapes.Cookie6Sided.toShape(),
+                    shape = ExpressiveShapes.Cookie6Sided,
                     size = 36.dp,
                     iconSize = 18.dp
                 )
@@ -206,7 +206,7 @@ fun PcSetupWizardSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val optionById = remember(options) { options.associateBy { it.id } }
-    var selectedOs by remember(initialOptionId) {
+    var selectedOs by rememberSaveable(initialOptionId) {
         mutableStateOf(
             when {
                 initialOptionId == "mac" || initialOptionId == "mac_hook" -> "MAC"
@@ -216,8 +216,8 @@ fun PcSetupWizardSheet(
             }
         )
     }
-    var activeDeployOptionId by remember(initialOptionId) { mutableStateOf(initialOptionId) }
-    var showAllScriptsMode by remember(initialOptionId) { mutableStateOf(false) }
+    var activeDeployOptionId by rememberSaveable(initialOptionId) { mutableStateOf(initialOptionId) }
+    var showAllScriptsMode by rememberSaveable(initialOptionId) { mutableStateOf(false) }
     var winOutcome by remember { mutableStateOf(WinGbkProbeOutcome.UNDECIDED) }
     var gbkProbeFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -229,6 +229,13 @@ fun PcSetupWizardSheet(
         sheetState = sheetState,
         containerColor = cs.surfaceContainerLow
     ) {
+        BackHandler(enabled = activeDeployOption != null || showAllScriptsMode) {
+            if (activeDeployOption != null) {
+                activeDeployOptionId = null
+            } else if (showAllScriptsMode) {
+                showAllScriptsMode = false
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -296,7 +303,7 @@ fun PcSetupWizardSheet(
                                 Text(
                                     text = "已检测到当前 $osLabel 双向剪贴板助手在线（0.2s 秒贴与快捷键回传已就绪）。若要配置另一台新电脑，可在下方选择。",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = ExpressiveAccents.Safe
+                                    color = ExpressiveAccents.safeText(cs.isLightSurface)
                                 )
                             }
                         }
@@ -380,7 +387,7 @@ fun PcSetupWizardSheet(
                     ) {
                         TextButton(onClick = { showAllScriptsMode = true }) {
                             Text(
-                                text = "查看全部 4 份脚本",
+                                text = "查看全部 ${options.size} 份脚本",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = cs.onSurfaceVariant
                             )
@@ -718,7 +725,7 @@ private fun ScriptRecommendationCard(
                 OrionTonalIcon(
                     icon = icon,
                     accent = iconAccent,
-                    shape = MaterialShapes.Cookie6Sided.toShape(),
+                    shape = ExpressiveShapes.Cookie6Sided,
                     size = 38.dp,
                     iconSize = 19.dp
                 )
@@ -892,7 +899,7 @@ private fun SingleScriptDeployView(
                     OrionTonalIcon(
                         icon = Icons.Rounded.LaptopMac,
                         accent = cs.primary,
-                        shape = MaterialShapes.Cookie6Sided.toShape(),
+                        shape = ExpressiveShapes.Cookie6Sided,
                         size = 34.dp,
                         iconSize = 17.dp
                     )
@@ -925,7 +932,7 @@ private fun SingleScriptDeployView(
                                 OfflineAutoDeployMode.NONE -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (speedLevel in 5..8) ExpressiveAccents.Safe else ExpressiveAccents.Caution
+                            color = if (speedLevel in 5..8) ExpressiveAccents.safeText(cs.isLightSurface) else ExpressiveAccents.cautionText(cs.isLightSurface)
                         )
                     }
                 }
