@@ -5,6 +5,20 @@
 
 ---
 
+## 2026-12-07（续三）｜默认开启防中文输入法截胡（`ASCII_ALT`）与修复向导 GBK 试打（Commit `3d29048` / `v4.5.1`）
+
+- **真机测试反馈与根因定位**：
+  - 在 Windows 中文输入法常驻环境下真机实测 ESP32-S3-Zero 双向固件（`0947515`）+ `v4.5.0`：主输入框开启「防中文输入法截胡 (`ASCII_ALT`)」后中英文均可直接上屏、不弹拼音候选框，但电脑适配向导里的「一键试打测试（发『你好Airkey』）」仍会弹出中文输入法悬浮框；
+  - 查明根因：`OutputSessionController.sendGbkProbeSample()` 硬编码了 `asciiAltEnabled = false`，强制临时关闭了防截胡导致英文部分 `Airkey` 被输入法截进拼音框。
+- **修复与优化**：
+  - `OutputSessionController.kt`：`sendGbkProbeSample()` 改为 `asciiAltEnabled = true`，保证向导试打在中文输入法状态下同样直出 `你好Airkey`；
+  - `PcClipboardStore.kt` / `LiteKeyboardActivity.kt` / `SettingsTabScreen.kt`：将 `isAsciiAltEnabled()` 默认值改为 `true`（保持开关记忆，离线部署脚本期间仍临时切 `false` 结束后自动恢复），更新设置项副标题说明；
+  - `android/app/build.gradle`：按修订号递增至 `versionName "4.5.1"` / `versionCode 40056`（固件零改动无需重刷）。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `3d29048`，Run `47799360558`，4m51s）：全绿，产出 `Airkey-Bidirectional-v4.5.1.apk`（`versionCode 40056`，5.6 MB，SHA-256 `98951686d6ed9ef0b13ad4a46b356444102a430d6799a3462eee9e555da803fb`），已拉回本机 `dist/airkey-bidirectional-apk/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（待装包复测向导试打）。
+
+---
+
 ## 2026-12-07（续二）｜默认极简模式、精简通用模板库、默认 8 档速度与真机固件烧录（Commit `0beb7ab` / `v4.5.0`）
 
 - **产品体验调整**：
