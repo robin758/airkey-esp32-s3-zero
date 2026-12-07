@@ -122,12 +122,20 @@ class LiteKeyboardActivity : AppCompatActivity() {
             runCatching {
                 withContext(Dispatchers.IO) {
                     val raw = readSafTextWithLimit(uri, maxBytes = 5 * 1024 * 1024)
-                    ClinicalTemplateStore.importFromJson(this@LiteKeyboardActivity, raw)
+                    ClinicalTemplateStore.previewImportFromJson(this@LiteKeyboardActivity, raw)
                 }
-            }.onSuccess { count ->
-                vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-                val msg = if (count > 0) "已成功导入 $count 个科室模板库" else "未在文件中识别到有效模板库"
-                showToast(msg, true)
+            }.onSuccess { preview ->
+                if (preview.conflictingDeptNames.isNotEmpty()) {
+                    vm.pendingTemplateImportPreview = preview
+                } else {
+                    val count = ClinicalTemplateStore.commitImport(
+                        this@LiteKeyboardActivity,
+                        preview.departments,
+                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE
+                    )
+                    vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
+                    showToast("已成功导入 $count 个科室模板库", true)
+                }
             }.onFailure { err ->
                 showToast("模板导入失败：${err.message}", true)
             }
@@ -241,6 +249,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var keyRollingEnabled by mutableStateOf(false)
     private var receiveEnabled by mutableStateOf(true)
     private var autoCopyEnabled by mutableStateOf(true)
+    private var hideNotifPreview by mutableStateOf(false)
     private var themeMode by mutableIntStateOf(PcClipboardStore.THEME_LIGHT)
     private var paletteId by mutableStateOf(PcClipboardStore.DEFAULT_PALETTE_ID)
     private var dynamicColor by mutableStateOf(false)
@@ -781,6 +790,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         keyRollingEnabled = keyRollingEnabled,
                                         receiveEnabled = receiveEnabled,
                                         autoCopyEnabled = autoCopyEnabled,
+                                        hideNotifPreview = hideNotifPreview,
                                         themeMode = themeMode,
                                         paletteId = paletteId,
                                         dynamicColor = dynamicColor,
@@ -825,6 +835,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onToggleKeyRolling = { applyKeyRollingEnabled(it) },
                                         onToggleReceive = { applyReceiveEnabled(it) },
                                         onToggleAutoCopy = { applyAutoCopyEnabled(it) },
+                                        onToggleHideNotifPreview = { applyHideNotifPreviewEnabled(it) },
                                         onOpenOfflineScriptDeploy = {
                                             vm.offlineDeployInitialOptionId = null
                                             vm.showOfflineDeploySheet = true
@@ -1202,11 +1213,17 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                     vm.testAiConnection(draftCfg, showToast)
                                 },
                                 onSave = { savedCfg ->
-                                    AiPolishStore.save(this@LiteKeyboardActivity, savedCfg)
-                                    vm.aiTestStatus = null
-                                    vm.aiModelsFetchStatus = null
-                                    vm.showAiSettingsScreen = false
-                                    showToast("AI 配置已保存", false)
+                                    val ok = AiPolishStore.save(this@LiteKeyboardActivity, savedCfg)
+                                    if (ok) {
+                                        vm.aiTestStatus = null
+                                        vm.aiModelsFetchStatus = null
+                                        vm.showAiSettingsScreen = false
+                                        showToast("AI 配置已保存", false)
+                                    } else {
+                                        val warn = AiPolishStore.keyStoreWarning.value
+                                            ?: "API Key 加密保存失败，请重试"
+                                        showToast(warn, true)
+                                    }
                                 },
                                 onBack = { vm.closeAiSettings() }
                             )
@@ -1297,6 +1314,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
         if (isFinishing) {
             PatientNotesStore.flushSync(this)
+            ClinicalTemplateStore.flushSync()
         }
         super.onDestroy()
     }
@@ -1339,6 +1357,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         minimalMode = PcClipboardStore.isMinimalModeEnabled(this)
         receiveEnabled = PcClipboardStore.isReceiveEnabled(this)
         autoCopyEnabled = PcClipboardStore.isAutoCopyEnabled(this)
+        hideNotifPreview = PcClipboardStore.isNotifPreviewHidden(this)
         asciiAltEnabled = PcClipboardStore.isAsciiAltEnabled(this)
         autoSwitchEncodingEnabled = PcClipboardStore.isAutoSwitchEncodingEnabled(this)
         instantPasteEnabled = PcClipboardStore.isInstantPasteEnabled(this)
@@ -1933,18 +1952,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private fun handleIncomingClipboardIntent(intent: Intent?) {
         if (intent == null) return
         val clipId = intent.getLongExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_ID, -1L)
+        val nonce = intent.getStringExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
         if (clipId > 0L) {
             intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_ID)
         }
-        val legacyText = intent.getStringExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_TEXT)
-        if (legacyText != null) {
-            intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_TEXT)
+        if (nonce != null) {
+            intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
         }
-        val text = if (clipId > 0L) {
-            PcClipboardStore.findById(clipId)?.text ?: legacyText
-        } else {
-            legacyText
-        }
+        if (clipId <= 0L || !PcClipboardStore.isValidNotificationNonce(nonce)) return
+        val text = PcClipboardStore.findById(clipId)?.text
         if (text.isNullOrEmpty()) return
         val ok = PcClipboardStore.copyToSystemClipboard(this, text)
         showToast(
@@ -1952,6 +1968,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
             false
         )
         syncStoreState()
+    }
+
+    private fun applyHideNotifPreviewEnabled(hidden: Boolean) {
+        hideNotifPreview = hidden
+        PcClipboardStore.setNotifPreviewHidden(this, hidden)
+        showToast(
+            if (hidden) "已隐藏后台剪贴板通知正文预览" else "已开启后台剪贴板通知正文预览",
+            false
+        )
     }
 
     private fun hasBluetoothConnectPermission(): Boolean =
@@ -1968,7 +1993,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             permissions += Manifest.permission.BLUETOOTH_SCAN
             permissions += Manifest.permission.BLUETOOTH_CONNECT
-            permissions += Manifest.permission.BLUETOOTH_ADVERTISE
         } else {
             permissions += Manifest.permission.BLUETOOTH
             permissions += Manifest.permission.BLUETOOTH_ADMIN

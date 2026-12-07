@@ -113,6 +113,7 @@ fun SettingsTabScreen(
     keyRollingEnabled: Boolean = false,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
+    hideNotifPreview: Boolean = false,
     themeMode: Int,
     paletteId: String,
     dynamicColor: Boolean,
@@ -140,6 +141,7 @@ fun SettingsTabScreen(
     onToggleKeyRolling: (Boolean) -> Unit = {},
     onToggleReceive: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
+    onToggleHideNotifPreview: (Boolean) -> Unit = {},
     onOpenOfflineScriptDeploy: () -> Unit,
     onOpenHookScript: () -> Unit = onOpenOfflineScriptDeploy,
     onOpenClipboardScript: () -> Unit = onOpenOfflineScriptDeploy,
@@ -217,10 +219,12 @@ fun SettingsTabScreen(
                 boardState = boardState,
                 receiveEnabled = receiveEnabled,
                 autoCopyEnabled = autoCopyEnabled,
+                hideNotifPreview = hideNotifPreview,
                 bottomPadding = bottomPadding,
                 onBack = onCloseSubPage,
                 onToggleReceive = onToggleReceive,
                 onToggleAutoCopy = onToggleAutoCopy,
+                onToggleHideNotifPreview = onToggleHideNotifPreview,
                 onOpenClipboardScript = onOpenClipboardScript
             )
 
@@ -1013,10 +1017,12 @@ private fun SettingsClipboardSubPage(
     boardState: BoardLinkSnapshot,
     receiveEnabled: Boolean,
     autoCopyEnabled: Boolean,
+    hideNotifPreview: Boolean,
     bottomPadding: PaddingValues,
     onBack: () -> Unit,
     onToggleReceive: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
+    onToggleHideNotifPreview: (Boolean) -> Unit,
     onOpenClipboardScript: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1045,6 +1051,17 @@ private fun SettingsClipboardSubPage(
                 icon = Icons.Rounded.ContentPasteGo,
                 iconAccent = ExpressiveAccents.Purple,
                 iconShape = MaterialShapes.Flower.toShape()
+            )
+
+            OrionToggleRow(
+                title = "隐藏后台通知正文预览",
+                subtitle = "开启后通知栏仅显示字数与一键复制按钮，防止旁观者看到剪贴板正文",
+                checked = hideNotifPreview,
+                onCheckedChange = onToggleHideNotifPreview,
+                enabled = receiveEnabled,
+                icon = Icons.Rounded.Shield,
+                iconAccent = ExpressiveAccents.Indigo,
+                iconShape = MaterialShapes.Pill.toShape()
             )
         }
 

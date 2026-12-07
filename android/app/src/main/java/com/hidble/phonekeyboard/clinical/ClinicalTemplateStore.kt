@@ -9,10 +9,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+enum class TemplateImportConflictPolicy {
+    OVERWRITE,
+    COPY_AS_NEW
+}
+
+data class TemplateImportPreview(
+    val departments: List<DepartmentNode>,
+    val conflictingDeptNames: List<String>
+)
 
 /**
  * 统一三层可编辑临床模板库持久层（airkey_template_tree_v1.json）：
@@ -31,39 +44,56 @@ object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
     private const val FILE_NAME = "airkey_template_tree_v1.json"
+    private const val CURRENT_SCHEMA_VERSION = 2
+    private const val MAX_IMPORT_JSON_BYTES = 5 * 1024 * 1024
+    private const val MAX_CORRUPT_BACKUPS = 3
 
     private val lock = Any()
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "airkey-template-io").apply { isDaemon = false }
+    }
+    private var writeGeneration = 0L
     private var initialized = false
     private val _departments = MutableStateFlow<List<DepartmentNode>>(emptyList())
     val departments: StateFlow<List<DepartmentNode>> = _departments.asStateFlow()
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
+    private data class DiskLoadResult(
+        val schemaVersion: Int,
+        val departments: List<DepartmentNode>,
+        val fileAbsent: Boolean
+    )
+
     fun initialize(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
             if (initialized) return
             initialized = true
-            val file = File(app.filesDir, FILE_NAME)
             val loaded = loadFromDiskLocked(app)
             val list = if (loaded == null) {
                 // 文件存在但解析损坏：已保留 .corrupt.<ts>.bak 备份，内存中用默认模板兜底但不立即覆写损坏原文件
                 ClinicalTemplateCatalog.buildDefaultDepartments()
-            } else if (loaded.isEmpty()) {
+            } else if (loaded.departments.isEmpty()) {
                 val defaults = ClinicalTemplateCatalog.buildDefaultDepartments()
-                if (!file.exists()) {
+                if (loaded.fileAbsent) {
                     saveToDiskLocked(app, defaults)
                 }
                 defaults
-            } else {
-                val migrated = migrateToSixStages(loaded)
-                if (migrated != loaded) {
-                    saveToDiskLocked(app, migrated)
-                }
+            } else if (loaded.schemaVersion < CURRENT_SCHEMA_VERSION) {
+                val migrated = migrateToSixStages(loaded.departments)
+                saveToDiskLocked(app, migrated)
                 migrated
+            } else {
+                loaded.departments
             }
             _departments.value = list
         }
+    }
+
+    /** 退出前等待后台模板落盘完成 */
+    fun flushSync() {
+        runCatching { ioExecutor.submit {}.get(2000L, TimeUnit.MILLISECONDS) }
     }
 
     fun allDepartments(context: Context): List<DepartmentNode> {
@@ -378,21 +408,72 @@ object ClinicalTemplateStore {
         }
     }
 
-    fun exportToJson(): String = serializeDepartments(_departments.value).toString(2)
+    fun exportToJson(): String = serializeEnvelope(_departments.value).toString(2)
 
-    fun importFromJson(context: Context, rawJson: String): Int {
-        val parsed = migrateToSixStages(parseDepartments(rawJson))
-        if (parsed.isEmpty()) return 0
+    /** 严格解析并预检待导入模板 JSON（限 5MB、解析异常显式上抛、检测同名/同 ID 科室冲突） */
+    fun previewImportFromJson(context: Context, rawJson: String): TemplateImportPreview {
+        if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_IMPORT_JSON_BYTES) {
+            throw IllegalArgumentException("模板文件超过 5 MB 大小上限")
+        }
+        val (schemaVersion, parsedRaw) = parseDepartmentsWithVersionStrict(rawJson)
+        if (parsedRaw.isEmpty()) {
+            throw IllegalArgumentException("模板 JSON 中未包含有效的科室与病种数据")
+        }
+        val parsed = if (schemaVersion < CURRENT_SCHEMA_VERSION) migrateToSixStages(parsedRaw) else parsedRaw
+        val app = context.applicationContext
+        initialize(app)
+        val existingIds = synchronized(lock) { _departments.value.map { it.id }.toSet() }
+        val conflicts = parsed.filter { it.id in existingIds }.map { it.name }.distinct()
+        return TemplateImportPreview(departments = parsed, conflictingDeptNames = conflicts)
+    }
+
+    /** 提交已预检的模板导入，支持按冲突策略覆盖或另存为副本 */
+    fun commitImport(
+        context: Context,
+        departments: List<DepartmentNode>,
+        policy: TemplateImportConflictPolicy = TemplateImportConflictPolicy.OVERWRITE
+    ): Int {
+        if (departments.isEmpty()) return 0
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val byId = _departments.value.associateBy { it.id }.toMutableMap()
-            parsed.forEach { byId[it.id] = it }
+            var importedCount = 0
+            departments.forEach { dept ->
+                val exists = byId.containsKey(dept.id)
+                if (!exists || policy == TemplateImportConflictPolicy.OVERWRITE) {
+                    byId[dept.id] = dept
+                    importedCount++
+                } else {
+                    val copy = deepCloneDepartmentAsCopy(dept)
+                    byId[copy.id] = copy
+                    importedCount++
+                }
+            }
             val merged = byId.values.toList()
             saveToDiskLocked(app, merged)
             _departments.value = merged
-            return parsed.size
+            return importedCount
         }
+    }
+
+    fun importFromJson(
+        context: Context,
+        rawJson: String,
+        policy: TemplateImportConflictPolicy = TemplateImportConflictPolicy.OVERWRITE
+    ): Int {
+        val preview = previewImportFromJson(context, rawJson)
+        return commitImport(context, preview.departments, policy)
+    }
+
+    private fun deepCloneDepartmentAsCopy(src: DepartmentNode): DepartmentNode {
+        val newDeptId = "dept_${UUID.randomUUID().toString().take(8)}"
+        val copyName = if (src.name.endsWith("（导入副本）")) src.name else "${src.name}（导入副本）"
+        return DepartmentNode(
+            id = newDeptId,
+            name = copyName,
+            diseases = src.diseases.map { deepCloneDisease(it, it.name, it.isGeneral) }
+        )
     }
 
     fun suggestedExportFileName(): String {
@@ -726,106 +807,142 @@ object ClinicalTemplateStore {
         return root
     }
 
-    private fun parseDepartments(raw: String): List<DepartmentNode> = runCatching {
-        parseDepartmentsArray(JSONArray(raw))
-    }.getOrDefault(emptyList())
+    private fun serializeEnvelope(list: List<DepartmentNode>): JSONObject = JSONObject().apply {
+        put("schemaVersion", CURRENT_SCHEMA_VERSION)
+        put("departments", serializeDepartments(list))
+    }
 
     private fun parseDepartmentsArray(root: JSONArray): List<DepartmentNode> = buildList {
-            for (i in 0 until root.length()) {
-                val dObj = root.optJSONObject(i) ?: continue
-                val dId = dObj.optString("id").ifBlank { "dept_$i" }
-                val dName = dObj.optString("name").ifBlank { "未命名科室" }
-                val disArr = dObj.optJSONArray("diseases") ?: JSONArray()
-                val diseases = buildList {
-                    for (j in 0 until disArr.length()) {
-                        val disObj = disArr.optJSONObject(j) ?: continue
-                        val disId = disObj.optString("id").ifBlank { "dis_${i}_$j" }
-                        val disName = disObj.optString("name").ifBlank { "未命名病种" }
-                        val isGeneral = disObj.optBoolean("isGeneral", false)
-                        val catArr = disObj.optJSONArray("categories") ?: JSONArray()
-                        val categories = buildList {
-                            for (k in 0 until catArr.length()) {
-                                val catObj = catArr.optJSONObject(k) ?: continue
-                                val catId = catObj.optString("id").ifBlank { "cat_${j}_$k" }
-                                val catTitle = catObj.optString("title").ifBlank { "未命名文书" }
-                                val deadline = catObj.optString("deadlineHint", "")
-                                val catStage = RecordStage.fromId(catObj.optString("stage"))
-                                val blkArr = catObj.optJSONArray("blocks") ?: JSONArray()
-                                val blocks = buildList {
-                                    for (m in 0 until blkArr.length()) {
-                                        val bObj = blkArr.optJSONObject(m) ?: continue
-                                        val aiFlagsArr = bObj.optJSONArray("aiContextFlags")
-                                        val aiFlags = buildList {
-                                            if (aiFlagsArr != null) {
-                                                for (f in 0 until aiFlagsArr.length()) {
-                                                    val s = aiFlagsArr.optString(f).trim()
-                                                    if (s.isNotEmpty()) add(s)
-                                                }
+        for (i in 0 until root.length()) {
+            val dObj = root.optJSONObject(i) ?: continue
+            val dId = dObj.optString("id").ifBlank { "dept_$i" }
+            val dName = dObj.optString("name").ifBlank { "未命名科室" }
+            val disArr = dObj.optJSONArray("diseases") ?: JSONArray()
+            val diseases = buildList {
+                for (j in 0 until disArr.length()) {
+                    val disObj = disArr.optJSONObject(j) ?: continue
+                    val disId = disObj.optString("id").ifBlank { "dis_${i}_$j" }
+                    val disName = disObj.optString("name").ifBlank { "未命名病种" }
+                    val isGeneral = disObj.optBoolean("isGeneral", false)
+                    val catArr = disObj.optJSONArray("categories") ?: JSONArray()
+                    val categories = buildList {
+                        for (k in 0 until catArr.length()) {
+                            val catObj = catArr.optJSONObject(k) ?: continue
+                            val catId = catObj.optString("id").ifBlank { "cat_${j}_$k" }
+                            val catTitle = catObj.optString("title").ifBlank { "未命名文书" }
+                            val deadline = catObj.optString("deadlineHint", "")
+                            val catStage = RecordStage.fromId(catObj.optString("stage"))
+                            val blkArr = catObj.optJSONArray("blocks") ?: JSONArray()
+                            val blocks = buildList {
+                                for (m in 0 until blkArr.length()) {
+                                    val bObj = blkArr.optJSONObject(m) ?: continue
+                                    val aiFlagsArr = bObj.optJSONArray("aiContextFlags")
+                                    val aiFlags = buildList {
+                                        if (aiFlagsArr != null) {
+                                            for (f in 0 until aiFlagsArr.length()) {
+                                                val s = aiFlagsArr.optString(f).trim()
+                                                if (s.isNotEmpty()) add(s)
                                             }
                                         }
-                                        add(
-                                            BlockTemplateNode(
-                                                id = bObj.optString("id").ifBlank { "blk_${k}_$m" },
-                                                title = bObj.optString("title").ifBlank { "分块" },
-                                                stage = RecordStage.fromId(bObj.optString("stage").ifBlank { catStage.id }),
-                                                sectionKey = bObj.optString("sectionKey", ""),
-                                                promptText = bObj.optString("promptText", ""),
-                                                prefillContent = bObj.optBoolean("prefillContent", false),
-                                                aiSceneMode = AiSceneModes.normalize(bObj.optString("aiSceneMode", "")),
-                                                aiContextFlags = AiContextFlags.sanitize(aiFlags)
-                                            )
-                                        )
                                     }
+                                    add(
+                                        BlockTemplateNode(
+                                            id = bObj.optString("id").ifBlank { "blk_${k}_$m" },
+                                            title = bObj.optString("title").ifBlank { "分块" },
+                                            stage = RecordStage.fromId(bObj.optString("stage").ifBlank { catStage.id }),
+                                            sectionKey = bObj.optString("sectionKey", ""),
+                                            promptText = bObj.optString("promptText", ""),
+                                            prefillContent = bObj.optBoolean("prefillContent", false),
+                                            aiSceneMode = AiSceneModes.normalize(bObj.optString("aiSceneMode", "")),
+                                            aiContextFlags = AiContextFlags.sanitize(aiFlags)
+                                        )
+                                    )
                                 }
-                                add(DocCategoryNode(catId, catTitle, deadline, catStage, blocks))
                             }
+                            add(DocCategoryNode(catId, catTitle, deadline, catStage, blocks))
                         }
-                        add(DiseaseNode(disId, disName, isGeneral, categories))
                     }
-                }
-                if (diseases.isNotEmpty()) {
-                    add(DepartmentNode(dId, dName, diseases))
+                    add(DiseaseNode(disId, disName, isGeneral, categories))
                 }
             }
+            if (diseases.isNotEmpty()) {
+                add(DepartmentNode(dId, dName, diseases))
+            }
         }
+    }
+
+    /** 支持新版带 schemaVersion 的 JSONObject 与旧版裸 JSONArray；格式损坏直接抛出异常 */
+    internal fun parseDepartmentsWithVersionStrict(raw: String): Pair<Int, List<DepartmentNode>> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) throw IllegalArgumentException("JSON 内容为空")
+        return when {
+            trimmed.startsWith("{") -> {
+                val obj = JSONObject(trimmed)
+                val ver = obj.optInt("schemaVersion", 1)
+                val arr = obj.optJSONArray("departments")
+                    ?: throw IllegalArgumentException("缺少 departments 数组字段")
+                ver to parseDepartmentsArray(arr)
+            }
+            trimmed.startsWith("[") -> {
+                1 to parseDepartmentsArray(JSONArray(trimmed))
+            }
+            else -> throw IllegalArgumentException("模板 JSON 顶层必须是对象或数组")
+        }
+    }
 
     /** 返回 null 表示磁盘文件存在但 JSON 损坏（已备份 .corrupt.<ts>.bak） */
-    private fun loadFromDiskLocked(context: Context): List<DepartmentNode>? {
+    private fun loadFromDiskLocked(context: Context): DiskLoadResult? {
         val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return emptyList()
         return try {
+            // 直接经 AtomicFile.readFully() 读取，保留其内置 .bak 备份自动恢复能力
             val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
-            val parsed = parseDepartmentsStrict(raw)
+            val (ver, parsed) = parseDepartmentsWithVersionStrict(raw)
             _loadError.value = null
-            parsed
+            DiskLoadResult(schemaVersion = ver, departments = parsed, fileAbsent = false)
+        } catch (_: FileNotFoundException) {
+            _loadError.value = null
+            DiskLoadResult(schemaVersion = CURRENT_SCHEMA_VERSION, departments = emptyList(), fileAbsent = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load template tree, backing up corrupt file", e)
             val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
             runCatching { file.copyTo(backup, overwrite = true) }
+            pruneOldCorruptBackups(context.filesDir)
             _loadError.value = "模板库文件读取异常，已自动备份原文件至 ${backup.name}"
             null
         }
     }
 
-    private fun parseDepartmentsStrict(raw: String): List<DepartmentNode> {
-        val root = JSONArray(raw)
-        return parseDepartmentsArray(root)
+    private fun pruneOldCorruptBackups(dir: File) {
+        runCatching {
+            val prefix = "$FILE_NAME.corrupt."
+            val backups = dir.listFiles { _, name ->
+                name.startsWith(prefix) && name.endsWith(".bak")
+            }?.sortedByDescending { it.lastModified() }.orEmpty()
+            backups.drop(MAX_CORRUPT_BACKUPS).forEach { runCatching { it.delete() } }
+        }
     }
 
     private fun saveToDiskLocked(context: Context, list: List<DepartmentNode>) {
-        runCatching {
-            val atomic = AtomicFile(File(context.filesDir, FILE_NAME))
-            val payload = serializeDepartments(list).toString().toByteArray(Charsets.UTF_8)
-            val out = atomic.startWrite()
-            try {
-                out.write(payload)
-                atomic.finishWrite(out)
-            } catch (e: Exception) {
-                atomic.failWrite(out)
-                throw e
+        val app = context.applicationContext
+        val snapshot = list.toList()
+        val gen = ++writeGeneration
+        ioExecutor.execute {
+            val latest = synchronized(lock) { writeGeneration }
+            if (gen < latest) return@execute
+            runCatching {
+                val atomic = AtomicFile(File(app.filesDir, FILE_NAME))
+                val payload = serializeEnvelope(snapshot).toString().toByteArray(Charsets.UTF_8)
+                val out = atomic.startWrite()
+                try {
+                    out.write(payload)
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
+            }.onFailure {
+                Log.e(TAG, "Failed to save template tree", it)
             }
-        }.onFailure {
-            Log.e(TAG, "Failed to save template tree", it)
         }
     }
 }

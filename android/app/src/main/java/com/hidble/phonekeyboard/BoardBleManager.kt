@@ -9,6 +9,7 @@ import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
@@ -75,6 +76,9 @@ class BoardBleManager(private val context: Context) {
         private const val TAG = "BoardBleManager"
         private const val SCAN_TIMEOUT_MS = 30_000L
         private const val CONNECTION_TIMEOUT_MS = 15_000L
+        private const val GATT_OP_TIMEOUT_MS = 2_500L
+        private const val MTU_FALLBACK_DELAY_MS = 1_500L
+        private const val SCAN_THROTTLE_PER_MAC_MS = 250L
 
         @JvmField val SERVICE_UUID: UUID = UUID.fromString("00001234-0000-1000-8000-00805f9b34fb")
         @JvmField val CMD_CHAR_UUID: UUID = UUID.fromString("00001235-0000-1000-8000-00805f9b34fb")
@@ -109,8 +113,8 @@ class BoardBleManager(private val context: Context) {
         ) : GattOp()
     }
 
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
-    private val bluetoothAdapter = bluetoothManager.adapter
+    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val bluetoothAdapter = bluetoothManager?.adapter
     private val handler = Handler(Looper.getMainLooper())
     private val gattLock = Any()
     private val configLock = Any()
@@ -167,9 +171,12 @@ class BoardBleManager(private val context: Context) {
     private var pendingSubscribeStep = SUB_STEP_NONE
     private var gattOpBusy = false
     private var activeOp: GattOp? = null
+    private var servicesDiscoveryStarted = false
     private val gattOpQueue = ArrayDeque<GattOp>()
     private val pendingCommandAcks = ArrayDeque<PendingAck>()
     private var pendingConnectResult: CompletableDeferred<Boolean>? = null
+    private val scanThrottleLock = Any()
+    private val lastScanEmitMsByMac = HashMap<String, Long>()
 
     private val _state = MutableStateFlow(BoardLinkSnapshot())
     val state: StateFlow<BoardLinkSnapshot> = _state.asStateFlow()
@@ -249,19 +256,74 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
+    private val mtuFallbackRunnable = Runnable {
+        val currentGatt = synchronized(gattLock) {
+            if (servicesDiscoveryStarted || gatt == null) {
+                null
+            } else {
+                servicesDiscoveryStarted = true
+                gatt
+            }
+        } ?: return@Runnable
+        LogStore.append(
+            LogChannel.PHONE_BOARD,
+            LogLevel.WARN,
+            "MTU 回调超时 (${MTU_FALLBACK_DELAY_MS}ms)，兜底以 MTU=$mtu 触发服务发现"
+        )
+        runCatching { currentGatt.discoverServices() }
+    }
+
+    private val gattOpTimeoutRunnable = Runnable {
+        var timedOutWriteChar = false
+        synchronized(gattLock) {
+            if (!gattOpBusy) return@Runnable
+            val op = activeOp
+            gattOpBusy = false
+            activeOp = null
+            when (op) {
+                is GattOp.WriteChar -> {
+                    timedOutWriteChar = true
+                    dropRemainingChunksOfCommandLocked(op.cmdId)
+                    failAllPendingAcksLocked(IllegalStateException("BLE 写入回调超时 (${GATT_OP_TIMEOUT_MS}ms)"))
+                }
+                is GattOp.WriteDesc -> {
+                    val failedStep = pendingSubscribeStep
+                    pendingSubscribeStep = SUB_STEP_NONE
+                    handleDescriptorDispatchFailureLocked(op.targetGatt, failedStep)
+                }
+                null -> Unit
+            }
+            pumpNextGattOpLocked()
+        }
+        if (timedOutWriteChar) {
+            LogStore.append(
+                LogChannel.PHONE_BOARD,
+                LogLevel.ERROR,
+                "BLE 写入特征 0x1235 回调超时 (${GATT_OP_TIMEOUT_MS}ms)，已自动重置写队列"
+            )
+            dispatchError("BLE 写入超时，已重置发送队列")
+        }
+    }
+
     fun isBleAvailable(): Boolean = bluetoothAdapter != null && bluetoothAdapter.isEnabled
 
-    fun startScan() {
+    fun startScan(filterByService: Boolean = false) {
         if (!isBleAvailable()) {
             dispatchError("蓝牙不可用或未开启")
             return
         }
         if (scanning) return
         scanning = true
+        synchronized(scanThrottleLock) { lastScanEmitMsByMac.clear() }
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .setReportDelay(0)
             .build()
+        val filters = if (filterByService) {
+            listOf(ScanFilter.Builder().setServiceUuid(SERVICE_PARCEL_UUID).build())
+        } else {
+            null
+        }
         try {
             val scanner = bluetoothAdapter?.bluetoothLeScanner
             if (scanner == null) {
@@ -270,7 +332,7 @@ class BoardBleManager(private val context: Context) {
                 dispatchError("BLE 扫描器不可用，请重新开启蓝牙")
                 return
             }
-            scanner.startScan(null, settings, scanCallback)
+            scanner.startScan(filters, settings, scanCallback)
             onScanStateChanged?.invoke(true)
         } catch (e: SecurityException) {
             dispatchError("蓝牙权限被拒绝: ${e.message}")
@@ -285,11 +347,12 @@ class BoardBleManager(private val context: Context) {
         }
         handler.removeCallbacks(scanTimeoutRunnable)
         handler.postDelayed(scanTimeoutRunnable, SCAN_TIMEOUT_MS)
-        Log.d(TAG, "BLE scan started")
+        Log.d(TAG, "BLE scan started (filterByService=$filterByService)")
     }
 
     fun stopScan() {
         handler.removeCallbacks(scanTimeoutRunnable)
+        synchronized(scanThrottleLock) { lastScanEmitMsByMac.clear() }
         if (!scanning) return
         scanning = false
         try {
@@ -498,10 +561,14 @@ class BoardBleManager(private val context: Context) {
                         activeOp = null
                         dropRemainingChunksOfCommandLocked(op.cmdId)
                         failAllPendingAcksLocked(IllegalStateException("BLE 写入命令失败"))
-                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 调用返回失败")
+                        handler.post {
+                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 调用返回失败")
+                        }
                         dispatchError("发送命令失败")
                         continue
                     }
+                    handler.removeCallbacks(gattOpTimeoutRunnable)
+                    handler.postDelayed(gattOpTimeoutRunnable, GATT_OP_TIMEOUT_MS)
                     return
                 }
                 is GattOp.WriteDesc -> {
@@ -518,6 +585,8 @@ class BoardBleManager(private val context: Context) {
                         handleDescriptorDispatchFailureLocked(op.targetGatt, failedStep)
                         continue
                     }
+                    handler.removeCallbacks(gattOpTimeoutRunnable)
+                    handler.postDelayed(gattOpTimeoutRunnable, GATT_OP_TIMEOUT_MS)
                     return
                 }
             }
@@ -538,9 +607,19 @@ class BoardBleManager(private val context: Context) {
                 handler.post { failConnection("无法订阅板子状态通知") }
             }
             SUB_STEP_CLIPBOARD -> {
+                clipboardCharacteristic?.let { clip ->
+                    runCatching { targetGatt.setCharacteristicNotification(clip, false) }
+                }
                 clipboardSubscribed = false
                 Log.w(TAG, "writeDescriptor(0x1237) failed, degrading to 1-way mode")
                 markReadyLocked(targetGatt)
+            }
+            SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
+                clipboardCharacteristic?.let { clip ->
+                    runCatching { targetGatt.setCharacteristicNotification(clip, false) }
+                }
+                clipboardSubscribed = false
+                publishState()
             }
             SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
                 clipboardSubscribed = false
@@ -582,34 +661,40 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    /** 必须在 gattLock 内调用 */
+    /** 必须在 gattLock 内调用（持久化与日志等 I/O 统一下沉到主线程异步执行，避免持锁阻塞 BLE 回调） */
     private fun markReadyLocked(connectedGatt: BluetoothGatt) {
         if (connectedGatt !== gatt) return
         handler.removeCallbacks(connectionTimeout)
+        handler.removeCallbacks(mtuFallbackRunnable)
         ready = true
         connecting = false
-        connectedAddress = connectedGatt.device.address
-        connectedDeviceName = try {
+        val addr = connectedGatt.device.address
+        val name = try {
             connectedGatt.device.name?.takeIf { it.isNotBlank() } ?: BOARD_NAME_HINT
         } catch (_: SecurityException) {
             BOARD_NAME_HINT
         }
+        connectedAddress = addr
+        connectedDeviceName = name
         pendingAddress = null
-        val addr = connectedAddress
-        if (!addr.isNullOrBlank()) {
-            context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
-                .edit()
-                .putString("board_address", addr)
-                .apply()
-            TerminalRegistry.saveAddressString(context, TerminalRegistry.byId(TerminalRegistry.ESP32_S3), addr)
-        }
+        val negotiatedMtu = mtu
+        val clipSub = clipboardSubscribed
         completeConnectWaiterLocked(true)
         publishState()
-        LogStore.append(
-            LogChannel.PHONE_BOARD,
-            LogLevel.OK,
-            "蓝牙链路就绪：$connectedDeviceName (MTU=$mtu，0x1237=${if (clipboardSubscribed) "双向已订阅" else "单向/未订阅"})"
-        )
+        handler.post {
+            if (!addr.isNullOrBlank()) {
+                context.getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("board_address", addr)
+                    .apply()
+                TerminalRegistry.saveAddressString(context, TerminalRegistry.byId(TerminalRegistry.ESP32_S3), addr)
+            }
+            LogStore.append(
+                LogChannel.PHONE_BOARD,
+                LogLevel.OK,
+                "蓝牙链路就绪：$name (MTU=$negotiatedMtu，0x1237=${if (clipSub) "双向已订阅" else "单向/未订阅"})"
+            )
+        }
         dispatchConnectionChanged(true)
     }
 
@@ -656,6 +741,8 @@ class BoardBleManager(private val context: Context) {
 
     /** 必须在 gattLock 内调用：完整清空 GATT 状态、写队列与挂起 ACK，杜绝重连卡死 */
     private fun resetConnectionFieldsLocked(cancelReason: String) {
+        handler.removeCallbacks(mtuFallbackRunnable)
+        handler.removeCallbacks(gattOpTimeoutRunnable)
         gatt = null
         cmdCharacteristic = null
         notifyCharacteristic = null
@@ -676,6 +763,7 @@ class BoardBleManager(private val context: Context) {
         pendingSubscribeStep = SUB_STEP_NONE
         gattOpBusy = false
         activeOp = null
+        servicesDiscoveryStarted = false
         gattOpQueue.clear()
         connectedAddress = null
         connectedDeviceName = null
@@ -738,7 +826,7 @@ class BoardBleManager(private val context: Context) {
             val filter: (String) -> Boolean = if (command.equals("DEBUG", ignoreCase = true)) {
                 { it.startsWith("DBG:") || it.startsWith("ERR") }
             } else {
-                { true }
+                { it == "OK" || it.startsWith("ERR") }
             }
             awaitSingleCommandAck(command, timeoutMs, filter)
         }
@@ -944,10 +1032,16 @@ class BoardBleManager(private val context: Context) {
         syncedKeyRolling = null
     }
 
+    private data class PipelineInFlight(
+        val index: Int,
+        val cmdId: Long,
+        val entry: PendingAck
+    )
+
     /**
      * BLE 滑动窗口流水线发送（默认 maxInFlight = 2）：
      * ESP32 键入第 i 批时，第 i+1 批已预存入板子 512KB PSRAM 缓冲，彻底消除批间与换行 BLE 往返停顿；
-     * 暂停时立即停止预喂并自然排空在途批次；急停或断连时立即取消全部挂起等待。
+     * 暂停时立即停止预喂并自然排空在途批次；急停或断连时立即取消全部挂起等待，并清理未发残片防止 ACK 错位。
      */
     suspend fun streamCommandsPipelined(
         commands: List<String>,
@@ -961,25 +1055,28 @@ class BoardBleManager(private val context: Context) {
     ) = commandMutex.withLock {
         if (commands.isEmpty()) return@withLock
         val window = maxInFlight.coerceIn(1, 3)
-        val inFlight = ArrayDeque<Pair<Int, PendingAck>>()
+        val inFlight = ArrayDeque<PipelineInFlight>()
         var nextSendIdx = 0
+        val ackFilter: (String) -> Boolean = { it == "OK" || it.startsWith("ERR") }
 
         fun enqueueNext() {
             val cmd = commands[nextSendIdx]
-            val entry = PendingAck(CompletableDeferred(), null)
-            val dispatched: Boolean
+            val entry = PendingAck(CompletableDeferred(), ackFilter)
+            val cmdId: Long
             synchronized(gattLock) {
                 if (!ready || cmdCharacteristic == null || gatt == null) {
                     error("外接键盘板未连接")
                 }
                 pendingCommandAcks.addLast(entry)
-                dispatched = enqueueSingleCommandLocked(cmd)
-                if (!dispatched) {
+                val pair = enqueueSingleCommandDeferredPumpLocked(cmd)
+                if (pair == null) {
                     pendingCommandAcks.remove(entry)
+                    error("发送命令失败：开发板未就绪")
                 }
+                cmdId = pair.first
+                pumpNextGattOpLocked()
             }
-            if (!dispatched) error("发送命令失败：开发板未就绪")
-            inFlight.addLast(nextSendIdx to entry)
+            inFlight.addLast(PipelineInFlight(nextSendIdx, cmdId, entry))
             nextSendIdx++
         }
 
@@ -990,10 +1087,10 @@ class BoardBleManager(private val context: Context) {
                 if (isPaused()) {
                     while (inFlight.isNotEmpty()) {
                         if (isCancelled()) throw CancellationException("Output stopped")
-                        val (idx, entry) = inFlight.removeFirst()
-                        val resp = withTimeout(timeoutMs) { entry.deferred.await() }
+                        val item = inFlight.removeFirst()
+                        val resp = withTimeout(timeoutMs) { item.entry.deferred.await() }
                         if (resp.startsWith("ERR")) error(resp)
-                        onCommandAck(idx)
+                        onCommandAck(item.index)
                     }
                     onPauseWait()
                     continue
@@ -1004,15 +1101,15 @@ class BoardBleManager(private val context: Context) {
                 }
 
                 if (inFlight.isNotEmpty()) {
-                    val (idx, entry) = inFlight.removeFirst()
+                    val item = inFlight.removeFirst()
                     val resp = try {
-                        withTimeout(timeoutMs) { entry.deferred.await() }
+                        withTimeout(timeoutMs) { item.entry.deferred.await() }
                     } catch (e: TimeoutCancellationException) {
                         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "等待开发板流水线响应超时 (${timeoutMs}ms)")
                         throw e
                     }
                     if (resp.startsWith("ERR")) error(resp)
-                    onCommandAck(idx)
+                    onCommandAck(item.index)
                     if (interBatchDelayMs > 0L && (nextSendIdx < commands.size || inFlight.isNotEmpty()) && !isCancelled()) {
                         delay(interBatchDelayMs)
                     }
@@ -1020,11 +1117,29 @@ class BoardBleManager(private val context: Context) {
             }
         } finally {
             if (inFlight.isNotEmpty()) {
+                val abortedCmdIds = HashSet<Long>(inFlight.size)
                 synchronized(gattLock) {
                     while (inFlight.isNotEmpty()) {
-                        val (_, entry) = inFlight.removeFirst()
-                        pendingCommandAcks.remove(entry)
-                        entry.deferred.cancel(CancellationException("Pipeline aborted"))
+                        val item = inFlight.removeFirst()
+                        abortedCmdIds += item.cmdId
+                        pendingCommandAcks.remove(item.entry)
+                        item.entry.deferred.cancel(CancellationException("Pipeline aborted"))
+                    }
+                    val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
+                    val kept = gattOpQueue.filterNot { op ->
+                        op is GattOp.WriteChar && op.cmdId in abortedCmdIds && op.cmdId != activeCmdId
+                    }
+                    gattOpQueue.clear()
+                    kept.forEach { gattOpQueue.addLast(it) }
+                    // 若非主动 stopOutput 触发（如超时或错误），向板子补发 STOP 清空残留缓冲防下次 ACK 错位
+                    val currentGatt = gatt
+                    val characteristic = cmdCharacteristic
+                    if (ready && !isCancelled() && currentGatt != null && characteristic != null) {
+                        val stopId = cmdSeq.getAndIncrement()
+                        gattOpQueue.addLast(
+                            GattOp.WriteChar(currentGatt, characteristic, "\nSTOP\n".toByteArray(Charsets.UTF_8), stopId)
+                        )
+                        pumpNextGattOpLocked()
                     }
                 }
             }
@@ -1048,7 +1163,7 @@ class BoardBleManager(private val context: Context) {
         val utf8 = text.toByteArray(Charsets.UTF_8)
         if (utf8.isEmpty()) return@withLock "OK:PASTED"
         if (utf8.size > 32 * 1024) return@withLock "ERR:PASTE_TOO_LARGE"
-        val crc = crc16Ccitt(utf8)
+        val crc = Crc16Ccitt.compute(utf8)
         val beginCmd = String.format(
             Locale.US,
             "PASTE_BEGIN:%d:%04X:%d",
@@ -1130,25 +1245,10 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    private fun crc16Ccitt(data: ByteArray): Int {
-        var crc = 0xFFFF
-        for (b in data) {
-            crc = crc xor ((b.toInt() and 0xFF) shl 8)
-            repeat(8) {
-                crc = if ((crc and 0x8000) != 0) {
-                    ((crc shl 1) xor 0x1021) and 0xFFFF
-                } else {
-                    (crc shl 1) and 0xFFFF
-                }
-            }
-        }
-        return crc
-    }
-
     private suspend fun awaitSingleCommandAck(
         command: String,
         timeoutMs: Long,
-        accept: (String) -> Boolean = { true }
+        accept: (String) -> Boolean = { it == "OK" || it.startsWith("ERR") }
     ): String {
         val entry = PendingAck(CompletableDeferred(), accept)
         val dispatched: Boolean
@@ -1310,6 +1410,18 @@ class BoardBleManager(private val context: Context) {
     private val scanCallback = object : android.bluetooth.le.ScanCallback() {
         override fun onScanResult(callbackType: Int, result: android.bluetooth.le.ScanResult) {
             val device = result.device
+            val mac = device.address ?: return
+            val now = SystemClock.elapsedRealtime()
+            val shouldEmit = synchronized(scanThrottleLock) {
+                val prev = lastScanEmitMsByMac[mac]
+                if (prev == null || now - prev >= SCAN_THROTTLE_PER_MAC_MS) {
+                    lastScanEmitMsByMac[mac] = now
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!shouldEmit) return
             val record = result.scanRecord
             val name = record?.deviceName
                 ?: try { device.name } catch (_: SecurityException) { null }
@@ -1349,9 +1461,16 @@ class BoardBleManager(private val context: Context) {
             }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.d(TAG, "Connected, requesting high priority + MTU")
+                synchronized(gattLock) { servicesDiscoveryStarted = false }
                 runCatching { callbackGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
                 LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，启用高速连接间隔并请求 MTU=247")
-                if (!callbackGatt.requestMtu(247)) callbackGatt.discoverServices()
+                if (callbackGatt.requestMtu(247)) {
+                    handler.removeCallbacks(mtuFallbackRunnable)
+                    handler.postDelayed(mtuFallbackRunnable, MTU_FALLBACK_DELAY_MS)
+                } else {
+                    synchronized(gattLock) { servicesDiscoveryStarted = true }
+                    callbackGatt.discoverServices()
+                }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.removeCallbacks(connectionTimeout)
                 synchronized(gattLock) {
@@ -1377,15 +1496,25 @@ class BoardBleManager(private val context: Context) {
         }
 
         override fun onMtuChanged(callbackGatt: BluetoothGatt, mtu: Int, status: Int) {
-            val isCurrent = synchronized(gattLock) { callbackGatt === gatt }
-            if (!isCurrent) return
-            this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 20
+            handler.removeCallbacks(mtuFallbackRunnable)
+            val shouldDiscover = synchronized(gattLock) {
+                if (callbackGatt !== gatt) return
+                this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 20
+                if (servicesDiscoveryStarted) {
+                    false
+                } else {
+                    servicesDiscoveryStarted = true
+                    true
+                }
+            }
             LogStore.append(
                 LogChannel.PHONE_BOARD,
                 if (status == BluetoothGatt.GATT_SUCCESS) LogLevel.INFO else LogLevel.WARN,
-                "MTU 协商结果：mtu=${this@BoardBleManager.mtu} (status=$status)，开始发现 GATT 服务"
+                "MTU 协商结果：mtu=${this@BoardBleManager.mtu} (status=$status)${if (shouldDiscover) "，开始发现 GATT 服务" else ""}"
             )
-            callbackGatt.discoverServices()
+            if (shouldDiscover) {
+                callbackGatt.discoverServices()
+            }
         }
 
         override fun onServicesDiscovered(callbackGatt: BluetoothGatt, status: Int) {
@@ -1472,6 +1601,7 @@ class BoardBleManager(private val context: Context) {
             var writeErr = false
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
+                handler.removeCallbacks(gattOpTimeoutRunnable)
                 val finished = activeOp as? GattOp.WriteChar
                 gattOpBusy = false
                 activeOp = null
@@ -1496,8 +1626,10 @@ class BoardBleManager(private val context: Context) {
             status: Int
         ) {
             var failMsg: String? = null
+            var logEntry: Pair<LogLevel, String>? = null
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
+                handler.removeCallbacks(gattOpTimeoutRunnable)
                 val step = pendingSubscribeStep
                 pendingSubscribeStep = SUB_STEP_NONE
                 gattOpBusy = false
@@ -1506,7 +1638,7 @@ class BoardBleManager(private val context: Context) {
                 when (step) {
                     SUB_STEP_STATUS -> {
                         if (status == BluetoothGatt.GATT_SUCCESS) {
-                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1236 状态回报通道订阅成功")
+                            logEntry = LogLevel.OK to "0x1236 状态回报通道订阅成功"
                             subscribeClipboardIfPresentLocked(callbackGatt)
                         } else {
                             failMsg = "启用板子状态通知失败: $status"
@@ -1516,28 +1648,35 @@ class BoardBleManager(private val context: Context) {
                         if (status == BluetoothGatt.GATT_SUCCESS) {
                             clipboardSubscribed = true
                             Log.i(TAG, "Subscribed bidirectional clipboard char 0x1237")
-                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "0x1237 双向剪贴板通道订阅成功")
+                            logEntry = LogLevel.OK to "0x1237 双向剪贴板通道订阅成功"
                         } else {
+                            clipboardCharacteristic?.let { clip ->
+                                runCatching { callbackGatt.setCharacteristicNotification(clip, false) }
+                            }
                             clipboardSubscribed = false
                             Log.w(TAG, "Failed to subscribe clipboard char 0x1237 (status=$status), continuing in 1-way keyboard mode")
-                            LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "0x1237 订阅失败 (status=$status)，降级为单向键盘模式")
+                            logEntry = LogLevel.WARN to "0x1237 订阅失败 (status=$status)，降级为单向键盘模式"
                         }
                         markReadyLocked(callbackGatt)
                     }
                     SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
-                        clipboardSubscribed = (status == BluetoothGatt.GATT_SUCCESS)
+                        if (status == BluetoothGatt.GATT_SUCCESS) {
+                            clipboardSubscribed = true
+                            logEntry = LogLevel.OK to "动态开启 0x1237 订阅：成功"
+                        } else {
+                            clipboardCharacteristic?.let { clip ->
+                                runCatching { callbackGatt.setCharacteristicNotification(clip, false) }
+                            }
+                            clipboardSubscribed = false
+                            logEntry = LogLevel.ERROR to "动态开启 0x1237 订阅：失败 (status=$status)"
+                        }
                         Log.i(TAG, "Dynamic subscribe 0x1237 result=$clipboardSubscribed status=$status")
-                        LogStore.append(
-                            LogChannel.PHONE_BOARD,
-                            if (clipboardSubscribed) LogLevel.OK else LogLevel.ERROR,
-                            "动态开启 0x1237 订阅：${if (clipboardSubscribed) "成功" else "失败 (status=$status)"}"
-                        )
                         publishState()
                     }
                     SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
                         clipboardSubscribed = false
                         Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
-                        LogStore.append(LogChannel.PHONE_BOARD, LogLevel.INFO, "动态退订 0x1237（已切为纯单向，status=$status）")
+                        logEntry = LogLevel.INFO to "动态退订 0x1237（已切为纯单向，status=$status）"
                         publishState()
                     }
                     else -> {
@@ -1548,6 +1687,7 @@ class BoardBleManager(private val context: Context) {
                 }
                 pumpNextGattOpLocked()
             }
+            logEntry?.let { (level, msg) -> LogStore.append(LogChannel.PHONE_BOARD, level, msg) }
             failMsg?.let { failConnection(it) }
         }
     }

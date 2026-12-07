@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -1831,8 +1832,8 @@ object PatientNotesStore {
 
     private fun loadFromDiskLocked(context: Context): List<PatientRecord> {
         val file = File(context.filesDir, FILE_NAME)
-        if (!file.exists()) return emptyList()
         return try {
+            // 直接通过 AtomicFile.readFully() 读取，确保中断落盘后的 .bak 自动恢复机制生效
             val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
             val root = JSONArray(raw)
             val parsed = buildList {
@@ -1928,6 +1929,9 @@ object PatientNotesStore {
             }
             _loadError.value = null
             parsed
+        } catch (_: FileNotFoundException) {
+            _loadError.value = null
+            emptyList()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load patient records, preserving backup", e)
             val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")

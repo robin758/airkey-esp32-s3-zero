@@ -674,6 +674,32 @@ fun LiteWorkspaceDialogsHost(
                 )
             }
 
+            is PendingAiFillConfirm.BlockConflict -> {
+                AlertDialog(
+                    onDismissRequest = { vm.pendingAiFillConfirm = null },
+                    title = { Text("「${req.blockTitle}」期间已被手改") },
+                    text = {
+                        Text("AI 处理期间检测到您修改了该分块（当前 ${req.manualContent.length} 字，AI 结果 ${req.aiResult.length} 字）。为防止丢失手改，请选择保留手改或采用 AI 结果（采用后仍可一键撤销）。")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            vm.pendingAiFillConfirm = null
+                            vm.applyConflictAiBlockResult(context, req, onShowToast)
+                        }) {
+                            Text("采用 AI 结果", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            vm.pendingAiFillConfirm = null
+                            onShowToast("已保留您的手改内容", false)
+                        }) {
+                            Text("保留手改")
+                        }
+                    }
+                )
+            }
+
             is PendingAiFillConfirm.AdmissionParse,
             is PendingAiFillConfirm.FirstCourseGenerate -> {
                 val (titleText, bodyText) = when (req) {
@@ -757,6 +783,45 @@ fun LiteWorkspaceDialogsHost(
                 )
             }
         }
+    }
+
+    vm.pendingTemplateImportPreview?.let { preview ->
+        val conflictList = preview.conflictingDeptNames.take(4).joinToString("、") +
+            if (preview.conflictingDeptNames.size > 4) " 等 ${preview.conflictingDeptNames.size} 个科室" else ""
+        AlertDialog(
+            onDismissRequest = { vm.pendingTemplateImportPreview = null },
+            title = { Text("导入模板与现有科室冲突") },
+            text = {
+                Text("待导入的 ${preview.departments.size} 个科室中，以下科室已存在：$conflictList。\n请选择「另存为副本」保留现有模板，或「覆盖同名科室」。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.confirmTemplateImport(
+                        context,
+                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.COPY_AS_NEW,
+                        onShowToast
+                    )
+                }) {
+                    Text("另存为副本", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { vm.pendingTemplateImportPreview = null }) {
+                        Text("取消")
+                    }
+                    TextButton(onClick = {
+                        vm.confirmTemplateImport(
+                            context,
+                            com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE,
+                            onShowToast
+                        )
+                    }) {
+                        Text("覆盖同名", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        )
     }
 
     if (vm.showClearInboxConfirm) {

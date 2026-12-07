@@ -63,8 +63,9 @@ object AiPolishClient {
     private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
     private val SUFFIX_COMPLETIONS_REGEX = Regex("/chat/completions$", RegexOption.IGNORE_CASE)
-    private val REASONER_MODEL_REGEX = Regex("(?i)(reasoner|\\br1\\b|qwq|o1|o3)")
+    private val REASONER_MODEL_REGEX = Regex("(?i)(reasoner|\\br1\\b|qwq|\\bo1\\b|\\bo3\\b|\\bo4\\b)")
     private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>\\s*")
+    private val FENCED_JSON_REGEX = Regex("(?is)```(?:json)?\\s*(\\{.*?\\})\\s*```")
     private val REFERENCE_EXAMPLE_REGEX = Regex("(?s)\\n?(?:参考范例|参考示例|多科示例)[：:].*$")
     private val TRAILING_TEMPLATE_NOTE_REGEX = Regex("（(?:若有|未婚|异常阳性体征|外科/专科|如有).*?）")
     private val UI_ACTION_HINT_REGEX = Regex("（(?:支持一键|可一键|全科通用，支持一键)[^）]*）")
@@ -107,17 +108,46 @@ object AiPolishClient {
         return if (clean.endsWith("/models", ignoreCase = true)) clean else "$clean/models"
     }
 
+    internal fun isReasonerModelName(model: String): Boolean =
+        REASONER_MODEL_REGEX.containsMatchIn(model)
+
+    internal fun hostMatchesSuffix(endpoint: String, domain: String): Boolean {
+        val host = runCatching { URL(endpoint).host.lowercase() }.getOrDefault("")
+        if (host.isBlank()) return false
+        val target = domain.lowercase()
+        return host == target || host.endsWith(".$target")
+    }
+
+    internal fun validateApiKeyHeader(rawKey: String): String {
+        val trimmed = rawKey.trim()
+        if (trimmed.isEmpty()) {
+            throw IllegalStateException("请先填入 API Key")
+        }
+        if (trimmed.any { it == '\r' || it == '\n' || it.code < 0x20 || it.code == 0x7F }) {
+            throw IllegalStateException("API Key 包含非法换行或控制字符，请重新粘贴")
+        }
+        return trimmed
+    }
+
     private fun openValidatedHttpConnection(endpoint: String): HttpURLConnection {
         val parsed = runCatching { URL(endpoint) }.getOrElse {
             throw IllegalStateException("Base URL 格式无效，请以 https:// 开头")
         }
         val proto = parsed.protocol.lowercase()
-        if (proto != "https" && proto != "http") {
-            throw IllegalStateException("仅支持 https:// 或 http:// 协议接口地址")
+        if (proto == "http") {
+            throw IllegalStateException("Android 禁止明文 HTTP，请改用 https:// 开头的接口地址")
+        }
+        if (proto != "https") {
+            throw IllegalStateException("仅支持 https:// 协议接口地址")
+        }
+        if (parsed.host.isNullOrBlank()) {
+            throw IllegalStateException("Base URL 缺少有效主机名，请检查接口地址")
         }
         val rawConn = parsed.openConnection()
-        return rawConn as? HttpURLConnection
+        val conn = rawConn as? HttpURLConnection
             ?: throw IllegalStateException("无法创建 HTTP 连接，请检查 Base URL")
+        conn.instanceFollowRedirects = false
+        return conn
     }
 
     /** 读取响应体并限制最大字节数防止异常大响应 OOM */
@@ -166,6 +196,7 @@ object AiPolishClient {
             return Result.failure(IllegalStateException("请先填入 API Key 后再获取模型列表"))
         }
         return try {
+            val cleanKey = validateApiKeyHeader(apiKey)
             val models = runCancellableHttp { connRef ->
                 val endpoint = resolveModelsUrl(baseUrl)
                 val conn = openValidatedHttpConnection(endpoint).apply {
@@ -174,10 +205,13 @@ object AiPolishClient {
                     readTimeout = 20_000
                     doInput = true
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+                    setRequestProperty("Authorization", "Bearer $cleanKey")
                 }
                 connRef.set(conn)
                 val code = conn.responseCode
+                if (code in 300..399) {
+                    throw IllegalStateException("接口返回重定向 (HTTP $code)，请填写最终 https:// 接口地址")
+                }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val rawResp = readStreamLimited(stream)
 
@@ -1236,16 +1270,20 @@ object AiPolishClient {
         }
     }
 
-    private fun stripThinkingTags(raw: String): String {
+    internal fun stripThinkingTags(raw: String): String {
         var text = THINK_BLOCK_REGEX.replace(raw, "").trim()
-        // 若存在未闭合的 <think> 且后面无闭合标签，避免正文被截空，仅移除起始标签行
         if (text.contains("</think>", ignoreCase = true)) {
             text = text.substringAfterLast("</think>").trim()
+        }
+        val unclosedIdx = text.indexOf("<think>", ignoreCase = true)
+        if (unclosedIdx >= 0) {
+            // 未闭合的 <think> 说明模型被截断在思考阶段，丢弃其后全部思维链，杜绝泄露进病历
+            text = text.substring(0, unclosedIdx).trim()
         }
         return text
     }
 
-    private fun cleanPlainAiText(raw: String): String =
+    internal fun cleanPlainAiText(raw: String): String =
         stripSimpleMarkdown(stripThinkingTags(raw))
 
     private fun extractFirstBalancedJsonObject(text: String): String? {
@@ -1284,14 +1322,16 @@ object AiPolishClient {
         return null
     }
 
-    private fun parseJsonBlockMap(raw: String, keyTitlePairs: List<Pair<String, String>>): Map<String, String> {
-        val cleaned = stripThinkingTags(raw)
+    internal fun parseJsonBlockMap(raw: String, keyTitlePairs: List<Pair<String, String>>): Map<String, String> {
+        val stripped = stripThinkingTags(raw)
+        val fencedSlice = FENCED_JSON_REGEX.find(stripped)?.groupValues?.getOrNull(1)?.trim()
+        val cleaned = stripped
             .removePrefix("```json")
             .removePrefix("```JSON")
             .removePrefix("```")
             .removeSuffix("```")
             .trim()
-        val jsonSlice = extractFirstBalancedJsonObject(cleaned) ?: return emptyMap()
+        val jsonSlice = fencedSlice ?: extractFirstBalancedJsonObject(cleaned) ?: return emptyMap()
         val obj = JSONObject(jsonSlice)
         val result = linkedMapOf<String, String>()
         keyTitlePairs.forEach { (key, title) ->
@@ -1349,7 +1389,8 @@ object AiPolishClient {
             maxTokens = maxTokens,
             readTimeoutMs = readTimeoutMs,
             includeThinkingParams = includeThinking,
-            includeResponseFormat = expectJsonObject
+            includeResponseFormat = expectJsonObject,
+            expectJsonObject = expectJsonObject
         )
         if (firstAttempt.isSuccess) return firstAttempt
 
@@ -1365,7 +1406,8 @@ object AiPolishClient {
                 maxTokens = maxTokens,
                 readTimeoutMs = readTimeoutMs,
                 includeThinkingParams = false,
-                includeResponseFormat = false
+                includeResponseFormat = false,
+                expectJsonObject = expectJsonObject
             )
         }
         return firstAttempt
@@ -1379,14 +1421,16 @@ object AiPolishClient {
         maxTokens: Int?,
         readTimeoutMs: Int,
         includeThinkingParams: Boolean,
-        includeResponseFormat: Boolean
+        includeResponseFormat: Boolean,
+        expectJsonObject: Boolean
     ): Result<String> {
         return try {
+            val cleanKey = validateApiKeyHeader(config.apiKey)
             val content = runCancellableHttp { connRef ->
                 val endpoint = resolveCompletionsUrl(config.baseUrl)
-                val isReasonerModel = REASONER_MODEL_REGEX.containsMatchIn(config.model)
-                val isDeepSeekHost = config.baseUrl.contains("deepseek.com", ignoreCase = true)
-                val isDashScopeHost = config.baseUrl.contains("dashscope.aliyuncs.com", ignoreCase = true)
+                val isReasonerModel = isReasonerModelName(config.model)
+                val isDeepSeekHost = hostMatchesSuffix(endpoint, "deepseek.com")
+                val isDashScopeHost = hostMatchesSuffix(endpoint, "dashscope.aliyuncs.com")
                 val thinkingActive = includeThinkingParams &&
                     config.thinkingEffort != ThinkingEffort.DEFAULT &&
                     config.thinkingEffort != ThinkingEffort.NONE
@@ -1430,7 +1474,7 @@ object AiPolishClient {
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Authorization", "Bearer ${config.apiKey.trim()}")
+                    setRequestProperty("Authorization", "Bearer $cleanKey")
                 }
                 connRef.set(conn)
                 conn.outputStream.use { os ->
@@ -1439,6 +1483,9 @@ object AiPolishClient {
                 }
 
                 val code = conn.responseCode
+                if (code in 300..399) {
+                    throw HttpStatusException(code, "接口返回重定向 (HTTP $code)，请填写最终 https:// 接口地址")
+                }
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream
                 val rawResp = readStreamLimited(stream)
 
@@ -1458,8 +1505,16 @@ object AiPolishClient {
                 if (text.isEmpty()) {
                     throw IllegalStateException("AI 返回正文为空，请重试或更换模型")
                 }
-                if (finishReason == "length" && includeResponseFormat) {
-                    throw IllegalStateException("AI 输出被长度上限截断，导致结构不完整，请精简输入或切换长输出模型")
+                if (stripThinkingTags(text).isEmpty()) {
+                    throw IllegalStateException("AI 思考过程未输出正文（可能被长度截断），请重试或降低思考强度")
+                }
+                if (finishReason == "length") {
+                    if (expectJsonObject) {
+                        throw IllegalStateException("AI 输出被长度上限截断，导致结构不完整，请精简输入或切换长输出模型")
+                    }
+                    if (maxTokens == null || maxTokens >= 128) {
+                        return@runCancellableHttp "$text\n\n【提示：AI 输出触及长度上限，末尾可能不完整，请核对】"
+                    }
                 }
                 text
             }

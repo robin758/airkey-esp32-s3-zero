@@ -277,6 +277,7 @@ class TypingEngine(
                 releaseAll()
                 return@withLock
             }
+            var prevAsciiKey = 0
             for (rawCp in cps) {
                 control?.checkpoint()
                 val cp = if (sanitizeMode(unicodeMode) == MODE_GBK && rawCp >= 0x80 && gbkValue(rawCp) == null) {
@@ -288,16 +289,24 @@ class TypingEngine(
                     waitAfterAltBeforePlainLocked()
                     queue(0, HidKeys.KEY_RETURN, KEY_DOWN_MS, control)
                     queue(0, 0, CHAR_GAP_MS, control)
+                    prevAsciiKey = 0
                 } else if (cp < 0x80) {
                     val hit = asciiToHid(cp.toChar())
                     if (hit != null) {
                         waitAfterAltBeforePlainLocked()
+                        if (prevAsciiKey == hit.second) {
+                            // 同键连续敲击（如 ll / 00）补足最小释放间隔，避免蓝牙 HID 合帧吞字
+                            delay(maxOf(scaled(KEY_UP_MS), 4L))
+                        }
                         queue(hit.first, hit.second, KEY_DOWN_MS, control)
                         queue(0, 0, CHAR_GAP_MS, control)
+                        prevAsciiKey = hit.second
                     } else {
+                        prevAsciiKey = 0
                         typeUnicodeLocked(cp, control)
                     }
                 } else {
+                    prevAsciiKey = 0
                     typeUnicodeLocked(cp, control)
                 }
                 sent++
@@ -373,19 +382,13 @@ class TypingEngine(
         delay(maxOf(scaled(KEY_UP_MS), 14L))
     }
 
-    private fun crc16Ccitt(data: ByteArray): Int {
-        var crc = 0xFFFF
-        for (b in data) {
-            crc = crc xor ((b.toInt() and 0xFF) shl 8)
-            for (bit in 0 until 8) {
-                crc = if ((crc and 0x8000) != 0) {
-                    ((crc shl 1) xor 0x1021) and 0xFFFF
-                } else {
-                    (crc shl 1) and 0xFFFF
-                }
-            }
-        }
-        return crc
+    internal fun encodeHookPayload(utf8: ByteArray): String {
+        val crc = Crc16Ccitt.compute(utf8)
+        val raw = ByteArray(utf8.size + 2)
+        System.arraycopy(utf8, 0, raw, 0, utf8.size)
+        raw[utf8.size] = ((crc ushr 8) and 0xFF).toByte()
+        raw[utf8.size + 1] = (crc and 0xFF).toByte()
+        return hookBase32Encode(raw)
     }
 
     private fun hookBase32Encode(data: ByteArray): String {
@@ -414,35 +417,49 @@ class TypingEngine(
         else -> 0
     }
 
+    private fun sendRawKeyBestEffort(key: Int) {
+        runCatching {
+            val press = ByteArray(8)
+            press[2] = key.toByte()
+            send(press)
+            send(ByteArray(8))
+        }
+    }
+
     /** 跨平台纯键盘钩子协议：F19 + Base32(UTF-8 + CRC16-BE) + F20（全程无修饰键，无视 CapsLock/输入法） */
     private suspend fun typeHookChunkLocked(utf8: ByteArray, control: TextOutputControl?) {
         if (utf8.isEmpty()) return
         waitAfterAltBeforePlainLocked()
-        val crc = crc16Ccitt(utf8)
-        val raw = ByteArray(utf8.size + 2)
-        System.arraycopy(utf8, 0, raw, 0, utf8.size)
-        raw[utf8.size] = ((crc ushr 8) and 0xFF).toByte()
-        raw[utf8.size + 1] = (crc and 0xFF).toByte()
-        val encoded = hookBase32Encode(raw)
-
-        queue(0, HidKeys.KEY_F19, KEY_DOWN_MS, control)
-        queue(0, 0, KEY_UP_MS, control)
-        var prevKey = 0
-        for (ch in encoded) {
-            control?.checkpoint()
-            val key = hookBase32ToKey(ch)
-            if (key == 0) continue
-            if (prevKey == key) {
-                delay(scaled(KEY_UP_MS) + 2L)
-            }
-            queue(0, key, KEY_DOWN_MS, control)
+        val encoded = encodeHookPayload(utf8)
+        var f19Sent = false
+        var f20Sent = false
+        try {
+            queue(0, HidKeys.KEY_F19, KEY_DOWN_MS, control)
+            f19Sent = true
             queue(0, 0, KEY_UP_MS, control)
-            prevKey = key
+            var prevKey = 0
+            for (ch in encoded) {
+                control?.checkpoint()
+                val key = hookBase32ToKey(ch)
+                if (key == 0) continue
+                if (prevKey == key) {
+                    delay(scaled(KEY_UP_MS) + 2L)
+                }
+                queue(0, key, KEY_DOWN_MS, control)
+                queue(0, 0, KEY_UP_MS, control)
+                prevKey = key
+            }
+            control?.checkpoint()
+            queue(0, HidKeys.KEY_F20, KEY_DOWN_MS, control)
+            f20Sent = true
+            queue(0, 0, KEY_UP_MS, control)
+            delay(8L)
+        } finally {
+            // 急停或异常中断时尽力补发收尾 F20，让电脑端钩子状态机立刻退出帧缓冲而非持续吞键
+            if (f19Sent && !f20Sent) {
+                sendRawKeyBestEffort(HidKeys.KEY_F20)
+            }
         }
-        control?.checkpoint()
-        queue(0, HidKeys.KEY_F20, KEY_DOWN_MS, control)
-        queue(0, 0, KEY_UP_MS, control)
-        delay(8L)
     }
 
     private suspend fun altHoldKeyLocked(key: Int, prevKey: Int, control: TextOutputControl?): Int {

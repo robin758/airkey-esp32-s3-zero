@@ -1,7 +1,9 @@
 package com.hidble.phonekeyboard.clinical
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import java.security.KeyStore
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -265,6 +268,12 @@ object AiPolishStore {
     private var initialized = false
     private val _config = MutableStateFlow(AiPolishConfig())
     val config: StateFlow<AiPolishConfig> = _config.asStateFlow()
+    private val _keyStoreWarning = MutableStateFlow<String?>(null)
+    val keyStoreWarning: StateFlow<String?> = _keyStoreWarning.asStateFlow()
+
+    fun clearKeyStoreWarning() {
+        _keyStoreWarning.value = null
+    }
 
     fun initialize(context: Context) {
         val app = context.applicationContext
@@ -311,11 +320,11 @@ object AiPolishStore {
                 if (prefs.contains(key)) prefs.getString(key, "").orEmpty() else defaultValue
 
             val rawSavedKey = prefs.getString(KEY_API_KEY, "").orEmpty()
-            val decodedKey = decryptApiKey(rawSavedKey)
+            val decodedKey = decryptApiKey(rawSavedKey, prefs)
             // 自动将旧版明文 API Key 无感升级为 Android Keystore AES-GCM 密文存储
             if (rawSavedKey.isNotEmpty() && !rawSavedKey.startsWith(ENC_PREFIX) && decodedKey.isNotEmpty()) {
                 val encrypted = encryptApiKey(decodedKey)
-                if (encrypted.startsWith(ENC_PREFIX)) {
+                if (encrypted != null && encrypted.startsWith(ENC_PREFIX)) {
                     prefs.edit().putString(KEY_API_KEY, encrypted).apply()
                 }
             }
@@ -346,7 +355,8 @@ object AiPolishStore {
         return _config.value
     }
 
-    fun save(context: Context, next: AiPolishConfig) {
+    /** 保存 AI 配置；若系统 Keystore 加密失败则拒绝明文落盘 API Key 并返回 false（错误详情写入 keyStoreWarning） */
+    fun save(context: Context, next: AiPolishConfig): Boolean {
         val app = context.applicationContext
         initialize(app)
         val clean = next.copy(
@@ -367,12 +377,16 @@ object AiPolishStore {
             cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
         synchronized(lock) {
+            val encryptedKey: String? = if (clean.apiKey.isEmpty()) {
+                ""
+            } else {
+                encryptApiKey(clean.apiKey)
+            }
             val arr = JSONArray()
             clean.cachedModels.forEach(arr::put)
-            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val editor = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_BASE_URL, clean.baseUrl)
-                .putString(KEY_API_KEY, encryptApiKey(clean.apiKey))
                 .putString(KEY_MODEL, clean.model)
                 .putString(KEY_THINKING_EFFORT, clean.thinkingEffort.id)
                 .putString(KEY_SYSTEM_PROMPT, clean.systemPrompt)
@@ -389,8 +403,15 @@ object AiPolishStore {
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
                 .putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true)
-                .apply()
+            if (encryptedKey != null) {
+                editor.putString(KEY_API_KEY, encryptedKey)
+                _keyStoreWarning.value = null
+            } else {
+                _keyStoreWarning.value = "系统安全密钥库异常，API Key 未能加密保存（已拒绝明文落盘），请重试保存"
+            }
+            editor.apply()
             _config.value = clean
+            return encryptedKey != null
         }
     }
 
@@ -424,53 +445,96 @@ object AiPolishStore {
             .apply()
     }
 
-    private fun getOrCreateKeystoreSecret(): SecretKey? = runCatching {
-        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-        (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return@runCatching it }
-        val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-        val spec = KeyGenParameterSpec.Builder(
-            KEYSTORE_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        keyGen.init(spec)
-        keyGen.generateKey()
-    }.onFailure {
-        Log.w(TAG, "AndroidKeyStore unavailable, falling back gracefully", it)
-    }.getOrNull()
+    private fun getOrCreateKeystoreSecret(retryOnInvalid: Boolean = true): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            try {
+                (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey)?.let { return it }
+            } catch (e: UnrecoverableKeyException) {
+                if (retryOnInvalid) {
+                    Log.w(TAG, "Keystore entry unrecoverable, recreating alias", e)
+                    runCatching { ks.deleteEntry(KEYSTORE_ALIAS) }
+                    return getOrCreateKeystoreSecret(retryOnInvalid = false)
+                }
+                throw e
+            } catch (e: KeyPermanentlyInvalidatedException) {
+                if (retryOnInvalid) {
+                    Log.w(TAG, "Keystore key permanently invalidated, recreating alias", e)
+                    runCatching { ks.deleteEntry(KEYSTORE_ALIAS) }
+                    return getOrCreateKeystoreSecret(retryOnInvalid = false)
+                }
+                throw e
+            }
+            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            keyGen.init(spec)
+            keyGen.generateKey()
+        } catch (e: Exception) {
+            Log.w(TAG, "AndroidKeyStore unavailable", e)
+            null
+        }
+    }
 
-    private fun encryptApiKey(plain: String): String {
+    /** 使用 AndroidKeyStore AES-256-GCM 加密 API Key；失败返回 null，绝不静默降级明文落盘 */
+    private fun encryptApiKey(plain: String, retryOnInvalid: Boolean = true): String? {
         if (plain.isEmpty()) return ""
-        val key = getOrCreateKeystoreSecret() ?: return plain
-        return runCatching {
+        val key = getOrCreateKeystoreSecret(retryOnInvalid = retryOnInvalid) ?: return null
+        return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             val ctB64 = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             "$ENC_PREFIX$ivB64:$ctB64"
-        }.onFailure {
-            Log.w(TAG, "Encrypt API key failed, preserving input", it)
-        }.getOrDefault(plain)
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            if (retryOnInvalid) {
+                Log.w(TAG, "Encrypt failed due to invalidated key, recreating and retrying", e)
+                runCatching {
+                    KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }.deleteEntry(KEYSTORE_ALIAS)
+                }
+                encryptApiKey(plain, retryOnInvalid = false)
+            } else {
+                Log.w(TAG, "Encrypt API key failed after key recreate", e)
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Encrypt API key failed", e)
+            null
+        }
     }
 
-    private fun decryptApiKey(stored: String): String {
+    private fun decryptApiKey(stored: String, prefs: SharedPreferences? = null): String {
         if (stored.isEmpty()) return ""
         if (!stored.startsWith(ENC_PREFIX)) return stored
         val body = stored.removePrefix(ENC_PREFIX)
         val sep = body.indexOf(':')
-        if (sep <= 0) return ""
-        val key = getOrCreateKeystoreSecret() ?: return ""
-        return runCatching {
+        if (sep <= 0) {
+            prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _keyStoreWarning.value = "已保存的 API Key 密文格式损坏，已清理，请重新输入并保存"
+            return ""
+        }
+        val key = getOrCreateKeystoreSecret()
+        if (key == null) {
+            _keyStoreWarning.value = "系统安全密钥库暂时不可用，无法解密已保存的 API Key，请重新输入"
+            return ""
+        }
+        return try {
             val iv = Base64.decode(body.substring(0, sep), Base64.NO_WRAP)
             val ct = Base64.decode(body.substring(sep + 1), Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)
-        }.onFailure {
-            Log.w(TAG, "Decrypt API key failed", it)
-        }.getOrDefault("")
+        } catch (e: Exception) {
+            Log.w(TAG, "Decrypt API key failed, clearing invalid ciphertext", e)
+            prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _keyStoreWarning.value = "已保存的 API Key 密文已失效（可能是系统安全存储重置），已清理，请重新输入并保存"
+            ""
+        }
     }
 }

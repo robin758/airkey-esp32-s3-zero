@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
@@ -22,6 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
+import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
@@ -48,6 +52,7 @@ object PcClipboardStore {
     private const val HISTORY_FILE_NAME = "airkey_clipboard_history_v1.json"
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
+    private const val KEY_HIDE_NOTIF_PREVIEW = "pc_clip_hide_notif_preview"
     private const val KEY_INSTANT_PASTE_ENABLED = "pc_instant_paste_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
     private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
@@ -77,7 +82,11 @@ object PcClipboardStore {
     const val NOTIFICATION_CHANNEL_ID = "airkey_pc_clipboard"
     private const val NOTIFICATION_ID = 4201
     const val EXTRA_COPY_CLIPBOARD_ID = "extra_copy_clipboard_id"
-    const val EXTRA_COPY_CLIPBOARD_TEXT = "extra_copy_clipboard_text"
+    const val EXTRA_COPY_CLIPBOARD_NONCE = "extra_copy_clipboard_nonce"
+    private val processNotifNonce: String = UUID.randomUUID().toString()
+
+    fun isValidNotificationNonce(nonce: String?): Boolean =
+        !nonce.isNullOrEmpty() && nonce == processNotifNonce
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
@@ -153,6 +162,21 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_AUTO_COPY_ENABLED, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 后台收到电脑剪贴板通知时隐藏正文预览（防诊室桌面旁观者窥屏） */
+    fun isNotifPreviewHidden(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_HIDE_NOTIF_PREVIEW, false)
+
+    fun setNotifPreviewHidden(context: Context, hidden: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HIDE_NOTIF_PREVIEW, hidden)
             .apply()
         notifyListeners()
     }
@@ -345,20 +369,7 @@ object PcClipboardStore {
     }
 
     /** CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF)，与固件/Windows/macOS/WebHID 严格一致 */
-    fun crc16Ccitt(data: ByteArray): Int {
-        var crc = 0xFFFF
-        for (b in data) {
-            crc = crc xor ((b.toInt() and 0xFF) shl 8)
-            for (bit in 0 until 8) {
-                crc = if ((crc and 0x8000) != 0) {
-                    ((crc shl 1) xor 0x1021) and 0xFFFF
-                } else {
-                    (crc shl 1) and 0xFFFF
-                }
-            }
-        }
-        return crc
-    }
+    fun crc16Ccitt(data: ByteArray): Int = Crc16Ccitt.compute(data)
 
     fun onBlePacket(context: Context, packet: ByteArray) {
         if (packet.isEmpty()) return
@@ -496,7 +507,14 @@ object PcClipboardStore {
     fun copyToSystemClipboard(context: Context, text: String): Boolean {
         return try {
             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-            cm.setPrimaryClip(ClipData.newPlainText("Airkey PC Clipboard", text))
+            val clip = ClipData.newPlainText("Airkey PC Clipboard", text).apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+            }
+            cm.setPrimaryClip(clip)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write system clipboard", e)
@@ -515,16 +533,20 @@ object PcClipboardStore {
 
         ensureNotificationChannel(context)
 
-        // 仅传 item.id，避免将敏感剪贴板正文放进跨进程 PendingIntent Extra
+        // 仅传 item.id + 进程内随机 nonce，避免跨进程暴露剪贴板正文或外部应用伪造 Intent 触发复制
         val copyIntent = Intent(context, LiteKeyboardActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_COPY_CLIPBOARD_ID, item.id)
+            putExtra(EXTRA_COPY_CLIPBOARD_NONCE, processNotifNonce)
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, NOTIFICATION_ID, copyIntent, pendingFlags)
 
+        val hidePreview = isNotifPreviewHidden(context)
         val singleLinePreview = item.text.replace('\n', ' ').trim()
-        val preview = if (singleLinePreview.length > 90) {
+        val preview = if (hidePreview) {
+            "已隐藏正文预览（共 ${item.text.length} 字），点击一键复制"
+        } else if (singleLinePreview.length > 90) {
             singleLinePreview.substring(0, 90) + "…"
         } else {
             singleLinePreview
@@ -537,18 +559,20 @@ object PcClipboardStore {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
-        val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_airkey)
             .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
             .setContentText(preview)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(preview))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotif)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(0, "一键复制", pendingIntent)
-            .build()
+        if (!hidePreview) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview))
+        }
+        val notification = builder.build()
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
@@ -584,16 +608,21 @@ object PcClipboardStore {
     private fun loadHistoryLocked(context: Context) {
         history.clear()
         val file = File(context.filesDir, HISTORY_FILE_NAME)
-        val raw: String? = if (file.exists()) {
-            runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
-        } else {
-            // 一次性从旧版 hidble_prefs 迁移出剪贴板历史，避免阻塞主题/设置读取
+        var migratedFromLegacy = false
+        // 直接经 AtomicFile.readFully() 读取，保留其内置 .bak 备份自动恢复能力
+        val raw: String? = try {
+            AtomicFile(file).readFully().toString(Charsets.UTF_8)
+        } catch (_: FileNotFoundException) {
+            // 一次性从旧版 hidble_prefs 迁移出剪贴板历史；等新文件落盘成功后再清理旧键
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val legacy = prefs.getString(LEGACY_KEY_HISTORY, null)
             if (!legacy.isNullOrBlank()) {
-                prefs.edit().remove(LEGACY_KEY_HISTORY).apply()
+                migratedFromLegacy = true
             }
             legacy
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read clipboard history file", e)
+            null
         }
         if (raw.isNullOrBlank()) return
         runCatching {
@@ -614,12 +643,16 @@ object PcClipboardStore {
                 )
             }
         }
-        if (!file.exists() && history.isNotEmpty()) {
-            persistHistoryAsync(context, history.toList())
+        if (migratedFromLegacy) {
+            persistHistoryAsync(context, history.toList(), clearLegacyKeyOnSuccess = true)
         }
     }
 
-    private fun persistHistoryAsync(context: Context, items: List<ReceivedClipboardItem>) {
+    private fun persistHistoryAsync(
+        context: Context,
+        items: List<ReceivedClipboardItem>,
+        clearLegacyKeyOnSuccess: Boolean = false
+    ) {
         val appContext = context.applicationContext
         val snapshot = items.take(MAX_HISTORY)
         ioExecutor.execute {
@@ -643,6 +676,12 @@ object PcClipboardStore {
                 } catch (e: Exception) {
                     atomic.failWrite(out)
                     throw e
+                }
+                if (clearLegacyKeyOnSuccess) {
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .remove(LEGACY_KEY_HISTORY)
+                        .apply()
                 }
             }.onFailure {
                 Log.e(TAG, "Failed to persist clipboard history", it)

@@ -23,6 +23,8 @@ import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
+import com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy
+import com.hidble.phonekeyboard.clinical.TemplateImportPreview
 import com.hidble.phonekeyboard.ui.expressive.LiteTabs
 import com.hidble.phonekeyboard.ui.expressive.SettingsSubPage
 import kotlinx.coroutines.CancellationException
@@ -98,6 +100,16 @@ sealed class PendingAiFillConfirm {
         val deptDiseaseLabel: String,
         val group: CourseNoteGroup,
         val targetBlock: PatientBlock
+    ) : PendingAiFillConfirm()
+
+    /** AI 处理期间医生手动修改了同一分块，避免静默覆盖手改内容 */
+    data class BlockConflict(
+        val patientId: String,
+        val blockId: String,
+        val blockTitle: String,
+        val manualContent: String,
+        val aiResult: String,
+        val batchScopeTag: String? = null
     ) : PendingAiFillConfirm()
 }
 
@@ -187,11 +199,13 @@ class LiteWorkspaceViewModel(
     var patientMetaSheetMode by mutableStateOf<PatientMetaMode?>(null)
     var pendingDangerAction by mutableStateOf<DangerAction?>(null)
     var pendingAiFillConfirm by mutableStateOf<PendingAiFillConfirm?>(null)
+    var pendingTemplateImportPreview by mutableStateOf<TemplateImportPreview?>(null)
     var showStopOutputBackDialog by mutableStateOf(false)
 
     // AI 单块/极简润色状态（按目标作用域隔离）
     var aiPolishing by mutableStateOf(false)
         private set
+    private var aiPolishTargetPatientId: String? = null
     var aiPolishErrorScope by mutableStateOf<String?>(null)
         private set
     var aiPolishErrorMessage by mutableStateOf<String?>(null)
@@ -226,6 +240,56 @@ class LiteWorkspaceViewModel(
     private var aiFetchModelsJob: Job? = null
 
     fun quickAiError(): String? = if (aiPolishErrorScope == "quick") aiPolishErrorMessage else null
+
+    /** 统一单块与批量 AI 按 patientId 互斥，避免同一患者并发覆盖写回 */
+    fun isPatientAiBusy(patientId: String): Boolean =
+        (aiPolishing && aiPolishTargetPatientId == patientId) ||
+            aiBatchBusyScope?.patientId == patientId
+
+    fun applyConflictAiBlockResult(
+        context: Context,
+        conflict: PendingAiFillConfirm.BlockConflict,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val app = context.applicationContext
+        val latest = PatientNotesStore.state.value.patients
+            .firstOrNull { it.id == conflict.patientId }
+            ?.blocks?.firstOrNull { it.id == conflict.blockId }
+        if (latest == null) {
+            onToast("目标信息块已不存在，已取消替换", false)
+            return
+        }
+        val realBefore = latest.content
+        if (conflict.batchScopeTag != null) {
+            batchUndoPatch = BatchUndoPatch(
+                patientId = conflict.patientId,
+                scopeTag = conflict.batchScopeTag,
+                previousContents = mapOf(conflict.blockId to realBefore)
+            )
+        } else {
+            preAiBackup = (conflict.patientId to conflict.blockId) to realBefore
+        }
+        PatientNotesStore.updateBlock(
+            context = app,
+            patientId = conflict.patientId,
+            blockId = conflict.blockId,
+            content = conflict.aiResult
+        )
+        onToast("已采用 AI 结果（支持一键撤销恢复手改）", false)
+    }
+
+    fun confirmTemplateImport(
+        context: Context,
+        policy: TemplateImportConflictPolicy,
+        onToast: (String, Boolean) -> Unit
+    ) {
+        val preview = pendingTemplateImportPreview ?: return
+        pendingTemplateImportPreview = null
+        val count = ClinicalTemplateStore.commitImport(context.applicationContext, preview.departments, policy)
+        sanitizePickerSelection(ClinicalTemplateStore.departments.value)
+        val suffix = if (policy == TemplateImportConflictPolicy.COPY_AS_NEW) "（冲突项已存为副本）" else ""
+        onToast("已成功导入 $count 个科室模板库$suffix", true)
+    }
 
     fun blockAiError(patientId: String, blockId: String): String? =
         if (aiPolishErrorScope == "$patientId:$blockId") aiPolishErrorMessage else null
@@ -413,6 +477,10 @@ class LiteWorkspaceViewModel(
         onToast: (String, Boolean) -> Unit
     ) {
         if (aiPolishing) return
+        if (isPatientAiBusy(patientId)) {
+            onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
+            return
+        }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         if (!cfg.isConfigured) {
@@ -441,9 +509,13 @@ class LiteWorkspaceViewModel(
             return
         }
         val scopeKey = "$patientId:$blockId"
+        val startedUpdatedAtMs = PatientNotesStore.state.value.patients
+            .firstOrNull { it.id == patientId }
+            ?.blocks?.firstOrNull { it.id == blockId }
+            ?.updatedAtMs ?: -1L
         dismissAiPolishError()
         aiPolishing = true
-        val backupBeforePolish = rawDraft
+        aiPolishTargetPatientId = patientId
         aiPolishJob?.cancel()
         aiPolishJob = vmScope.launch {
             try {
@@ -470,14 +542,29 @@ class LiteWorkspaceViewModel(
                     courseTitle = courseTitle
                 )
                 result.onSuccess { polished ->
-                    val stillExists = PatientNotesStore.state.value.patients
+                    val latestBlock = PatientNotesStore.state.value.patients
                         .firstOrNull { it.id == patientId }
-                        ?.blocks?.any { it.id == blockId } == true
-                    if (!stillExists) {
+                        ?.blocks?.firstOrNull { it.id == blockId }
+                    if (latestBlock == null) {
                         onToast("目标信息块已不存在，已跳过回填", false)
                         return@onSuccess
                     }
-                    preAiBackup = (patientId to blockId) to backupBeforePolish
+                    if (startedUpdatedAtMs >= 0L &&
+                        latestBlock.updatedAtMs != startedUpdatedAtMs &&
+                        latestBlock.content != rawDraft
+                    ) {
+                        pendingAiFillConfirm = PendingAiFillConfirm.BlockConflict(
+                            patientId = patientId,
+                            blockId = blockId,
+                            blockTitle = latestBlock.title,
+                            manualContent = latestBlock.content,
+                            aiResult = polished
+                        )
+                        onToast("AI 已完成，但期间检测到您手改了正文，请确认是否替换", true)
+                        return@onSuccess
+                    }
+                    // 撤销快照记录写回瞬间的真实内容，防止偏差
+                    preAiBackup = (patientId to blockId) to latestBlock.content
                     PatientNotesStore.updateBlock(
                         context = app,
                         patientId = patientId,
@@ -493,6 +580,7 @@ class LiteWorkspaceViewModel(
                 }
             } finally {
                 aiPolishing = false
+                aiPolishTargetPatientId = null
             }
         }
     }
@@ -504,7 +592,10 @@ class LiteWorkspaceViewModel(
         disease: DiseaseNode,
         onToast: (String, Boolean) -> Unit
     ) {
-        if (aiBatchBusyScope != null) return
+        if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
+            onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
+            return
+        }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         if (!cfg.isConfigured) {
@@ -598,7 +689,10 @@ class LiteWorkspaceViewModel(
         group: CourseNoteGroup,
         onToast: (String, Boolean) -> Unit
     ) {
-        if (aiBatchBusyScope != null) return
+        if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
+            onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
+            return
+        }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         if (!cfg.isConfigured) {
@@ -717,7 +811,10 @@ class LiteWorkspaceViewModel(
             requestFirstCourseAiGenerate(context, patient, deptDiseaseLabel, group, onToast)
             return
         }
-        if (aiBatchBusyScope != null) return
+        if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
+            onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
+            return
+        }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         if (!cfg.isConfigured) {
@@ -770,7 +867,7 @@ class LiteWorkspaceViewModel(
         groupId: String,
         onToast: (String, Boolean) -> Unit
     ) {
-        if (aiBatchBusyScope != null) return
+        if (aiBatchBusyScope != null || isPatientAiBusy(patientId)) return
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
         if (!cfg.isConfigured) {
@@ -839,6 +936,7 @@ class LiteWorkspaceViewModel(
             isCardiology = patient.departmentId == ClinicalTemplateCatalog.DEPT_CARDIO_ID
         )?.items.orEmpty()
         val previousContent = targetBlock.content
+        val startedUpdatedAtMs = targetBlock.updatedAtMs
 
         aiBatchJob = vmScope.launch {
             try {
@@ -865,17 +963,29 @@ class LiteWorkspaceViewModel(
                     courseTitle = group.title
                 )
                 res.onSuccess { generated ->
-                    val stillExists = PatientNotesStore.state.value.patients
+                    val latestBlock = PatientNotesStore.state.value.patients
                         .firstOrNull { it.id == patientId }
-                        ?.blocks?.any { it.id == targetBlock.id } == true
-                    if (!stillExists) {
+                        ?.blocks?.firstOrNull { it.id == targetBlock.id }
+                    if (latestBlock == null) {
                         onToast("目标记录已不存在，已跳过回填", false)
+                        return@onSuccess
+                    }
+                    if (latestBlock.updatedAtMs != startedUpdatedAtMs && latestBlock.content != previousContent) {
+                        pendingAiFillConfirm = PendingAiFillConfirm.BlockConflict(
+                            patientId = patientId,
+                            blockId = targetBlock.id,
+                            blockTitle = group.title,
+                            manualContent = latestBlock.content,
+                            aiResult = generated,
+                            batchScopeTag = group.groupId
+                        )
+                        onToast("「${group.title}」AI 已完成，但期间检测到手改内容，请确认是否替换", true)
                         return@onSuccess
                     }
                     batchUndoPatch = BatchUndoPatch(
                         patientId = patientId,
                         scopeTag = group.groupId,
-                        previousContents = mapOf(targetBlock.id to previousContent)
+                        previousContents = mapOf(targetBlock.id to latestBlock.content)
                     )
                     PatientNotesStore.updateBlock(
                         context = app,
@@ -915,6 +1025,7 @@ class LiteWorkspaceViewModel(
         aiPolishJob?.cancel()
         aiPolishJob = null
         aiPolishing = false
+        aiPolishTargetPatientId = null
     }
 
     fun undoAiPolish(context: Context, onToast: (String, Boolean) -> Unit) {

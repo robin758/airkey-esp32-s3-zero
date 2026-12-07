@@ -3,6 +3,7 @@ package com.hidble.phonekeyboard
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -30,10 +31,20 @@ class HidKeyboardService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannel()
+        val openIntent = Intent(this, LiteKeyboardActivity::class.java).apply {
+            this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val contentPendingIntent = PendingIntent.getActivity(
+            this,
+            NOTIF_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Airkey · 蓝牙输出运行中")
-            .setContentText("蓝牙键盘连接保持中，可随时向电脑输入文字")
+            .setContentText("蓝牙键盘连接保持中，点击返回工作台")
             .setSmallIcon(R.drawable.ic_notif_airkey)
+            .setContentIntent(contentPendingIntent)
             .setOngoing(true)
             .build()
         val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

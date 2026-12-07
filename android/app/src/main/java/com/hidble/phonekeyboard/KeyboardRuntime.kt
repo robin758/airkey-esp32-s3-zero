@@ -129,6 +129,10 @@ object KeyboardRuntime {
     fun refreshConnection() {
         manager?.init()
         manager?.reconnectIfNeeded()
+        val app = appContext
+        if (registered && app != null && InpatientApplication.isAppInForeground()) {
+            startForegroundService(app)
+        }
     }
 
     fun enable() {
