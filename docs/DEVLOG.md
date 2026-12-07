@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-12-08｜全栈审阅优化与 Phase 1+2 深度加固（固件 + Android + PC 工具 + CI 门禁）（Commits `1883942`..`c171d52` / `v4.9.1`）
+
+- **背景与范围**：
+  - 在 `v4.6.0`–`v4.9.0` 连续落地 Windows 翻译钩子粘贴加速、像素陪伴宠物（默认蜡笔小新 + 小橘猫）与手机 AI App 一键接力后，对全栈四端（ESP32-S3-Zero 固件、Android 客户端、Win/Mac 完整与离线精简脚本、GitHub Actions CI）进行深度审阅，并一次性执行 Phase 1 + Phase 2 稳定性、并发安全、低功耗与边界缺陷加固（保持 3 项有意设计边界不变、保持默认宠物皮肤 `shinchan` 蜡笔小新不变、留在 `feat/airkey-encoding-icon` 暂不合入 `main`）。
+- **核心变更**：
+  1. **ESP32-S3-Zero 固件（`firmware/main/{protocol_core,bridge,rgb_led}.*` + `test_protocol_core.c`）**：
+     - `protocol_core`：环形缓冲升级为 1–2 次 `memcpy` 并新增 `airkey_rb_pop_bulk`；`airkey_parse_uint_strict` 拦截控制空白（修复 `\v-1` 绕过）；临床上下标降级表补全 `₅..₉`/`⁰`/`⁴..⁹`/`⁺`/`⁻`；`airkey_hook_b32_to_usage` 补越界保护；`airkey_b64_decode` 严格按 RFC 4648 校验 4 字符块与非零填充位；新增 `airkey_is_ble_stop_packet(..., at_line_start)` 防止 BLE MTU 拆包在行中误把正文 `STOP\n` 当急停；
+     - `bridge.c` & `rgb_led.c`：`trigger_emergency_stop` 在互斥锁内原子清空旧缓冲并递增 `s_stop_seq`，`data_task` 不再二次清空，防止急停后立即下发的配置恢复指令被吞；钩子帧在 `F19` 与 `F20` 间急停时通过 `hid_press_force_close_f20()` 强制补发 `F20` 防电脑端卡住 1.5s；低 MTU=23 场景自动拆分 `STATUS:CAPS`、`STATUS:PASTE`、`STATUS:NUMLOCK` 与 `DBG:`；新增 `tud_mount_cb`/`tud_umount_cb` 快速清理 KVM 瞬断状态；消除 24.85 天 32-bit tick 回绕引发的 PC 租约复燃、OS 窗口重开与 RGB 误亮；敏感 `s_paste_buf`/`s_clip_buf` 全错误/退出路径清零；`safety_task` 改用 GPIO0 下降沿 ISR + 500ms 兜底、`rgb_led` 改用任务通知休眠；补齐 `s_state_spinlock` 跨任务快照与 `conn_handle` 校验。
+  2. **Android 客户端（`v4.9.1` / `versionCode 40062`）**：
+     - **手机 AI 接力与编辑体验**：`AndroidManifest.xml` 将 `LiteKeyboardActivity` 改为 `singleTask`；新增 `ExternalAiRelayPersistence`（`AtomicFile` + 30min 过期）并在 `onCreate` 处理 `ACTION_SEND` 前恢复，防国产 ROM 杀后台丢失 JSON 拆块上下文；`onWindowFocusChanged` 先查 `primaryClipDescription` 元数据（MIME + `timestamp`）去重，消除 Android 12–15 关闭应用内弹窗时反复弹剪贴板读取提示；忽略电脑 0x1237 自动复制指纹；`handleIncomingSharedTextIntent` 忽略 `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`；独立分享存新块改用 `来自手机AI HH:mm`（`SectionKeys.FREE`），填快速输入在分块模式下自动切入极简模式；`BlockEditorScreen` 去除重复的「手机 AI」按钮；`ExternalAiRelaySheets` 下移悬浮条避开顶栏并支持 JSON 预览卡点击展开/收起全文；`LiteKeyboardActivity` 入院 AI 回调读取 `PatientNotesStore` 实时快照避免 200ms 防抖脏状态；
+     - **BLE / 直连 HID / 存储 / AI 引擎 / 像素宠物**：`BoardBleManager` 增加每操作独立 `activeOpToken` 超时防误杀新操作、`stopEpoch`/`pendingStopAckCount` 防迟到 `OK:STOPPED` 误取消恢复指令、瞬发粘贴取消/超时自动发 `STOP` 防粘贴+打字双写、低 MTU 下 macOS 自动切码等待 `STATUS:CAPS=HOOK` 抵达不再锁死；`HidDeviceManager` 加 `proxyConnecting` 防 `onResume` 代理连接泄漏；`TypingEngine`/`KeyboardRuntime`/`OutputSessionController` 在互斥锁内原子覆盖模式与速度并保存手机 HID `sendJob`；`AiPolishClient` 异步断开 `HttpURLConnection` 防主线程阻塞、多 `{...}` 候选择优与嵌套对象展平；`AiPolishStore` 仅在确定性密钥损坏时删密文、保留 Keystore 瞬态错误密文；`PatientNotesStore` 写盘失败保留脏快照提示并拷贝模板 AI 字段；`PixelPetDockOverlay`/`PixelPetEngine` 修复手势异常与退后台后的 `Animatable` 残留、气泡顶部状态栏防裁切与非拖拽 `onDragEnd` 保护；
+     - **单测扩充**：扩充 `ExternalAiRelayTest`、`AiPolishClientTest`、`PixelPetEngineTest`、`TypingEngineHookProtocolTest`。
+  3. **PC 工具（Windows/macOS 完整与精简离线版）+ WebHID + 构建脚本**：
+     - 修复全部 Windows `.bat` 及 `gen_android_bootstrap_assets.py` 因过早开启 `EnableDelayedExpansion` 导致路径含 `!` 字符时崩断的问题；
+     - `Airkey_Hook_Win.bat` / `_Lite.bat`：修复 FSM 超时/溢出时间戳，粘贴加速保护图片/文件等非文本剪贴板不覆盖（降级逐字）、写入 `Win+V`/云剪贴板排除格式、连续多帧校验剪贴板序号防覆盖用户复制、`SendCtrlV` 校验物理修饰键与 `SendInput` 释放结果、队列上限 256 与退出线程等待 1500ms；
+     - `Airkey_Clipboard_Win.bat` / `_Lite.bat`：退出先停监听线程再发 `Hello(0)`、Overlapped 超时检查迟到完成包不丢帧、规范 `0xCC` 换行与检测 UIPI 阻断、同步 Lite 版 4 处漂移；
+     - `Airkey_Hook_Mac.command` / `_Lite.command`：`CFMachPortCreateRunLoopSource` 空指针防 SIGSEGV、每 2s 巡检休眠唤醒后重建 `CGEventTap`、`SIGHUP` 捕获、回调异常兜底与按 UID 隔离锁文件；
+     - `Airkey_Clipboard_Mac.command` / `_Lite.command`：注册 `SIGTERM`/`SIGHUP` 退出清理 `Hello(0)`、大文本 45s 续租、`Cmd+C` 变更轮询与防 `[w]` 双发；
+     - `tools/web/clipboard-debug.html` 增加 `sessionGen` 取消令牌与连接锁；`scripts/build_zero.sh` 自动清理过期 `sdkconfig`；重打 4 份纯 ASCII 离线资产（`5.5–8.7 KB`）。
+  4. **CI 门禁加固（`.github/workflows/`）**：
+     - `build-firmware.yml` 将 `build.needs` 改为 `[prepare, host-unit-tests]` 强制单测阻断构建；`build-android.yml` 收窄 Release Keystore 密钥作用域至仅 `Assemble` 步骤并新增 `gen_pixel_pet_sprites.py --check`；三条工作流均新增 `concurrency` 与 `fix/**` 触发，`verify-tools.yml` 补充 `trap` 清理临时目录。
+- **云端 CI 排查与全绿产物核验**：
+  - 首次推送 `1883942` 时 `Verify PC Scripts`（Run `47872763448`）与固件 `keyboard_only`/C99 单测一次通过；定位并修复 `bridge.c` 双向辅助函数前向声明顺序（`dfc2200`）及 Android 新增单测 3 处常量/类型签名（`dfc2200` + `c171d52`）后三端全部转绿：
+    - `Build ESP32-S3-Zero Firmware`（Commit `dfc2200`，Run `47873596786`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（821,744 B，SHA-256 `c9b0e4392d5ae26222cf42d9dbced38d2de97ae72016d05ca5556de1326094b6`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（811,648 B，SHA-256 `de70128924b12f86ed8e711a1574cf8959e0deb0a0dd071a0f93c4d4c540c07b`）；
+    - `Build Airkey Android APK`（Commit `c171d52`，Run `47874267219`，4m53s）：产出 `Airkey-Bidirectional-v4.9.1.apk`（`versionCode 40062`，6,073,028 B，SHA-256 `5ccbd8c6251f3f92acc1d8629c3143219b12c34b7da518bd1ed39174eaff64fc`，已核验 4 份离线脚本与双宠物精灵图完整入包）；
+    - `Verify PC Scripts`（Commit `1883942`，Run `47872763448`）：Windows 完整+离线 Lite 编译运行与 macOS 完整+离线 Lite + WebHID 全绿；
+    - 以上 3 组产物均已拉回本机 `dist/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（尚未刷机与真机装包联调实测）。
+
+---
+
 ## 2026-12-07（续八）｜新增手机 AI App「一键接力模式」：零 API 接力 ChatGPT / Gemini / DeepSeek / 豆包（Commit `b6c1e5b` / `v4.9.0`）
 
 - **需求背景与共存架构**：
