@@ -5,6 +5,17 @@
 
 ---
 
+## 2026-12-07（续六）｜像素小橘猫拖拽浮升至指尖上方防拇指遮挡（Commit `3913613` / `v4.7.1`）
+
+- **真机测试反馈与优化**：
+  - 真机实测 `v4.7.0` 反馈：用手指拖拽小橘猫时，48dp 宠物本体直接贴在指尖下方，会被拇指挡住看不到拎起晃荡动画；
+  - 修改 `PixelPetDockOverlay.kt`：拖拽触发时通过独立 `graphicsLayer` 动画将小橘猫平滑浮升至指尖上方 `56.dp` 并轻微放大至 `1.15×`（不扰动外层手势坐标系），顶部拖拽边界同步预留 `56.dp` 状态栏余量防裁切；松手瞬间通过 `CoroutineStart.UNDISPATCHED` 将当前浮升位移无缝并入 `dropDeltaY`，从浮起位置直接双轴弹簧落回底部药丸上沿，零跳变、取消/暂停安全复位；
+  - 按修订号递增 `android/app/build.gradle` 至 `versionName "4.7.1"` / `versionCode 40059`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `3913613`，Run `47833192437`，5m21s）：全绿通过，产出 `Airkey-Bidirectional-v4.7.1.apk`（`versionCode 40059`，5.7 MB，SHA-256 `bc6881fe937dc2cf5960ec94f761c113d60fa5abd8968759411ab6b02e944281`），已拉回本机 `dist/airkey-bidirectional-apk/` 并完成 `shasum -a 256 -c` 校验 `OK`（待真机装包复测拖拽观感）。
+
+---
+
 ## 2026-12-07（续五）｜Android 端底部药丸像素小橘猫陪伴宠物（Commits `c2d5ee6` + `1c7f351` / `v4.7.0`）
 
 - **需求与零侵入架构设计**：

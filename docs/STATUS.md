@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-07  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `1c7f351` / Android `v4.7.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `3913613` / Android `v4.7.1`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
 > - 固件双 Profile + 主机 C99 ASan/UBSan 单测（ESP-IDF `v5.2.2`，Commit `0947515`，本次未改动沿用全绿）：Actions Run `47734575244`（`host-unit-tests` 5s + `bidirectional_hid` 2m5s + `keyboard_only` 2m5s；`bidirectional_hid` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK`）
-> - Airkey 双向临床版 APK + 7 组 JVM 单元测试（`com.airkey.app` **v4.7.0 / versionCode 40058**，应用名 `Airkey`，Commit `1c7f351`）：Actions Run `47830164220`（3m56s）
+> - Airkey 双向临床版 APK + 7 组 JVM 单元测试（`com.airkey.app` **v4.7.1 / versionCode 40059**，应用名 `Airkey`，Commit `3913613`）：Actions Run `47833192437`（5m21s）
 > - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `ecb6a4a`，本次未改动沿用全绿）：Actions Run `47822536711`（Win 26s / Mac 8s）
 
 ---
@@ -94,7 +94,7 @@
     - **Android 端底部悬浮药丸像素小橘猫陪伴宠物（Commits `c2d5ee6` + `1c7f351` / `v4.7.0`）**：
       - 新增零依赖精灵图生成脚本 `scripts/gen_pixel_pet_sprites.py`（支持 `--check` 校验）与 `32×32` 网格 8 组动作小橘猫精灵图 `android/app/src/main/assets/pets/orange_cat/sheet.png`（`128×256` PNG 仅 3.1 KB，涵盖端坐摇尾/眨眼、漫步、Bongo Cat 快敲迷你键帽、AI 思考灯泡、开心起跳冒爱心、蜷缩打盹 `zZ`、炸毛惊叹号告警、拎起垂爪晃荡）；
       - 新增独立模块 `ui/pet/`（`PixelPetModels.kt` / `PixelPetEngine.kt` / `PixelPetAssets.kt` / `PixelPetDockOverlay.kt`）与纯 JVM 单元测试 `PixelPetEngineTest.kt`：纯只读观察现有 BLE/USB/打字/AI/剪贴板快照（零耦合底层传输与病历逻辑），原生 Compose `Canvas` + `FilterQuality.None` 最近邻渲染与夜间深色/OLED 轻柔降亮，绑定 `Lifecycle.State.RESUMED` 退后台/弹键盘/进全屏页/开弹窗自动暂停休眠；
-      - 紧贴 `OrionFloatingPillDock` 悬浮药丸上沿落脚（通过 `onPillMetricsChanged` 动态适配 3 Tab/4 Tab 与横竖屏旋转），仅本体 `48×48dp` 响应轻点（蹦跳 + 2s 轻量状态短气泡）与手指拎起拖拽（基于根窗口 `localToRoot` 防抖动 + 松手双轴弹簧回落药丸对应水平落点，空白区 100% 穿透），默认开启并在「设置 → 外观与主题」提供一键开关、动态预览与「漫步互动 / 安静停靠」切换；Android 递增至 `v4.7.0`（`versionCode 40058`）。
+      - 紧贴 `OrionFloatingPillDock` 悬浮药丸上沿落脚（通过 `onPillMetricsChanged` 动态适配 3 Tab/4 Tab 与横竖屏旋转），仅本体 `48×48dp` 响应轻点（蹦跳 + 2s 轻量状态短气泡）与手指拎起拖拽（基于根窗口 `localToRoot` 防抖动 + 拖拽浮升至指尖上方 `56dp` 并微放大 `1.15×` 避开拇指遮挡 + 松手从浮起位无缝双轴弹簧回落药丸对应水平落点，空白区 100% 穿透），默认开启并在「设置 → 外观与主题」提供一键开关、动态预览与「漫步互动 / 安静停靠」切换；Android 经 `v4.7.0` 升级并由 Commit `3913613` 修订至 `v4.7.1`（`versionCode 40059`）。
 
 ---
 
@@ -102,21 +102,21 @@
 
 - **已在本机与云端 CI 验证**：
   - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `1c7f351`，Run `47830164220`，3m56s）：资产同步 `--check` + 7 组纯 JVM 单元测试（含新增 `PixelPetEngineTest`）全过，产出 `Airkey-Bidirectional-v4.7.0.apk`（`versionCode 40058`，5.7 MB，SHA-256 `0a9986def1b8514820c314f7517c3caa7ed52731392b216093c11a3065bf0de0`，已核验包内 `assets/pets/orange_cat/sheet.png` 与 4 份离线脚本完整）；
+    - **Build Airkey Android APK**（Commit `3913613`，Run `47833192437`，5m21s）：资产同步 `--check` + 7 组纯 JVM 单元测试（含 `PixelPetEngineTest`）全过，产出 `Airkey-Bidirectional-v4.7.1.apk`（`versionCode 40059`，5.7 MB，SHA-256 `bc6881fe937dc2cf5960ec94f761c113d60fa5abd8968759411ab6b02e944281`）；
     - **Verify PC Scripts**（Commit `ecb6a4a`，Run `47822536711`，本次未改动沿用全绿）：`windows-latest`（26s）与 `macos-latest`（8s）全绿，覆盖完整版自检（含 `PACED_BATCH_INPUTS` 与 `NormalizeForClipboard`）、4 份离线精简版解压编译实测（含 `AKH.I.Nc` / STA 粘贴与平滑逐字）、Win 空白 `cmd` 与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、`shellcheck` 与 WebHID CRC-16；
     - **Build ESP32-S3-Zero Firmware**（Commit `0947515`，Run `47734575244`，本次未改动沿用全绿）：`host-unit-tests`（GCC C99 + ASan/UBSan，5s）与双 Profile 构建（各 2m5s）全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（824 KB，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`，**已刷入真机 ESP32-S3-Zero 且实测医院 Windows PC 双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打正常**）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（789 KB，SHA-256 `cd3e3cdb30861b658499e21864cc7dfa43f05663baaf1dbe42e9a34cd88ce1af`）。
 - **实测问题排查与已知环境限制**：
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子（开启右键「粘贴加速」或 6–7 档平滑逐字）**。
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认开启 `ASCII_ALT` 防中文输入法截胡）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持纯 ASCII 离线键入部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法直接上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
-  - 已在真机 ESP32-S3-Zero（`0947515`）+ 医院 Windows 环境下验证了双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打不弹悬浮框；**尚未安装 `v4.7.0` 与重新部署新版 Windows 钩子脚本实测**：① 新增底部像素小橘猫在浅色/纯黑 OLED 主题下的锐利度、点击状态短气泡、手指拎起拖拽与松手弹性回落药丸上沿、弹键盘/进全屏页自动隐藏、以及「设置 → 外观与主题」开关与漫步/安静模式切换；② 修复后的向导 GBK 试打与默认 `ASCII_ALT`；③ 新版 Windows 钩子（平滑逐字 vs 粘贴加速模式）在医院 HIS 1000 字长文场景下的表现及 `OK/丢帧` 实时计数；④ 全套新特性端到端验收（双向剪贴板超时降级、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
+  - 已在真机 ESP32-S3-Zero（`0947515`）+ 医院 Windows 环境下验证了双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打不弹悬浮框，并在真机初测 `v4.7.0` 发现小橘猫拖拽时被手指遮挡的问题（已于 `v4.7.1` 修复）；**尚未安装 `v4.7.1` 与重新部署新版 Windows 钩子脚本复测**：① `v4.7.1` 拖拽时小橘猫浮升至指尖上方 `56dp`（`1.15×`）防拇指遮挡与松手无缝弹性回落手感；② 修复后的向导 GBK 试打与默认 `ASCII_ALT`；③ 新版 Windows 钩子（平滑逐字 vs 粘贴加速模式）在医院 HIS 1000 字长文场景下的表现及 `OK/丢帧` 实时计数；④ 全套新特性端到端验收（双向剪贴板超时降级、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
 
 ---
 
 ## 4. 下一步真机联调验收清单
 
 1. **装包与双向链路 / 像素宠物验收**：
-   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.7.0.apk`（`com.airkey.app` / `versionCode 40058`），核验底部药丸上沿像素小橘猫（默认开启、连接/打字/AI/收剪贴板状态联动、轻点状态气泡、手指拎起拖拽与松手弹性落回药丸、弹软键盘与进全屏编辑自动隐藏、设置→外观与主题开关及漫步/安静模式切换）、默认极简模式启动与记忆、默认 8 档速度、默认开启 `ASCII_ALT`、向导 GBK 一键试打在中文输入法下不弹悬浮框、模板库仅保留「通用科室 → 通用模板」、设置页二级导航与「隐藏后台通知正文预览」开关、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护；
+   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.7.1.apk`（`com.airkey.app` / `versionCode 40059`），重点复测小橘猫拎起拖拽时浮升至指尖上方不被手指遮挡、松手弹性无缝落回药丸上沿，以及默认极简模式启动与记忆、默认 8 档速度、默认开启 `ASCII_ALT`、向导 GBK 一键试打在中文输入法下不弹悬浮框、模板库仅保留「通用科室 → 通用模板」、设置页二级导航与「隐藏后台通知正文预览」开关、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护；
    - 在 Mac/Win 上继续使用双向剪贴板助手，实测瞬发粘贴（含拔线/超时降级极速打字）与 `Control + Option + C` / `Ctrl + Alt + C` 秒传回手机。
 2. **新版 Windows 纯键盘翻译钩子 & GBK 双路径验证（手机 → 电脑）**：
    - **Windows 医院 HIS / Beta UTF-8**：重新部署或运行新版 `Airkey_Hook_Win.bat`，手机选 `通用 · 钩子翻译`（长文推荐 6–7 档），分别测试右键默认 **「平滑逐字」** 与开启 **「粘贴加速 (`Ctrl+V`)」** 输入 1000 字长文，核验 HIS 不卡死、发完自动还原原剪贴板文本、托盘悬停与右键菜单实时显示 `OK / 丢帧`；
