@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
-> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`
-> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）与 P2（第 6–8 项）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译**，且已进一步扩展出可选 `bidirectional_hid` 双向剪贴板回传 Profile（详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）；**尚未在 ESP32-S3-Zero 真机上完成实测**。
+> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-07 同步：现已进一步模块化拆分为 `bridge.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c`，并新增 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 单测）
+> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）、P2（第 6–8 项）及 2026-12-07 全栈深度审查整改（Raw HID 应答独立队列/任务解耦、BLE 连接代数防串扰、C11 原子环形缓冲与自旋锁、256 项查表 CRC-16、Windows 初始 LED 保留等）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）；**新版模块化固件尚未在 ESP32-S3-Zero 真机上完成刷机实测**。
 
 ---
 

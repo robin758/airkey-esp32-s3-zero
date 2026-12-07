@@ -5,6 +5,45 @@
 
 ---
 
+## 2026-12-07（续）｜全栈架构与代码深度审查整改（Batches 1–6，Commits `c2324eb`..`d8029b5` / `v4.3.1` → `v4.4.0`）
+
+- **审查范围与有意设计边界**：
+  - 对 ESP32-S3-Zero 固件、Android 客户端、Windows/macOS 完整与极简离线脚本、离线资产生成器、本地构建/烧录脚本与 GitHub Actions CI 进行了全面逐文件架构与安全审查，并按 6 个批次完成系统整改；
+  - 按产品定位明确保持 3 项有意设计不变：① BLE 即插即用零鉴权零加密；② 病历与剪贴板本地明文 JSON 存储；③ 云端 AI 原文直传与新建沟通默认自动生成。
+- **6 个批次核心变更汇总**：
+  1. **Batch 1 — P0 数据安全与关键缺陷（`c2324eb` + `03ed8ae` / `v4.3.1`）**：
+     - `OutputSessionController.kt`：捕获 `TimeoutCancellationException` 使瞬发粘贴超时能正确降级极速打字；离线部署支持手机直连蓝牙 HID 部署翻译钩子、增加安全文件名校验与 `EOF_AK` 哨兵检查、Windows PowerShell 启动停顿提升至 `3.2s`；
+     - `BlockWorkspaceScreen.kt` / `LiteKeyboardActivity.kt`：修复不同栏目下新建空白块误写回 `ADMISSION`；SAF 导出全部使用 `"wt"` 模式截断写入，并通过 `SavedStateHandle` + `cacheDir/saf_exports` 暂存防进程被杀留下 0 字节空文件；
+     - `BoardBleManager.kt` & `PatientNotesStore.kt`：修复 `connectAndWait` 回调丢失竞态；`PatientNotesStore` 改为非守护单线程写入执行器并在退后台/销毁时 `flushSync()`；
+     - `.github/workflows/build-firmware.yml` & `build-android.yml`：消除 `${{ inputs.* }}` Shell 注入风险，Android CI 支持可选固定 `ANDROID_KEYSTORE_*` Release 签名并清理临时密钥库。
+  2. **Batch 2 — ESP32-S3-Zero 固件并发、BLE 与协议加固（`2dbebf1`）**：
+     - `bridge.c`：保留 Windows USB 挂载初期 LED 报告防止误判 OS；修复 `usb_keepalive_task` 有符号滴答回绕；新增 `s_hid_failed` 快速失败；将 Raw HID 应答迁移至 8 槽 `s_raw_rsp_queue` + 独立 `raw_rsp_task`（不再阻塞 `tusb_tsk`）；新增 `s_conn_gen`/`s_disconnect_seq`/`s_ind_in_flight` 杜绝跨连接 Indication 串扰；环形缓冲改用 C11 原子操作与 `portMUX` 自旋锁；CRC-16 升级为 256 项查表；敏感剪贴板缓冲释放/清零保护；`parse_uint_strict`、`1.5s` NVS 防抖保存、`CFG_TUD_HID >= 2` 编译期断言、静态 `s_gatt_rx_tmp` 与 UTF-8 扫描响应截断保护。
+  3. **Batch 3 — PC 助手、翻译钩子、离线模板与工具脚本（`98588c7`）**：
+     - Windows/macOS 完整版与极简离线版共 8 份脚本统一加固：每用户私密锁文件防多用户共享 `/tmp` 碰撞、`SendInput` 错误提示与 `VK_PROCESSKEY` 过滤、Mac `osascript` 通过 `argv` 传参防注入、统一 UTF-8 读写、WebHID 48KB 载荷上限与安全 `textContent`、`gen_android_bootstrap_assets.py` 新增 `--check` 一致性校验并重打 4 份离线资产、`flash_zero.sh` 多镜像防误刷、`build_zero.sh` 参数完整性校验、`serve.sh` 仅绑定 `127.0.0.1`。
+  4. **Batch 4 — Android 核心通信、AI 安全、存储与并发（`7c81150`）**：
+     - 抽取共享 256 项查表 `Crc16Ccitt.kt` 消除 3 处重复实现；`BoardBleManager.kt` 增加 2.5s GATT 队列看门狗、1.5s MTU 回退发现服务、异常中止清理队列并补发 `STOP`、按 MAC 250ms 扫描节流及 `0x1237` 退订回滚；
+     - `AiPolishStore.kt` 实现 Android Keystore 密钥失效自动删键重建，拒绝静默明文回退并透出 `keyStoreWarning`；`AiPolishClient.kt` 强制仅 HTTPS、禁用 3xx 重定向、校验 API Key 换行/控制字符、以域名后缀匹配替代子串匹配、推理模型正则加词边界、剥离未闭合 `<think>` 并在 HTTP 400 降级重试中保留 JSON 截断拦截；
+     - `PcClipboardStore.kt` 移除未认证 Intent 明文回传改用进程级防伪 `nonce`、API 33+ 标记 `ClipDescription.EXTRA_IS_SENSITIVE`、新增「隐藏后台通知正文预览」开关，三大 Store 均去除 `!file.exists()` 短路以保留 `AtomicFile` `.bak` 自动恢复；
+     - `ClinicalTemplateStore.kt` 升级 `{ "schemaVersion": 2, "departments": [...] }` 包装格式（兼容 v1 裸数组）、5MB 导入上限、导入冲突「另存为副本 / 覆盖同名」弹窗与非守护写盘 `flushSync()`；
+     - `HidDeviceManager` / `KeyboardRuntime` / `TypingEngine` 串行化状态机并支持取消补发 `F20`；`LiteWorkspaceViewModel` 统一按 `patientId` 互斥单块与批量 AI 并检测 `updatedAtMs` 弹出手改冲突确认框；清理未使用的 `BLUETOOTH_ADVERTISE` 权限。
+  5. **Batch 5 — Android UI 架构、性能、无障碍与防跳光标（`ecb7dbc`）**：
+     - `LiteConnectionActivity.kt` 接入 `LiteConnectionViewModel`、12s 手机直连超时与断连清理、400ms 扫描列表节流、经典蓝牙电脑设备优先筛选（含「显示全部」切换）及 `ActivityResultContracts`；
+     - `BlockEditorScreen.kt` / `BlockWorkspaceScreen.kt` 改用本地 `TextFieldValue` + 200ms 防抖写回与 `blockExternalSyncVersion` 精确外部同步（彻底解决中文拼音组合输入跳光标），补齐 ≥10 字清空确认、AI 进行中返回确认与极简草稿持久化；
+     - 全应用统一迁移至 `collectAsStateWithLifecycle()` 与 `ComponentActivity.enableEdgeToEdge()`；引入 `ExpressiveShapes` 单例缓存、`OrionMorphHero` 旋转下沉 `graphicsLayer` 零重组、浅色模式 WCAG AA ≥4.5:1 语义色、整行 `.toggleable` `Switch` 与 48dp 最小触控热区、删除死代码 `OfflineScriptDeploySheet`、`AiSettingsScreen` 未保存确认与 `BringIntoViewRequester` 场景直达。
+  6. **Batch 6 — 模块化、自动化双端单测与 CI 供应链加固（`0947515` + `d8029b5` / `v4.4.0`）**：
+     - 固件拆出纯 C99 `firmware/main/protocol_core.{h,c}` 与独立 `firmware/main/rgb_led.{h,c}`（`bridge.c` 精简 ~440 行），新增 `firmware/tests/test_protocol_core.c` 主机 ASan/UBSan 单元测试；
+     - Android `LiteWorkspaceViewModel` 新增 `Channel<WorkspaceUiEvent>` 彻底解耦 Activity Toast 与切码回调；抽取 `ExpressiveSharedParts.kt` 复用的分段圆角缓存与 AI 错误提示条；新增 6 组纯 JVM 单元测试（`Crc16CcittTest` / `TypingEngineHookProtocolTest` / `OutputSessionControllerTest` / `AiPolishClientTest` / `ClinicalTemplateSchemaTest` / `PatientNotesLogicTest`）；收紧 `proguard-rules.pro`（APK 由 6.1 MB 降至 5.7 MB）；递增版本至 `versionName "4.4.0"` / `versionCode 40054`；
+     - 三条 GitHub Actions 工作流全部补充 `pull_request` 触发、升级并全 SHA 锁定 v5 Actions 与 `espressif/idf:v5.2.2@sha256:782e5a5dc615adffea73f8c9461573b6cb20e39464e7f928f3df68f5f65bdad9`，并接入固件 C99 单测、Android JVM 单测、离线资产 `--check` 校验、`shellcheck` 与 macOS Heredoc 自动落盘仿真。
+- **云端 CI 验证与产物核验（里程碑 `v4.3.1` + 终版 `v4.4.0` 双全绿）**：
+  - 里程碑 `v4.3.1`（`03ed8ae`）：`Build Airkey Android APK` Run `47730970697`、`Build ESP32-S3-Zero Firmware` Run `47730526809`、`Verify PC Scripts` Run `47730526816` 全部成功；
+  - 终版 `v4.4.0`（`0947515` + `d8029b5`，踩坑修复 `ExpressiveShapes` 的 `MaterialShapes.*.toShape()` 为 `@Composable` 扩展，改为纯单例 `CachedPolygonShape`）：
+    - `Build Airkey Android APK`（Commit `d8029b5`，Run `47735027104`，4m33s）：6 组 JVM 单测 + 资产 `--check` + R8 打包全绿，产出 `Airkey-Bidirectional-v4.4.0.apk`（`versionCode 40054`，5.7 MB，SHA-256 `0bdf89e79205385b9b073772bd88878e8ae974d8df645c7335125bd5837937a9`）；
+    - `Build ESP32-S3-Zero Firmware`（Commit `0947515`，Run `47734575244`）：C99 ASan/UBSan 单测（5s）与双 Profile 构建（各 2m5s）全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（824 KB，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（789 KB，SHA-256 `cd3e3cdb30861b658499e21864cc7dfa43f05663baaf1dbe42e9a34cd88ce1af`）；
+    - `Verify PC Scripts`（Commit `0947515`，Run `47734575241`）：`windows-latest`（20s）与 `macos-latest`（9s）全绿；
+    - 以上 3 组产物均已拉回本机 `dist/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（尚未在真机硬件上完成刷机装包实测）。
+
+---
+
 ## 2026-12-07｜设置页二级分类精简与仅首次使用 Win/Mac 电脑适配向导（Commit `d4f0a89` / `v4.3.0`）
 
 - **用户痛点与产品设计**：
