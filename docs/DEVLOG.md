@@ -31,7 +31,7 @@
     - `Build ESP32-S3-Zero Firmware`（Commit `dfc2200`，Run `47873596786`）：产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（821,744 B，SHA-256 `c9b0e4392d5ae26222cf42d9dbced38d2de97ae72016d05ca5556de1326094b6`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（811,648 B，SHA-256 `de70128924b12f86ed8e711a1574cf8959e0deb0a0dd071a0f93c4d4c540c07b`）；
     - `Build Airkey Android APK`（Commit `c171d52`，Run `47874267219`，4m53s）：产出 `Airkey-Bidirectional-v4.9.1.apk`（`versionCode 40062`，6,073,028 B，SHA-256 `5ccbd8c6251f3f92acc1d8629c3143219b12c34b7da518bd1ed39174eaff64fc`，已核验 4 份离线脚本与双宠物精灵图完整入包）；
     - `Verify PC Scripts`（Commit `1883942`，Run `47872763448`）：Windows 完整+离线 Lite 编译运行与 macOS 完整+离线 Lite + WebHID 全绿；
-    - 以上 3 组产物均已拉回本机 `dist/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（尚未刷机与真机装包联调实测）。
+    - 以上 3 组产物均已拉回本机 `dist/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`；**真机烧录与初步验证**：已使用 `./scripts/flash_zero.sh` 将新版 `bidirectional_hid` 固件（`dfc2200`）刷入真实 ESP32-S3-Zero 并完成回读校验 `-- verify OK (digest matched)`，复位后 macOS 正常枚举 `Airkey Dual HID`（`0x303A:0x4012`）且新版 `Airkey_Clipboard_Mac.command --ping` Raw HID 握手正常（返回 `USB Raw HID 正常，但手机尚未连接蓝牙`）；手机端 `v4.9.1` 装包与 BLE/Windows 端到端联调待测。
 
 ---
 
