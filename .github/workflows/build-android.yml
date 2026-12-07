@@ -33,12 +33,43 @@ jobs:
       - name: Sync offline PC bootstrap scripts into Android assets
         run: python3 scripts/gen_android_bootstrap_assets.py
 
+      - name: Configure Release Keystore (if configured in Secrets)
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            KS_PATH="$RUNNER_TEMP/airkey-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            echo "AIRKEY_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "AIRKEY_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "AIRKEY_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "AIRKEY_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "mode=Release Keystore (Fixed)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release keystore secrets not configured; falling back to temporary debug keystore (cross-run upgrades will require reinstall)."
+            echo "mode=Debug Keystore (Temporary - configure ANDROID_KEYSTORE_* Secrets for seamless upgrades)" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Assemble Airkey Bidirectional APK
         working-directory: android
         run: gradle assembleLite --no-daemon --stacktrace
 
+      - name: Cleanup temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/airkey-release.jks"
+
       - name: Package APK & SHA-256 checksum
         shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
           set -euo pipefail
           OUT_DIR="$GITHUB_WORKSPACE/dist-android"
@@ -75,6 +106,7 @@ jobs:
             echo "| APK File | \`$APK_NAME\` ($APK_SIZE bytes) |"
             echo "| Version | \`$APP_VERSION\` |"
             echo "| Package ID | \`com.airkey.app\` |"
+            echo "| Signing | $SIGNING_MODE |"
             echo "| BLE Clipboard UUID | \`0x1237\` (Indicate/Notify + CRC-16/CCITT-FALSE) |"
             echo "| SHA-256 | \`$APK_SHA\` |"
           } >> "$GITHUB_STEP_SUMMARY"

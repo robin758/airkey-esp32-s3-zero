@@ -51,6 +51,7 @@ fun LiteWorkspaceDialogsHost(
     offlineOptions: List<OfflineScriptOption>,
     outputProgress: OutputProgressState,
     onSelectUnicodeMode: (Int) -> Unit,
+    onRememberWinPreferredMode: (Int) -> Unit = {},
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
@@ -97,6 +98,7 @@ fun LiteWorkspaceDialogsHost(
             boardState = boardState,
             detectedHostOs = effectiveDetectedOs,
             initialOptionId = vm.offlineDeployInitialOptionId,
+            gbkTesting = vm.outputController.gbkProbeActive,
             onTestGbkSample = { onResult ->
                 vm.outputController.sendGbkProbeSample(
                     context = context,
@@ -108,7 +110,9 @@ fun LiteWorkspaceDialogsHost(
                     onResult = onResult
                 )
             },
+            onCancelGbkProbe = { vm.outputController.cancelGbkProbe() },
             onUseGbkDirectly = {
+                onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_GBK)
                 onSelectUnicodeMode(com.hidble.phonekeyboard.TypingEngine.MODE_GBK)
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
@@ -116,18 +120,25 @@ fun LiteWorkspaceDialogsHost(
             },
             onStartDeploy = { opt ->
                 val isHookScript = opt.id == "win_hook" || opt.id == "mac_hook"
-                vm.showOfflineDeploySheet = false
-                vm.offlineDeployInitialOptionId = null
                 vm.outputController.launchOfflineScriptDeploy(
                     context = context,
                     option = opt,
                     unicodeMode = unicodeMode,
                     speedLevel = speedLevel,
                     asciiAltEnabled = asciiAltEnabled,
+                    keyRollingEnabled = keyRollingEnabled,
                     postDeployUnicodeMode = if (isHookScript) com.hidble.phonekeyboard.TypingEngine.MODE_HOOK else null,
-                    onPostDeployModeApplied = { nextMode -> onSelectUnicodeMode(nextMode) },
+                    onPostDeployModeApplied = { nextMode ->
+                        if (opt.id == "win_hook" && nextMode == com.hidble.phonekeyboard.TypingEngine.MODE_HOOK) {
+                            onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
+                        }
+                        onSelectUnicodeMode(nextMode)
+                    },
                     onNotConnected = onOpenConnection,
                     onBeforeStart = {
+                        onMarkPcGuideCompleted()
+                        vm.showOfflineDeploySheet = false
+                        vm.offlineDeployInitialOptionId = null
                         vm.expandedBlockTarget = null
                         vm.inspectingPatientId = null
                         vm.showMinimalFullscreenEditor = false
@@ -138,12 +149,16 @@ fun LiteWorkspaceDialogsHost(
             },
             onCopySource = { opt ->
                 onCopyOfflineScriptSource(opt)
+                if (opt.id == "win_hook") {
+                    onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
+                }
                 onMarkPcGuideCompleted()
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
             },
             onMarkGuideCompleted = onMarkPcGuideCompleted,
             onDismiss = {
+                vm.outputController.cancelGbkProbe()
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
             }

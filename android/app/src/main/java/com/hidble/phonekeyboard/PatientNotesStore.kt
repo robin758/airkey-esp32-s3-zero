@@ -134,6 +134,7 @@ object PatientNotesStore {
     private const val PREFS_NAME = "hidble_prefs"
     private const val KEY_ACTIVE_PATIENT_ID = "active_patient_id"
     private const val DEBOUNCE_SAVE_MS = 350L
+    private const val MAX_CORRUPT_BACKUPS = 3
 
     val SUGGESTED_BLOCK_TITLES: List<String> = listOf(
         "主诉",
@@ -165,10 +166,12 @@ object PatientNotesStore {
 
     private val lock = Any()
     private val ioScheduler = Executors.newSingleThreadScheduledExecutor { r ->
-        Thread(r, "airkey-patients-io").apply { isDaemon = true }
+        Thread(r, "airkey-patients-io").apply { isDaemon = false }
     }
     private var pendingSaveFuture: ScheduledFuture<*>? = null
-    @Volatile private var pendingDirtySnapshot: List<PatientRecord>? = null
+    private var pendingDirtySnapshot: List<PatientRecord>? = null
+    private var writeGeneration: Long = 0L
+    private var lastWrittenGeneration: Long = 0L
     @Volatile private var lastAppContext: Context? = null
     private var initialized = false
     private val _state = MutableStateFlow(PatientWorkspaceState())
@@ -192,35 +195,48 @@ object PatientNotesStore {
         }
     }
 
-    /** 立即把防抖队列中待写盘的数据同步落盘（在退出编辑器或 Activity onPause 时调用） */
+    /** 立即把防抖队列中待写盘的数据通过单线程写盘队列同步落盘（在退出编辑器或 Activity onPause 时调用） */
     fun flushSync(context: Context? = null) {
         val app = context?.applicationContext ?: lastAppContext ?: return
-        val snapshotToWrite: List<PatientRecord>?
         synchronized(lock) {
             pendingSaveFuture?.cancel(false)
             pendingSaveFuture = null
-            snapshotToWrite = pendingDirtySnapshot
-            pendingDirtySnapshot = null
         }
-        if (snapshotToWrite != null) {
-            saveToDiskAtomic(app, snapshotToWrite)
+        val barrier = ioScheduler.submit {
+            drainPendingWriteOnIoThread(app)
+        }
+        runCatching {
+            barrier.get(2_000L, TimeUnit.MILLISECONDS)
+        }.onFailure {
+            Log.w(TAG, "flushSync timed out or interrupted", it)
+        }
+    }
+
+    private fun drainPendingWriteOnIoThread(app: Context) {
+        val toWrite: Pair<Long, List<PatientRecord>>? = synchronized(lock) {
+            val snap = pendingDirtySnapshot ?: return@synchronized null
+            val gen = writeGeneration
+            pendingDirtySnapshot = null
+            pendingSaveFuture = null
+            if (gen <= lastWrittenGeneration) null else (gen to snap)
+        }
+        if (toWrite != null) {
+            saveToDiskAtomic(app, toWrite.second)
+            synchronized(lock) {
+                if (toWrite.first > lastWrittenGeneration) {
+                    lastWrittenGeneration = toWrite.first
+                }
+            }
         }
     }
 
     private fun scheduleDebouncedSaveLocked(app: Context, list: List<PatientRecord>) {
         lastAppContext = app
         pendingDirtySnapshot = list
+        writeGeneration++
         pendingSaveFuture?.cancel(false)
         pendingSaveFuture = ioScheduler.schedule({
-            val toWrite = synchronized(lock) {
-                val snap = pendingDirtySnapshot
-                pendingDirtySnapshot = null
-                pendingSaveFuture = null
-                snap
-            }
-            if (toWrite != null) {
-                saveToDiskAtomic(app, toWrite)
-            }
+            drainPendingWriteOnIoThread(app)
         }, DEBOUNCE_SAVE_MS, TimeUnit.MILLISECONDS)
     }
 
@@ -229,15 +245,9 @@ object PatientNotesStore {
         pendingSaveFuture?.cancel(false)
         pendingSaveFuture = null
         pendingDirtySnapshot = list
+        writeGeneration++
         ioScheduler.execute {
-            val toWrite = synchronized(lock) {
-                val snap = pendingDirtySnapshot
-                pendingDirtySnapshot = null
-                snap
-            }
-            if (toWrite != null) {
-                saveToDiskAtomic(app, toWrite)
-            }
+            drainPendingWriteOnIoThread(app)
         }
     }
 
@@ -1922,8 +1932,19 @@ object PatientNotesStore {
             Log.e(TAG, "Failed to load patient records, preserving backup", e)
             val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
             runCatching { file.copyTo(backup, overwrite = true) }
+            pruneOldCorruptBackups(context.filesDir)
             _loadError.value = "患者档案文件损坏，已自动备份至 ${backup.name}"
             emptyList()
+        }
+    }
+
+    private fun pruneOldCorruptBackups(dir: File) {
+        runCatching {
+            val prefix = "$FILE_NAME.corrupt."
+            val backups = dir.listFiles { _, name ->
+                name.startsWith(prefix) && name.endsWith(".bak")
+            }?.sortedByDescending { it.lastModified() }.orEmpty()
+            backups.drop(MAX_CORRUPT_BACKUPS).forEach { runCatching { it.delete() } }
         }
     }
 

@@ -14,6 +14,7 @@ import com.hidble.phonekeyboard.ui.expressive.StatusTone
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -37,6 +38,8 @@ class OutputSessionController(
         private const val BOARD_BATCH_MID_UTF8_BYTES = 96
         private const val BOARD_BATCH_SAFE_CODEPOINTS = 12
         private const val BOARD_BATCH_SAFE_UTF8_BYTES = 48
+        private val SAFE_DEPLOY_FILENAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
+        private const val WIN_CMD_STAGE_PAUSE_MS = 3200L
     }
 
     var outputProgress by mutableStateOf(OutputProgressState())
@@ -45,6 +48,9 @@ class OutputSessionController(
     var customStatusBanner by mutableStateOf<StatusBannerState?>(null)
 
     var debugReportState by mutableStateOf<DebugReportState?>(null)
+
+    var gbkProbeActive by mutableStateOf(false)
+        private set
 
     val isOutputActive: Boolean
         get() = outputControl != null
@@ -55,6 +61,7 @@ class OutputSessionController(
     private var diagnosticsRunning = false
     private var outputGeneration = 0
     private var activeOutputIsBoard = false
+    private var activeOutputIsOfflineDeploy = false
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
         val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 7.5 KB · 89 行")
@@ -74,7 +81,7 @@ class OutputSessionController(
                     "确认开发板已插稳 Windows 电脑 USB 口（双向固件），并将电脑输入法切换为【纯英文状态】（右下角显示「英」或「ENG」）；",
                     "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲 copy con、Ctrl+Z 或新建记事本改后缀）；",
                     "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下黑框激活光标（不要拖拽选中文字），随后放开鼠标键盘坐等完成；",
-                    "传输前半段会自动停顿约 2 秒等待老旧电脑拉起 PowerShell，属正常现象；完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Clipboard_Win.bat，同时弹出资源管理器高亮选中；",
+                    "传输前半段会自动停顿约 3 秒等待老旧电脑拉起 PowerShell，属正常现象；完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Clipboard_Win.bat，同时弹出资源管理器高亮选中；",
                     "直接双击 Airkey_Clipboard_Win.bat 静默驻留右下角托盘：手机发字自动 0.2s 瞬发粘贴（免编码），电脑选中文字按 Ctrl+Alt+C 即可秒传回手机！"
                 )
             ),
@@ -105,7 +112,7 @@ class OutputSessionController(
                 steps = listOf(
                     "适用场景：Windows 开了 Beta UTF-8 导致 GBK 打字变问号，或使用纯单向键盘固件/手机直连蓝牙 HID 时防快捷键误触；先将电脑切换为【纯英文输入法】；",
                     "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲命令或改文件后缀）；",
-                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途自动停顿约 2 秒等 PowerShell 启动，属正常现象）；",
+                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途自动停顿约 3 秒等 PowerShell 启动，属正常现象）；",
                     "完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Hook_Win.bat，同时弹出资源管理器高亮选中；",
                     "双击 Airkey_Hook_Win.bat 启动（免管理员权限，静默驻留右下角托盘），并将手机编码模式切为「通用 · 钩子翻译」，之后无论 GBK/UTF-8 或中英文输入法都可直接零误触打字！"
                 )
@@ -189,9 +196,11 @@ class OutputSessionController(
         val control = TextOutputControl()
         outputControl = control
         activeOutputIsBoard = terminal.isBoard
+        activeOutputIsOfflineDeploy = false
+        gbkProbeActive = false
         val targetDevice = when {
-            KeyboardRuntime.snapshot().connected -> KeyboardRuntime.snapshot().deviceName
-            BoardLink.isConnected() -> BoardLink.connectedName()
+            terminal.isBoard -> BoardLink.connectedName() ?: fallbackDeviceName
+            KeyboardRuntime.snapshot().connected -> KeyboardRuntime.snapshot().deviceName ?: fallbackDeviceName
             else -> fallbackDeviceName
         } ?: terminal.displayName
         val total = text.codePointCount(0, text.length)
@@ -247,6 +256,8 @@ class OutputSessionController(
                         outputProgress = outputProgress.copy(taskTitle = "瞬发粘贴 · $taskTitle")
                         val pasteResult = try {
                             BoardLink.sendInstantPasteAwait(text, autoPaste = true, timeoutMs = 4500L)
+                        } catch (_: TimeoutCancellationException) {
+                            "ERR:PASTE_TIMEOUT"
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
@@ -324,6 +335,8 @@ class OutputSessionController(
         val control = TextOutputControl()
         outputControl = control
         activeOutputIsBoard = terminal.isBoard
+        activeOutputIsOfflineDeploy = false
+        gbkProbeActive = true
         val probeSpeed = speedLevel.coerceIn(1, 6)
 
         if (terminal.id == TerminalRegistry.PHONE_HID) {
@@ -338,6 +351,7 @@ class OutputSessionController(
                     KeyboardRuntime.hidProtocol()?.setSpeed(speedLevel.coerceIn(1, 10))
                     if (generation == outputGeneration) {
                         outputControl = null
+                        gbkProbeActive = false
                     }
                     onResult(
                         success,
@@ -351,37 +365,52 @@ class OutputSessionController(
                 try {
                     val board = BoardLink.get(app)
                     if (!board.isConnected()) error("开发板连接已断开")
+                    overrode = true
                     board.ensureTypingConfigSynced(
                         speedLevel = probeSpeed,
                         unicodeMode = TypingEngine.MODE_GBK,
                         asciiAltEnabled = false,
                         keyRollingEnabled = false
                     )
-                    overrode = true
                     val resp = board.sendTextAwait(sampleText, timeoutMs = 10_000L)
                     if (resp.startsWith("ERR")) error(resp)
                     if (generation == outputGeneration) {
                         outputControl = null
                         sendJob = null
+                        gbkProbeActive = false
                     }
                     onResult(true, "已发送「$sampleText」，请查看电脑输入框是否正常显示中文")
-                } catch (e: CancellationException) {
+                } catch (_: CancellationException) {
                     if (generation == outputGeneration) {
                         outputControl = null
                         sendJob = null
+                        gbkProbeActive = false
                     }
                     onResult(false, "试打已取消")
                 } catch (e: Exception) {
                     if (generation == outputGeneration) {
                         outputControl = null
                         sendJob = null
+                        gbkProbeActive = false
                     }
                     onResult(false, e.message ?: "试打发送失败")
                 } finally {
+                    if (generation == outputGeneration) {
+                        gbkProbeActive = false
+                    }
                     if (overrode && BoardLink.isConnected()) {
+                        val sanitizedRestoreMode = TypingEngine.sanitizeMode(restoreUnicodeMode)
+                        val safeRestoreMode = if (
+                            sanitizedRestoreMode == TypingEngine.MODE_HOOK &&
+                            BoardLink.supportsHookMode() == false
+                        ) {
+                            TypingEngine.MODE_GBK
+                        } else {
+                            sanitizedRestoreMode
+                        }
                         BoardLink.syncAllSettings(
                             speedLevel = speedLevel.coerceIn(1, 10),
-                            unicodeMode = TypingEngine.sanitizeMode(restoreUnicodeMode),
+                            unicodeMode = safeRestoreMode,
                             asciiAltEnabled = restoreAsciiAltEnabled,
                             keyRollingEnabled = restoreKeyRollingEnabled,
                             debounceMs = 0L
@@ -392,46 +421,78 @@ class OutputSessionController(
         }
     }
 
+    /** 若当前正在执行向导 GBK 一键试打，立即中止并释放发送锁 */
+    fun cancelGbkProbe() {
+        if (!gbkProbeActive) return
+        gbkProbeActive = false
+        outputGeneration++
+        outputControl?.cancel()
+        sendJob?.cancel()
+        sendJob = null
+        if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
+        outputControl = null
+    }
+
     fun launchOfflineScriptDeploy(
         context: Context,
         option: OfflineScriptOption,
         unicodeMode: Int,
         speedLevel: Int,
         asciiAltEnabled: Boolean,
+        keyRollingEnabled: Boolean = false,
         postDeployUnicodeMode: Int? = null,
         onPostDeployModeApplied: ((Int) -> Unit)? = null,
         onNotConnected: () -> Unit,
         onBeforeStart: () -> Unit,
         onToast: (String, Boolean) -> Unit
-    ) {
+    ): Boolean {
         if (outputControl != null) {
             onToast("当前已有输出任务在进行，请先停止", false)
-            return
+            return false
         }
-        if (!BoardLink.isConnected()) {
-            onToast("请先连接 ESP32-S3-Zero 开发板", false)
-            onNotConnected()
-            return
-        }
-        if (!checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3), onToast)) return
         val app = context.applicationContext
+        val isHookScript = option.id == "win_hook" || option.id == "mac_hook"
+        val useBoard = BoardLink.isConnected()
+        val usePhoneHid = !useBoard && KeyboardRuntime.snapshot().connected
+        if (!useBoard && !usePhoneHid) {
+            onToast("请先连接 ESP32-S3-Zero 开发板或手机直连蓝牙", false)
+            onNotConnected()
+            return false
+        }
+        if (usePhoneHid && !isHookScript) {
+            onToast("双向剪贴板助手需连接双向固件 ESP32-S3-Zero；手机直连蓝牙请选择「翻译钩子」脚本", true)
+            return false
+        }
+        if (useBoard && !checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3), onToast)) {
+            return false
+        }
         val scriptText = readAssetAscii(app, option.assetPath)
         if (scriptText.isNullOrBlank()) {
             onToast("未找到内置脚本资源：${option.assetPath}", true)
-            return
+            return false
         }
         val scriptLines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
         val restoredFile = option.restoredFileName
+        val finalName = restoredFile ?: option.targetFileName
+        if (!SAFE_DEPLOY_FILENAME_REGEX.matches(option.targetFileName) ||
+            !SAFE_DEPLOY_FILENAME_REGEX.matches(finalName)
+        ) {
+            onToast("离线脚本文件名校验失败，已中止部署", true)
+            return false
+        }
         // 离线免手敲部署分阶段构造：
         // - macOS 空白终端：整条 heredoc + 校验解包 + 删临时文件 + 访达定位在单条复合语句中声明，直到 EOF_AK 回车后才触盘；
-        // - Windows 空白 cmd：先发 12 行短 set + powershell ReadLine() 接收器，停顿 2.2s 等老旧电脑拉起 PowerShell 后，
+        // - Windows 空白 cmd：先发 12 行短 set + powershell ReadLine() 接收器，停顿 3.2s 等老旧电脑拉起 PowerShell 后，
         //   再仅发送纯 Base64 载荷 + EOF_AK，免临时文件、免记事本卡顿、直接落盘「下载」并弹出资源管理器高亮选中。
         val stage1Lines: List<String>
         val stage2Lines: List<String>
         val stagePauseMs: Long
         when (option.autoDeployMode) {
             OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
-                val finalName = restoredFile ?: option.targetFileName
+                if (scriptLines.any { it.trim() == "EOF_AK" }) {
+                    onToast("离线脚本包含保留结束标记，已中止自动部署", true)
+                    return false
+                }
                 stage1Lines = buildList(scriptLines.size + 3) {
                     add("d=\"\$HOME/Downloads\"; f=\"\$d/${option.targetFileName}\"; o=\"\$d/$finalName\"")
                     add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
@@ -442,17 +503,14 @@ class OutputSessionController(
                 stagePauseMs = 0L
             }
             OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
-                val finalName = restoredFile ?: option.targetFileName
                 val winCmdPlan = buildWinCmdAutoDeployPlan(scriptLines, finalName)
-                if (winCmdPlan != null) {
-                    stage1Lines = winCmdPlan.first
-                    stage2Lines = winCmdPlan.second
-                    stagePauseMs = 2200L
-                } else {
-                    stage1Lines = scriptLines
-                    stage2Lines = emptyList()
-                    stagePauseMs = 0L
+                if (winCmdPlan == null) {
+                    onToast("内置 Windows 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
+                    return false
                 }
+                stage1Lines = winCmdPlan.first
+                stage2Lines = winCmdPlan.second
+                stagePauseMs = WIN_CMD_STAGE_PAUSE_MS
             }
             OfflineAutoDeployMode.NONE -> {
                 stage1Lines = scriptLines
@@ -461,18 +519,24 @@ class OutputSessionController(
             }
         }
         val totalLines = stage1Lines.size + stage2Lines.size
+        val deploySpeed = speedLevel.coerceIn(1, 6)
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始离线部署脚本：${restoredFile ?: option.targetFileName}（共 $totalLines 行，速度 ${speedLevel} 档）"
+            "开始离线部署脚本：$finalName（共 $totalLines 行，通道 ${if (useBoard) "ESP32" else "手机直连HID"}，安全限速 ${deploySpeed} 档）"
         )
 
         val generation = ++outputGeneration
         val control = TextOutputControl()
         outputControl = control
-        activeOutputIsBoard = true
-        val targetDevice = BoardLink.connectedName() ?: "ESP32-S3-Zero"
+        activeOutputIsBoard = useBoard
+        activeOutputIsOfflineDeploy = true
+        val targetDevice = if (useBoard) {
+            BoardLink.connectedName() ?: "ESP32-S3-Zero"
+        } else {
+            KeyboardRuntime.snapshot().deviceName ?: "直连电脑"
+        }
         outputProgress = OutputProgressState(
             active = true,
             paused = false,
@@ -507,41 +571,71 @@ class OutputSessionController(
                 }
                 outputProgress = outputProgress.copy(countdownSec = 0)
 
-                val board = BoardLink.get(app)
-                if (!board.isConnected()) error("开发板连接已断开")
-                val spdResp = board.sendCommandAwait("SPEED:$speedLevel")
-                if (spdResp.startsWith("ERR")) error(spdResp)
-                // 离线引导脚本 100% 纯 ASCII：强制切回直打明文态（UMOD:2 + ASCII_ALT:0），避免钩子模式或 Alt 码干扰记事本/终端释放
-                val modeResp = board.sendCommandAwait("UMOD:${TypingEngine.MODE_GBK}")
-                if (modeResp.startsWith("ERR")) error(modeResp)
-                board.sendCommandAwait("ASCII_ALT:0")
-                board.invalidateConfigSync()
-                overrodeTypingPrefs = true
+                if (useBoard) {
+                    val board = BoardLink.get(app)
+                    if (!board.isConnected()) error("开发板连接已断开")
+                    // 离线引导脚本 100% 纯 ASCII：发出首条覆写前即标记需恢复，强制限速 1..6、明文态且关闭实验滚键 KEY_ROLL
+                    overrodeTypingPrefs = true
+                    board.invalidateConfigSync()
+                    board.ensureTypingConfigSynced(
+                        speedLevel = deploySpeed,
+                        unicodeMode = TypingEngine.MODE_GBK,
+                        asciiAltEnabled = false,
+                        keyRollingEnabled = false
+                    )
 
-                sendOfflineLinesChunked(
-                    board = board,
-                    lines = stage1Lines,
-                    sentOffset = 0,
-                    totalLines = totalLines,
-                    control = control
-                )
-                if (stage2Lines.isNotEmpty()) {
-                    if (stagePauseMs > 0L) {
-                        var waited = 0L
-                        while (waited < stagePauseMs) {
-                            control.checkpoint()
-                            if (control.cancelled) throw CancellationException("Output stopped")
-                            delay(100L)
-                            waited += 100L
-                        }
-                    }
                     sendOfflineLinesChunked(
                         board = board,
-                        lines = stage2Lines,
-                        sentOffset = stage1Lines.size,
+                        lines = stage1Lines,
+                        sentOffset = 0,
                         totalLines = totalLines,
                         control = control
                     )
+                    if (stage2Lines.isNotEmpty()) {
+                        if (stagePauseMs > 0L) {
+                            var waited = 0L
+                            while (waited < stagePauseMs) {
+                                control.checkpoint()
+                                if (control.cancelled) throw CancellationException("Output stopped")
+                                delay(100L)
+                                waited += 100L
+                            }
+                        }
+                        sendOfflineLinesChunked(
+                            board = board,
+                            lines = stage2Lines,
+                            sentOffset = stage1Lines.size,
+                            totalLines = totalLines,
+                            control = control
+                        )
+                    }
+                } else {
+                    overrodeTypingPrefs = true
+                    sendOfflineLinesPhoneHid(
+                        lines = stage1Lines,
+                        sentOffset = 0,
+                        totalLines = totalLines,
+                        speedLevel = deploySpeed,
+                        control = control
+                    )
+                    if (stage2Lines.isNotEmpty()) {
+                        if (stagePauseMs > 0L) {
+                            var waited = 0L
+                            while (waited < stagePauseMs) {
+                                control.checkpoint()
+                                if (control.cancelled) throw CancellationException("Output stopped")
+                                delay(100L)
+                                waited += 100L
+                            }
+                        }
+                        sendOfflineLinesPhoneHid(
+                            lines = stage2Lines,
+                            sentOffset = stage1Lines.size,
+                            totalLines = totalLines,
+                            speedLevel = deploySpeed,
+                            control = control
+                        )
+                    }
                 }
 
                 deploySucceeded = true
@@ -551,31 +645,49 @@ class OutputSessionController(
                 val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（已自动切为「通用 · 钩子翻译」）" else ""
                 val doneMessage = when (option.autoDeployMode) {
                     OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                        "已自动落盘「下载\\${restoredFile ?: option.targetFileName}」$modeTip！请在弹出的资源管理器中双击启动"
+                        "已自动落盘「下载\\$finalName」$modeTip！请在弹出的资源管理器中双击启动"
                     OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
-                        "已自动落盘 ~/Downloads/${restoredFile ?: option.targetFileName}$modeTip！请在访达中双击启动"
+                        "已自动落盘 ~/Downloads/$finalName$modeTip！请在访达中双击启动"
                     OfflineAutoDeployMode.NONE ->
                         "脚本释放完成$modeTip！请保存为 ${option.targetFileName} 并双击运行"
                 }
                 finishOutput(generation, true, doneMessage)
             } catch (_: CancellationException) {
                 if (generation == outputGeneration && !control.cancelled) {
-                    finishOutput(generation, false, "脚本释放已中断")
+                    finishOutput(generation, false, "脚本释放已中断（如电脑终端仍在等待输入，请按 Ctrl+C 复位）")
                 }
             } catch (error: Exception) {
                 finishOutput(generation, false, error.message ?: "脚本释放失败")
             } finally {
-                if (overrodeTypingPrefs && BoardLink.isConnected()) {
-                    val finalMode = if (deploySucceeded && targetPostMode != null) targetPostMode else restoreMode
-                    if (finalMode != TypingEngine.MODE_GBK) {
-                        BoardLink.setUnicodeMode(finalMode)
-                    }
-                    if (asciiAltEnabled) {
-                        BoardLink.setAsciiAltInGbk(true)
+                if (generation == outputGeneration) {
+                    activeOutputIsOfflineDeploy = false
+                }
+                if (overrodeTypingPrefs) {
+                    val requestedFinalMode = if (deploySucceeded && targetPostMode != null) targetPostMode else restoreMode
+                    if (useBoard && BoardLink.isConnected()) {
+                        val safeFinalMode = if (
+                            requestedFinalMode == TypingEngine.MODE_HOOK &&
+                            BoardLink.supportsHookMode() == false
+                        ) {
+                            TypingEngine.MODE_GBK
+                        } else {
+                            requestedFinalMode
+                        }
+                        BoardLink.syncAllSettings(
+                            speedLevel = speedLevel.coerceIn(1, 10),
+                            unicodeMode = safeFinalMode,
+                            asciiAltEnabled = asciiAltEnabled,
+                            keyRollingEnabled = keyRollingEnabled,
+                            debounceMs = 0L
+                        )
+                    } else if (!useBoard) {
+                        KeyboardRuntime.hidProtocol()?.setUnicodeMode(requestedFinalMode)
+                        KeyboardRuntime.hidProtocol()?.setSpeed(speedLevel.coerceIn(1, 10))
                     }
                 }
             }
         }
+        return true
     }
 
     fun togglePauseOutput() {
@@ -592,14 +704,22 @@ class OutputSessionController(
 
     fun stopOutput(statusMessage: String) {
         if (outputControl == null) return
+        val wasOfflineDeploy = activeOutputIsOfflineDeploy
         outputGeneration++
         outputControl?.cancel()
         sendJob?.cancel()
         sendJob = null
         if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         outputControl = null
+        gbkProbeActive = false
+        activeOutputIsOfflineDeploy = false
         outputProgress = OutputProgressState()
-        customStatusBanner = StatusBannerState(statusMessage, StatusTone.NORMAL)
+        val finalMsg = if (wasOfflineDeploy) {
+            "$statusMessage（若电脑终端仍在等待输入，请按 Ctrl+C 复位）"
+        } else {
+            statusMessage
+        }
+        customStatusBanner = StatusBannerState(finalMsg, StatusTone.NORMAL)
     }
 
     fun runBoardDiagnostics(
@@ -639,6 +759,8 @@ class OutputSessionController(
         diagnosticsJob?.cancel()
         diagnosticsJob = null
         diagnosticsRunning = false
+        gbkProbeActive = false
+        activeOutputIsOfflineDeploy = false
         if (outputControl != null) {
             outputGeneration++
             outputControl?.cancel()
@@ -701,6 +823,28 @@ class OutputSessionController(
             add("EOF_AK")
         }
         return stage1 to stage2
+    }
+
+    private suspend fun sendOfflineLinesPhoneHid(
+        lines: List<String>,
+        sentOffset: Int,
+        totalLines: Int,
+        speedLevel: Int,
+        control: TextOutputControl
+    ) {
+        if (lines.isEmpty()) return
+        for ((index, line) in lines.withIndex()) {
+            control.checkpoint()
+            if (control.cancelled) throw CancellationException("Output stopped")
+            KeyboardRuntime.typeTextControlledSuspend(
+                text = "$line\n",
+                speed = speedLevel,
+                control = control,
+                unicodeMode = TypingEngine.MODE_GBK
+            )
+            control.onProgress?.invoke(sentOffset + index + 1, totalLines)
+            if ((index + 1) % 2 == 0) delay(60L)
+        }
     }
 
     /** 离线脚本防卡顿分批发送（每批 ≤ 2 行、单批在途、批间留 60ms 喘息，兼容新旧固件）。 */
@@ -887,6 +1031,8 @@ class OutputSessionController(
         if (generation != outputGeneration) return
         outputControl = null
         sendJob = null
+        gbkProbeActive = false
+        activeOutputIsOfflineDeploy = false
         outputProgress = OutputProgressState()
         LogStore.append(
             LogChannel.BOARD_PC,

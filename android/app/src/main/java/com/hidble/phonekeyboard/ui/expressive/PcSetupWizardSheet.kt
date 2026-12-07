@@ -192,7 +192,9 @@ fun PcSetupWizardSheet(
     boardState: BoardLinkSnapshot,
     detectedHostOs: String?,
     initialOptionId: String? = null,
+    gbkTesting: Boolean = false,
     onTestGbkSample: ((Boolean, String) -> Unit) -> Unit,
+    onCancelGbkProbe: () -> Unit = {},
     onUseGbkDirectly: () -> Unit,
     onStartDeploy: (OfflineScriptOption) -> Unit,
     onCopySource: (OfflineScriptOption) -> Unit,
@@ -204,7 +206,7 @@ fun PcSetupWizardSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val optionById = remember(options) { options.associateBy { it.id } }
-    var selectedOs by remember(detectedHostOs, initialOptionId) {
+    var selectedOs by remember(initialOptionId) {
         mutableStateOf(
             when {
                 initialOptionId == "mac" || initialOptionId == "mac_hook" -> "MAC"
@@ -217,7 +219,6 @@ fun PcSetupWizardSheet(
     var activeDeployOptionId by remember(initialOptionId) { mutableStateOf(initialOptionId) }
     var showAllScriptsMode by remember(initialOptionId) { mutableStateOf(false) }
     var winOutcome by remember { mutableStateOf(WinGbkProbeOutcome.UNDECIDED) }
-    var gbkTesting by remember { mutableStateOf(false) }
     var gbkProbeFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val hasBidirectionalFirmware = !boardState.connected || boardState.hasClipboardChar
@@ -246,10 +247,7 @@ fun PcSetupWizardSheet(
                         showAllScriptsMode = false
                     },
                     onCopySource = { onCopySource(activeDeployOption) },
-                    onStartDeploy = {
-                        onMarkGuideCompleted()
-                        onStartDeploy(activeDeployOption)
-                    }
+                    onStartDeploy = { onStartDeploy(activeDeployOption) }
                 )
             } else if (showAllScriptsMode) {
                 AllScriptsManualListView(
@@ -351,11 +349,12 @@ fun PcSetupWizardSheet(
                             gbkProbeFeedback = gbkProbeFeedback,
                             hasBidirectionalFirmware = hasBidirectionalFirmware,
                             onRunGbkProbe = {
-                                if (!gbkTesting) {
-                                    gbkTesting = true
+                                if (gbkTesting) {
+                                    onCancelGbkProbe()
+                                    gbkProbeFeedback = false to "已取消试打"
+                                } else {
                                     gbkProbeFeedback = null
                                     onTestGbkSample { ok, msg ->
-                                        gbkTesting = false
                                         gbkProbeFeedback = ok to msg
                                     }
                                 }
@@ -439,10 +438,9 @@ private fun WindowsDecisionSection(
                 color = cs.onSurfaceVariant
             )
             OrionActionButton(
-                text = if (gbkTesting) "正在试打「你好Airkey」…" else "一键试打测试（发「你好Airkey」）",
-                icon = Icons.Rounded.PlayArrow,
+                text = if (gbkTesting) "正在试打「你好Airkey」…（点此取消）" else "一键试打测试（发「你好Airkey」）",
+                icon = if (gbkTesting) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
                 tonal = true,
-                enabled = !gbkTesting,
                 onClick = onRunGbkProbe,
                 modifier = Modifier.fillMaxWidth()
             )

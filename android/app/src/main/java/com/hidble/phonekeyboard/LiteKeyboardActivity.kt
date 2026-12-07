@@ -6,8 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -67,10 +69,13 @@ import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
 import com.hidble.phonekeyboard.ui.expressive.StatusTone
 import com.hidble.phonekeyboard.ui.expressive.TemplateLibraryScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -99,35 +104,33 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private val exportTemplatesLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        val payload = vm.pendingExportTemplatesJson
-        vm.pendingExportTemplatesJson = null
-        if (uri == null || payload == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(payload.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } ?: error("无法打开目标文件写入流")
-        }.onSuccess {
-            showToast("已导出临床模板库备份 (.json)", true)
-        }.onFailure { err ->
-            showToast("模板导出失败：${err.message}", true)
-        }
+        val stagedPath = vm.pendingExportTemplatesPath
+        vm.pendingExportTemplatesPath = null
+        handleStagedSafExport(
+            uri = uri,
+            stagedPath = stagedPath,
+            successMsg = "已导出临床模板库备份 (.json)",
+            failPrefix = "模板导出失败"
+        )
     }
 
     private val importTemplatesLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@registerForActivityResult
-        runCatching {
-            val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: error("无法读取所选模板文件")
-            ClinicalTemplateStore.importFromJson(this, raw)
-        }.onSuccess { count ->
-            vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-            val msg = if (count > 0) "已成功导入 $count 个科室模板库" else "未在文件中识别到有效模板库"
-            showToast(msg, true)
-        }.onFailure { err ->
-            showToast("模板导入失败：${err.message}", true)
+        lifecycleScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val raw = readSafTextWithLimit(uri, maxBytes = 5 * 1024 * 1024)
+                    ClinicalTemplateStore.importFromJson(this@LiteKeyboardActivity, raw)
+                }
+            }.onSuccess { count ->
+                vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
+                val msg = if (count > 0) "已成功导入 $count 个科室模板库" else "未在文件中识别到有效模板库"
+                showToast(msg, true)
+            }.onFailure { err ->
+                showToast("模板导入失败：${err.message}", true)
+            }
         }
     }
 
@@ -135,37 +138,93 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private val exportMarkdownLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri ->
-        val md = vm.pendingExportMarkdown
-        vm.pendingExportMarkdown = null
-        if (uri == null || md == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(md.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } ?: error("无法打开目标文件写入流")
-        }.onSuccess {
-            showToast("已导出 .md 文件，可直接导入 Obsidian", true)
-        }.onFailure { err ->
-            showToast("导出失败：${err.message}", true)
-        }
+        val stagedPath = vm.pendingExportMarkdownPath
+        vm.pendingExportMarkdownPath = null
+        handleStagedSafExport(
+            uri = uri,
+            stagedPath = stagedPath,
+            successMsg = "已导出 .md 文件，可直接导入 Obsidian",
+            failPrefix = "导出失败"
+        )
     }
 
     // Android SAF 零权限运行日志 (.txt) 导出器
     private val exportLogLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
-        val txt = vm.pendingExportLog
-        vm.pendingExportLog = null
-        if (uri == null || txt == null) return@registerForActivityResult
-        runCatching {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(txt.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } ?: error("无法打开目标文件写入流")
-        }.onSuccess {
-            showToast("已导出运行诊断日志 (.txt)", true)
-        }.onFailure { err ->
-            showToast("日志导出失败：${err.message}", true)
+        val stagedPath = vm.pendingExportLogPath
+        vm.pendingExportLogPath = null
+        handleStagedSafExport(
+            uri = uri,
+            stagedPath = stagedPath,
+            successMsg = "已导出运行诊断日志 (.txt)",
+            failPrefix = "日志导出失败"
+        )
+    }
+
+    private fun stageExportPayload(prefix: String, content: String): String {
+        val dir = File(cacheDir, "saf_exports").apply { mkdirs() }
+        // 清理同前缀历史遗留临时文件
+        dir.listFiles { _, name -> name.startsWith(prefix) }?.forEach { runCatching { it.delete() } }
+        val file = File(dir, "${prefix}_${System.currentTimeMillis()}.tmp")
+        file.writeText(content, Charsets.UTF_8)
+        return file.absolutePath
+    }
+
+    private fun readSafTextWithLimit(uri: Uri, maxBytes: Int): String {
+        val input = contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+        return input.use { stream ->
+            val buf = ByteArray(8192)
+            val out = java.io.ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val n = stream.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > maxBytes) error("文件超过 ${maxBytes / (1024 * 1024)} MB 大小上限")
+                out.write(buf, 0, n)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private fun handleStagedSafExport(
+        uri: Uri?,
+        stagedPath: String?,
+        successMsg: String,
+        failPrefix: String
+    ) {
+        if (uri == null) {
+            if (!stagedPath.isNullOrBlank()) runCatching { File(stagedPath).delete() }
+            return
+        }
+        val stagedFile = stagedPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        if (stagedFile == null || !stagedFile.exists()) {
+            // 进程被回收导致缓存丢失时，尝试清理系统刚创建的 0 字节空文件并明确提醒重试
+            runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
+            showToast("$failPrefix：导出缓存已失效，请重新点击导出", true)
+            return
+        }
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = stagedFile.readBytes()
+                    val out = contentResolver.openOutputStream(uri, "wt")
+                        ?: contentResolver.openOutputStream(uri)
+                        ?: error("无法打开目标文件写入流")
+                    out.use { stream ->
+                        stream.write(bytes)
+                        stream.flush()
+                    }
+                }.also {
+                    runCatching { stagedFile.delete() }
+                }
+            }
+            result.onSuccess {
+                showToast(successMsg, true)
+            }.onFailure { err ->
+                showToast("$failPrefix：${err.message}", true)
+            }
         }
     }
 
@@ -372,18 +431,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 vm.showMinimalFullscreenEditor ||
                 vm.showRuntimeLogScreen
 
-            // 正在向电脑长文输入时拦截误滑返回键，防止意外退后台中断传输
-            BackHandler(enabled = outputProgress.active && !hasFullscreenOverlay) {
+            // 正在向电脑长文输入时拦截误滑返回键，防止意外退后台中断传输（设置二级子页优先退回设置主屏）
+            val inSettingsSubPage = vm.selectedTab == LiteTabs.SETTINGS && vm.settingsSubPage != null
+            BackHandler(enabled = outputProgress.active && !hasFullscreenOverlay && !inSettingsSubPage) {
                 vm.showStopOutputBackDialog = true
             }
 
-            // 在设置二级子页时按系统返回键退回设置主屏
-            BackHandler(
-                enabled = !outputProgress.active &&
-                    !hasFullscreenOverlay &&
-                    vm.selectedTab == LiteTabs.SETTINGS &&
-                    vm.settingsSubPage != null
-            ) {
+            // 在设置二级子页时按系统返回键退回设置主屏（无论是否在发送中均优先退回）
+            BackHandler(enabled = !hasFullscreenOverlay && inSettingsSubPage) {
                 vm.settingsSubPage = null
             }
 
@@ -754,6 +809,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         },
                                         onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
                                         onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
+                        onRememberWinPreferredMode = { mode ->
+                            PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
+                            lastAutoAppliedOs = "WIN"
+                        },
                                         onChangeSpeed = { applySpeed(it) },
                                         onToggleAsciiAlt = { applyAsciiAlt(it) },
                                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
@@ -1173,6 +1232,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                         offlineOptions = offlineOptions,
                         outputProgress = outputProgress,
                         onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
+                        onRememberWinPreferredMode = { mode ->
+                            PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
+                            lastAutoAppliedOs = "WIN"
+                        },
                         onChangeSpeed = { applySpeed(it) },
                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
                         onToggleInstantPaste = { applyInstantPasteEnabled(it) },
@@ -1411,14 +1474,29 @@ class LiteKeyboardActivity : AppCompatActivity() {
                 showToast("已识别 macOS，自动切为通用 · 钩子翻译", false)
             }
             "WIN" -> {
-                if (unicodeMode == TypingEngine.MODE_GBK) return
-                applyUnicodeMode(TypingEngine.MODE_GBK)
+                val winPref = PcClipboardStore.getWinPreferredUnicodeMode(this)
+                val targetMode = if (
+                    winPref == TypingEngine.MODE_HOOK &&
+                    BoardLink.isConnected() &&
+                    BoardLink.supportsHookMode() == false
+                ) {
+                    TypingEngine.MODE_GBK
+                } else {
+                    winPref
+                }
+                if (unicodeMode == targetMode) return
+                applyUnicodeMode(targetMode)
+                val label = if (targetMode == TypingEngine.MODE_HOOK) {
+                    "通用 · 钩子翻译 (UMOD=4，沿用 Windows 钩子偏好)"
+                } else {
+                    "Windows · GBK（十进制） (UMOD=2)"
+                }
                 LogStore.append(
                     LogChannel.PHONE_BOARD,
                     LogLevel.OK,
-                    "已识别 Windows，自动切为 Windows · GBK（十进制） (UMOD=2)"
+                    "已识别 Windows，自动切为 $label"
                 )
-                showToast("已识别 Windows，自动切为 Windows · GBK（十进制）", false)
+                showToast("已识别 Windows，自动切为 $label", false)
             }
         }
     }
@@ -1497,31 +1575,48 @@ class LiteKeyboardActivity : AppCompatActivity() {
     // ==================== 导出与日志 ====================
 
     private fun launchExportMarkdown(fileName: String, markdownContent: String) {
-        vm.pendingExportMarkdown = markdownContent
+        val stagedPath = runCatching { stageExportPayload("md", markdownContent) }.getOrElse {
+            showToast("准备导出缓存失败：${it.message}", true)
+            return
+        }
+        vm.pendingExportMarkdownPath = stagedPath
         try {
             exportMarkdownLauncher.launch(fileName)
         } catch (e: Exception) {
-            vm.pendingExportMarkdown = null
+            vm.pendingExportMarkdownPath = null
+            runCatching { File(stagedPath).delete() }
             showToast("无法调起系统文件选择器：${e.message}", true)
         }
     }
 
     private fun launchExportRuntimeLog(reportText: String) {
-        vm.pendingExportLog = reportText
+        val stagedPath = runCatching { stageExportPayload("log", reportText) }.getOrElse {
+            showToast("准备日志缓存失败：${it.message}", true)
+            return
+        }
+        vm.pendingExportLogPath = stagedPath
         try {
             exportLogLauncher.launch(LogStore.suggestedLogFileName())
         } catch (e: Exception) {
-            vm.pendingExportLog = null
+            vm.pendingExportLogPath = null
+            runCatching { File(stagedPath).delete() }
             showToast("无法调起系统文件选择器：${e.message}", true)
         }
     }
 
     private fun launchExportTemplateTree() {
-        vm.pendingExportTemplatesJson = ClinicalTemplateStore.exportToJson()
+        val stagedPath = runCatching {
+            stageExportPayload("tpl", ClinicalTemplateStore.exportToJson())
+        }.getOrElse {
+            showToast("准备模板缓存失败：${it.message}", true)
+            return
+        }
+        vm.pendingExportTemplatesPath = stagedPath
         try {
             exportTemplatesLauncher.launch(ClinicalTemplateStore.suggestedExportFileName())
         } catch (e: Exception) {
-            vm.pendingExportTemplatesJson = null
+            vm.pendingExportTemplatesPath = null
+            runCatching { File(stagedPath).delete() }
             showToast("无法调起系统文件选择器：${e.message}", true)
         }
     }

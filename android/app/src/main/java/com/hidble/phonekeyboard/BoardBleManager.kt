@@ -302,6 +302,10 @@ class BoardBleManager(private val context: Context) {
     }
 
     fun connect(device: BluetoothDevice) {
+        connectInternal(device, waiter = null)
+    }
+
+    private fun connectInternal(device: BluetoothDevice, waiter: CompletableDeferred<Boolean>?) {
         stopScan()
         closeCurrentGatt()
         synchronized(gattLock) {
@@ -309,6 +313,10 @@ class BoardBleManager(private val context: Context) {
             connecting = true
             mtu = 20
             pendingAddress = device.address
+            if (waiter != null) {
+                pendingConnectResult?.complete(false)
+                pendingConnectResult = waiter
+            }
         }
         publishState()
         val displayLabel = try {
@@ -1221,15 +1229,11 @@ class BoardBleManager(private val context: Context) {
         }
     }
 
-    /** 发起重连并等待真正就绪或失败（使用单调时钟，失败立即返回不空等） */
+    /** 发起重连并等待真正就绪或失败（先关旧连接再挂 waiter，失败立即返回不空等） */
     suspend fun connectAndWait(device: BluetoothDevice, timeoutMs: Long = 6000): Boolean {
         if (ready) return true
         val waiter = CompletableDeferred<Boolean>()
-        synchronized(gattLock) {
-            pendingConnectResult?.complete(false)
-            pendingConnectResult = waiter
-        }
-        connect(device)
+        connectInternal(device, waiter)
         return try {
             withTimeout(timeoutMs) { waiter.await() }
         } catch (_: TimeoutCancellationException) {
@@ -1792,18 +1796,10 @@ object BoardLink {
             ?: m.bondedBoardDevices().firstOrNull()?.address
             ?: return false
         return try {
-            val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+            val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
                 ?: return false
             val device = adapter.getRemoteDevice(addr)
-            val deadline = SystemClock.elapsedRealtime() + timeoutMs
-            val ok = m.connectAndWait(device, timeoutMs)
-            if (ok) return true
-            while (SystemClock.elapsedRealtime() < deadline) {
-                if (m.isConnected()) return true
-                if (!m.isConnecting()) return false
-                delay(150)
-            }
-            m.isConnected()
+            m.connectAndWait(device, timeoutMs)
         } catch (_: Exception) {
             false
         }

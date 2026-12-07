@@ -12,15 +12,34 @@ android {
         applicationId "com.airkey.app"
         minSdk 28
         targetSdk 35
-        versionCode 40052
-        versionName "4.3.0"
+        versionCode 40053
+        versionName "4.3.1"
         resValue "bool", "lite_edition", "false"
     }
 
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("AIRKEY_KEYSTORE_PATH")
+            def ksPass = System.getenv("AIRKEY_KEYSTORE_PASSWORD")
+            def kAlias = System.getenv("AIRKEY_KEY_ALIAS")
+            def kPass = System.getenv("AIRKEY_KEY_PASSWORD")
+            if (ksPath && ksPass && kAlias && kPass && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+        }
+    }
+
     buildTypes {
+        def hasReleaseSigning = signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()
         release {
             minifyEnabled true
             shrinkResources true
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         lite {
@@ -28,7 +47,7 @@ android {
             debuggable false
             minifyEnabled true
             shrinkResources true
-            signingConfig signingConfigs.debug
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             resValue "bool", "lite_edition", "true"
         }

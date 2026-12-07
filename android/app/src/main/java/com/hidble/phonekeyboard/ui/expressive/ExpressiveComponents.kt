@@ -888,10 +888,8 @@ fun OrionFloatingPillDock(
                                 selected = selected,
                                 role = Role.Tab
                             ) {
-                                if (!selected) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(idx)
-                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(idx)
                             }
                             .padding(
                                 horizontal = when {

@@ -1143,10 +1143,13 @@ fun BlockTitleSheet(
     var title by remember(initialTitle, isRename) { mutableStateOf(initialTitle) }
     var stage by remember(initialStage, isRename) { mutableStateOf(initialStage) }
     val isCourseAdd = !isRename && !lockedToCourseTitle.isNullOrBlank()
-    val suggestions = if (isCourseAdd || stage == RecordStage.COURSE) {
-        PatientNotesStore.SUGGESTED_COURSE_BLOCK_TITLES
-    } else {
-        PatientNotesStore.SUGGESTED_BLOCK_TITLES
+    val effectiveStage = if (isCourseAdd) initialStage else stage
+    val suggestions = when (effectiveStage) {
+        RecordStage.COURSE -> PatientNotesStore.SUGGESTED_COURSE_BLOCK_TITLES
+        RecordStage.EVALUATION -> listOf("评估要点", "辅助检查", "风险分层", "预后评估", "处理建议", "注意事项")
+        RecordStage.COMMUNICATION -> listOf("谈话对象与时间", "病情及风险告知", "拟行方案说明", "家属意见与签字", "随访交代")
+        RecordStage.OTHER -> listOf("会诊意见", "检验摘要", "操作记录", "备忘说明", "特殊医嘱")
+        else -> PatientNotesStore.SUGGESTED_BLOCK_TITLES
     }
 
     ModalBottomSheet(
@@ -1170,7 +1173,7 @@ fun BlockTitleSheet(
                     else -> "新建空白信息块"
                 },
                 subtitle = if (isCourseAdd) {
-                    "在下方输入框自由输入任意模块名，或点选常用病程名"
+                    "在下方输入框自由输入任意模块名，或点选常用${initialStage.label}模块名"
                 } else {
                     "可自由输入任意标题并调整归属阶段"
                 },
@@ -1189,8 +1192,12 @@ fun BlockTitleSheet(
                     label = { Text("模块名称（可自由输入）") },
                     placeholder = {
                         Text(
-                            if (isCourseAdd) "例如：病例特点、会诊意见、心电图复查、病情变化"
-                            else "例如：现病史、既往史、外院CT、家属沟通"
+                            if (isCourseAdd) when (initialStage) {
+                                RecordStage.EVALUATION -> "例如：评估要点、风险分层、预后判断"
+                                RecordStage.COMMUNICATION -> "例如：病情告知、家属意见、注意事项"
+                                RecordStage.OTHER -> "例如：会诊意见、操作记录、检验摘要"
+                                else -> "例如：病例特点、会诊意见、心电图复查、病情变化"
+                            } else "例如：现病史、既往史、外院CT、家属沟通"
                         )
                     },
                     singleLine = true,
@@ -1251,7 +1258,7 @@ fun BlockTitleSheet(
                     text = if (isRename) "保存修改" else "创建并开始录入",
                     icon = if (isRename) Icons.Rounded.Save else Icons.Rounded.Add,
                     enabled = title.trim().isNotEmpty(),
-                    onClick = { onConfirm(title.trim(), if (isCourseAdd) RecordStage.COURSE else stage) },
+                    onClick = { onConfirm(title.trim(), if (isCourseAdd) initialStage else stage) },
                     modifier = Modifier.fillMaxWidth()
                 )
             }

@@ -86,12 +86,39 @@ jobs:
       - name: Resolve build options
         id: opts
         shell: bash
+        env:
+          MATRIX_PROFILE: ${{ matrix.profile }}
+          INPUT_BOARD: ${{ inputs.board || 'zero_4mb' }}
+          INPUT_RGB_ORDER: ${{ inputs.rgb_order || 'rgb' }}
+          INPUT_SERIAL_NUMBER: ${{ inputs.serial_number || 'AUTO' }}
+          INPUT_ASCII_ALT_BOOL: ${{ inputs.ascii_alt_in_gbk }}
         run: |
-          PROFILE="${{ matrix.profile }}"
-          BOARD="${{ inputs.board || 'zero_4mb' }}"
-          RGB_ORDER="${{ inputs.rgb_order || 'rgb' }}"
-          SERIAL_NUMBER="${{ inputs.serial_number || 'AUTO' }}"
-          ASCII_ALT_BOOL="${{ inputs.ascii_alt_in_gbk }}"
+          set -euo pipefail
+          PROFILE="$MATRIX_PROFILE"
+          BOARD="$INPUT_BOARD"
+          RGB_ORDER="$INPUT_RGB_ORDER"
+          SERIAL_NUMBER="$INPUT_SERIAL_NUMBER"
+          ASCII_ALT_BOOL="$INPUT_ASCII_ALT_BOOL"
+
+          if [[ "$PROFILE" != "keyboard_only" && "$PROFILE" != "bidirectional_hid" ]]; then
+            echo "ERROR: Invalid profile: $PROFILE" >&2
+            exit 1
+          fi
+
+          if [[ "$BOARD" != "zero_4mb" && "$BOARD" != "zero_n8r8" ]]; then
+            echo "ERROR: Invalid board: $BOARD" >&2
+            exit 1
+          fi
+
+          if [[ "$RGB_ORDER" != "rgb" && "$RGB_ORDER" != "grb" ]]; then
+            echo "ERROR: Invalid rgb_order: $RGB_ORDER" >&2
+            exit 1
+          fi
+
+          if [[ ! "$SERIAL_NUMBER" =~ ^[A-Za-z0-9_-]{1,16}$ ]]; then
+            echo "ERROR: Invalid serial_number (expected 1-16 chars of [A-Za-z0-9_-])" >&2
+            exit 1
+          fi
 
           if [[ "$RGB_ORDER" == "grb" ]]; then
             RGB_ORDER_RGB=0
@@ -124,41 +151,55 @@ jobs:
             USB_VID_PID="Default TinyUSB (Pure 1-Way Keyboard)"
           fi
 
-          echo "profile=$PROFILE" >> "$GITHUB_OUTPUT"
-          echo "bidir_hid=$BIDIR_HID" >> "$GITHUB_OUTPUT"
-          echo "usb_product=$USB_PRODUCT" >> "$GITHUB_OUTPUT"
-          echo "usb_vid_pid=$USB_VID_PID" >> "$GITHUB_OUTPUT"
-          echo "board=$BOARD" >> "$GITHUB_OUTPUT"
-          echo "rgb_order=$RGB_ORDER" >> "$GITHUB_OUTPUT"
-          echo "rgb_order_rgb=$RGB_ORDER_RGB" >> "$GITHUB_OUTPUT"
-          echo "serial_number=$SERIAL_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "ascii_alt=$ASCII_ALT" >> "$GITHUB_OUTPUT"
-          echo "defaults=$DEFAULTS" >> "$GITHUB_OUTPUT"
-          echo "flash_size=$FLASH_SIZE" >> "$GITHUB_OUTPUT"
+          {
+            printf 'profile=%s\n' "$PROFILE"
+            printf 'bidir_hid=%s\n' "$BIDIR_HID"
+            printf 'usb_product=%s\n' "$USB_PRODUCT"
+            printf 'usb_vid_pid=%s\n' "$USB_VID_PID"
+            printf 'board=%s\n' "$BOARD"
+            printf 'rgb_order=%s\n' "$RGB_ORDER"
+            printf 'rgb_order_rgb=%s\n' "$RGB_ORDER_RGB"
+            printf 'serial_number=%s\n' "$SERIAL_NUMBER"
+            printf 'ascii_alt=%s\n' "$ASCII_ALT"
+            printf 'defaults=%s\n' "$DEFAULTS"
+            printf 'flash_size=%s\n' "$FLASH_SIZE"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build & merge ESP32-S3-Zero firmware
         shell: bash
+        env:
+          OPT_PROFILE: ${{ steps.opts.outputs.profile }}
+          OPT_DEFAULTS: ${{ steps.opts.outputs.defaults }}
+          OPT_USB_PRODUCT: ${{ steps.opts.outputs.usb_product }}
+          OPT_USB_VID_PID: ${{ steps.opts.outputs.usb_vid_pid }}
+          OPT_BOARD: ${{ steps.opts.outputs.board }}
+          OPT_FLASH_SIZE: ${{ steps.opts.outputs.flash_size }}
+          OPT_RGB_ORDER: ${{ steps.opts.outputs.rgb_order }}
+          OPT_RGB_ORDER_RGB: ${{ steps.opts.outputs.rgb_order_rgb }}
+          OPT_SERIAL_NUMBER: ${{ steps.opts.outputs.serial_number }}
+          OPT_ASCII_ALT: ${{ steps.opts.outputs.ascii_alt }}
+          OPT_BIDIR_HID: ${{ steps.opts.outputs.bidir_hid }}
         run: |
           set -euo pipefail
           source /opt/esp/idf/export.sh
 
-          BUILD_DIR="$GITHUB_WORKSPACE/build/${{ steps.opts.outputs.profile }}"
-          DIST_DIR="$GITHUB_WORKSPACE/dist/${{ steps.opts.outputs.profile }}"
+          BUILD_DIR="$GITHUB_WORKSPACE/build/$OPT_PROFILE"
+          DIST_DIR="$GITHUB_WORKSPACE/dist/$OPT_PROFILE"
           mkdir -p "$BUILD_DIR" "$DIST_DIR"
 
           idf.py -C "$GITHUB_WORKSPACE/firmware" -B "$BUILD_DIR" \
             "-DSDKCONFIG=$BUILD_DIR/sdkconfig" \
-            "-DSDKCONFIG_DEFAULTS=${{ steps.opts.outputs.defaults }}" \
+            "-DSDKCONFIG_DEFAULTS=$OPT_DEFAULTS" \
             "-DBRIDGE_DEVICE_NAME=Airkey" \
-            "-DBRIDGE_USB_PRODUCT_NAME=${{ steps.opts.outputs.usb_product }}" \
+            "-DBRIDGE_USB_PRODUCT_NAME=$OPT_USB_PRODUCT" \
             "-DBRIDGE_USB_MANUFACTURER=Generic" \
-            "-DBRIDGE_SERIAL_NUMBER=${{ steps.opts.outputs.serial_number }}" \
-            "-DRGB_LED_COLOR_ORDER_RGB=${{ steps.opts.outputs.rgb_order_rgb }}" \
-            "-DDEFAULT_ASCII_ALT_IN_GBK=${{ steps.opts.outputs.ascii_alt }}" \
-            "-DENABLE_BIDIRECTIONAL_HID=${{ steps.opts.outputs.bidir_hid }}" \
+            "-DBRIDGE_SERIAL_NUMBER=$OPT_SERIAL_NUMBER" \
+            "-DRGB_LED_COLOR_ORDER_RGB=$OPT_RGB_ORDER_RGB" \
+            "-DDEFAULT_ASCII_ALT_IN_GBK=$OPT_ASCII_ALT" \
+            "-DENABLE_BIDIRECTIONAL_HID=$OPT_BIDIR_HID" \
             build
 
-          MERGED_NAME="ESP32-S3-Zero-${{ steps.opts.outputs.board }}-${{ steps.opts.outputs.profile }}-merged.bin"
+          MERGED_NAME="ESP32-S3-Zero-${OPT_BOARD}-${OPT_PROFILE}-merged.bin"
           (
             cd "$BUILD_DIR"
             python -m esptool --chip esp32s3 merge_bin \
@@ -180,15 +221,15 @@ jobs:
           MERGED_SIZE=$(stat -c%s "$DIST_DIR/$MERGED_NAME")
           MERGED_SHA=$(awk -v f="$MERGED_NAME" '$2==f {print $1}' "$DIST_DIR/SHA256SUMS.txt")
           {
-            echo "## ESP32-S3-Zero Firmware Build Summary (${{ steps.opts.outputs.profile }})"
+            echo "## ESP32-S3-Zero Firmware Build Summary ($OPT_PROFILE)"
             echo ""
             echo "| Option | Value |"
             echo "| :--- | :--- |"
-            echo "| USB Profile | \`${{ steps.opts.outputs.profile }}\` (${{ steps.opts.outputs.usb_vid_pid }}) |"
-            echo "| Board | \`${{ steps.opts.outputs.board }}\` (${{ steps.opts.outputs.flash_size }} Flash, DIO 80MHz) |"
-            echo "| RGB LED Order | \`${{ steps.opts.outputs.rgb_order }}\` (GPIO21) |"
-            echo "| Serial Suffix | \`${{ steps.opts.outputs.serial_number }}\` |"
-            echo "| ASCII Alt in GBK | \`${{ steps.opts.outputs.ascii_alt }}\` |"
+            echo "| USB Profile | \`$OPT_PROFILE\` ($OPT_USB_VID_PID) |"
+            echo "| Board | \`$OPT_BOARD\` ($OPT_FLASH_SIZE Flash, DIO 80MHz) |"
+            echo "| RGB LED Order | \`$OPT_RGB_ORDER\` (GPIO21) |"
+            echo "| Serial Suffix | \`$OPT_SERIAL_NUMBER\` |"
+            echo "| ASCII Alt in GBK | \`$OPT_ASCII_ALT\` |"
             echo "| Merged Binary | \`$MERGED_NAME\` ($MERGED_SIZE bytes) |"
             echo "| Flash Offset | \`0x0\` |"
             echo "| SHA-256 | \`$MERGED_SHA\` |"

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import com.hidble.phonekeyboard.clinical.AdmissionTargetBlock
 import com.hidble.phonekeyboard.clinical.AiPolishClient
@@ -123,16 +124,32 @@ sealed class TemplateSubSheet {
  * - 严格按 (patientId, scopeTag) 隔离批量 AI 状态与报错，防止跨患者/跨病程误显；
  * - 自动在手动编辑/删块/删患者时失效对应撤销快照，并用增量 BatchUndoPatch 保护后续编辑。
  */
-class LiteWorkspaceViewModel : ViewModel() {
+class LiteWorkspaceViewModel(
+    private val savedStateHandle: SavedStateHandle
+) : ViewModel() {
+
+    companion object {
+        private const val KEY_PENDING_EXPORT_TEMPLATES_PATH = "pending_export_templates_path"
+        private const val KEY_PENDING_EXPORT_MARKDOWN_PATH = "pending_export_markdown_path"
+        private const val KEY_PENDING_EXPORT_LOG_PATH = "pending_export_log_path"
+    }
 
     private val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     val outputController = OutputSessionController(vmScope)
 
-    // SAF 待导出载荷（放进 ViewModel 避免 Activity 重建导致导出内容丢失）
-    var pendingExportTemplatesJson: String? = null
-    var pendingExportMarkdown: String? = null
-    var pendingExportLog: String? = null
+    // SAF 待导出临时文件路径（通过 SavedStateHandle 持久化，防止拉起系统文件选择器期间进程被杀导致静默留空文件）
+    var pendingExportTemplatesPath: String?
+        get() = savedStateHandle[KEY_PENDING_EXPORT_TEMPLATES_PATH]
+        set(value) { savedStateHandle[KEY_PENDING_EXPORT_TEMPLATES_PATH] = value }
+
+    var pendingExportMarkdownPath: String?
+        get() = savedStateHandle[KEY_PENDING_EXPORT_MARKDOWN_PATH]
+        set(value) { savedStateHandle[KEY_PENDING_EXPORT_MARKDOWN_PATH] = value }
+
+    var pendingExportLogPath: String?
+        get() = savedStateHandle[KEY_PENDING_EXPORT_LOG_PATH]
+        set(value) { savedStateHandle[KEY_PENDING_EXPORT_LOG_PATH] = value }
 
     // 主界面导航与极简草稿
     var selectedTab by mutableIntStateOf(LiteTabs.INPUT)

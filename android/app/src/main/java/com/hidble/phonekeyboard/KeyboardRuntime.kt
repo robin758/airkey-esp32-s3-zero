@@ -192,6 +192,19 @@ object KeyboardRuntime {
         }
     }
 
+    suspend fun typeTextControlledSuspend(
+        text: String,
+        speed: Int,
+        control: TextOutputControl,
+        unicodeMode: Int? = null
+    ) {
+        val engine = typingEngine ?: error("直连蓝牙键盘尚未初始化")
+        if (!connected) error("手机直连蓝牙已断开")
+        engine.speedLevel = speed.coerceIn(1, 10)
+        unicodeMode?.let { engine.unicodeMode = TypingEngine.sanitizeMode(it) }
+        engine.typeText(text, control)
+    }
+
     fun releaseAll() {
         protocol?.releaseAll()
     }

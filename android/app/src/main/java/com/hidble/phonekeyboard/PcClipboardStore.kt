@@ -51,6 +51,7 @@ object PcClipboardStore {
     private const val KEY_INSTANT_PASTE_ENABLED = "pc_instant_paste_enabled"
     private const val KEY_ASCII_ALT_ENABLED = "gbk_ascii_alt_enabled"
     private const val KEY_AUTO_SWITCH_ENCODING = "pc_auto_switch_encoding_enabled"
+    private const val KEY_WIN_PREFERRED_UNICODE_MODE = "win_preferred_unicode_mode"
     private const val KEY_SINGLE_LINE_SAFE = "single_line_safe_enabled"
     private const val KEY_KEY_ROLLING = "key_rolling_enabled"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
@@ -194,6 +195,24 @@ object PcClipboardStore {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_AUTO_SWITCH_ENCODING, enabled)
+            .apply()
+        notifyListeners()
+    }
+
+    /** 记录 Windows 主机偏好的编码（默认 GBK；用户部署 Windows 翻译钩子后自动记为 MODE_HOOK，防重连切回 GBK） */
+    fun getWinPreferredUnicodeMode(context: Context): Int =
+        TypingEngine.sanitizeMode(
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_WIN_PREFERRED_UNICODE_MODE, TypingEngine.MODE_GBK)
+        )
+
+    fun setWinPreferredUnicodeMode(context: Context, mode: Int) {
+        val safe = TypingEngine.sanitizeMode(mode)
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_WIN_PREFERRED_UNICODE_MODE, safe)
             .apply()
         notifyListeners()
     }
