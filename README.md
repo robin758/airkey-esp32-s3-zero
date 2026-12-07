@@ -24,7 +24,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
 - `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 固件源码（支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
 - `tools/` — Windows / macOS 双向剪贴板单文件助手（`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command`）、跨平台纯键盘翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`）与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（支持 **4 Tab 临床分块工作台与患者档案 `.md` 导出** + 持久化记忆的 **3 Tab 极简快速输入模式**，内置三层可编辑临床模板树、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（默认开启并记忆 **3 Tab 极简快速输入模式**，支持切换 **4 Tab 临床分块工作台与患者档案 `.md` 导出**，内置精简通用科室/通用模板 9 类标准文书、按日期折叠病程时间轴、按需 `INTERNET` 可选 AI 润色/拆块且 API Key 由 Android Keystore `AES-GCM` 加密保存、零外部存储权限且禁用云备份、底部悬浮药丸像素陪伴宠物（默认蜡笔小新 / 可切小橘猫，支持状态联动、台词轮播与浮升避指拖拽）、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
 - `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、Airkey Android APK 与 PC/离线引导脚本自动化校验）
 - `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py)、像素小橘猫精灵图生成器 [gen_pixel_pet_sprites.py](scripts/gen_pixel_pet_sprites.py) 与 4 份极简离线模板 `scripts/offline_templates/`（5.1–8.0 KB / 63–95 行）
 

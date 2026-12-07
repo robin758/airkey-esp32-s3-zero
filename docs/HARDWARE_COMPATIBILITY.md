@@ -1,6 +1,6 @@
 # 硬件兼容性与双 App 协议核查报告
 
-> **历史文档说明（2026-12-07 同步）**：下文保留了早期迁移自 `carekey-suite` 基线时的原始核查记录。截至当前 `v4.4.0`（`feat/airkey-encoding-icon`），项目已演进为统一 **Airkey** 客户端（包名 `com.airkey.app`）与 ESP32-S3-Zero 双 Profile 固件：
+> **历史文档说明（2026-12-07 同步）**：下文保留了早期迁移自 `carekey-suite` 基线时的原始核查记录。截至当前 `v4.8.0`（`feat/airkey-encoding-icon`），项目已演进为统一 **Airkey** 客户端（包名 `com.airkey.app`）与 ESP32-S3-Zero 双 Profile 固件：
 > - **BLE 广播名**：`Airkey-<MAC后4位>`（App 扫描仍兼容旧名 `CareKey` / `ESP32` / `键盘终端`）；
 > - **GATT 特征**：新增 `0x1237`（Indicate 优先 / 兼容 Notify）用于双向剪贴板回传；
 > - **USB 双 Profile**：`keyboard_only`（纯单向标准键盘）与 `bidirectional_hid`（独立 VID/PID `0x303A:0x4012`，接口 0 键盘 + 接口 1 64B Vendor Raw HID）；
