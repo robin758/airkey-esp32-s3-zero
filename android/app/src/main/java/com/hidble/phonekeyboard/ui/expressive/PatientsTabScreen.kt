@@ -1146,7 +1146,7 @@ fun BlockTitleSheet(
     val effectiveStage = if (isCourseAdd) initialStage else stage
     val suggestions = when (effectiveStage) {
         RecordStage.COURSE -> PatientNotesStore.SUGGESTED_COURSE_BLOCK_TITLES
-        RecordStage.EVALUATION -> listOf("评估要点", "辅助检查", "风险分层", "预后评估", "处理建议", "注意事项")
+        RecordStage.ASSESSMENT -> listOf("评估要点", "辅助检查", "风险分层", "预后评估", "处理建议", "注意事项")
         RecordStage.COMMUNICATION -> listOf("谈话对象与时间", "病情及风险告知", "拟行方案说明", "家属意见与签字", "随访交代")
         RecordStage.OTHER -> listOf("会诊意见", "检验摘要", "操作记录", "备忘说明", "特殊医嘱")
         else -> PatientNotesStore.SUGGESTED_BLOCK_TITLES
@@ -1193,7 +1193,7 @@ fun BlockTitleSheet(
                     placeholder = {
                         Text(
                             if (isCourseAdd) when (initialStage) {
-                                RecordStage.EVALUATION -> "例如：评估要点、风险分层、预后判断"
+                                RecordStage.ASSESSMENT -> "例如：评估要点、风险分层、预后判断"
                                 RecordStage.COMMUNICATION -> "例如：病情告知、家属意见、注意事项"
                                 RecordStage.OTHER -> "例如：会诊意见、操作记录、检验摘要"
                                 else -> "例如：病例特点、会诊意见、心电图复查、病情变化"

@@ -808,11 +808,15 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                             vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
                                         },
                                         onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
-                                        onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
-                        onRememberWinPreferredMode = { mode ->
-                            PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
-                            lastAutoAppliedOs = "WIN"
-                        },
+                                        onSelectUnicodeMode = { mode ->
+                                            if (effectiveDetectedOs == "WIN" &&
+                                                (mode == TypingEngine.MODE_HOOK || mode == TypingEngine.MODE_GBK)
+                                            ) {
+                                                PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
+                                                lastAutoAppliedOs = "WIN"
+                                            }
+                                            applyUnicodeMode(mode)
+                                        },
                                         onChangeSpeed = { applySpeed(it) },
                                         onToggleAsciiAlt = { applyAsciiAlt(it) },
                                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
