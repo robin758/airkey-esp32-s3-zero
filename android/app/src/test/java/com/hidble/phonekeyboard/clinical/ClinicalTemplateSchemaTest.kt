@@ -24,7 +24,7 @@ class ClinicalTemplateSchemaTest {
             [
               {
                 "id": "dept_1",
-                "name": "心血管内科",
+                "name": "通用科室",
                 "diseases": [
                   {
                     "id": "dis_1",
@@ -55,7 +55,7 @@ class ClinicalTemplateSchemaTest {
         val (v1Ver, v1List) = ClinicalTemplateStore.parseDepartmentsWithVersionStrict(v1Json)
         assertEquals(1, v1Ver)
         assertEquals(1, v1List.size)
-        assertEquals("心血管内科", v1List[0].name)
+        assertEquals("通用科室", v1List[0].name)
 
         val v2Json = """{"schemaVersion": 2, "departments": $v1Json}"""
         val (v2Ver, v2List) = ClinicalTemplateStore.parseDepartmentsWithVersionStrict(v2Json)
@@ -75,5 +75,39 @@ class ClinicalTemplateSchemaTest {
             }
             assertTrue("Expected parse failure for: $bad", threw)
         }
+    }
+
+    @Test
+    fun defaultDepartmentsContainOnlyGeneralDepartmentAndGeneralTemplate() {
+        val defaults = ClinicalTemplateCatalog.buildDefaultDepartments()
+        assertEquals(1, defaults.size)
+        val dept = defaults[0]
+        assertEquals(ClinicalTemplateCatalog.DEPT_GENERAL_ID, dept.id)
+        assertEquals("通用科室", dept.name)
+        assertEquals(1, dept.diseases.size)
+        val dis = dept.diseases[0]
+        assertEquals(ClinicalTemplateCatalog.DISEASE_GENERAL_ID, dis.id)
+        assertEquals("通用模板", dis.name)
+        assertTrue(dis.isGeneral)
+        assertEquals(9, dis.categories.size)
+    }
+
+    @Test
+    fun migrateLocalTemplatesFromV2PrunesLegacyCardiologyWhileKeepingGeneralAndCustom() {
+        val customDept = DepartmentNode(
+            id = "dept_custom_1",
+            name = "自定义科室",
+            diseases = ClinicalTemplateCatalog.buildGeneralDepartment().diseases
+        )
+        val legacyCardio = DepartmentNode(
+            id = ClinicalTemplateCatalog.LEGACY_DEPT_CARDIO_ID,
+            name = "心血管内科",
+            diseases = ClinicalTemplateCatalog.buildGeneralDepartment().diseases
+        )
+        val migrated = ClinicalTemplateStore.migrateLocalTemplates(
+            list = listOf(ClinicalTemplateCatalog.buildGeneralDepartment(), legacyCardio, customDept),
+            fromSchemaVersion = 2
+        )
+        assertEquals(listOf(ClinicalTemplateCatalog.DEPT_GENERAL_ID, "dept_custom_1"), migrated.map { it.id })
     }
 }

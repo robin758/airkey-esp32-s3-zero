@@ -38,13 +38,13 @@ data class TemplateImportPreview(
  *  - 新建/重命名/删除科室、疾病谱、文书分类与模板块；
  *  - 以任意已有科室或疾病谱为蓝本，一键深拷贝衍生出新科室或新疾病谱模板；
  *  - SAF 零权限 JSON 导出备份与导入合并；
- *  - 一键恢复内置心血管内科默认模板（不删用户自建科室）。
+ *  - 默认仅内置「通用科室 → 通用模板」全科标准模板，不删用户自建科室。
  */
 object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
     private const val FILE_NAME = "airkey_template_tree_v1.json"
-    private const val CURRENT_SCHEMA_VERSION = 2
+    private const val CURRENT_SCHEMA_VERSION = 3
     private const val MAX_IMPORT_JSON_BYTES = 5 * 1024 * 1024
     private const val MAX_CORRUPT_BACKUPS = 3
 
@@ -81,7 +81,7 @@ object ClinicalTemplateStore {
                 }
                 defaults
             } else if (loaded.schemaVersion < CURRENT_SCHEMA_VERSION) {
-                val migrated = migrateToSixStages(loaded.departments)
+                val migrated = migrateLocalTemplates(loaded.departments, loaded.schemaVersion)
                 saveToDiskLocked(app, migrated)
                 migrated
             } else {
@@ -419,7 +419,7 @@ object ClinicalTemplateStore {
         if (parsedRaw.isEmpty()) {
             throw IllegalArgumentException("模板 JSON 中未包含有效的科室与病种数据")
         }
-        val parsed = if (schemaVersion < CURRENT_SCHEMA_VERSION) migrateToSixStages(parsedRaw) else parsedRaw
+        val parsed = if (schemaVersion < 2) migrateToSixStages(parsedRaw) else parsedRaw
         val app = context.applicationContext
         initialize(app)
         val existingIds = synchronized(lock) { _departments.value.map { it.id }.toSet() }
@@ -479,6 +479,28 @@ object ClinicalTemplateStore {
     fun suggestedExportFileName(): String {
         val date = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         return "Airkey_模板库_$date.json"
+    }
+
+    /**
+     * 本地模板库版本迁移：
+     *  - v1 → v2：补齐通用科室与 6 栏目结构；
+     *  - v2 → v3：自动移除旧版内置心血管内科（dept_cardiology），完整保留通用科室与用户自建科室。
+     */
+    internal fun migrateLocalTemplates(
+        list: List<DepartmentNode>,
+        fromSchemaVersion: Int
+    ): List<DepartmentNode> {
+        val afterStage = if (fromSchemaVersion < 2) migrateToSixStages(list) else list
+        val afterPrune = if (fromSchemaVersion < 3) {
+            afterStage.filterNot { it.id == ClinicalTemplateCatalog.LEGACY_DEPT_CARDIO_ID }
+        } else {
+            afterStage
+        }
+        return if (afterPrune.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
+            afterPrune
+        } else {
+            listOf(ClinicalTemplateCatalog.buildGeneralDepartment()) + afterPrune
+        }
     }
 
     /**

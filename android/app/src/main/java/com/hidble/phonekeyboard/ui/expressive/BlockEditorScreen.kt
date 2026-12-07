@@ -100,7 +100,6 @@ fun ExpandedBlockEditorScreen(
     patientTitle: String,
     deptDiseaseLabel: String,
     block: PatientBlock,
-    isCardiology: Boolean = false,
     hasAdmissionContext: Boolean = false,
     hasPrelimDxContext: Boolean = false,
     hasFirstCourseContext: Boolean = false,
@@ -274,7 +273,6 @@ fun ExpandedBlockEditorScreen(
         },
         templateHint = block.templateHint,
         sectionKey = block.sectionKey,
-        isCardiology = isCardiology,
         allowDestructiveLongPressPaste = false,
         quickImportLabel = quickImportLabel,
         quickImportText = quickImportText,
@@ -365,7 +363,6 @@ fun MinimalImmersiveEditorScreen(
         onTextValueChange = onTextChange,
         templateHint = "",
         sectionKey = SectionKeys.FREE,
-        isCardiology = false,
         allowDestructiveLongPressPaste = true,
         quickImportLabel = null,
         quickImportText = "",
@@ -413,7 +410,6 @@ private fun ImmersiveTextEditorCore(
     onTextValueChange: (TextFieldValue) -> Unit,
     templateHint: String,
     sectionKey: String,
-    isCardiology: Boolean,
     allowDestructiveLongPressPaste: Boolean,
     quickImportLabel: String?,
     quickImportText: String,
@@ -470,8 +466,8 @@ private fun ImmersiveTextEditorCore(
     val imeVisible = WindowInsets.isImeVisible
     val editorLocked = outputProgress.active || aiPolishing
 
-    val qcChecklist = remember(sectionKey, isCardiology) {
-        ClinicalQualityGuard.checklistFor(sectionKey, isCardiology)
+    val qcChecklist = remember(sectionKey) {
+        ClinicalQualityGuard.checklistFor(sectionKey)
     }
     var qcExpanded by remember(editorKey, sectionKey) { mutableStateOf(false) }
 

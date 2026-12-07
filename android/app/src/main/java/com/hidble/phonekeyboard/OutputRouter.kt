@@ -72,7 +72,7 @@ object OutputRouter {
 
     fun applySettingsToBoard(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val speed = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+        val speed = prefs.getInt(KEY_SPEED_LEVEL, TypingEngine.DEFAULT_SPEED_LEVEL).coerceIn(1, 10)
         val mode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
         val asciiAlt = PcClipboardStore.isAsciiAltEnabled(context)
         val keyRolling = PcClipboardStore.isKeyRollingEnabled(context)

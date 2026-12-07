@@ -318,7 +318,7 @@ object PcClipboardStore {
     fun isMinimalModeEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_MINIMAL_MODE, false)
+            .getBoolean(KEY_MINIMAL_MODE, true)
 
     fun setMinimalModeEnabled(context: Context, enabled: Boolean) {
         context.applicationContext

@@ -7,11 +7,11 @@ data class QcChecklist(
 
 /**
  * 轻量临床质控要点速查（纯提醒，不做发送前拦截弹窗，不打断录入节奏）。
- * 按科室区分全科通用与心血管内科专病红线，避免将专科条款混入非心内科室的 UI 与 AI 提示词。
+ * 统一采用全科通用临床质控红线，不绑定特定专科条款。
  */
 object ClinicalQualityGuard {
 
-    fun checklistFor(sectionKey: String, isCardiology: Boolean = false): QcChecklist? = when (sectionKey) {
+    fun checklistFor(sectionKey: String): QcChecklist? = when (sectionKey) {
         SectionKeys.CHIEF_COMPLAINT -> QcChecklist(
             title = "主诉质控要点",
             items = listOf(
@@ -21,17 +21,13 @@ object ClinicalQualityGuard {
         )
         SectionKeys.HPI -> QcChecklist(
             title = "现病史高频质控要点",
-            items = buildList {
-                add("避免时间矛盾：分清总病程与本次加重时间，且与主诉完全一致。")
-                if (isCardiology) {
-                    add("症状写全关键特征：胸痛(部位/性质/时长/放射/诱缓)；心悸(起止/时长/节律感)；心衰(活动耐量/平卧/尿量/体重)。")
-                } else {
-                    add("症状写全关键特征：部位、性质、程度、持续时长、发作频次、诱因与加重/缓解因素。")
-                }
-                add("按鉴别需要写阴性症状，避免前写尿少/黑便/腹泻、后写“二便正常”的自相矛盾。")
-                add("院前诊疗写全检查日期+结果+单位、用药剂量及疗效，漏服/停药必写。")
-                add("勿把入院后的检查结果写成院前资料；交代饮食、睡眠、大小便及体重。")
-            }
+            items = listOf(
+                "避免时间矛盾：分清总病程与本次加重时间，且与主诉完全一致。",
+                "症状写全关键特征：部位、性质、程度、持续时长、发作频次、诱因与加重/缓解因素。",
+                "按鉴别需要写阴性症状，避免前写尿少/黑便/腹泻、后写“二便正常”的自相矛盾。",
+                "院前诊疗写全检查日期+结果+单位、用药剂量及疗效，漏服/停药必写。",
+                "勿把入院后的检查结果写成院前资料；交代饮食、睡眠、大小便及体重。"
+            )
         )
         SectionKeys.PAST_HISTORY -> QcChecklist(
             title = "既往史质控要点",
@@ -42,17 +38,11 @@ object ClinicalQualityGuard {
         )
         SectionKeys.PE, SectionKeys.ROUND_SUBJ -> QcChecklist(
             title = "体格检查重点红线",
-            items = buildList {
-                if (isCardiology) {
-                    add("房颤患者须分别测量心率与脉率，有脉搏短绌须体现。")
-                    add("区分心率与心律：写“心率×次/分，心律齐／不齐”（早搏亦为不齐）。")
-                    add("心衰必查颈静脉、肺部及双下肢；避免与心超/胸部CT结果矛盾。")
-                } else {
-                    add("生命体征写全单位；阳性体征写明部位、范围、性质与程度，与影像/检验前后一致。")
-                }
-                add("水肿写部位、对称性及程度；啰音写部位、性质及范围；杂音写部位/时相/强度/性质/传导。")
-                add("危重或卧床患者切忌套写“步入病房”；记录 SpO₂ 须注明吸氧或未吸氧。")
-            }
+            items = listOf(
+                "生命体征写全单位；阳性体征写明部位、范围、性质与程度，与影像/检验前后一致。",
+                "水肿写部位、对称性及程度；啰音写部位、性质及范围；杂音写部位/时相/强度/性质/传导。",
+                "危重或卧床患者切忌套写“步入病房”；记录 SpO₂ 须注明吸氧或未吸氧。"
+            )
         )
         SectionKeys.DX_BASIS, SectionKeys.ROUND_ANALYSIS -> QcChecklist(
             title = "诊断依据 · 丙级病历红线提醒",

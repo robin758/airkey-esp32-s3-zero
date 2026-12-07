@@ -173,6 +173,7 @@ class TypingEngine(
         // 中文输入模式（与固件 UMOD 一致）
         const val MODE_GBK = 2     // Windows GBK 十进制（Alt+小键盘机内码，默认免脚本）
         const val MODE_HOOK = 4    // 通用 · 钩子翻译（F19 + Base32(UTF-8+CRC16) + F20，Win/Mac 零误触）
+        const val DEFAULT_SPEED_LEVEL = 8
 
         /** 将旧版本残留的 Hex(1) 平滑迁移至通用钩子翻译(4)，Decimal(0)/Alt+X(3) 迁移回 GBK(2) */
         fun sanitizeMode(mode: Int): Int = if (mode == MODE_HOOK || mode == 1) MODE_HOOK else MODE_GBK
@@ -207,7 +208,7 @@ class TypingEngine(
     var unicodeMode: Int = MODE_GBK
 
     @Volatile
-    var speedLevel: Int = 5
+    var speedLevel: Int = DEFAULT_SPEED_LEVEL
 
     @Volatile
     private var capsLock = false

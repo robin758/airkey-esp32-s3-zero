@@ -12,8 +12,8 @@ class PatientNotesLogicTest {
         id = "p_1",
         code = "患者A",
         bedNumber = "12床",
-        departmentId = "dept_cardio",
-        diseaseId = "dis_general",
+        departmentId = "dept_general",
+        diseaseId = "disease_general",
         blocks = listOf(
             PatientBlock(
                 id = "b_cc",

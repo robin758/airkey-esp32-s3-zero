@@ -1814,19 +1814,14 @@ object PatientNotesStore {
     }
 
     private fun migrateLegacyDiseaseId(raw: String?): String = when (raw) {
-        "acs" -> ClinicalTemplateCatalog.DISEASE_ACS_ID
-        "hf" -> ClinicalTemplateCatalog.DISEASE_HF_ID
-        "htn" -> ClinicalTemplateCatalog.DISEASE_HTN_ID
-        "psvt" -> ClinicalTemplateCatalog.DISEASE_PSVT_ID
-        "af" -> ClinicalTemplateCatalog.DISEASE_AF_ID
-        "syncope" -> ClinicalTemplateCatalog.DISEASE_SYNCOPE_ID
-        "athero" -> ClinicalTemplateCatalog.DISEASE_ATHERO_ID
-        null, "" -> ClinicalTemplateCatalog.DISEASE_GENERAL_ID
+        null, "", "acs", "hf", "htn", "psvt", "af", "syncope", "athero",
+        "disease_acs", "disease_hf", "disease_htn", "disease_psvt",
+        "disease_af", "disease_syncope", "disease_athero" -> ClinicalTemplateCatalog.DISEASE_GENERAL_ID
         else -> raw
     }
 
     private fun migrateLegacyDeptId(raw: String?): String = when (raw) {
-        null, "", "cardiology" -> ClinicalTemplateCatalog.DEPT_CARDIO_ID
+        null, "", "cardiology", ClinicalTemplateCatalog.LEGACY_DEPT_CARDIO_ID -> ClinicalTemplateCatalog.DEPT_GENERAL_ID
         else -> raw
     }
 

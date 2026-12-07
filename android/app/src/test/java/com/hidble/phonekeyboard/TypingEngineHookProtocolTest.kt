@@ -27,6 +27,12 @@ class TypingEngineHookProtocolTest {
     }
 
     @Test
+    fun defaultSpeedLevelIsEight() {
+        assertEquals(8, TypingEngine.DEFAULT_SPEED_LEVEL)
+        assertEquals(8, TypingEngine(send = { true }).speedLevel)
+    }
+
+    @Test
     fun sanitizeModeMigratesLegacyValuesSafely() {
         assertEquals(TypingEngine.MODE_HOOK, TypingEngine.sanitizeMode(TypingEngine.MODE_HOOK))
         assertEquals(TypingEngine.MODE_HOOK, TypingEngine.sanitizeMode(1)) // legacy Hex -> Hook

@@ -69,7 +69,7 @@ object KeyboardRuntime {
                     LogStore.append("输出中断：电脑连接可能已断开（已输入 $sent 字）")
                 }
             ).apply {
-                speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+                speedLevel = prefs.getInt(KEY_SPEED_LEVEL, TypingEngine.DEFAULT_SPEED_LEVEL).coerceIn(1, 10)
                 unicodeMode = TypingEngine.sanitizeMode(prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK))
                 onGbkNumLockWarning = {
                     LogStore.append("Windows GBK 模式需要目标电脑开启 NumLock")

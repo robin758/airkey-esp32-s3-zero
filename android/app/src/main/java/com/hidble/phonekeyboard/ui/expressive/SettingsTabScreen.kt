@@ -878,7 +878,7 @@ private fun SettingsTypingSubPage(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "1000Hz 卡帧同步：5档稳妥兼容老 HIS，7–8档高速，9–10档极限极速",
+                            "1000Hz 卡帧同步：默认 8 档极速稳定，5 档稳妥兼容老 HIS，9–10 档极限极速",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )

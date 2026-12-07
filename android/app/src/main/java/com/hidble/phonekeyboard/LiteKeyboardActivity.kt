@@ -237,10 +237,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     // 本地持久化偏好与设备镜像状态
-    private var minimalMode by mutableStateOf(false)
+    private var minimalMode by mutableStateOf(true)
     private var phrases by mutableStateOf<List<String>>(emptyList())
     private var unicodeMode by mutableIntStateOf(TypingEngine.MODE_GBK)
-    private var speedLevel by mutableIntStateOf(5)
+    private var speedLevel by mutableIntStateOf(TypingEngine.DEFAULT_SPEED_LEVEL)
     private var asciiAltEnabled by mutableStateOf(false)
     private var autoSwitchEncodingEnabled by mutableStateOf(true)
     private var lastAutoAppliedOs by mutableStateOf<String?>(null)
@@ -937,7 +937,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 ?: expDept.diseases.firstOrNull()
                                 ?: ClinicalTemplateStore.findDisease(expDept.id, expPatient.diseaseId)
                             val deptDisLabel = "${expDept.name} · ${expDis.name}"
-                            val isCardiology = expDept.id == ClinicalTemplateCatalog.DEPT_CARDIO_ID
                             // 仅在非当前块或当前块空/非空状态变化时刷新轻量上下文就绪标志，逐字输入零重建
                             val editorContextKey = remember(expPatient, expBlock.id) {
                                 buildList {
@@ -966,7 +965,6 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 patientTitle = expPatient.displayTitle,
                                 deptDiseaseLabel = deptDisLabel,
                                 block = expBlock,
-                                isCardiology = isCardiology,
                                 hasAdmissionContext = ctxPresence.hasAdmission,
                                 hasPrelimDxContext = ctxPresence.hasPrelimDx,
                                 hasFirstCourseContext = ctxPresence.hasFirstCourse,
@@ -1366,7 +1364,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         if (unicodeMode != rawMode) {
             prefs.edit().putInt(KEY_UNICODE_MODE, unicodeMode).apply()
         }
-        speedLevel = prefs.getInt(KEY_SPEED_LEVEL, 5).coerceIn(1, 10)
+        speedLevel = prefs.getInt(KEY_SPEED_LEVEL, TypingEngine.DEFAULT_SPEED_LEVEL).coerceIn(1, 10)
         phrases = loadPhrases()
         if (vm.textValue.text.isEmpty()) {
             val savedDraft = PcClipboardStore.getMinimalDraft(this)
