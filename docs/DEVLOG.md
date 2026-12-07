@@ -5,6 +5,18 @@
 
 ---
 
+## 2026-12-07（续七）｜新增默认「像素蜡笔小新」皮肤、双皮肤切换与双角色互动台词系统（Commit `9ac6272` / `v4.8.0`）
+
+- **功能升级内容**：
+  1. **导入 64×64 精细像素蜡笔小新精灵图并设为默认皮肤**：将 `Shinchan-Sprite-256x512.png`（25.8 KB，4 列 × 8 行，`64×64` 单帧，0 半透明噪点，脚底精准对齐 `y = 58`）入包至 `android/app/src/main/assets/pets/shinchan/sheet.png`；`PetSkinSpec` 新增 `shortLabel`、`displaySizeDp` 与 `groundingOverlapDp`（小新 `52dp/4.5dp`、小橘猫 `48dp/3dp`），`PcClipboardStore.getPixelPetSkinId` 默认切为 `"shinchan"`；
+  2. **双角色专属台词包与单次轻点轮播**：新增 `ui/pet/PixelPetDialogues.kt` 隔离管理小新与小橘猫全部互动话语——小新支持 5 句单次轻点顺序轮播（小熊饼干、误会啦、喜欢吃青椒吗、最有礼貌的那一面、夏听雨和 Gemini 彩蛋）、趴地打盹台词（「我在等漂亮大姐姐经过。你别挡住我啦！」）、拖拽松手落地台词与小新口吻业务状态提示；小橘猫同步补齐全套猫咪轮播/趴睡/落地台词；
+  3. **双行自适应防截断气泡与外观设置双皮肤切换**：`PixelPetStatusBubble` 放宽至 `252.dp`、`maxLines = 2` 居中排版并按文案长度动态计算停留时长（`2.2s–3.8s`）；`SettingsTabScreen` 的「外观与主题 → 像素陪伴宠物」升级为小新 / 小橘猫双卡片实时动态预览切换与签名台词展示，主屏摘要动态反映当前角色；
+  4. **单测扩充与语义化升版**：扩充 `PixelPetEngineTest.kt` 覆盖单点顺序轮播、双皮肤趴睡与拖拽落地台词验证，按新增特性递增 `android/app/build.gradle` 至 `versionName "4.8.0"` / `versionCode 40060`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `9ac6272`，Run `47842045274`，3m25s）：资产 `--check` + 7 组纯 JVM 单元测试 + R8 打包一次全绿，产出 `Airkey-Bidirectional-v4.8.0.apk`（`versionCode 40060`，5.7 MB，SHA-256 `9b3cf421e8c13ab7662b9c2362f2c8e29a40cd4b895f09cebf5ae7b41839f895`），已拉回本机 `dist/airkey-bidirectional-apk/` 完成 `shasum -a 256 -c` 校验 `OK`，并确认 `shinchan/sheet.png`（25,821 B）与 `orange_cat/sheet.png`（3,131 B）双图集完整入包（待真机装包实测）。
+
+---
+
 ## 2026-12-07（续六）｜像素小橘猫拖拽浮升至指尖上方防拇指遮挡（Commit `3913613` / `v4.7.1`）
 
 - **真机测试反馈与优化**：
