@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–4 全部开发与云端 CI 验证已完成（`v4.8.0`），待完整真机端到端验收**  
+> 文档状态：**阶段 1–4 全部开发与云端 CI 验证已完成（`v4.9.0`），待完整真机端到端验收**  
 > 更新日期：2026-12-07  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.8.0**）
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.9.0**）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 512KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN 2-in-Flight / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.8.0\n(Orion M3 Expressive · 极简/临床双模式 + 像素宠物)"]
+    PHONE["Android 手机 · Airkey v4.9.0\n(Orion M3 Expressive · 双模式 AI + 像素宠物)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -81,10 +81,11 @@ flowchart LR
   - 4 份极简离线模板（`scripts/offline_templates/*_Lite.*`）+ `scripts/gen_android_bootstrap_assets.py`，纯 ASCII 离线引导包保持 **5.1–8.0 KB（63–95 行）**，支持 Win 空白 `cmd` 与 Mac 空白终端零手敲自动落盘「下载」，全套通过 GitHub Actions `windows-latest` 与 `macos-latest` 解压编译与自动落盘仿真测试。
 - **阶段 3 · Android Airkey（Orion Material 3 Expressive）客户端与像素宠物**：[x] 已完成
   - 默认极简快速输入模式（持久化记忆，默认 8 档速度 + 默认开启 `ASCII_ALT`）+ 可切 4 Tab 临床分块工作台（精简通用科室/通用模板 9 类标准文书、病程/评估/沟通/其他 4 栏目按日期时间轴、9 场景透明 AI 配置与手改冲突保护、Obsidian `.md` 导出）；
-  - `BoardBleManager` 串行队列 + `commandMutex` 差量配置同步与防抖 + 2-in-Flight 流水线 + `OutputSessionController` 动态超时瞬发粘贴优先与 Win/Mac 空白终端免手敲离线部署；全栈深度审计加固（Batches 1–6，含 7 组纯 JVM 单测与 R8 精简）；
+  - `BoardBleManager` 串行队列 + `commandMutex` 差量配置同步与防抖 + 2-in-Flight 流水线 + `OutputSessionController` 动态超时瞬发粘贴优先与 Win/Mac 空白终端免手敲离线部署；全栈深度审计加固（Batches 1–6，含 8 组纯 JVM 单测与 R8 精简）；
   - 全栈更名 Airkey，编码极简为 2 项（`Windows · GBK` + `通用 · 钩子翻译`），设置页二级分类精简与仅首次 Win/Mac 电脑适配向导上线；
-  - 新增纯只读观察的**底部悬浮药丸像素陪伴宠物**（`ui/pet/`：默认 `64×64` 像素蜡笔小新 + 可切 `32×32` 像素小橘猫，8 组工况联动动作、单次轻点顺序轮播台词与双行防截断气泡、手指拎起浮升 `56dp` 防拇指遮挡拖拽与松手弹性回落、`RESUMED` 生命周期自动休眠），当前版本 **`v4.8.0`（`versionCode 40060`）**。
-- **阶段 4 · 端到端真机联调与验收**：[ ] 进行中（固件 `0947515` 已刷入真机并验证医院 Windows 双向秒贴与 GBK+`ASCII_ALT`，待装包 `v4.8.0` 完整验收）
+  - 新增纯只读观察的**底部悬浮药丸像素陪伴宠物**（`ui/pet/`：默认 `64×64` 像素蜡笔小新 + 可切 `32×32` 像素小橘猫，8 组工况联动动作、单次轻点顺序轮播台词与双行防截断气泡、手指拎起浮升 `56dp` 防拇指遮挡拖拽与松手弹性回落、`RESUMED` 生命周期自动休眠）；
+  - 新增**手机 AI App 一键接力模式**（`clinical/ExternalAiRelay.kt` + `ExternalAiRelaySheets.kt`：与 DeepSeek API 直连双模式共存，零 API 携 9 场景临床上下文唤起 ChatGPT / Gemini / DeepSeek App / 豆包并经剪贴板焦点自动识别或系统分享一键解析回填含 JSON 拆块），当前版本 **`v4.9.0`（`versionCode 40061`）**。
+- **阶段 4 · 端到端真机联调与验收**：[ ] 进行中（固件 `0947515` 已刷入真机并验证医院 Windows 双向秒贴与 GBK+`ASCII_ALT`，待装包 `v4.9.0` 完整验收）
   - 按 [STATUS.md](STATUS.md) 第 4 节与 [REQUIREMENTS.md](REQUIREMENTS.md) 第 4 节清单，在 ESP32-S3-Zero 真机、Android 手机、老旧 Windows（GBK / Beta UTF-8 / HIS）与 macOS 上完成全链路实机验收。
 
 ---

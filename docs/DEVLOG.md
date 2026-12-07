@@ -5,6 +5,21 @@
 
 ---
 
+## 2026-12-07（续八）｜新增手机 AI App「一键接力模式」：零 API 接力 ChatGPT / Gemini / DeepSeek / 豆包（Commit `b6c1e5b` / `v4.9.0`）
+
+- **需求背景与共存架构**：
+  - 医生手机上已安装 ChatGPT、Gemini、DeepSeek、豆包等消费级 AI App，但无 OpenAI / Gemini API Key，同时已在 Airkey 内配置好 DeepSeek API；在不破坏既有 DeepSeek API 直连、且不引入高风险无障碍脚本/WebView 破解的前提下，落地**方案 A：手机 AI App 一键接力闭环**，完整复用 Airkey 既有 9 大临床场景上下文拼装、去重与 JSON 拆块解析能力。
+- **核心实现**：
+  1. **提示词抽离与零冗余共用**：重构 `AiPolishClient.kt`，抽出 `AiPromptPayload`、`buildQuickPolishPrompt`、`buildClinicalBlockPrompt`、`buildAdmissionSplitPrompt`、`buildFirstCoursePrompt` 以及 `parseAdmissionJsonResult` / `parseFirstCourseJsonResult`，让 API 直连与外部 AI App 接力 100% 共用同一套临床上下文组装与结构化解析协议，`toExternalSingleMessage()` 自动合并全局系统提示词并附带防开场白/防 Markdown 约束；
+  2. **接力核心引擎与 Android 11–15 包可见性**：新增 `clinical/ExternalAiRelay.kt`（定义 `AiExecutionMode`、`ExternalAiApp` 覆盖 `com.openai.chatgpt` / `com.google.android.apps.bard` / `com.deepseek.chat` / `com.larus.nova` / `每次选择` / `系统分享`，`ExternalAiRelayHelper` 实现已安装检测、总是先写剪贴板兜底 + 按偏好优先包定向 `ACTION_SEND` 预填 + 自动降级主界面打开 + SHA-256 指纹去重 + Markdown/`<think>` 清洗且保留 `___` 临床空白占位符）；`AndroidManifest.xml` 声明零运行时权限 `<queries>` 并为 `LiteKeyboardActivity` 注册 `ACTION_SEND (text/plain)`「回填到 Airkey 病历」系统分享入口；
+  3. **全链路状态编排与双路径回程闭环**：`LiteWorkspaceViewModel.kt` 新增挂起接力任务状态、防覆盖与手改冲突保护复用、单块/整批增量撤销复用及新建沟通自动生成防突兀跳出保护；`LiteKeyboardActivity.kt` 通过 `onWindowFocusChanged(true)`（延迟 140ms 适配 Android 10–15 剪贴板焦点策略）自动识别切回后的新剪贴板回复，并在 `onCreate`/`onNewIntent` 承接系统分享回传；
+  4. **交互抽屉、悬浮条与 4 处快捷入口**：新增 `ui/expressive/ExternalAiRelaySheets.kt`（2×2 常用 App 接力选择抽屉、顶层悬浮接力等待条、支持单文本可编辑与 JSON 多块分块卡片预览及覆盖策略切换的回填抽屉、以及无挂起接力时的独立分享去向抽屉）；`AiSettingsScreen.kt` 新增 `0. 默认 AI 运行方式` 与默认接力 App / 优先分享预填开关（接力模式允许无 API Key 保存）；极简输入、分块/沉浸编辑器、入院拆块及病程/评估/沟通卡片的 AI 按钮旁均新增紧凑「手机 AI」快捷按钮，保持 DeepSeek API 默认直连时也能单次一键接力手机 AI；
+  5. **单测与语义化升版**：新增 `ExternalAiRelayTest.kt` 覆盖模式枚举、无 Key 接力就绪、单消息合并、清洗保留 `___`、剪贴板指纹去重/超时守卫、首程 JSON 解析锁初步诊断及入院拆块共用协议；按新增特性递增 `android/app/build.gradle` 至 `versionName "4.9.0"` / `versionCode 40061`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `b6c1e5b`，Run `47849693311`，5m38s）：资产 `--check` + 8 组纯 JVM 单元测试 + R8 打包一次全绿，产出 `Airkey-Bidirectional-v4.9.0.apk`（`versionCode 40061`，5.8 MB，SHA-256 `c27011d1a0bed157bd6087d869e87a6f602185ccb22baa91c2bffa86211ee1dd`），已拉回本机 `dist/airkey-bidirectional-apk/` 完成 `shasum -a 256 -c` 校验 `OK` 并确认 4 份离线脚本与双像素宠物图集完整入包（待真机装包联调实测 4 款外部 AI App 接力体验）。
+
+---
+
 ## 2026-12-07（续七）｜新增默认「像素蜡笔小新」皮肤、双皮肤切换与双角色互动台词系统（Commit `9ac6272` / `v4.8.0`）
 
 - **功能升级内容**：

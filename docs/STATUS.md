@@ -2,11 +2,11 @@
 
 > 更新日期：2026-12-07  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `9ac6272` / Android `v4.8.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `b6c1e5b` / Android `v4.9.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
 > - 固件双 Profile + 主机 C99 ASan/UBSan 单测（ESP-IDF `v5.2.2`，Commit `0947515`，本次未改动沿用全绿）：Actions Run `47734575244`（`host-unit-tests` 5s + `bidirectional_hid` 2m5s + `keyboard_only` 2m5s；`bidirectional_hid` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK`）
-> - Airkey 双向临床版 APK + 7 组 JVM 单元测试（`com.airkey.app` **v4.8.0 / versionCode 40060**，应用名 `Airkey`，Commit `9ac6272`）：Actions Run `47842045274`（3m25s）
+> - Airkey 双向临床版 APK + 8 组 JVM 单元测试（`com.airkey.app` **v4.9.0 / versionCode 40061**，应用名 `Airkey`，Commit `b6c1e5b`）：Actions Run `47849693311`（5m38s）
 > - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `ecb6a4a`，本次未改动沿用全绿）：Actions Run `47822536711`（Win 26s / Mac 8s）
 
 ---
@@ -95,6 +95,12 @@
       - 内置双像素皮肤精灵图：默认 **`像素蜡笔小新`**（`android/app/src/main/assets/pets/shinchan/sheet.png`，`256×512` 无损 RGBA / `64×64` 单帧 × 8 动作，25.8 KB）与可选 **`像素小橘猫`**（`scripts/gen_pixel_pet_sprites.py` 生成 `assets/pets/orange_cat/sheet.png`，`128×256` / `32×32` 单帧 × 8 动作，3.1 KB），按 `PetSkinSpec` 自适应显示尺寸与精确脚底落脚补偿（小新 `52dp/4.5dp`、小橘猫 `48dp/3dp`）；
       - 新增独立模块 `ui/pet/`（`PixelPetModels.kt` / `PixelPetDialogues.kt` / `PixelPetEngine.kt` / `PixelPetAssets.kt` / `PixelPetDockOverlay.kt`）与纯 JVM 单元测试 `PixelPetEngineTest.kt`：纯只读观察现有 BLE/USB/打字/AI/剪贴板快照（零耦合底层传输与病历逻辑），支持小新与小橘猫两套独立台词包（单次轻点按顺序轮播俏皮话、趴地打盹台词、拖拽松手落地台词与工况状态提示）、按字数动态气泡停留时长（`2.2s–3.8s`）与 `252dp` 双行居中防截断气泡；原生 Compose `Canvas` + `FilterQuality.None` 渲染与夜间深色/OLED 轻柔降亮，绑定 `Lifecycle.State.RESUMED` 退后台/弹键盘/进全屏页/开弹窗自动休眠；
       - 紧贴 `OrionFloatingPillDock` 悬浮药丸上沿落脚（`onPillMetricsChanged` 动态适配 3 Tab/4 Tab 与横竖屏旋转），仅本体响应轻点与手指拎起拖拽（根窗口 `localToRoot` 防抖动 + 浮升至指尖上方 `56dp` 并微放大 `1.15×` 避开拇指遮挡 + 松手从浮起位无缝双轴弹簧回落药丸对应水平落点，空白区 100% 穿透），默认开启并在「设置 → 外观与主题」提供双皮肤实时预览切换卡片、总开关与「漫步互动 / 安静停靠」切换；Android 递增至 `v4.8.0`（`versionCode 40060`）。
+    - **手机 AI App「一键接力模式」：零 API 接力 ChatGPT / Gemini / DeepSeek App / 豆包（Commit `b6c1e5b` / `v4.9.0`）**：
+      - 完整保留现有 DeepSeek API 直连模式与配置的同时，新增 **「API 直连 / 手机 AI 接力」双模式共存架构**（`clinical/ExternalAiRelay.kt` + `ui/expressive/ExternalAiRelaySheets.kt`），覆盖全部 9 大临床 AI 场景（含入院统一采集 JSON 多块拆解与首次病程三块生成）；
+      - 将 `AiPolishClient` 全部 9 场景提示词组装与 JSON 解析抽离为纯函数 `AiPromptPayload` / `build*Prompt` / `parse*JsonResult`，外部接力与 API 直连 100% 共享临床上下文拼装、去重与防幻觉规则；
+      - `AndroidManifest.xml` 声明零权限 `<queries>`（精准检测本机已安装的 `com.openai.chatgpt` / `com.google.android.apps.bard` / `com.deepseek.chat` / `com.larus.nova` 与通用 `ACTION_SEND`）并注册「回填到 Airkey 病历」系统文本分享入口；唤起时同步写入剪贴板兜底并按偏好优先尝试包定向 `ACTION_SEND` 预填（不支持自动平滑降级主界面打开）；
+      - 回程支持双路径闭环：① 复制后切回前台通过 `onWindowFocusChanged` + SHA-256 指纹去重（自动排除刚发出的提示词本身与 30 分钟超时守卫）自动弹出 `ExternalAiRelayReturnSheet` 预览确认；② 在外部 AI 内直接点「分享 → 回填到 Airkey 病历」直达预览（无挂起接力时支持直接填入当前块/快速输入/存为新块）；顶部悬浮 `PendingExternalAiRelayBanner` 适配分屏/小窗随时一键「从剪贴板回填 / 重发 / 关闭」，完整复用手改冲突检测、Markdown/`<think>` 清洗（保留 `___` 占位符）及单块/整批增量撤销；
+      - 4 处 AI 入口（极简输入、分块/沉浸编辑器、入院拆块、病程/评估/沟通卡片）均在主 AI 按钮旁新增紧凑「手机 AI」快捷按钮，即使默认保持 DeepSeek API 直连亦可单次一键接力至 ChatGPT / Gemini / DeepSeek App / 豆包 / 系统分享 / 仅复制提示词；新增 `ExternalAiRelayTest.kt` 单测并递增至 `v4.9.0`（`versionCode 40061`）。
 
 ---
 
@@ -102,21 +108,21 @@
 
 - **已在本机与云端 CI 验证**：
   - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `9ac6272`，Run `47842045274`，3m25s）：资产同步 `--check` + 7 组纯 JVM 单元测试（含扩充的 `PixelPetEngineTest` 双皮肤与轮播台词校验）全过，产出 `Airkey-Bidirectional-v4.8.0.apk`（`versionCode 40060`，5.7 MB，SHA-256 `9b3cf421e8c13ab7662b9c2362f2c8e29a40cd4b895f09cebf5ae7b41839f895`，已核验包内 `shinchan/sheet.png`、`orange_cat/sheet.png` 与 4 份离线脚本完整）；
+    - **Build Airkey Android APK**（Commit `b6c1e5b`，Run `47849693311`，5m38s）：资产同步 `--check` + 8 组纯 JVM 单元测试（含新增 `ExternalAiRelayTest` 覆盖接力提示词合并、Markdown/`<think>` 清洗、剪贴板指纹去重与首程 JSON 解析对齐）全过，产出 `Airkey-Bidirectional-v4.9.0.apk`（`versionCode 40061`，5.8 MB，SHA-256 `c27011d1a0bed157bd6087d869e87a6f602185ccb22baa91c2bffa86211ee1dd`，已核验包内 `shinchan/sheet.png`、`orange_cat/sheet.png` 与 4 份离线脚本完整）；
     - **Verify PC Scripts**（Commit `ecb6a4a`，Run `47822536711`，本次未改动沿用全绿）：`windows-latest`（26s）与 `macos-latest`（8s）全绿，覆盖完整版自检（含 `PACED_BATCH_INPUTS` 与 `NormalizeForClipboard`）、4 份离线精简版解压编译实测（含 `AKH.I.Nc` / STA 粘贴与平滑逐字）、Win 空白 `cmd` 与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、`shellcheck` 与 WebHID CRC-16；
     - **Build ESP32-S3-Zero Firmware**（Commit `0947515`，Run `47734575244`，本次未改动沿用全绿）：`host-unit-tests`（GCC C99 + ASan/UBSan，5s）与双 Profile 构建（各 2m5s）全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（824 KB，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`，**已刷入真机 ESP32-S3-Zero 且实测医院 Windows PC 双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打正常**）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（789 KB，SHA-256 `cd3e3cdb30861b658499e21864cc7dfa43f05663baaf1dbe42e9a34cd88ce1af`）。
 - **实测问题排查与已知环境限制**：
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子（开启右键「粘贴加速」或 6–7 档平滑逐字）**。
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认开启 `ASCII_ALT` 防中文输入法截胡）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持纯 ASCII 离线键入部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法直接上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
-  - 已在真机 ESP32-S3-Zero（`0947515`）+ 医院 Windows 环境下验证了双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打不弹悬浮框，并在真机初测 `v4.7.0` 发现拖拽手指遮挡问题（已于 `v4.7.1` 浮升修复）；**尚未安装 `v4.8.0` 与重新部署新版 Windows 钩子脚本复测**：① 默认像素蜡笔小新在浅色/纯黑 OLED 主题下的观感与落脚贴合度、单次轻点 5 句轮播台词与双行防截断气泡、趴睡与拖拽浮升松手落地台词、以及「设置 → 外观与主题」切换小新 / 小橘猫与猫咪台词；② 修复后的向导 GBK 试打与默认 `ASCII_ALT`；③ 新版 Windows 钩子（平滑逐字 vs 粘贴加速模式）在医院 HIS 1000 字长文场景下的表现及 `OK/丢帧` 实时计数；④ 全套新特性端到端验收（双向剪贴板超时降级、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
+  - 已在真机 ESP32-S3-Zero（`0947515`）+ 医院 Windows 环境下验证了双向剪贴板助手秒贴畅通、中文输入法 + GBK + `ASCII_ALT=1` 普通输入框直打不弹悬浮框，并在真机初测 `v4.7.0` 发现拖拽手指遮挡问题（已于 `v4.7.1` 浮升修复）；**尚未安装 `v4.9.0` 与重新部署新版 Windows 钩子脚本复测**：① 手机 AI App 接力模式（ChatGPT / Gemini / DeepSeek App / 豆包已安装检测、唤起预填/主界面降级、复制切回自动检测剪贴板与「分享 → 回填到 Airkey 病历」、单块润色清洗与入院/首程 JSON 自动拆块回填及撤销、与现有 DeepSeek API 共存切换）；② 默认像素蜡笔小新在浅色/纯黑 OLED 主题下的观感与落脚贴合度、单次轻点 5 句轮播台词与双行防截断气泡、趴睡与拖拽浮升松手落地台词、以及「设置 → 外观与主题」切换小新 / 小橘猫与猫咪台词；③ 修复后的向导 GBK 试打与默认 `ASCII_ALT`；④ 新版 Windows 钩子（平滑逐字 vs 粘贴加速模式）在医院 HIS 1000 字长文场景下的表现及 `OK/丢帧` 实时计数；⑤ 全套新特性端到端验收（双向剪贴板超时降级、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
 
 ---
 
 ## 4. 下一步真机联调验收清单
 
-1. **装包与双向链路 / 像素宠物验收**：
-   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.8.0.apk`（`com.airkey.app` / `versionCode 40060`），重点实测默认像素蜡笔小新（单点轮播 5 句台词、趴地打盹与拖拽浮升松手落地台词、双行气泡不截断、设置→外观与主题即时切换小新/小橘猫及漫步/安静模式），以及默认极简模式启动与记忆、默认 8 档速度、默认开启 `ASCII_ALT`、向导 GBK 一键试打在中文输入法下不弹悬浮框、模板库仅保留「通用科室 → 通用模板」、设置页二级导航与「隐藏后台通知正文预览」开关、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护；
+1. **装包与手机 AI 接力 / 像素宠物 / 双向链路验收**：
+   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.9.0.apk`（`com.airkey.app` / `versionCode 40061`），重点实测：① 在保持 DeepSeek API 默认直连的前提下，点各处 AI 按钮旁的「手机 AI」快捷按钮接力至 ChatGPT / Gemini / DeepSeek App / 豆包，验证单块润色与入院大框 JSON 拆块「复制切回自动弹窗回填」与「分享回 Airkey」闭环，以及在「AI 配置」切换默认运行方式与默认接力 App；② 默认像素蜡笔小新（单点轮播 5 句台词、趴地打盹与拖拽浮升松手落地台词、双行气泡不截断、设置→外观与主题即时切换小新/小橘猫及漫步/安静模式）；③ 默认极简模式启动与记忆、默认 8 档速度、默认开启 `ASCII_ALT`、向导 GBK 一键试打在中文输入法下不弹悬浮框、模板库仅保留「通用科室 → 通用模板」、设置页二级导航与「隐藏后台通知正文预览」开关、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护；
    - 在 Mac/Win 上继续使用双向剪贴板助手，实测瞬发粘贴（含拔线/超时降级极速打字）与 `Control + Option + C` / `Ctrl + Alt + C` 秒传回手机。
 2. **新版 Windows 纯键盘翻译钩子 & GBK 双路径验证（手机 → 电脑）**：
    - **Windows 医院 HIS / Beta UTF-8**：重新部署或运行新版 `Airkey_Hook_Win.bat`，手机选 `通用 · 钩子翻译`（长文推荐 6–7 档），分别测试右键默认 **「平滑逐字」** 与开启 **「粘贴加速 (`Ctrl+V`)」** 输入 1000 字长文，核验 HIS 不卡死、发完自动还原原剪贴板文本、托盘悬停与右键菜单实时显示 `OK / 丢帧`；
