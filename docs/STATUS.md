@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-07  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `d8029b5` / Android `v4.4.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `0beb7ab` / Android `v4.5.0`，旧分支 `feat/clinical-templates` 已清理；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-> - 固件双 Profile + 主机 C99 ASan/UBSan 单测（ESP-IDF `v5.2.2`，Commit `0947515`）：Actions Run `47734575244`（`host-unit-tests` 5s + `bidirectional_hid` 2m5s + `keyboard_only` 2m5s）
-> - Airkey 双向临床版 APK + 6 组 JVM 单元测试（`com.airkey.app` **v4.4.0 / versionCode 40054**，应用名 `Airkey`，Commit `d8029b5`）：Actions Run `47735027104`（4m33s）
-> - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `0947515`）：Actions Run `47734575241`（Win 20s / Mac 9s）
+> - 固件双 Profile + 主机 C99 ASan/UBSan 单测（ESP-IDF `v5.2.2`，Commit `0947515`，本次未改动沿用全绿）：Actions Run `47734575244`（`host-unit-tests` 5s + `bidirectional_hid` 2m5s + `keyboard_only` 2m5s；`bidirectional_hid` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK`）
+> - Airkey 双向临床版 APK + 6 组 JVM 单元测试（`com.airkey.app` **v4.5.0 / versionCode 40055**，应用名 `Airkey`，Commit `0beb7ab`）：Actions Run `47772078410`（5m26s）
+> - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `0947515`，本次未改动沿用全绿）：Actions Run `47734575241`（Win 20s / Mac 9s）
 
 ---
 
@@ -80,6 +80,10 @@
       - **Batch 4（Android 核心并发与安全边界）**：抽取共享 256 项查表 `Crc16Ccitt`、`BoardBleManager` 2.5s GATT 队列看门狗 + 1.5s MTU 回退 + 异常中止清理队列发 `STOP` + 扫描 250ms 节流、`AiPolishStore` Keystore 密钥损坏自动删键重建与禁止静默明文回退、`AiPolishClient` 强制 HTTPS 禁重定向/主域后缀匹配/词边界推理模型正则/未闭合 `<think>` 剥离/400 降级保留 JSON 截断检查、`PcClipboardStore` 通知防伪 nonce + API 33+ `EXTRA_IS_SENSITIVE` + 隐藏后台通知预览开关 + `AtomicFile` `.bak` 恢复路径、`ClinicalTemplateStore` v2 `schemaVersion` 包装 + 5MB 上限 + 冲突「另存为副本/覆盖同名」弹窗 + 非守护写盘、`HidDeviceManager`/`KeyboardRuntime`/`TypingEngine` 串行化与取消补发 `F20`、单块/批量 AI 按 `patientId` 互斥与 `updatedAtMs` 手改冲突确认弹窗、移除未用 `BLUETOOTH_ADVERTISE`；
       - **Batch 5（UI 架构、性能、对比度与无障碍）**：`LiteConnectionActivity` 接入 `LiteConnectionViewModel` + 12s 超时清理 + 电脑设备优先筛选 + `ActivityResultContracts`、编辑器本地 `TextFieldValue` 200ms 防抖与 `blockExternalSyncVersion` 精确同步 + 极简草稿持久化 + ≥10 字清空确认、全应用切 `collectAsStateWithLifecycle()` 与 `enableEdgeToEdge()`、`ExpressiveShapes` 单例 `CachedPolygonShape` 零重组分配、`OrionMorphHero` 60fps 旋转下沉至 `graphicsLayer`、浅色模式 WCAG AA ≥4.5:1 语义文本色、`Switch` 整行合并与 48dp 点击热区修复、删除 143 行死代码 `OfflineScriptDeploySheet`、`AiSettingsScreen` 未保存返回确认与 `BringIntoViewRequester` 精准定位；
       - **Batch 6（模块化、双端单测与 CI 供应链加固，`v4.4.0`）**：固件拆分纯 C99 `protocol_core.c/h`（+ `firmware/tests/test_protocol_core.c` ASan/UBSan 单测）与 `rgb_led.c/h`；`LiteWorkspaceViewModel` 新增 `Channel<WorkspaceUiEvent>` 彻底解耦 Activity Toast/切码回调；抽离 `ExpressiveSharedParts.kt`；新增 6 组 Android 纯 JVM 单元测试并收紧 `proguard-rules.pro`（APK 由 6.1 MB 降至 5.7 MB）；三条 CI 工作流全部补充 `pull_request` 触发、升级并 SHA 锁定 v5 Actions 与 `espressif/idf:v5.2.2@sha256:...`、接入 C99 单测、JVM 单测、`--check` 资产同步校验与 macOS Heredoc 自动落盘仿真。
+    - **默认极简模式、通用模板库精简与默认 8 档速度（Commit `0beb7ab` / `v4.5.0`）**：
+      - Android App 首次启动默认开启「极简模式（单框快速输入）」，`PcClipboardStore` 持久记忆用户切换状态，冷启动首帧无闪烁；
+      - 精简内置临床模板库，删除「心血管内科」及其 7 个专病模板，仅保留「通用科室 → 通用模板」及全部 9 类通用文书模板；`ClinicalTemplateStore` 升级 `schemaVersion = 3` 自动为老用户无损清理旧内置 `dept_cardiology`（保留通用科室与用户自建科室），`PatientNotesStore` 平滑兼容历史患者档案；
+      - 统一默认打字速度常量 `TypingEngine.DEFAULT_SPEED_LEVEL = 8`（应用至 `LiteKeyboardActivity` / `OutputRouter` / `KeyboardRuntime` / `TypingEngine`），连接板子后自动同步 8 档至固件 NVS。
 
 ---
 
@@ -87,21 +91,21 @@
 
 - **已在本机与云端 CI 验证**：
   - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `d8029b5`，Run `47735027104`，4m33s）：资产同步 `--check` + 6 组纯 JVM 单元测试全过，产出 `Airkey-Bidirectional-v4.4.0.apk`（`versionCode 40054`，5.7 MB，SHA-256 `0bdf89e79205385b9b073772bd88878e8ae974d8df645c7335125bd5837937a9`）；
-    - **Build ESP32-S3-Zero Firmware**（Commit `0947515`，Run `47734575244`）：`host-unit-tests`（GCC C99 + ASan/UBSan，5s）与双 Profile 构建（各 2m5s）全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（824 KB，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（789 KB，SHA-256 `cd3e3cdb30861b658499e21864cc7dfa43f05663baaf1dbe42e9a34cd88ce1af`）；
-    - **Verify PC Scripts**（Commit `0947515`，Run `47734575241`）：`windows-latest`（20s）与 `macos-latest`（9s）全绿，覆盖完整版自检、4 份离线精简版解压编译实测、Win 空白 `cmd` 与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、`shellcheck` 与 WebHID CRC-16。
+    - **Build Airkey Android APK**（Commit `0beb7ab`，Run `47772078410`，5m26s）：资产同步 `--check` + 6 组纯 JVM 单元测试（含默认 8 档、仅保留通用模板、v2→v3 迁移清理断言）全过，产出 `Airkey-Bidirectional-v4.5.0.apk`（`versionCode 40055`，5.6 MB，SHA-256 `a48f6b1b5f0350bd7d289126a307004a0e4ca67f2aacb862fcabe16fb3e7f5d8`）；
+    - **Build ESP32-S3-Zero Firmware**（Commit `0947515`，Run `47734575244`，本次未改动沿用全绿）：`host-unit-tests`（GCC C99 + ASan/UBSan，5s）与双 Profile 构建（各 2m5s）全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（824 KB，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`，**已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK (digest matched)`**）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（789 KB，SHA-256 `cd3e3cdb30861b658499e21864cc7dfa43f05663baaf1dbe42e9a34cd88ce1af`）；
+    - **Verify PC Scripts**（Commit `0947515`，Run `47734575241`，本次未改动沿用全绿）：`windows-latest`（20s）与 `macos-latest`（9s）全绿，覆盖完整版自检、4 份离线精简版解压编译实测、Win 空白 `cmd` 与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、`shellcheck` 与 WebHID CRC-16。
 - **实测问题排查与已知环境限制**：
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持纯 ASCII 离线键入部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法直接上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
-  - 本次 `v4.4.0` 与新版固件（`0947515` / `d8029b5`）已完成全量云端编译、C99 ASan/UBSan 单测、Android JVM 单测与 Windows/macOS 脚本自动化仿真，**尚未在真实 ESP32-S3-Zero 硬件、Android 手机与真实 Windows/macOS 电脑上完成刷机装包后的真机联调**（包括：新版固件 `raw_rsp_task` 解耦双向剪贴板回传与 Windows 初始 LED 识别、BLE 快速重连与 GATT 超时恢复、`v4.4.0` APK 实机 UI/输入法防抖/AI 冲突弹窗/模板副本导入/通知预览隐私开关、手机直连蓝牙 HID 离线部署翻译钩子、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
+  - 新版 `bidirectional_hid` 固件（`0947515`）已刷入真实 ESP32-S3-Zero 并通过 Flash 回读校验，但尚未在复位/重插 USB 后与 Android **`v4.5.0`** APK 及真实 Windows/macOS 电脑完成端到端联调（包括：默认极简模式冷启动与记忆切换、仅通用模板库展示、默认 8 档自动同步、新版固件 `raw_rsp_task` 双向剪贴板回传与 Windows 初始 LED 识别、BLE 快速重连、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、手机直连蓝牙 HID 离线部署翻译钩子、Mac 原生全局 `Control+Option+C` 与 Windows 空白 `cmd` 3.2s 自动落盘）。
 
 ---
 
 ## 4. 下一步真机联调验收清单
 
-1. **刷机装包与双向链路验收**：
-   - 将本机 `dist/esp32-s3-zero-zero_4mb-bidirectional_hid-firmware/ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 刷入 ESP32-S3-Zero（纯单向场景刷 `keyboard_only`），验证重启后 RGB 状态灯（`rgb_led.c`）、BLE 重连与 Windows/macOS 系统自动识别；
-   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.4.0.apk`（`com.airkey.app` / `versionCode 40054`；注：若未配置固定 Release Secrets 需先卸载旧 debug 签名包），核验设置页二级导航与「隐藏后台通知正文预览」开关、仅首次电脑适配向导、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护、模板导入冲突副本、以及蓝牙直连页电脑筛选；
+1. **复位板子、装包与双向链路验收**：
+   - 将已刷好的 ESP32-S3-Zero 按一下 `RESET` 或重新拔插 USB 启动新固件，核验 RGB 状态灯（`rgb_led.c`）、BLE 重连与 Windows/macOS 系统自动识别；
+   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.5.0.apk`（`com.airkey.app` / `versionCode 40055`；注：若未配置固定 Release Secrets 需先卸载旧 debug 签名包），核验默认极简模式启动与记忆、默认 8 档速度、模板库仅保留「通用科室 → 通用模板」、设置页二级导航与「隐藏后台通知正文预览」开关、编辑器连续中文拼音输入防跳光标、AI 手改冲突保护及蓝牙直连页电脑筛选；
    - 在 Mac/Win 上重新部署并启动新版双向剪贴板助手，实测瞬发粘贴（含拔线/超时降级极速打字）与 `Control + Option + C` / `Ctrl + Alt + C` 秒传回手机。
 2. **纯键盘翻译钩子 & GBK 双路径验证（手机 → 电脑）**：
    - **Windows 默认 GBK 裸机**：选 `Windows · GBK（十进制）`，测试记事本 / Word / HIS 中英混排与 `SpO₂`/`kg/m²`/`•` 降级；

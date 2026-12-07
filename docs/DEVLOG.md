@@ -5,6 +5,19 @@
 
 ---
 
+## 2026-12-07（续二）｜默认极简模式、精简通用模板库、默认 8 档速度与真机固件烧录（Commit `0beb7ab` / `v4.5.0`）
+
+- **产品体验调整**：
+  1. **启动默认极简模式 + 开关记忆**：`PcClipboardStore.isMinimalModeEnabled()` 默认值改为 `true`，`LiteKeyboardActivity.minimalMode` 初值同步为 `true` 防冷启动首帧闪烁；用户手动切换临床分块模式或极简模式照常持久记忆；
+  2. **内置模板库精简为仅「通用科室 → 通用模板」**：重构 `ClinicalTemplateCatalog.kt` 与 `ClinicalQualityGuard.kt`，删除内置「心血管内科」科室及 7 个心内专病模板，完整保留「通用科室 → 通用模板」及其下全部 9 类通用临床文书分类；`ClinicalTemplateStore.kt` 升级 `CURRENT_SCHEMA_VERSION = 3`，老版本升级时自动移除旧内置 `dept_cardiology` 且完整保留「通用科室」与用户自建科室（外部手动导入备份不受影响），`PatientNotesStore.kt` 兼容旧档案平滑归并至通用模板；
+  3. **默认打字速度提升至 8 档**：新增 `TypingEngine.DEFAULT_SPEED_LEVEL = 8`，统一替换 `LiteKeyboardActivity` / `OutputRouter` / `KeyboardRuntime` / `TypingEngine` 原默认 `5` 档并更新 `SettingsTabScreen` 提示文案；
+  4. **单测与语义化升版**：在 `ClinicalTemplateSchemaTest` 与 `TypingEngineHookProtocolTest` 新增默认 8 档、默认仅通用科室/9 类通用文书、以及 v2→v3 迁移清理断言；递增 `android/app/build.gradle` 至 `versionName "4.5.0"` / `versionCode 40055`。
+- **真机烧录与云端 CI 验证**：
+  - 本机使用 `./scripts/flash_zero.sh -p /dev/cu.usbmodem1101` 将新版双向固件 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（Commit `0947515`，SHA-256 `44a2b2376087d2f46ee11f4de5b254cd6ae41842dca236baa434aa2093ea320a`）刷入真实 ESP32-S3-Zero 并完成回读校验 `-- verify OK (digest matched)`（已清除覆盖 `0x000000..0x0CDFFF`，含旧固件与 NVS）；
+  - `Build Airkey Android APK`（Commit `0beb7ab`，Run `47772078410`，5m26s）：资产 `--check` + 6 组 JVM 单元测试 + R8 构建全绿，产出 `Airkey-Bidirectional-v4.5.0.apk`（`versionCode 40055`，5.6 MB，SHA-256 `a48f6b1b5f0350bd7d289126a307004a0e4ca67f2aacb862fcabe16fb3e7f5d8`），已拉回本机 `dist/airkey-bidirectional-apk/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（待板子复位与手机装包后真机实测）。
+
+---
+
 ## 2026-12-07（续）｜全栈架构与代码深度审查整改（Batches 1–6，Commits `c2324eb`..`d8029b5` / `v4.3.1` → `v4.4.0`）
 
 - **审查范围与有意设计边界**：
