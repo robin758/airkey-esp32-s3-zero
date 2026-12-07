@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-07（续四）｜Windows 翻译钩子方案 A 升级：平滑逐字 / 粘贴加速二选一与 `OK/丢帧` 状态提示（Commit `ecb6a4a` / `v4.6.0`）
+
+- **医院真机与 HIS 实测诊断**：
+  - 在医院 Windows 电脑与 HIS 病历系统真机实测确认：① 该 HIS 病历控件本身屏蔽所有 Windows `Alt + 小键盘` 组合码（实体键盘手工按 `Alt+45217 / 50403 / 020320` 均无响应），纯 GBK Alt 码不适用于该套 HIS；② **双向剪贴板助手（`Airkey_Clipboard_Win.bat`）表现极佳、整段秒贴无卡顿**，为该电脑日常首选；③ 原版钩子模式（`Airkey_Hook_Win.bat`）在 100–200 字正常，但 1000 字配合 8/10 档出现长时间不显示/阻塞；
+  - 根因定位：原钩子脚本以 60 INPUT（30 字）/ 2ms 间隙连续猛冲 `SendInput(KEYEVENTF_UNICODE)`，不仅把老 HIS 控件的 `WM_PAINT` 重绘憋死，其发出的 2,000 次模拟按键还会反向重新触发钩子自身的 `WH_KEYBOARD_LL` 回调，与板子 8–10 档高速发来的 10,000+ 次物理按/抬事件挤在同一条消息链上导致超时或 CRC 静默丢帧；经评估固件层 48B 分帧与 1000Hz 轮询已接近平衡上限，无需改固件/重刷板子，仅升级电脑端脚本即可显著改善。
+- **方案 A 升级内容（同步覆盖完整版与极简离线版）**：
+  1. **平滑节拍逐字输入（默认，不占剪贴板）**：`tools/windows/Airkey_Hook_Win.bat` 与 `scripts/offline_templates/Airkey_Hook_Win_Lite.bat` 将 `SendInput` 批次调优为每批 16 INPUT（8 字）+ 12ms 呼吸间隙（帧尾补 8ms 喘息），并为 `Enter`/`Tab` 补齐硬件扫描码，消除老 HIS 逐字重绘阻塞；
+  2. **托盘右键二选一开关「粘贴加速 (`Ctrl+V`)」**：与平滑逐字互斥切换；后台工作线程切为 `ApartmentState.STA`，开启后自动合并队列积压多帧、规范 `\r\n` 换行、暂存原剪贴板纯文本并发送带 `MAGIC_EXTRA_INFO` 与硬件扫描码（`0x1D`/`0x2F`）的 `Ctrl+V`（留 110ms 供 HIS 读取）；当所有帧收完且空闲 ≥260ms、同时 `GetClipboardSequenceNumber()` 未被用户改写时自动还原原剪贴板；若剪贴板被外部程序锁定，自动无感降级为平滑逐字输入绝不丢字；
+  3. **托盘悬停 & 右键菜单实时 `OK / 丢帧` 提示**：在托盘悬停文案（严格截断 ≤63 字符防 WinForms 越界）和右键顶部状态项实时展示当前模式与 `OK / 丢弃` 帧数；CRC 校验丢帧时弹出 15 秒限频提醒建议将手机速度调至 6–7 档；
+  4. **资产重建、CI 增强与语义化升版**：重新生成 `android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat`（7,469 B / 88 行，纯 ASCII + CRLF），更新 `OutputSessionController.kt` 部署说明与 `.github/workflows/verify-tools.yml` 校验断言，递增 `android/app/build.gradle` 至 `versionName "4.6.0"` / `versionCode 40057`。
+- **云端 CI 验证与产物核验**：
+  - `Verify PC Scripts`（Commit `ecb6a4a`，Run `47822536711`）：`windows-latest`（26s）与 `macos-latest`（8s）全绿，完整版自检、极简版解压编译与空白 `cmd`/Heredoc 仿真全部通过；
+  - `Build Airkey Android APK`（Commit `ecb6a4a`，Run `47822536743`，5m37s）：资产 `--check` + 6 组 JVM 单元测试 + R8 构建全绿，产出 `Airkey-Bidirectional-v4.6.0.apk`（`versionCode 40057`，5.6 MB，SHA-256 `090ae1bb7467eb8091b8ab0fab87ab9fd879d98aa4fe3f2c28a17386b222dad7`），已拉回本机 `dist/airkey-bidirectional-apk/` 并经 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK`（固件沿用已刷机全绿 Commit `0947515` Run `47734575244`；待装包并重部署新版钩子脚本后在医院 HIS 实测）。
+
+---
+
 ## 2026-12-07（续三）｜默认开启防中文输入法截胡（`ASCII_ALT`）与修复向导 GBK 试打（Commit `3d29048` / `v4.5.1`）
 
 - **真机测试反馈与根因定位**：
