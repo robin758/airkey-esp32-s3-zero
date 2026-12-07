@@ -16,9 +16,11 @@
     安全阀）的前提下，将键盘传输字符数压缩至原来的 ~35%–50%，显著减轻老旧电脑记事本输入负担。
 """
 
+import argparse
 import base64
 import gzip
 import hashlib
+import sys
 import textwrap
 import zlib
 from pathlib import Path
@@ -75,8 +77,9 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
     sha256, wrapped = encode_deflate_raw(raw)
     lines = [
         "@echo off",
-        "setlocal",
+        "setlocal EnableDelayedExpansion",
         'set "F=%~f0"',
+        'set "A1=%~1"',
         f'set "O=%~dp0{output_filename}"',
         f'set "H={sha256}"',
         'set "P=$ErrorActionPreference=\'Stop\';try{"',
@@ -91,7 +94,7 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
         'set "P=%P%}catch{Write-Host (\'[FAIL] \'+$_.Exception.Message);exit 1}"',
         'powershell -NoP -Ep Bypass -C "%P%"',
         "if errorlevel 1 (pause & exit /b 1)",
-        'if /i "%~1"=="--extract-only" exit /b 0',
+        'if /i "!A1!"=="--extract-only" exit /b 0',
         'call "%O%"',
         "exit /b 0",
         "---AKB64---",
@@ -129,32 +132,57 @@ def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
     return out
 
 
-def normalize_win_crlf(src: Path) -> bytes:
-    raw = src.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
-    src.write_bytes(raw)
+def normalize_win_crlf(src: Path, write_back: bool = False) -> bytes:
+    orig = src.read_bytes()
+    raw = orig.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
+    if write_back and raw != orig:
+        src.write_bytes(raw)
     return raw
 
 
-def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+def main() -> int:
+    parser = argparse.ArgumentParser(description="生成或校验 Android 离线 PC 引导脚本资产")
+    parser.add_argument("--check", action="store_true", help="只读校验现有资产是否与模板及生成器完全一致")
+    args = parser.parse_args()
+
+    if not args.check:
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    drift: list[str] = []
 
     for src, target_name, out_name in WIN_TARGETS:
-        raw = normalize_win_crlf(src)
+        raw = normalize_win_crlf(src, write_back=False)
         txt = build_win_bootstrap(raw, target_name)
+        expected_bytes = txt.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii")
         out_path = OUT_DIR / out_name
-        with open(out_path, "w", encoding="ascii", newline="\r\n") as f:
-            f.write(txt)
-        print(f"[GEN OK] {out_name:32s}: {len(txt):5d} ASCII chars ({len(txt.splitlines()):3d} lines) -> {target_name} ({len(raw)}B)")
+        if args.check:
+            if not out_path.exists() or out_path.read_bytes() != expected_bytes:
+                drift.append(out_name)
+        else:
+            if not out_path.exists() or out_path.read_bytes() != expected_bytes:
+                out_path.write_bytes(expected_bytes)
+            print(f"[GEN OK] {out_name:32s}: {len(txt):5d} ASCII chars ({len(txt.splitlines()):3d} lines) -> {target_name} ({len(raw)}B)")
 
     for src, target_name, out_name in MAC_TARGETS:
         raw = src.read_bytes().replace(b"\r\n", b"\n")
-        src.write_bytes(raw)
         txt = build_mac_bootstrap(raw, target_name)
+        expected_bytes = txt.replace("\r\n", "\n").encode("ascii")
         out_path = OUT_DIR / out_name
-        with open(out_path, "w", encoding="ascii", newline="\n") as f:
-            f.write(txt)
-        print(f"[GEN OK] {out_name:32s}: {len(txt):5d} ASCII chars ({len(txt.splitlines()):3d} lines) -> {target_name} ({len(raw)}B)")
+        if args.check:
+            if not out_path.exists() or out_path.read_bytes() != expected_bytes:
+                drift.append(out_name)
+        else:
+            if not out_path.exists() or out_path.read_bytes() != expected_bytes:
+                out_path.write_bytes(expected_bytes)
+            print(f"[GEN OK] {out_name:32s}: {len(txt):5d} ASCII chars ({len(txt.splitlines()):3d} lines) -> {target_name} ({len(raw)}B)")
+
+    if args.check:
+        if drift:
+            print(f"[CHECK FAIL] Out-of-sync assets: {', '.join(drift)}. Run: python3 scripts/gen_android_bootstrap_assets.py", file=sys.stderr)
+            return 1
+        print("[CHECK OK] All 4 Android offline bootstrap assets match templates and generator byte-for-byte.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

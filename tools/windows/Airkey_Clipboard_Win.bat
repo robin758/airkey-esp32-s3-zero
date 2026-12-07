@@ -1,11 +1,11 @@
 @echo off
 chcp 65001 >nul
-setlocal
+setlocal EnableDelayedExpansion
 set "AIRKEY_SELF=%~f0"
 set "AIRKEY_ARG1=%~1"
-if /i "%~1"=="--once" goto :run_fg
-if /i "%~1"=="--ping" goto :run_fg
-if /i "%~1"=="--self-test" goto :run_fg
+if /i "!AIRKEY_ARG1!"=="--once" goto :run_fg
+if /i "!AIRKEY_ARG1!"=="--ping" goto :run_fg
+if /i "!AIRKEY_ARG1!"=="--self-test" goto :run_fg
 
 :: 默认双击静默启动托盘（仅注册 Ctrl+Alt+C 一键复制并发送到手机）
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__AIRKEY_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
@@ -116,6 +116,7 @@ namespace AirkeyClipboard
         private const uint WAIT_OBJECT_0 = 0x00000000;
 
         private static int _msgSeq = 0;
+        private static readonly object _hidOutLock = new object();
 
         [StructLayout(LayoutKind.Sequential)]
         private struct SP_DEVICE_INTERFACE_DATA
@@ -171,6 +172,9 @@ namespace AirkeyClipboard
 
         [DllImport("hid.dll", SetLastError = true)]
         private static extern int HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern bool HidD_SetNumInputBuffers(SafeFileHandle hidDeviceObject, uint numberBuffers);
 
         [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern IntPtr SetupDiGetClassDevs(
@@ -239,20 +243,24 @@ namespace AirkeyClipboard
 
         public static bool WriteClipboardTextSafe(string text)
         {
-            if (text == null) text = "";
-            for (int i = 0; i < 6; i++)
+            if (string.IsNullOrEmpty(text))
             {
-                try
+                for (int i = 0; i < 8; i++)
                 {
-                    Clipboard.SetText(text, TextDataFormat.UnicodeText);
-                    return true;
+                    try { Clipboard.Clear(); return true; }
+                    catch { Thread.Sleep(35); }
                 }
-                catch
-                {
-                    Thread.Sleep(25);
-                }
+                return false;
             }
-            return false;
+            try
+            {
+                Clipboard.SetDataObject(text, true, 12, 40);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         public static ushort Crc16Ccitt(byte[] data)
@@ -364,6 +372,11 @@ namespace AirkeyClipboard
 
                         if (matched)
                         {
+                            // 扩大 Windows hidclass 内核输入队列（默认仅 32 帧），防止 1000Hz 突发 0xCC 长文瞬发溢出丢帧
+                            if (!HidD_SetNumInputBuffers(handle, 512))
+                            {
+                                HidD_SetNumInputBuffers(handle, 256);
+                            }
                             return handle;
                         }
                         handle.Dispose();
@@ -397,41 +410,109 @@ namespace AirkeyClipboard
 
         private static bool WriteFrame(SafeFileHandle handle, int outReportLen, byte[] frame64, int timeoutMs)
         {
-            byte[] buf = new byte[outReportLen];
-            buf[0] = 0x00;
-            Buffer.BlockCopy(frame64, 0, buf, 1, Math.Min(FRAME_SIZE, outReportLen - 1));
-
-            GCHandle pin = GCHandle.Alloc(buf, GCHandleType.Pinned);
-            IntPtr ovPtr = IntPtr.Zero;
-            try
+            lock (_hidOutLock)
             {
-                using (ManualResetEvent evt = new ManualResetEvent(false))
+                byte[] buf = new byte[outReportLen];
+                buf[0] = 0x00;
+                Buffer.BlockCopy(frame64, 0, buf, 1, Math.Min(FRAME_SIZE, outReportLen - 1));
+
+                GCHandle pin = GCHandle.Alloc(buf, GCHandleType.Pinned);
+                IntPtr ovPtr = IntPtr.Zero;
+                try
                 {
-                    IntPtr evtHandle = evt.SafeWaitHandle.DangerousGetHandle();
-                    ovPtr = AllocOverlapped(evtHandle);
-                    uint written;
-                    bool ok = WriteFile(handle, pin.AddrOfPinnedObject(), (uint)buf.Length, out written, ovPtr);
-                    if (!ok)
+                    using (ManualResetEvent evt = new ManualResetEvent(false))
                     {
-                        int err = Marshal.GetLastWin32Error();
-                        if (err != ERROR_IO_PENDING) return false;
-                        uint wait = WaitForSingleObject(evtHandle, (uint)timeoutMs);
-                        if (wait != WAIT_OBJECT_0)
+                        IntPtr evtHandle = evt.SafeWaitHandle.DangerousGetHandle();
+                        ovPtr = AllocOverlapped(evtHandle);
+                        uint written;
+                        bool ok = WriteFile(handle, pin.AddrOfPinnedObject(), (uint)buf.Length, out written, ovPtr);
+                        if (!ok)
                         {
-                            CancelIoEx(handle, ovPtr);
-                            uint ignored;
-                            GetOverlappedResult(handle, ovPtr, out ignored, true);
-                            return false;
+                            int err = Marshal.GetLastWin32Error();
+                            if (err != ERROR_IO_PENDING) return false;
+                            uint wait = WaitForSingleObject(evtHandle, (uint)timeoutMs);
+                            if (wait != WAIT_OBJECT_0)
+                            {
+                                CancelIoEx(handle, ovPtr);
+                                uint ignored;
+                                GetOverlappedResult(handle, ovPtr, out ignored, true);
+                                return false;
+                            }
+                            if (!GetOverlappedResult(handle, ovPtr, out written, false)) return false;
                         }
-                        if (!GetOverlappedResult(handle, ovPtr, out written, false)) return false;
+                        return written > 0;
                     }
-                    return written > 0;
+                }
+                finally
+                {
+                    if (ovPtr != IntPtr.Zero) Marshal.FreeHGlobal(ovPtr);
+                    if (pin.IsAllocated) pin.Free();
                 }
             }
-            finally
+        }
+
+        public sealed class ReusableHidReader : IDisposable
+        {
+            private readonly SafeFileHandle _handle;
+            private readonly byte[] _buf;
+            private GCHandle _pin;
+            private readonly ManualResetEvent _evt;
+            private IntPtr _ovPtr;
+            private bool _disposed;
+
+            public ReusableHidReader(SafeFileHandle handle, int inReportLen)
             {
-                if (ovPtr != IntPtr.Zero) Marshal.FreeHGlobal(ovPtr);
-                if (pin.IsAllocated) pin.Free();
+                _handle = handle;
+                _buf = new byte[inReportLen];
+                _pin = GCHandle.Alloc(_buf, GCHandleType.Pinned);
+                _evt = new ManualResetEvent(false);
+                _ovPtr = AllocOverlapped(_evt.SafeWaitHandle.DangerousGetHandle());
+            }
+
+            public int Read(int timeoutMs, out byte[] frame64)
+            {
+                frame64 = null;
+                if (_disposed) return -1;
+                _evt.Reset();
+                IntPtr evtHandle = _evt.SafeWaitHandle.DangerousGetHandle();
+                Marshal.FreeHGlobal(_ovPtr);
+                _ovPtr = AllocOverlapped(evtHandle);
+                uint read;
+                bool ok = ReadFile(_handle, _pin.AddrOfPinnedObject(), (uint)_buf.Length, out read, _ovPtr);
+                if (!ok)
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_IO_PENDING) return -1;
+                    uint wait = WaitForSingleObject(evtHandle, (uint)timeoutMs);
+                    if (wait != WAIT_OBJECT_0)
+                    {
+                        CancelIoEx(_handle, _ovPtr);
+                        uint ignored;
+                        GetOverlappedResult(_handle, _ovPtr, out ignored, true);
+                        return 0;
+                    }
+                    if (!GetOverlappedResult(_handle, _ovPtr, out read, false)) return -1;
+                }
+                if (read >= FRAME_SIZE + 1)
+                {
+                    frame64 = new byte[FRAME_SIZE];
+                    Buffer.BlockCopy(_buf, 1, frame64, 0, FRAME_SIZE);
+                    return 1;
+                }
+                return 0;
+            }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                if (_ovPtr != IntPtr.Zero)
+                {
+                    Marshal.FreeHGlobal(_ovPtr);
+                    _ovPtr = IntPtr.Zero;
+                }
+                _evt.Dispose();
+                if (_pin.IsAllocated) _pin.Free();
             }
         }
 
@@ -651,10 +732,15 @@ namespace AirkeyClipboard
 
         public static SendResult SendText(string text, ushort vid, ushort pid)
         {
+            return SendText(text, vid, pid, false);
+        }
+
+        public static SendResult SendText(string text, ushort vid, ushort pid, bool keepPasteLease)
+        {
             SendResult last = null;
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                last = SendTextOnce(text, vid, pid);
+                last = SendTextOnce(text, vid, pid, keepPasteLease);
                 if (last.Success) return last;
                 bool retryable = (last.StatusCode == RSP_ERR_CRC ||
                                   last.StatusCode == RSP_ERR_SEQ ||
@@ -665,7 +751,7 @@ namespace AirkeyClipboard
             return last;
         }
 
-        private static SendResult SendTextOnce(string text, ushort vid, ushort pid)
+        private static SendResult SendTextOnce(string text, ushort vid, ushort pid, bool keepPasteLease)
         {
             Stopwatch sw = Stopwatch.StartNew();
             if (string.IsNullOrEmpty(text))
@@ -696,6 +782,12 @@ namespace AirkeyClipboard
                         ElapsedMs = sw.ElapsedMilliseconds,
                         Message = "未找到 ESP32-S3-Zero 双向 HID 设备（请确认已插好板子并刷 bidirectional_hid 固件）"
                     };
+                }
+
+                // 若大文本回传可能耗时超过 12s，提前将瞬发租约延至 45s 防中途瞬发掉线
+                if (keepPasteLease && utf8.Length > 2048)
+                {
+                    SendHelperHello(handle, outLen, 45);
                 }
 
                 byte msgId = NextMsgId();
@@ -928,11 +1020,44 @@ namespace AirkeyClipboard
         [DllImport("user32.dll")]
         private static extern uint GetClipboardSequenceNumber();
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public uint type;
+            public INPUTUNION U;
+        }
+        [StructLayout(LayoutKind.Explicit)]
+        private struct INPUTUNION
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+            [FieldOffset(0)] public HARDWAREINPUT hi;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT { public int dx, dy; public uint mouseData, dwFlags, time; public UIntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public UIntPtr dwExtraInfo; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HARDWAREINPUT { public uint uMsg; public ushort wParamL, wParamH; }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
         [DllImport("user32.dll")]
-        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+        private static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
+
+        private static INPUT MakeKeyInput(ushort vk, bool keyUp)
+        {
+            INPUT inp = new INPUT();
+            inp.type = 1;
+            inp.U.ki.wVk = vk;
+            inp.U.ki.wScan = (ushort)MapVirtualKey(vk, 0);
+            inp.U.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0u;
+            return inp;
+        }
 
         public TrayHostForm(ushort vid, ushort pid)
         {
@@ -1086,6 +1211,12 @@ namespace AirkeyClipboard
             {
             }
             _tray.Visible = false;
+            Icon ic = _tray.Icon;
+            _tray.Icon = null;
+            if (ic != null) ic.Dispose();
+            ContextMenuStrip cms = _tray.ContextMenuStrip;
+            _tray.ContextMenuStrip = null;
+            if (cms != null) cms.Dispose();
             _tray.Dispose();
             base.OnFormClosing(e);
         }
@@ -1105,83 +1236,86 @@ namespace AirkeyClipboard
 
                 try
                 {
-                    asm.Reset();
-                    bool lastEnabled = _pasteEnabled;
-                    Stopwatch hbSw = Stopwatch.StartNew();
-                    NativeHid.SendHelperHello(handle, outLen, lastEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0);
-
-                    while (!_stopListener)
+                    using (NativeHid.ReusableHidReader reader = new NativeHid.ReusableHidReader(handle, inLen))
                     {
-                        bool curEnabled = _pasteEnabled;
-                        if (curEnabled != lastEnabled)
+                        asm.Reset();
+                        bool lastEnabled = _pasteEnabled;
+                        Stopwatch hbSw = Stopwatch.StartNew();
+                        NativeHid.SendHelperHello(handle, outLen, lastEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0);
+
+                        while (!_stopListener)
                         {
-                            lastEnabled = curEnabled;
-                            if (!NativeHid.SendHelperHello(handle, outLen, curEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0))
+                            bool curEnabled = _pasteEnabled;
+                            if (curEnabled != lastEnabled && Thread.VolatileRead(ref _sendingFlag) == 0)
                             {
-                                break;
-                            }
-                            hbSw.Restart();
-                        }
-                        else if (curEnabled && hbSw.ElapsedMilliseconds >= 4000)
-                        {
-                            if (Thread.VolatileRead(ref _sendingFlag) == 0)
-                            {
-                                if (!NativeHid.SendHelperHello(handle, outLen, NativeHid.HELPER_LEASE_SEC))
+                                lastEnabled = curEnabled;
+                                if (!NativeHid.SendHelperHello(handle, outLen, curEnabled ? NativeHid.HELPER_LEASE_SEC : (ushort)0))
                                 {
                                     break;
                                 }
                                 hbSw.Restart();
                             }
-                        }
-
-                        byte[] rawFrame;
-                        int rr = NativeHid.ReadRawFrame(handle, inLen, 250, out rawFrame);
-                        if (rr < 0)
-                        {
-                            break;
-                        }
-                        if (rr == 0 || rawFrame == null || rawFrame[0] != NativeHid.MAGIC_PUSH)
-                        {
-                            continue;
-                        }
-                        if (!curEnabled)
-                        {
-                            continue;
-                        }
-
-                        PastePushResult res = asm.Feed(rawFrame);
-                        if (res == null) continue;
-
-                        if (res.IsError)
-                        {
-                            NativeHid.SendPasteAck(handle, outLen, res.MsgId, res.ErrorStatus, 0);
-                            continue;
-                        }
-                        if (res.IsComplete && res.Utf8Bytes != null)
-                        {
-                            string text = Encoding.UTF8.GetString(res.Utf8Bytes);
-                            bool copied = false;
-                            if (!_stopListener && !this.IsDisposed && this.IsHandleCreated)
+                            else if (curEnabled && hbSw.ElapsedMilliseconds >= 4000)
                             {
-                                try
+                                if (Thread.VolatileRead(ref _sendingFlag) == 0)
                                 {
-                                    this.Invoke(new Action(delegate
+                                    if (!NativeHid.SendHelperHello(handle, outLen, NativeHid.HELPER_LEASE_SEC))
                                     {
-                                        copied = NativeHid.WriteClipboardTextSafe(text);
-                                    }));
-                                }
-                                catch
-                                {
-                                    copied = false;
+                                        break;
+                                    }
+                                    hbSw.Restart();
                                 }
                             }
-                            NativeHid.SendPasteAck(
-                                handle,
-                                outLen,
-                                res.MsgId,
-                                copied ? NativeHid.PASTE_ACK_OK : NativeHid.PASTE_ACK_ERR_CLIP,
-                                copied ? (ushort)res.Utf8Bytes.Length : (ushort)0
-                            );
+
+                            byte[] rawFrame;
+                            int rr = reader.Read(250, out rawFrame);
+                            if (rr < 0)
+                            {
+                                break;
+                            }
+                            if (rr == 0 || rawFrame == null || rawFrame[0] != NativeHid.MAGIC_PUSH)
+                            {
+                                continue;
+                            }
+                            if (!curEnabled)
+                            {
+                                continue;
+                            }
+
+                            PastePushResult res = asm.Feed(rawFrame);
+                            if (res == null) continue;
+
+                            if (res.IsError)
+                            {
+                                NativeHid.SendPasteAck(handle, outLen, res.MsgId, res.ErrorStatus, 0);
+                                continue;
+                            }
+                            if (res.IsComplete && res.Utf8Bytes != null)
+                            {
+                                string text = Encoding.UTF8.GetString(res.Utf8Bytes);
+                                bool copied = false;
+                                if (!_stopListener && !this.IsDisposed && this.IsHandleCreated)
+                                {
+                                    try
+                                    {
+                                        this.Invoke(new Action(delegate
+                                        {
+                                            copied = NativeHid.WriteClipboardTextSafe(text);
+                                        }));
+                                    }
+                                    catch
+                                    {
+                                        copied = false;
+                                    }
+                                }
+                                NativeHid.SendPasteAck(
+                                    handle,
+                                    outLen,
+                                    res.MsgId,
+                                    copied ? NativeHid.PASTE_ACK_OK : NativeHid.PASTE_ACK_ERR_CLIP,
+                                    copied ? (ushort)res.Utf8Bytes.Length : (ushort)0
+                                );
+                            }
                         }
                     }
                 }
@@ -1232,25 +1366,27 @@ namespace AirkeyClipboard
             {
                 try
                 {
-                    // 先等待用户短暂松开 Alt（最多 260ms），并显式抬起 Alt/C 避免干扰 Ctrl+C
+                    // 等待用户松开热键 Alt/Ctrl（最多 400ms），并用 SendInput + 硬件扫描码发送纯净 Ctrl+C，避免误激活菜单栏
                     int waited = 0;
-                    while (waited < 260 && ((GetAsyncKeyState(VK_MENU) & 0x8000) != 0))
+                    while (waited < 400 && (((GetAsyncKeyState(VK_MENU) & 0x8000) != 0) || ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0)))
                     {
                         Thread.Sleep(20);
                         waited += 20;
                     }
-                    keybd_event(VK_LMENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                    keybd_event(VK_RMENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                    keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                    Thread.Sleep(25);
+                    int cbInp = Marshal.SizeOf(typeof(INPUT));
+                    if ((GetAsyncKeyState(VK_LMENU) & 0x8000) != 0 || (GetAsyncKeyState(VK_RMENU) & 0x8000) != 0)
+                    {
+                        INPUT[] relAlt = new INPUT[] { MakeKeyInput(VK_LMENU, true), MakeKeyInput(VK_RMENU, true) };
+                        SendInput((uint)relAlt.Length, relAlt, cbInp);
+                        Thread.Sleep(20);
+                    }
 
                     uint seqBefore = GetClipboardSequenceNumber();
-                    keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-                    keybd_event(VK_C, 0, 0, UIntPtr.Zero);
+                    INPUT[] copyDown = new INPUT[] { MakeKeyInput(VK_CONTROL, false), MakeKeyInput(VK_C, false) };
+                    SendInput((uint)copyDown.Length, copyDown, cbInp);
                     Thread.Sleep(25);
-                    keybd_event(VK_C, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-                    keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                    INPUT[] copyUp = new INPUT[] { MakeKeyInput(VK_C, true), MakeKeyInput(VK_CONTROL, true) };
+                    SendInput((uint)copyUp.Length, copyUp, cbInp);
 
                     // 轮询剪贴板序号，一旦复制完成立即读取（最多等 300ms）
                     int poll = 0;
@@ -1267,7 +1403,7 @@ namespace AirkeyClipboard
                         this.Invoke(new Action(delegate { text = NativeHid.ReadClipboardTextSafe(); }));
                     }
 
-                    SendResult res = NativeHid.SendText(text, _vid, _pid);
+                    SendResult res = NativeHid.SendText(text, _vid, _pid, _pasteEnabled);
                     SafeBeginInvoke(new Action(delegate
                     {
                         string title = res.Success ? "Airkey 已复制到手机" : "Airkey 发送失败";
@@ -1300,7 +1436,7 @@ namespace AirkeyClipboard
             {
                 try
                 {
-                    SendResult res = NativeHid.SendText(text, _vid, _pid);
+                    SendResult res = NativeHid.SendText(text, _vid, _pid, _pasteEnabled);
                     SafeBeginInvoke(new Action(delegate
                     {
                         string title = res.Success ? ("Airkey 发送成功 (" + source + ")") : "Airkey 发送失败";
@@ -1354,10 +1490,17 @@ namespace AirkeyClipboard
 
         private void ShowBalloon(string title, string text, ToolTipIcon icon)
         {
-            _tray.BalloonTipTitle = title;
-            _tray.BalloonTipText = string.IsNullOrEmpty(text) ? " " : text;
-            _tray.BalloonTipIcon = icon;
-            _tray.ShowBalloonTip(2500);
+            if (this.IsDisposed || _stopListener) return;
+            try
+            {
+                _tray.BalloonTipTitle = title;
+                _tray.BalloonTipText = string.IsNullOrEmpty(text) ? " " : text;
+                _tray.BalloonTipIcon = icon;
+                _tray.ShowBalloonTip(2500);
+            }
+            catch
+            {
+            }
         }
     }
 }

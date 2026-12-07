@@ -4,13 +4,14 @@ P=""
 for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do
   [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
 done
-[ -n "$P" ]||{ echo "No python3" >&2;exit 1;}
+[ -n "$P" ]||{ echo "No python3 (run: xcode-select --install)" >&2;exit 1;}
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKCM###
-import ctypes,fcntl,os,select,subprocess,sys,time
+import ctypes,fcntl,os,select,subprocess,sys,tempfile,threading,time
 from collections import deque
 VID,PID,UP=0x303A,0x4012,0xFF00
+EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail"}
 CB=ctypes.CFUNCTYPE(None,ctypes.c_void_p,ctypes.c_int32,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint8),ctypes.c_long)
 def crc16(d):
  c=0xFFFF
@@ -78,7 +79,9 @@ class Hid:
  def __exit__(s,*a):s.close()
  def open(s):
   c,i=s.io.c,s.io.i;s.mg=i.IOHIDManagerCreate(None,0)
+  if not s.mg:raise RuntimeError("HID mgr err")
   d=c.CFDictionaryCreateMutable(None,0,ctypes.byref(s.io.kc),ctypes.byref(s.io.vc))
+  if not d:s.close();raise RuntimeError("Dict err")
   for kb,vi in((b"VendorID",VID),(b"ProductID",PID),(b"PrimaryUsagePage",UP)):
    k=c.CFStringCreateWithCString(None,kb,0x08000100);n=ctypes.c_int32(vi);v=c.CFNumberCreate(None,3,ctypes.byref(n))
    c.CFDictionarySetValue(d,k,v);c.CFRelease(k);c.CFRelease(v)
@@ -136,20 +139,26 @@ class Hid:
    if not sr:return False,"No ACK"
    if sr[1]!=0:
     if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-    return False,f"Err {sr[1]}"
+    return False,EM.get(sr[1],f"Err {sr[1]}")
    for sq,off in enumerate(range(0,len(u),58)):s.wf(mkf(2,mid,sq,u[off:off+58]))
    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(35.0,max(10.0,10.0+len(u)/1000.0)))
    if not fr:return False,"Timeout"
    if fr[1]==1:return True,f"OK {len(t)}"
    if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-   return False,f"Err {fr[1]}"
+   return False,EM.get(fr[1],f"Err {fr[1]}")
   return False,"Fail"
 def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
-def rclip():return subprocess.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv()).stdout.decode("utf-8","replace")
-def wclip(t):return subprocess.run(["pbcopy"],input=t.encode("utf-8"),capture_output=True,env=uenv()).returncode==0
+def rclip():
+ try:return subprocess.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv(),timeout=2.0).stdout.decode("utf-8","replace")
+ except:return ""
+def wclip(t):
+ try:return subprocess.run(["pbcopy"],input=t.encode("utf-8"),capture_output=True,env=uenv(),timeout=2.0).returncode==0
+ except:return False
 def ntf(ti,mg):
- try:subprocess.Popen(["osascript","-e","on run a\ndisplay notification (item 2 of a) with title (item 1 of a)\nend run",ti,mg],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
- except:pass
+ def _r():
+  try:subprocess.run(["osascript","-e","on run a\ndisplay notification (item 2 of a) with title (item 1 of a)\nend run",ti,mg],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5.0)
+  except:pass
+ threading.Thread(target=_r,daemon=True).start()
 def axok():
  try:a=ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices");a.AXIsProcessTrusted.restype=ctypes.c_bool;return bool(a.AXIsProcessTrusted())
  except:return False
@@ -179,12 +188,12 @@ class HK:
  def _ev(s,_n,_e,_u):s.fi=True;return 0
  def open(s):
   try:
-   c=ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon");vp,u32,i32=ctypes.c_void_p,ctypes.c_uint32,ctypes.c_int32
+   c=ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon");vp,u32,ul,i32=ctypes.c_void_p,ctypes.c_uint32,ctypes.c_ulong,ctypes.c_int32
    c.GetApplicationEventTarget.restype=vp;c.GetEventDispatcherTarget.restype=vp
    c.RegisterEventHotKey.argtypes=[u32,u32,HKID,vp,u32,ctypes.POINTER(vp)];c.RegisterEventHotKey.restype=i32
    c.UnregisterEventHotKey.argtypes=[vp];c.RemoveEventHandler.argtypes=[vp]
-   c.InstallEventHandler.argtypes=[vp,HCB,u32,ctypes.POINTER(ETS),vp,ctypes.POINTER(vp)];c.InstallEventHandler.restype=i32
-   c.ReceiveNextEvent.argtypes=[u32,ctypes.POINTER(ETS),ctypes.c_double,ctypes.c_bool,ctypes.POINTER(vp)];c.ReceiveNextEvent.restype=i32
+   c.InstallEventHandler.argtypes=[vp,HCB,ul,ctypes.POINTER(ETS),vp,ctypes.POINTER(vp)];c.InstallEventHandler.restype=i32
+   c.ReceiveNextEvent.argtypes=[ul,ctypes.POINTER(ETS),ctypes.c_double,ctypes.c_bool,ctypes.POINTER(vp)];c.ReceiveNextEvent.restype=i32
    c.GetEventClass.argtypes=[vp];c.GetEventClass.restype=u32;c.GetEventKind.argtypes=[vp];c.GetEventKind.restype=u32
    c.SendEventToEventTarget.argtypes=[vp,vp];c.ReleaseEvent.argtypes=[vp]
    tg=c.GetApplicationEventTarget();s.dp=c.GetEventDispatcherTarget()
@@ -213,13 +222,19 @@ def main():
  if not sys.stdin.isatty():
   tx=sys.stdin.read()
   if not tx or not tx.strip():
-   subprocess.run(["osascript","-e",'tell application "System Events" to keystroke "c" using {command down}'],capture_output=True);time.sleep(0.18);tx=rclip()
+   try:subprocess.run(["osascript","-e",'tell application "System Events" to keystroke "c" using {command down}'],capture_output=True,timeout=2.0)
+   except:pass
+   time.sleep(0.18);tx=rclip()
   try:
    with Hid() as h:ok,m=h.send(tx);print(m);return 0 if ok else 1
   except Exception as e:print(e,file=sys.stderr);return 2
- lk=open("/tmp/airkey_clipboard_mac.lock","w")
- try:fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
- except OSError:lk.close();print("Airkey macOS Sync already running.",flush=True);return 0
+ lk=None
+ try:
+  fd=os.open(os.path.join(tempfile.gettempdir(),"airkey_clipboard_mac.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+  lk=os.fdopen(fd,"r+");fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ except OSError:
+  if lk:lk.close()
+  print("Airkey macOS Sync already running.",flush=True);return 0
  hk=HK();hok=hk.open();ax=axok()
  print("Airkey macOS Sync Ready ([Ctrl+Opt+C] global send, [s] send clip, [q] quit).",flush=True)
  if hok and not ax:print("Tip: Cmd+C then Ctrl+Opt+C to send (or enable Accessibility for Terminal for 1-step copy+send).",flush=True)
@@ -230,9 +245,9 @@ def main():
    now=time.monotonic()
    if h is None:
     if now-tr>=1.5:
-     tr=now
-     try:c=Hid();c.open();c.hello(12);h=c;asm.R();hb=now;print("[ONLINE]",flush=True)
-     except:pass
+     tr=now;c=Hid()
+     try:c.open();c.hello(12);h=c;asm.R();hb=now;print("[ONLINE]",flush=True)
+     except Exception:c.close()
     time.sleep(0.08)
    else:
     try:
@@ -244,13 +259,18 @@ def main():
        ok=wclip(ev[2].decode("utf-8","replace"));h.ack(ev[1],0 if ok else 3,len(ev[2]) if ok else 0)
        if ok:print(f"[PASTE] {len(ev[2])}B",flush=True)
       else:h.ack(ev[1],ev[2],0)
-    except:
+    except Exception as e:
+     print(f"[OFFLINE] {e}",flush=True)
      if h:h.close();h=None
    if hk.poll() and now-ht>=0.35:
     ht=now
     if h:
-     if axok():cmdc()
-     ok,m=h.send(rclip());print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
+     try:
+      if axok():cmdc()
+      ok,m=h.send(rclip());print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
+     except Exception as e:
+      print(f"[OFFLINE] {e}",flush=True);ntf("Airkey Offline",str(e))
+      if h:h.close();h=None
     else:print("[HK] No ESP32",flush=True)
    r,_,_=select.select([sys.stdin],[],[],0)
    if r:
@@ -258,7 +278,11 @@ def main():
     if not raw:break
     ln=raw.strip().lower()
     if ln in("q","quit"):break
-    if ln=="s" and h:print(h.send(rclip())[1],flush=True)
+    if ln=="s" and h:
+     try:print(h.send(rclip())[1],flush=True)
+     except Exception as e:
+      print(f"[OFFLINE] {e}",flush=True)
+      if h:h.close();h=None
  except KeyboardInterrupt:pass
  finally:
   hk.close()

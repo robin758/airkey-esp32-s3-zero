@@ -36,8 +36,11 @@ while [[ $# -gt 0 ]]; do
       require_arg "$@"
       if [[ "$2" == "grb" || "$2" == "GRB" ]]; then
         RGB_ORDER_RGB=0
-      else
+      elif [[ "$2" == "rgb" || "$2" == "RGB" ]]; then
         RGB_ORDER_RGB=1
+      else
+        echo "错误：--rgb-order 仅支持 rgb 或 grb（收到：$2）" >&2
+        exit 1
       fi
       shift 2
       ;;
@@ -70,10 +73,10 @@ if ! command -v idf.py >/dev/null 2>&1; then
 fi
 
 DEFAULTS="$FIRMWARE_DIR/sdkconfig.defaults"
-BIN_SUFFIX="4mb"
+BIN_SUFFIX="zero_4mb"
 if [[ "$USE_N8R8" -eq 1 ]]; then
   DEFAULTS="$DEFAULTS;$FIRMWARE_DIR/sdkconfig.zero_n8r8.defaults"
-  BIN_SUFFIX="n8r8"
+  BIN_SUFFIX="zero_n8r8"
 fi
 
 PROFILE_NAME="keyboard_only"
@@ -105,7 +108,13 @@ OUT_BIN="$OUT_DIR/$OUT_NAME"
 echo "==> 合并完整烧录镜像到 $OUT_BIN"
 (
   cd "$BUILD_PROFILE_DIR"
-  esptool.py --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
+  if python3 -m esptool version >/dev/null 2>&1; then
+    python3 -m esptool --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
+  elif command -v esptool >/dev/null 2>&1; then
+    esptool --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
+  else
+    esptool.py --chip esp32s3 merge_bin -o "$OUT_BIN" @flash_args
+  fi
 )
 
 (

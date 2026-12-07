@@ -4,13 +4,17 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PORT="${1:-8765}"
 PY_BIN=""
 for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null || true)" /usr/bin/python3; do
-  if [[ -n "$cand" && -x "$cand" ]]; then
-    PY_BIN="$cand"
-    break
+  if [[ -z "$cand" || ! -x "$cand" ]]; then
+    continue
   fi
+  if [[ "$cand" == "/usr/bin/python3" ]] && ! xcode-select -p >/dev/null 2>&1; then
+    continue
+  fi
+  PY_BIN="$cand"
+  break
 done
 if [[ -z "$PY_BIN" ]]; then
-  echo "错误：未找到 python3，请先安装 Python 3。" >&2
+  echo "错误：未找到可用的 python3，请在终端执行 xcode-select --install 或安装 Python 3。" >&2
   exit 1
 fi
 echo "WebHID 调试页已启动：http://localhost:${PORT}/clipboard-debug.html"

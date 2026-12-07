@@ -19,7 +19,9 @@ android/captures/
 # Local reference prebuilt binaries (kept locally, not tracked in repo)
 prebuilt/
 
-# OS & editor junk
+# OS, Python & editor junk
+__pycache__/
+*.py[cod]
 .DS_Store
 *.swp
 *.swo

@@ -367,15 +367,18 @@
         const rsp = await waiter;
         const ble = Boolean(rsp.flags & 0x01);
         const sub = Boolean(rsp.flags & 0x02);
+        const typing = Boolean(rsp.flags & 0x04);
+        const pasteOn = Boolean(rsp.flags & 0x08);
+        const extra = `${pasteOn ? " · 瞬发助手在线" : ""}${typing ? " · 打字中" : ""}`;
         if (ble && sub) {
-          setStatus("ok", `双向就绪 (MTU=${rsp.detail})`);
-          log(`PING OK: 手机 BLE 已连且已订阅 0x1237, MTU=${rsp.detail}`);
+          setStatus("ok", `回传就绪 (MTU=${rsp.detail}${extra})`);
+          log(`PING OK: 手机 BLE 已连且已订阅 0x1237, MTU=${rsp.detail}${extra}（注：本页仅演示 PC → 手机单向发送）`);
         } else if (ble) {
-          setStatus("warn", "手机未订阅 0x1237");
+          setStatus("warn", `手机未订阅 0x1237${extra}`);
           log(`PING WARN: 手机已连 BLE，但未订阅 0x1237 (${rsp.info})，请安装双向版 Airkey App`);
         } else {
-          setStatus("warn", "USB 正常 / 手机未连");
-          log("PING WARN: USB 正常，但手机 BLE 尚未连接");
+          setStatus("warn", `USB 正常 / 手机未连${extra}`);
+          log(`PING WARN: USB 正常，但手机 BLE 尚未连接${extra}`);
         }
       } catch (err) {
         setStatus("warn", "PING 失败");
@@ -396,43 +399,59 @@
       busy = true;
       updateButtons();
       const t0 = performance.now();
-      const msgId = nextMsgId();
+      const firstMsgId = nextMsgId();
       const crc = crc16Ccitt(utf8);
       try {
-        const startWait = waitResponse(msgId, 2000);
-        try {
-          await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
-        } catch (sendErr) {
-          clearPendingWaiter();
-          throw sendErr;
-        }
-        const startRsp = await startWait;
-        if (startRsp.status !== RSP_ACK_OK) {
-          log(`START 被拒: ${describeErr(startRsp)}`);
-          return;
-        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const msgId = attempt === 0 ? firstMsgId : nextMsgId();
+          const startWait = waitResponse(msgId, 2000);
+          try {
+            await device.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+          } catch (sendErr) {
+            clearPendingWaiter();
+            throw sendErr;
+          }
+          const startRsp = await startWait;
+          if (startRsp.status !== RSP_ACK_OK) {
+            const retryable = [RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY].includes(startRsp.status);
+            if (retryable && attempt === 0) {
+              log(`START 暂遇 ${describeErr(startRsp)}，自动重试一次…`);
+              await new Promise((r) => setTimeout(r, 220));
+              continue;
+            }
+            log(`START 被拒: ${describeErr(startRsp)}`);
+            return;
+          }
 
-        let seq = 0;
-        for (let off = 0; off < utf8.length; off += PAYLOAD_MAX) {
-          const chunk = utf8.subarray(off, Math.min(off + PAYLOAD_MAX, utf8.length));
-          await device.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
-          seq++;
-        }
+          let seq = 0;
+          for (let off = 0; off < utf8.length; off += PAYLOAD_MAX) {
+            const chunk = utf8.subarray(off, Math.min(off + PAYLOAD_MAX, utf8.length));
+            await device.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
+            seq++;
+          }
 
-        const finalTimeout = Math.min(35000, Math.max(10000, 10000 + utf8.length));
-        const endWait = waitResponse(msgId, finalTimeout);
-        try {
-          await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
-        } catch (sendErr) {
-          clearPendingWaiter();
-          throw sendErr;
-        }
-        const finalRsp = await endWait;
-        const ms = Math.round(performance.now() - t0);
-        if (finalRsp.status === RSP_OK_SENT) {
-          log(`发送成功: ${text.length} 字 (${utf8.length} B, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
-        } else {
+          const finalTimeout = Math.min(35000, Math.max(10000, 10000 + utf8.length));
+          const endWait = waitResponse(msgId, finalTimeout);
+          try {
+            await device.sendReport(0, buildFrame(CMD_END, msgId, crc));
+          } catch (sendErr) {
+            clearPendingWaiter();
+            throw sendErr;
+          }
+          const finalRsp = await endWait;
+          const ms = Math.round(performance.now() - t0);
+          if (finalRsp.status === RSP_OK_SENT) {
+            log(`发送成功: ${text.length} 字 (${utf8.length} B, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
+            return;
+          }
+          const retryable = [RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY].includes(finalRsp.status);
+          if (retryable && attempt === 0) {
+            log(`发送暂遇 ${describeErr(finalRsp)}，自动重试一次…`);
+            await new Promise((r) => setTimeout(r, 220));
+            continue;
+          }
           log(`发送失败: ${describeErr(finalRsp)}`);
+          return;
         }
       } catch (err) {
         log(`发送异常: ${err.message}`);

@@ -4,11 +4,11 @@ P=""
 for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do
   [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
 done
-[ -n "$P" ]||{ echo "No python3" >&2;exit 1;}
+[ -n "$P" ]||{ echo "No python3 (run: xcode-select --install)" >&2;exit 1;}
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"HM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKHM###
-import ctypes,ctypes.util,fcntl,queue,signal,sys,threading,time
+import ctypes,fcntl,os,queue,signal,sys,tempfile,threading,time
 ALP="abcdefghijklmnopqrstuvwxyz234567"
 MAG=0x414B484B
 KM={0:"a",11:"b",8:"c",2:"d",14:"e",3:"f",5:"g",4:"h",34:"i",38:"j",40:"k",37:"l",46:"m",45:"n",31:"o",35:"p",12:"q",15:"r",1:"s",17:"t",32:"u",9:"v",13:"w",7:"x",16:"y",6:"z",19:"2",20:"3",21:"4",23:"5",22:"6",26:"7"}
@@ -60,27 +60,28 @@ class FSM:
 CB=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,ctypes.c_void_p)
 class Native:
  def __init__(s):
-  a=s.a=ctypes.CDLL(ctypes.util.find_library("ApplicationServices"))
-  c=s.c=ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
+  a=s.a=ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+  c=s.c=ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
   vp,u32,u64,i64,bl=ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint64,ctypes.c_int64,ctypes.c_bool
-  a.AXIsProcessTrusted.restype=bl;a.AXIsProcessTrustedWithOptions.argtypes=[vp];a.AXIsProcessTrustedWithOptions.restype=bl
+  a.AXIsProcessTrusted.argtypes=[];a.AXIsProcessTrusted.restype=bl;a.AXIsProcessTrustedWithOptions.argtypes=[vp];a.AXIsProcessTrustedWithOptions.restype=bl
   c.CFDictionaryCreate.argtypes=[vp,ctypes.POINTER(vp),ctypes.POINTER(vp),ctypes.c_long,vp,vp];c.CFDictionaryCreate.restype=vp
-  c.CFRelease.argtypes=[vp];c.CFMachPortCreateRunLoopSource.argtypes=[vp,vp,ctypes.c_long];c.CFMachPortCreateRunLoopSource.restype=vp
-  c.CFMachPortInvalidate.argtypes=[vp];c.CFRunLoopGetCurrent.restype=vp
-  c.CFRunLoopAddSource.argtypes=[vp,vp,vp];c.CFRunLoopRemoveSource.argtypes=[vp,vp,vp]
+  c.CFRelease.argtypes=[vp];c.CFRelease.restype=None;c.CFMachPortCreateRunLoopSource.argtypes=[vp,vp,ctypes.c_long];c.CFMachPortCreateRunLoopSource.restype=vp
+  c.CFMachPortInvalidate.argtypes=[vp];c.CFMachPortInvalidate.restype=None;c.CFRunLoopGetCurrent.argtypes=[];c.CFRunLoopGetCurrent.restype=vp
+  c.CFRunLoopAddSource.argtypes=[vp,vp,vp];c.CFRunLoopAddSource.restype=None;c.CFRunLoopRemoveSource.argtypes=[vp,vp,vp];c.CFRunLoopRemoveSource.restype=None
   c.CFRunLoopRunInMode.argtypes=[vp,ctypes.c_double,bl];c.CFRunLoopRunInMode.restype=ctypes.c_int32
   a.CGEventTapCreate.argtypes=[u32,u32,u32,u64,CB,vp];a.CGEventTapCreate.restype=vp
-  a.CGEventTapEnable.argtypes=[vp,bl];a.CGEventGetIntegerValueField.argtypes=[vp,u32];a.CGEventGetIntegerValueField.restype=i64
-  a.CGEventSetIntegerValueField.argtypes=[vp,u32,i64];a.CGEventSetFlags.argtypes=[vp,u64]
-  a.CGEventSourceCreate.argtypes=[ctypes.c_int32];a.CGEventSourceCreate.restype=vp;a.CGEventSourceSetUserData.argtypes=[vp,i64]
+  a.CGEventTapEnable.argtypes=[vp,bl];a.CGEventTapEnable.restype=None;a.CGEventGetIntegerValueField.argtypes=[vp,u32];a.CGEventGetIntegerValueField.restype=i64
+  a.CGEventSetIntegerValueField.argtypes=[vp,u32,i64];a.CGEventSetIntegerValueField.restype=None;a.CGEventSetFlags.argtypes=[vp,u64];a.CGEventSetFlags.restype=None
+  a.CGEventSourceCreate.argtypes=[ctypes.c_int32];a.CGEventSourceCreate.restype=vp;a.CGEventSourceSetUserData.argtypes=[vp,i64];a.CGEventSourceSetUserData.restype=None
   a.CGEventCreateKeyboardEvent.argtypes=[vp,ctypes.c_uint16,bl];a.CGEventCreateKeyboardEvent.restype=vp
-  a.CGEventKeyboardSetUnicodeString.argtypes=[vp,ctypes.c_ulong,ctypes.POINTER(ctypes.c_uint16)]
-  a.CGEventPost.argtypes=[u32,vp]
+  a.CGEventKeyboardSetUnicodeString.argtypes=[vp,ctypes.c_ulong,ctypes.POINTER(ctypes.c_uint16)];a.CGEventKeyboardSetUnicodeString.restype=None
+  a.CGEventPost.argtypes=[u32,vp];a.CGEventPost.restype=None
   s.cm=vp.in_dll(c,"kCFRunLoopCommonModes").value;s.dm=vp.in_dll(c,"kCFRunLoopDefaultMode").value
   s.bt=vp.in_dll(c,"kCFBooleanTrue").value;s.axp=vp.in_dll(a,"kAXTrustedCheckOptionPrompt").value
+  s.kc=vp.in_dll(c,"kCFTypeDictionaryKeyCallBacks");s.vc=vp.in_dll(c,"kCFTypeDictionaryValueCallBacks")
  def trusted(s,prompt=False):
   if not prompt:return bool(s.a.AXIsProcessTrusted())
-  k=(ctypes.c_void_p*1)(s.axp);v=(ctypes.c_void_p*1)(s.bt);d=s.c.CFDictionaryCreate(None,k,v,1,None,None)
+  k=(ctypes.c_void_p*1)(s.axp);v=(ctypes.c_void_p*1)(s.bt);d=s.c.CFDictionaryCreate(None,k,v,1,ctypes.byref(s.kc),ctypes.byref(s.vc))
   try:return bool(s.a.AXIsProcessTrustedWithOptions(d))
   finally:
    if d:s.c.CFRelease(d)
@@ -122,9 +123,13 @@ class Native:
   finally:
    if sr:s.c.CFRelease(sr)
 def main():
- lk=open("/tmp/airkey_hook_mac.lock","w")
- try:fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
- except OSError:return 0
+ lk=None
+ try:
+  fd=os.open(os.path.join(tempfile.gettempdir(),"airkey_hook_mac.lock"),os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+  lk=os.fdopen(fd,"r+");fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ except OSError:
+  if lk:lk.close()
+  return 0
  n=Native();fm=FSM();sw=set();q=queue.Queue();st=threading.Event();tap=[None]
  signal.signal(signal.SIGINT,lambda *_:st.set());signal.signal(signal.SIGTERM,lambda *_:st.set())
  if not n.trusted():
@@ -134,6 +139,7 @@ def main():
   if st.is_set():return 0
  def cb(px,et,ev,rc):
   if et in(0xFFFFFFFE,0xFFFFFFFF):
+   fm.reset();sw.clear()
    if tap[0]:n.a.CGEventTapEnable(tap[0],True)
    return ev
   if n.a.CGEventGetIntegerValueField(ev,42)==MAG:return ev

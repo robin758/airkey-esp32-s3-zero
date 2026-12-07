@@ -1,9 +1,9 @@
 @echo off
 chcp 65001 >nul
-setlocal
+setlocal EnableDelayedExpansion
 set "AIRKEY_SELF=%~f0"
 set "AIRKEY_ARG1=%~1"
-if /i "%~1"=="--self-test" goto :run_fg
+if /i "!AIRKEY_ARG1!"=="--self-test" goto :run_fg
 
 :: 默认双击静默驻留托盘（零管理员权限、纯键盘 F19..F20 翻译钩子，抗 UTF-8 与输入法抢字）
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$m = '###__AIRKEY_HOOK_' + 'PS1_START__###'; $parts = (Get-Content -LiteralPath $env:AIRKEY_SELF -Raw -Encoding UTF8) -split $m, 2; Invoke-Expression $parts[1]"
@@ -34,6 +34,7 @@ if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
 
 $csharpSource = @'
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -42,6 +43,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace AirkeyHook
 {
@@ -363,9 +365,10 @@ namespace AirkeyHook
             return inp;
         }
 
-        public static void InjectText(string rawText)
+        public static bool InjectText(string rawText, out int win32Err)
         {
-            if (string.IsNullOrEmpty(rawText)) return;
+            win32Err = 0;
+            if (string.IsNullOrEmpty(rawText)) return true;
             string text = rawText.Replace("\r\n", "\n").Replace("\r", "\n");
             int cbSize = Marshal.SizeOf(typeof(INPUT));
             List<INPUT> batch = new List<INPUT>(64);
@@ -399,7 +402,12 @@ namespace AirkeyHook
 
                 if (batch.Count >= 60)
                 {
-                    SendInput((uint)batch.Count, batch.ToArray(), cbSize);
+                    uint sent = SendInput((uint)batch.Count, batch.ToArray(), cbSize);
+                    if (sent < (uint)batch.Count)
+                    {
+                        win32Err = Marshal.GetLastWin32Error();
+                        return false;
+                    }
                     batch.Clear();
                     Thread.Sleep(2);
                 }
@@ -407,8 +415,20 @@ namespace AirkeyHook
 
             if (batch.Count > 0)
             {
-                SendInput((uint)batch.Count, batch.ToArray(), cbSize);
+                uint sent = SendInput((uint)batch.Count, batch.ToArray(), cbSize);
+                if (sent < (uint)batch.Count)
+                {
+                    win32Err = Marshal.GetLastWin32Error();
+                    return false;
+                }
             }
+            return true;
+        }
+
+        public static void InjectText(string rawText)
+        {
+            int ignored;
+            InjectText(rawText, out ignored);
         }
     }
 
@@ -454,8 +474,7 @@ namespace AirkeyHook
         private readonly LowLevelKeyboardProc _hookProc;
         private readonly FrameStateMachine _fsm = new FrameStateMachine();
         private readonly bool[] _swallowedVks = new bool[256];
-        private readonly Queue<string> _queue = new Queue<string>();
-        private readonly object _queueLock = new object();
+        private readonly ConcurrentQueue<string> _queue = new ConcurrentQueue<string>();
         private readonly AutoResetEvent _queueEvent = new AutoResetEvent(false);
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -465,6 +484,7 @@ namespace AirkeyHook
         private volatile bool _stopping = false;
         private long _okCount = 0;
         private long _errCount = 0;
+        private long _lastUipiWarnMs = -60000;
 
         public HookTrayForm()
         {
@@ -506,11 +526,15 @@ namespace AirkeyHook
                 ShowBalloon("Airkey 翻译钩子状态", msg, ToolTipIcon.Info);
             };
 
+            ToolStripMenuItem rehookItem = new ToolStripMenuItem("重新挂载键盘钩子");
+            rehookItem.Click += delegate { ReinstallHook(true); };
+
             ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 Airkey 翻译钩子");
             exitItem.Click += delegate { Close(); };
 
             menu.Items.Add(_toggleItem);
             menu.Items.Add(_statsItem);
+            menu.Items.Add(rehookItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
 
@@ -526,19 +550,20 @@ namespace AirkeyHook
         {
             base.OnHandleCreated(e);
             _stopping = false;
+            // 预热热路径 JIT，防止首次按键触发 CLR 编译超过 Windows LowLevelHooksTimeout
+            string dummy;
+            _fsm.OnKeyDown(0, 0, out dummy);
+            _fsm.Reset();
+
             _workerThread = new Thread(WorkerLoop);
             _workerThread.IsBackground = true;
             _workerThread.Name = "AirkeyHookInjector";
             _workerThread.Start();
 
-            IntPtr hMod = GetModuleHandle(null);
-            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, hMod, 0);
-            if (_hookHandle == IntPtr.Zero)
-            {
-                int err = Marshal.GetLastWin32Error();
-                ShowBalloon("Airkey 翻译钩子启动失败", "无法安装键盘钩子 (Win32=" + err + ")。", ToolTipIcon.Error);
-            }
-            else
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+
+            if (InstallHookInternal())
             {
                 ShowBalloon(
                     "Airkey 翻译钩子已就绪",
@@ -546,28 +571,97 @@ namespace AirkeyHook
                     ToolTipIcon.Info
                 );
             }
+            else
+            {
+                int err = Marshal.GetLastWin32Error();
+                ShowBalloon("Airkey 翻译钩子启动失败", "无法安装键盘钩子 (Win32=" + err + ")。", ToolTipIcon.Error);
+            }
+        }
+
+        private bool InstallHookInternal()
+        {
+            if (_hookHandle != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_hookHandle);
+                _hookHandle = IntPtr.Zero;
+            }
+            _fsm.Reset();
+            Array.Clear(_swallowedVks, 0, _swallowedVks.Length);
+            IntPtr hMod = GetModuleHandle(null);
+            _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, hMod, 0);
+            return _hookHandle != IntPtr.Zero;
+        }
+
+        private void ReinstallHook(bool notify)
+        {
+            if (this.IsDisposed || _stopping) return;
+            bool ok = InstallHookInternal();
+            if (notify)
+            {
+                ShowBalloon(
+                    ok ? "键盘钩子已重新挂载" : "键盘钩子挂载失败",
+                    ok ? "已恢复 F19/F20 翻译监听。" : "无法安装键盘钩子 (Win32=" + Marshal.GetLastWin32Error() + ")。",
+                    ok ? ToolTipIcon.Info : ToolTipIcon.Error
+                );
+            }
+        }
+
+        private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+        {
+            if (e.Reason == SessionSwitchReason.SessionUnlock || e.Reason == SessionSwitchReason.ConsoleConnect)
+            {
+                SafeBeginInvoke(new Action(delegate { ReinstallHook(false); }));
+            }
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Resume)
+            {
+                SafeBeginInvoke(new Action(delegate { ReinstallHook(false); }));
+            }
+        }
+
+        private void SafeBeginInvoke(Action action)
+        {
+            try
+            {
+                if (!this.IsDisposed && this.IsHandleCreated && !_stopping)
+                {
+                    this.BeginInvoke(action);
+                }
+            }
+            catch
+            {
+            }
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             _stopping = true;
             _enabled = false;
+            SystemEvents.SessionSwitch -= OnSessionSwitch;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             if (_hookHandle != IntPtr.Zero)
             {
                 UnhookWindowsHookEx(_hookHandle);
                 _hookHandle = IntPtr.Zero;
             }
             _queueEvent.Set();
+            bool joined = true;
             if (_workerThread != null)
             {
-                try { _workerThread.Join(600); } catch {}
+                try { joined = _workerThread.Join(600); } catch { joined = false; }
                 _workerThread = null;
             }
-            _queueEvent.Dispose();
+            if (joined) _queueEvent.Dispose();
             _tray.Visible = false;
             Icon ic = _tray.Icon;
             _tray.Icon = null;
             if (ic != null) ic.Dispose();
+            ContextMenuStrip cms = _tray.ContextMenuStrip;
+            _tray.ContextMenuStrip = null;
+            if (cms != null) cms.Dispose();
             _tray.Dispose();
             base.OnFormClosing(e);
         }
@@ -590,10 +684,7 @@ namespace AirkeyHook
                     bool swallow = _fsm.OnKeyDown(vk, _clock.ElapsedMilliseconds, out completed);
                     if (completed != null && completed.Length > 0)
                     {
-                        lock (_queueLock)
-                        {
-                            _queue.Enqueue(completed);
-                        }
+                        _queue.Enqueue(completed);
                         _queueEvent.Set();
                     }
                     if (swallow)
@@ -620,15 +711,8 @@ namespace AirkeyHook
         {
             while (!_stopping)
             {
-                string payload = null;
-                lock (_queueLock)
-                {
-                    if (_queue.Count > 0)
-                    {
-                        payload = _queue.Dequeue();
-                    }
-                }
-                if (payload == null)
+                string payload;
+                if (!_queue.TryDequeue(out payload))
                 {
                     _queueEvent.WaitOne(250);
                     continue;
@@ -640,8 +724,28 @@ namespace AirkeyHook
                 {
                     try
                     {
-                        UnicodeInjector.InjectText(text);
-                        Interlocked.Increment(ref _okCount);
+                        int win32Err;
+                        if (UnicodeInjector.InjectText(text, out win32Err))
+                        {
+                            Interlocked.Increment(ref _okCount);
+                        }
+                        else
+                        {
+                            Interlocked.Increment(ref _errCount);
+                            long nowMs = _clock.ElapsedMilliseconds;
+                            if (nowMs - Interlocked.Read(ref _lastUipiWarnMs) >= 8000)
+                            {
+                                Interlocked.Exchange(ref _lastUipiWarnMs, nowMs);
+                                SafeBeginInvoke(new Action(delegate
+                                {
+                                    ShowBalloon(
+                                        "目标窗口拒绝输入（UIPI）",
+                                        "前台窗口可能是管理员权限程序，普通权限钩子无法写入。请以管理员身份运行本脚本，或改用双向瞬发粘贴。",
+                                        ToolTipIcon.Warning
+                                    );
+                                }));
+                            }
+                        }
                     }
                     catch
                     {
@@ -727,10 +831,17 @@ namespace AirkeyHook
 
         private void ShowBalloon(string title, string text, ToolTipIcon icon)
         {
-            _tray.BalloonTipTitle = title;
-            _tray.BalloonTipText = string.IsNullOrEmpty(text) ? " " : text;
-            _tray.BalloonTipIcon = icon;
-            _tray.ShowBalloonTip(2500);
+            if (this.IsDisposed || _stopping) return;
+            try
+            {
+                _tray.BalloonTipTitle = title;
+                _tray.BalloonTipText = string.IsNullOrEmpty(text) ? " " : text;
+                _tray.BalloonTipIcon = icon;
+                _tray.ShowBalloonTip(2500);
+            }
+            catch
+            {
+            }
         }
     }
 }

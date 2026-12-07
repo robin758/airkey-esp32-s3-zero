@@ -45,12 +45,22 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$BIN_PATH" ]]; then
-  BIN_PATH="$(find "$PROJECT_ROOT/dist" -maxdepth 2 -type f -name '*merged.bin' -print0 2>/dev/null \
-    | xargs -0 ls -t 2>/dev/null | head -n 1 || true)"
-  if [[ -z "$BIN_PATH" || ! -f "$BIN_PATH" ]]; then
+  CANDIDATES=()
+  if [[ -d "$PROJECT_ROOT/dist" ]]; then
+    while IFS= read -r -d '' f; do
+      CANDIDATES+=( "$f" )
+    done < <(find "$PROJECT_ROOT/dist" -maxdepth 2 -type f -name '*merged.bin' -print0 2>/dev/null)
+  fi
+  if [[ "${#CANDIDATES[@]}" -eq 0 ]]; then
     echo "错误：未在 dist/ 下找到可烧录的 *merged.bin，请先编译或手动指定路径。" >&2
     exit 1
   fi
+  if [[ "${#CANDIDATES[@]}" -gt 1 ]]; then
+    echo "检测到 dist/ 下存在多个可烧录固件，请显式指定一个路径以防误刷：" >&2
+    printf '  %s\n' "${CANDIDATES[@]}" >&2
+    exit 1
+  fi
+  BIN_PATH="${CANDIDATES[0]}"
 fi
 
 if [[ ! -f "$BIN_PATH" ]]; then
@@ -58,13 +68,13 @@ if [[ ! -f "$BIN_PATH" ]]; then
   exit 1
 fi
 
-ESPTOOL_CMD=""
-if command -v esptool.py >/dev/null 2>&1; then
-  ESPTOOL_CMD="esptool.py"
+ESPTOOL_CMD=()
+if python3 -m esptool version >/dev/null 2>&1; then
+  ESPTOOL_CMD=(python3 -m esptool)
 elif command -v esptool >/dev/null 2>&1; then
-  ESPTOOL_CMD="esptool"
-elif python3 -m esptool version >/dev/null 2>&1; then
-  ESPTOOL_CMD="python3 -m esptool"
+  ESPTOOL_CMD=(esptool)
+elif command -v esptool.py >/dev/null 2>&1; then
+  ESPTOOL_CMD=(esptool.py)
 else
   echo "错误：未检测到 esptool。可用 pip3 install esptool 或 source ESP-IDF export.sh。" >&2
   exit 1
@@ -97,15 +107,13 @@ fi
 echo "==> 串口：$PORT（波特率 $BAUD，Flash=$FLASH_SIZE DIO）"
 
 # 先保持在下载模式完成写入（--after no_reset），避免切入原生 USB HID 后串口消失导致回读校验失联
-# shellcheck disable=SC2086
-$ESPTOOL_CMD --chip esp32s3 --port "$PORT" --baud "$BAUD" \
+"${ESPTOOL_CMD[@]}" --chip esp32s3 --port "$PORT" --baud "$BAUD" \
   --before default_reset --after no_reset \
   write_flash -z --flash_mode dio --flash_freq 80m --flash_size "$FLASH_SIZE" \
   0x0 "$BIN_PATH"
 
 echo "==> 执行回读校验并硬复位启动..."
-# shellcheck disable=SC2086
-$ESPTOOL_CMD --chip esp32s3 --port "$PORT" --baud "$BAUD" \
+"${ESPTOOL_CMD[@]}" --chip esp32s3 --port "$PORT" --baud "$BAUD" \
   --before no_reset --after hard_reset \
   verify_flash --flash_mode dio --flash_freq 80m --flash_size "$FLASH_SIZE" \
   0x0 "$BIN_PATH"

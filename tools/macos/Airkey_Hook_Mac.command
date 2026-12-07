@@ -21,7 +21,7 @@ for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v pytho
 done
 
 if [[ -z "$PY_BIN" ]]; then
-  echo "错误：未找到 python3。" >&2
+  echo "错误：未找到可用的 python3。请在终端执行 xcode-select --install（或安装 Homebrew Python 3）后重试。" >&2
   exit 1
 fi
 
@@ -48,6 +48,7 @@ import os
 import queue
 import signal
 import sys
+import tempfile
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
@@ -381,6 +382,8 @@ class MacNativeBridge:
         self.kCFRunLoopCommonModes = ctypes.c_void_p.in_dll(c, "kCFRunLoopCommonModes").value
         self.kCFRunLoopDefaultMode = ctypes.c_void_p.in_dll(c, "kCFRunLoopDefaultMode").value
         self.kCFBooleanTrue = ctypes.c_void_p.in_dll(c, "kCFBooleanTrue").value
+        self.kCFTypeDictionaryKeyCallBacks = ctypes.c_void_p.in_dll(c, "kCFTypeDictionaryKeyCallBacks")
+        self.kCFTypeDictionaryValueCallBacks = ctypes.c_void_p.in_dll(c, "kCFTypeDictionaryValueCallBacks")
         self.kAXTrustedCheckOptionPrompt = ctypes.c_void_p.in_dll(a, "kAXTrustedCheckOptionPrompt").value
 
     def is_accessibility_trusted(self, prompt: bool = False) -> bool:
@@ -388,7 +391,14 @@ class MacNativeBridge:
             return bool(self.app_svc.AXIsProcessTrusted())
         keys = (ctypes.c_void_p * 1)(self.kAXTrustedCheckOptionPrompt)
         vals = (ctypes.c_void_p * 1)(self.kCFBooleanTrue)
-        opts = self.cf.CFDictionaryCreate(None, keys, vals, 1, None, None)
+        opts = self.cf.CFDictionaryCreate(
+            None,
+            keys,
+            vals,
+            1,
+            ctypes.byref(self.kCFTypeDictionaryKeyCallBacks),
+            ctypes.byref(self.kCFTypeDictionaryValueCallBacks),
+        )
         try:
             return bool(self.app_svc.AXIsProcessTrustedWithOptions(opts))
         finally:
@@ -484,6 +494,8 @@ class MacHookRunner:
 
     def _event_callback(self, proxy: int, event_type: int, event: int, refcon: int) -> Optional[int]:
         if event_type in (K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT, K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT):
+            self.fsm.reset()
+            self.swallowed_keycodes.clear()
             if self.tap_ref:
                 self.native.app_svc.CGEventTapEnable(self.tap_ref, True)
             return event
@@ -685,11 +697,18 @@ def main() -> int:
     if args.self_test:
         return run_self_test()
 
-    lock_path = "/tmp/airkey_hook_mac.lock"
-    lock_fd = open(lock_path, "w")
+    lock_path = os.path.join(tempfile.gettempdir(), "airkey_hook_mac.lock")
+    lock_fd = None
     try:
+        raw_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock_fd = os.fdopen(raw_fd, "r+")
         fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        if lock_fd is not None:
+            try:
+                lock_fd.close()
+            except OSError:
+                pass
         print("[Airkey] 翻译钩子已在运行中，无需重复启动。")
         return 0
 

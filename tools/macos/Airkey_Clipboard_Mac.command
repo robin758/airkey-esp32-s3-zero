@@ -21,7 +21,7 @@ for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v pytho
 done
 
 if [[ -z "$PY_BIN" ]]; then
-  echo "错误：未找到 python3。" >&2
+  echo "错误：未找到可用的 python3。请在终端执行 xcode-select --install（或安装 Homebrew Python 3）后重试。" >&2
   exit 1
 fi
 
@@ -47,6 +47,8 @@ import os
 import select
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from collections import deque
 
@@ -559,8 +561,11 @@ def read_clipboard() -> str:
     env.pop("LC_ALL", None)
     env["LANG"] = "en_US.UTF-8"
     env["LC_CTYPE"] = "UTF-8"
-    res = subprocess.run(["pbpaste", "-Prefer", "txt"], capture_output=True, check=False, env=env)
-    return res.stdout.decode("utf-8", errors="replace")
+    try:
+        res = subprocess.run(["pbpaste", "-Prefer", "txt"], capture_output=True, check=False, env=env, timeout=2.0)
+        return res.stdout.decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return ""
 
 
 def write_clipboard(text: str) -> bool:
@@ -568,16 +573,23 @@ def write_clipboard(text: str) -> bool:
     env.pop("LC_ALL", None)
     env["LANG"] = "en_US.UTF-8"
     env["LC_CTYPE"] = "UTF-8"
-    res = subprocess.run(["pbcopy"], input=text.encode("utf-8"), capture_output=True, check=False, env=env)
-    return res.returncode == 0
+    try:
+        res = subprocess.run(["pbcopy"], input=text.encode("utf-8"), capture_output=True, check=False, env=env, timeout=2.0)
+        return res.returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
 
 
 def simulate_cmd_c(notify_on: bool = False) -> bool:
-    res = subprocess.run(
-        ["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        res = subprocess.run(
+            ["osascript", "-e", 'tell application "System Events" to keystroke "c" using {command down}'],
+            capture_output=True,
+            check=False,
+            timeout=2.0,
+        )
+    except subprocess.TimeoutExpired:
+        return False
     if res.returncode != 0:
         err = res.stderr.decode("utf-8", errors="replace").strip()
         if "1002" in err or "assistive" in err.lower() or "not allowed" in err.lower():
@@ -691,7 +703,7 @@ class MacGlobalHotkey:
             c.InstallEventHandler.argtypes = [
                 ctypes.c_void_p,
                 _CarbonEventHandler,
-                ctypes.c_uint32,
+                ctypes.c_ulong,
                 ctypes.POINTER(_EventTypeSpec),
                 ctypes.c_void_p,
                 ctypes.POINTER(ctypes.c_void_p),
@@ -700,7 +712,7 @@ class MacGlobalHotkey:
             c.RemoveEventHandler.argtypes = [ctypes.c_void_p]
             c.RemoveEventHandler.restype = ctypes.c_int32
             c.ReceiveNextEvent.argtypes = [
-                ctypes.c_uint32,
+                ctypes.c_ulong,
                 ctypes.POINTER(_EventTypeSpec),
                 ctypes.c_double,
                 ctypes.c_bool,
@@ -775,12 +787,17 @@ def notify(title: str, message: str, enabled: bool = True, nonblocking: bool = F
     script = "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
     cmd = ["osascript", "-e", script, title, message]
     if nonblocking:
+        def _send_async():
+            try:
+                subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=5.0)
+            except Exception:
+                pass
+        threading.Thread(target=_send_async, daemon=True).start()
+    else:
         try:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(cmd, capture_output=True, check=False, timeout=5.0)
         except Exception:
             pass
-    else:
-        subprocess.run(cmd, capture_output=True, check=False)
 
 
 def send_clipboard_text(text: str, vid: int, pid: int, notify_on: bool) -> int:
@@ -885,8 +902,10 @@ def run_self_test() -> int:
 
 def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -> int:
     lock_file = None
+    lock_path = os.path.join(tempfile.gettempdir(), "airkey_clipboard_mac.lock")
     try:
-        lock_file = open("/tmp/airkey_clipboard_mac.lock", "w", encoding="utf-8")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        lock_file = os.fdopen(fd, "r+", encoding="utf-8")
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         if lock_file is not None:
@@ -948,17 +967,18 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
             if hid is None:
                 if now - last_connect_try >= 1.5:
                     last_connect_try = now
+                    cand = AirkeyMacHid(vid, pid)
                     try:
-                        cand = AirkeyMacHid(vid, pid)
                         cand.open()
                         cand.send_helper_hello(HELPER_LEASE_SEC)
+                        ok, status_msg = cand.ping()
                         hid = cand
                         asm.reset()
                         last_hb = now
                         disconnected_announced = False
-                        ok, status_msg = hid.ping()
                         print(f"[ONLINE] 瞬发粘贴已就绪 | {status_msg}", flush=True)
                     except Exception as e:
+                        cand.close()
                         if not disconnected_announced:
                             print(f"[WAIT] 等待插入双向固件 ESP32-S3-Zero... ({e})", flush=True)
                             disconnected_announced = True
@@ -1012,12 +1032,19 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                     print("[WARN] 快捷键触发：ESP32-S3-Zero 未连接，无法发送", flush=True)
                     notify("Airkey 未连接", "请先插入双向固件 ESP32-S3-Zero", notify_on, nonblocking=True)
                 else:
-                    if is_accessibility_trusted():
-                        post_clean_cmd_c()
-                    txt = read_clipboard()
-                    ok, msg = hid.send_text(txt)
-                    print(f"[{'OK' if ok else 'FAIL'}] Control+Option+C：{msg}", flush=True)
-                    notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
+                    try:
+                        if is_accessibility_trusted():
+                            post_clean_cmd_c()
+                        txt = read_clipboard()
+                        ok, msg = hid.send_text(txt)
+                        print(f"[{'OK' if ok else 'FAIL'}] Control+Option+C：{msg}", flush=True)
+                        notify("Airkey 已复制到手机" if ok else "Airkey 发送失败", msg, notify_on, nonblocking=True)
+                    except Exception as e:
+                        print(f"[WARN] 快捷键发送中断，将自动重连... ({e})", flush=True)
+                        notify("Airkey 连接中断", str(e), notify_on, nonblocking=True)
+                        close_hid(send_offline=False)
+                        disconnected_announced = True
+                        last_connect_try = now
 
             if interactive:
                 try:
@@ -1035,14 +1062,26 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                         if hid is None:
                             print("[WARN] 板子未连接，无法发送", flush=True)
                         else:
-                            ok, msg = hid.send_text(read_clipboard())
-                            print(f"[{'OK' if ok else 'FAIL'}] {msg}", flush=True)
+                            try:
+                                ok, msg = hid.send_text(read_clipboard())
+                                print(f"[{'OK' if ok else 'FAIL'}] {msg}", flush=True)
+                            except Exception as e:
+                                print(f"[WARN] 发送时 USB 中断，将自动重连... ({e})", flush=True)
+                                close_hid(send_offline=False)
+                                disconnected_announced = True
+                                last_connect_try = now
                     elif choice in ("p", "2"):
                         if hid is None:
                             print("[WARN] 板子未连接", flush=True)
                         else:
-                            ok, msg = hid.ping()
-                            print(f"[{'OK' if ok else 'WARN'}] {msg}", flush=True)
+                            try:
+                                ok, msg = hid.ping()
+                                print(f"[{'OK' if ok else 'WARN'}] {msg}", flush=True)
+                            except Exception as e:
+                                print(f"[WARN] 检测时 USB 中断，将自动重连... ({e})", flush=True)
+                                close_hid(send_offline=False)
+                                disconnected_announced = True
+                                last_connect_try = now
                     elif choice in ("w", "3"):
                         watch_enabled = not watch_enabled
                         last_clip = read_clipboard()
