@@ -5,6 +5,22 @@
 
 ---
 
+## 2026-12-07（续五）｜Android 端底部药丸像素小橘猫陪伴宠物（Commits `c2d5ee6` + `1c7f351` / `v4.7.0`）
+
+- **需求与零侵入架构设计**：
+  - 参考底部输入栏像素陪伴宠物交互，为 Airkey Android 端新增默认开启的**像素小橘猫**，紧贴 `OrionFloatingPillDock` 悬浮药丸导航栏上沿落脚，跨主 Tab 展示并在软键盘弹起、进入全屏二级页或打开弹窗/底部抽屉时自动隐藏/暂停；
+  - 严格隔离跨端与核心链路：零改动固件、`tools/` 与 `assets/pc_scripts/`，宠物模块作为纯只读观察者读取 `boardState`、`phoneHidState`、`outputProgress`、`aiPolishing`/`aiBatchBusyScope`、`latestClip?.id` 与 `banner.tone`，绝不写入 BLE/发字/病历存储。
+- **实现内容**：
+  1. **零依赖像素精灵图资产**：新增 `scripts/gen_pixel_pet_sprites.py`（纯 Python `struct + zlib`，支持 `--check` 校验与双主题预览）生成 `android/app/src/main/assets/pets/orange_cat/sheet.png`（`128×256` PNG / 3.1 KB，`32×32` 单帧 × 4 列 × 8 行：端坐摇尾眨眼、漫步、Bongo Cat 迷你键盘快敲、AI 思考发光灯泡、开心起跳冒爱心、蜷缩打盹 `zZ`、竖耳炸毛感叹号告警、拎起后颈垂爪晃荡）；
+  2. **纯 Kotlin 状态机与 JVM 单测**：新增 `ui/pet/PixelPetModels.kt` 与 `PixelPetEngine.kt`（优先级 `DRAGGED > REACT > TYPING > THINKING > ALERT > CELEBRATE > SLEEP > WALK/IDLE`，冷启动不误庆祝历史剪贴板、急停不误报发送完成、1D 轨道动态缩放钳制、空闲/未连降频休眠），并新增 `PixelPetEngineTest.kt` 覆盖全状态转移与边界条件；
+  3. **零重组 Compose 渲染与手指拖拽**：新增 `PixelPetAssets.kt`（`inScaled = false` IO 异步解码缓存）与 `PixelPetDockOverlay.kt`（`Canvas` + `FilterQuality.None` 最近邻裁剪、水平镜像复用、`Lifecycle.State.RESUMED` 自动停帧、夜间深色/OLED 轻柔降亮；仅 `48×48dp` 本体通过 `PointerInputScope.awaitPointerEventScope` + `LayoutCoordinates.localToRoot` 防抖处理轻点短气泡与 2D 全屏拎起拖拽，松手以双轴弹性动画落回药丸对应水平安全落点，空白区 100% 穿透）；
+  4. **主界面挂载与外观设置接入**：`OrionFloatingPillDock` 新增 `onPillMetricsChanged` 动态上报药丸实测宽度与顶边高度（适配 3 Tab/4 Tab、`configChanges` 不重建与各类导航栏）；`LiteWorkspaceViewModel` 新增 `hasActiveModalOverlay`；`PcClipboardStore` 仅持久化低频外观偏好（开关/行为模式/皮肤 ID）；`SettingsTabScreen` 的「外观与主题」子页新增「像素陪伴宠物」分组（开关 + 动态小橘猫预览 + 「漫步互动 / 安静停靠」切换），版本号按次版本递增至 `v4.7.0`（`versionCode 40058`）。
+- **云端 CI 验证与产物核验**：
+  - 首次推送 `c2d5ee6`（Run `47829650123`）因 Compose BOM 下 `awaitEachPointer` 导入差异报错，提交 `1c7f351` 改用核心成员 `PointerInputScope.awaitPointerEventScope` 后重跑一次全绿；
+  - `Build Airkey Android APK`（Commit `1c7f351`，Run `47830164220`，3m56s）：离线脚本 `--check` + 7 组纯 JVM 单元测试 + R8/shrinkResources 打包全绿，产出 `Airkey-Bidirectional-v4.7.0.apk`（`versionCode 40058`，5.7 MB，SHA-256 `0a9986def1b8514820c314f7517c3caa7ed52731392b216093c11a3065bf0de0`），已拉回本机 `dist/airkey-bidirectional-apk/` 完成 `shasum -a 256 -c` 校验 `OK` 并确认 `assets/pets/orange_cat/sheet.png`（3,131 B）完整入包（固件沿用 `0947515` Run `47734575244`，PC 脚本沿用 `ecb6a4a` Run `47822536711`；待真机装包实测）。
+
+---
+
 ## 2026-12-07（续四）｜Windows 翻译钩子方案 A 升级：平滑逐字 / 粘贴加速二选一与 `OK/丢帧` 状态提示（Commit `ecb6a4a` / `v4.6.0`）
 
 - **医院真机与 HIS 实测诊断**：
