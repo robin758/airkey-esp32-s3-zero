@@ -259,6 +259,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     private var dynamicColor by mutableStateOf(false)
     private var pixelPetEnabled by mutableStateOf(true)
     private var pixelPetMotionMode by mutableIntStateOf(PetMotionMode.ROAM.code)
+    private var pixelPetSkinId by mutableStateOf(PetSkins.DEFAULT_SKIN_ID)
     private var pcGuideCompleted by mutableStateOf(true)
 
     private var phoneHidState by mutableStateOf(KeyboardSnapshot())
@@ -829,6 +830,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         dynamicColor = dynamicColor,
                                         pixelPetEnabled = pixelPetEnabled,
                                         pixelPetMotionMode = pixelPetMotionMode,
+                                        pixelPetSkinId = pixelPetSkinId,
                                         logCount = runtimeLogs.size,
                                         logErrorCount = runtimeLogs.count { it.level == LogLevel.ERROR },
                                         templateDeptCount = departments.size,
@@ -887,7 +889,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onToggleDynamicColor = { applyDynamicColor(it) },
                                         onSelectPalette = { applyPalette(it) },
                                         onTogglePixelPet = { applyPixelPetEnabled(it) },
-                                        onSelectPixelPetMotionMode = { applyPixelPetMotionMode(it) }
+                                        onSelectPixelPetMotionMode = { applyPixelPetMotionMode(it) },
+                                        onSelectPixelPetSkin = { applyPixelPetSkin(it) }
                                     )
                                 }
                             }
@@ -947,7 +950,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             visible = !imeVisible && !hasFullscreenOverlay,
                             pausedByOverlay = vm.hasActiveModalOverlay,
                             motionMode = PetMotionMode.fromCode(pixelPetMotionMode),
-                            skin = PetSkins.ORANGE_CAT,
+                            skin = PetSkins.byId(pixelPetSkinId),
                             signals = petSignals,
                             pillWidthPx = pillWidthPx,
                             pillTopFromBottomPx = pillTopFromBottomPx
@@ -1455,6 +1458,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         dynamicColor = PcClipboardStore.isDynamicColorEnabled(this)
         pixelPetEnabled = PcClipboardStore.isPixelPetEnabled(this)
         pixelPetMotionMode = PcClipboardStore.getPixelPetMotionMode(this)
+        pixelPetSkinId = PcClipboardStore.getPixelPetSkinId(this)
         pcGuideCompleted = PcClipboardStore.isPcGuideCompleted(this)
         clipboardItems = PcClipboardStore.allItems()
         clipboardLastError = PcClipboardStore.lastError()
@@ -1693,6 +1697,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
         val safe = PetMotionMode.fromCode(mode).code
         pixelPetMotionMode = safe
         PcClipboardStore.setPixelPetMotionMode(this, safe)
+    }
+
+    private fun applyPixelPetSkin(skinId: String) {
+        val resolved = PetSkins.byId(skinId).id
+        pixelPetSkinId = resolved
+        PcClipboardStore.setPixelPetSkinId(this, resolved)
     }
 
     // ==================== 导出与日志 ====================

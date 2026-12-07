@@ -3,22 +3,22 @@ package com.hidble.phonekeyboard.ui.pet
 import kotlin.random.Random
 
 /**
- * 像素小橘猫纯 Kotlin 状态机与 1D 漫游/拖拽控制器（零 Android 依赖，支持纯 JVM 单测）。
+ * 像素宠物纯 Kotlin 状态机与 1D 漫游/拖拽控制器（零 Android 依赖，支持纯 JVM 单测）。
  *
  * 优先级仲裁：
  *   DRAGGED > REACT(点击) > TYPING > THINKING > ALERT > CELEBRATE > SLEEP > WALK / IDLE
  */
 class PixelPetEngine(
     private val random: Random = Random.Default,
-    initialNowMs: Long = 0L
+    initialNowMs: Long = 0L,
+    skinId: String = PetSkins.DEFAULT_SKIN_ID
 ) {
     companion object {
         const val TAP_COOLDOWN_MS = 250L
         const val TAP_REACT_DURATION_MS = 1_400L
-        const val TAP_BUBBLE_DURATION_MS = 2_000L
         const val CELEBRATE_CLIP_DURATION_MS = 2_400L
-        const val CELEBRATE_SEND_DURATION_MS = 2_000L
-        const val DROP_LAND_HAPPY_DURATION_MS = 700L
+        const val CELEBRATE_SEND_DURATION_MS = 2_200L
+        const val DROP_LAND_HAPPY_DURATION_MS = 1_100L
         const val DISCONNECTED_SLEEP_DELAY_MS = 6_000L
         const val IDLE_SLEEP_DELAY_MS = 60_000L
 
@@ -32,6 +32,10 @@ class PixelPetEngine(
         private const val MIN_WALK_PHASE_MS = 1_600L
         private const val MAX_WALK_PHASE_MS = 3_800L
     }
+
+    private var dialogues: PetDialoguePack = PixelPetDialogues.forSkin(skinId)
+    private var tapCycleIndex = 0
+    private var sleepBubbleShownForCycle = false
 
     private var signals = PetSignalSnapshot()
     private var signalsInitialized = false
@@ -74,6 +78,11 @@ class PixelPetEngine(
         bubbleText = bubbleText
     )
 
+    fun setSkinId(skinId: String) {
+        dialogues = PixelPetDialogues.forSkin(skinId)
+        tapCycleIndex = 0
+    }
+
     fun setWalkSpeedPxPerSec(speedPxPerSec: Float) {
         if (speedPxPerSec > 0f) {
             walkSpeedPxPerSec = speedPxPerSec
@@ -94,7 +103,7 @@ class PixelPetEngine(
         if (mode == PetMotionMode.QUIET) {
             roamWalking = false
             if (mood == PetMood.WALK) {
-                transitionMood(PetMood.IDLE)
+                transitionMood(PetMood.IDLE, nowMs)
             }
         } else {
             roamPhaseUntilMs = nowMs + 1_200L
@@ -118,29 +127,31 @@ class PixelPetEngine(
         // 新电脑剪贴板到达：短时庆祝
         if (next.latestClipId > lastObservedClipId) {
             lastObservedClipId = next.latestClipId
+            val text = dialogues.clipboardReceivedLine
+            val duration = maxOf(CELEBRATE_CLIP_DURATION_MS, PixelPetDialogues.bubbleDurationMs(text))
             celebrateUntilMs = maxOf(celebrateUntilMs, nowMs + CELEBRATE_CLIP_DURATION_MS)
             lastActivityMs = nowMs
-            showBubble("收到电脑剪贴板啦", nowMs + CELEBRATE_CLIP_DURATION_MS)
+            showBubble(text, nowMs + duration)
         }
 
         // 发字任务正常结束：短时庆祝（急停/报错不误报成功）
         if (wasTypingActive && !next.typingActive && next.lastOutputSucceeded && !next.hasErrorAlert) {
+            val text = dialogues.sendDoneLine
+            val duration = maxOf(CELEBRATE_SEND_DURATION_MS, PixelPetDialogues.bubbleDurationMs(text))
             celebrateUntilMs = maxOf(celebrateUntilMs, nowMs + CELEBRATE_SEND_DURATION_MS)
             lastActivityMs = nowMs
-            showBubble("发送完成喵！", nowMs + CELEBRATE_SEND_DURATION_MS)
+            showBubble(text, nowMs + duration)
         }
         wasTypingActive = next.typingActive
 
-        // 活跃状态变化或刚连上硬件时唤醒小猫
+        // 活跃状态变化或刚连上硬件时唤醒宠物
         val newlyConnected = !prev.connected && next.connected
         val busyNow = next.typingActive || next.aiBusy || next.hasErrorAlert || next.reconnecting
         if (newlyConnected) {
             lastActivityMs = nowMs
             celebrateUntilMs = maxOf(celebrateUntilMs, nowMs + 1_200L)
-            showBubble(
-                if (next.pcPasteReady) "连上啦，瞬发就绪喵" else "硬件已连接喵~",
-                nowMs + 1_800L
-            )
+            val text = if (next.pcPasteReady) dialogues.connectedInstantLine else dialogues.connectedReadyLine
+            showBubble(text, nowMs + PixelPetDialogues.bubbleDurationMs(text))
         } else if (busyNow) {
             lastActivityMs = nowMs
         }
@@ -148,16 +159,18 @@ class PixelPetEngine(
         syncMoodOnly(nowMs)
     }
 
-    /** 轻点互动：触发开心蹦跳 + 轻量状态气泡 */
+    /** 轻点互动：触发开心蹦跳 + 单次轮播台词 / 状态短气泡 */
     fun onTap(nowMs: Long): Boolean {
         if (isDragging) return false
         if (nowMs - lastTapMs < TAP_COOLDOWN_MS) return false
+        val wasSleeping = mood == PetMood.SLEEP
         lastTapMs = nowMs
         lastActivityMs = nowMs
         reactUntilMs = nowMs + TAP_REACT_DURATION_MS
         roamWalking = false
-        showBubble(buildTapBubbleText(), nowMs + TAP_BUBBLE_DURATION_MS)
-        transitionMood(PetMood.HAPPY)
+        val text = buildTapBubbleText(wasSleeping = wasSleeping)
+        showBubble(text, nowMs + PixelPetDialogues.bubbleDurationMs(text))
+        transitionMood(PetMood.HAPPY, nowMs)
         return true
     }
 
@@ -167,7 +180,7 @@ class PixelPetEngine(
         lastActivityMs = nowMs
         roamWalking = false
         clearBubble()
-        transitionMood(PetMood.DRAGGED)
+        transitionMood(PetMood.DRAGGED, nowMs)
     }
 
     /**
@@ -198,7 +211,7 @@ class PixelPetEngine(
         }
     }
 
-    /** 松手拖拽：返回释放点与钳制到药丸上沿的落脚点 */
+    /** 松手拖拽：返回释放点与钳制到药丸上沿的落脚点，并触发落地俏皮气泡 */
     fun onDragEnd(nowMs: Long): PetDragDropResult {
         val releaseTotalX = trackXPx + dragOffsetXPx
         val releaseY = dragOffsetYPx
@@ -212,6 +225,8 @@ class PixelPetEngine(
         reactUntilMs = maxOf(reactUntilMs, nowMs + DROP_LAND_HAPPY_DURATION_MS)
         roamWalking = false
         roamPhaseUntilMs = nowMs + 2_200L
+        val landText = dialogues.dragLandLine
+        showBubble(landText, nowMs + PixelPetDialogues.bubbleDurationMs(landText))
         syncMoodOnly(nowMs)
 
         return PetDragDropResult(
@@ -241,7 +256,7 @@ class PixelPetEngine(
 
         val targetMood = resolveMood(nowMs)
         if (targetMood != mood) {
-            transitionMood(targetMood)
+            transitionMood(targetMood, nowMs)
         }
 
         if (mood == PetMood.WALK && clampedDt > 0L && halfTrackPx >= MIN_WALK_HALF_TRACK_PX) {
@@ -279,7 +294,7 @@ class PixelPetEngine(
     private fun syncMoodOnly(nowMs: Long) {
         val nextMood = resolveMood(nowMs)
         if (nextMood != mood) {
-            transitionMood(nextMood)
+            transitionMood(nextMood, nowMs)
         }
     }
 
@@ -324,11 +339,21 @@ class PixelPetEngine(
         return if (roamWalking) PetMood.WALK else PetMood.IDLE
     }
 
-    private fun transitionMood(next: PetMood) {
+    private fun transitionMood(next: PetMood, nowMs: Long) {
         if (mood == next) return
         mood = next
         frameIndex = 0
         frameAccumMs = 0L
+
+        if (next == PetMood.SLEEP) {
+            if (!sleepBubbleShownForCycle && bubbleText == null) {
+                sleepBubbleShownForCycle = true
+                val text = dialogues.sleepLine
+                showBubble(text, nowMs + PixelPetDialogues.bubbleDurationMs(text))
+            }
+        } else {
+            sleepBubbleShownForCycle = false
+        }
     }
 
     private fun showBubble(text: String, untilMs: Long) {
@@ -341,17 +366,23 @@ class PixelPetEngine(
         bubbleUntilMs = Long.MIN_VALUE / 4
     }
 
-    private fun buildTapBubbleText(): String = when {
-        signals.typingActive && signals.typingPaused -> "已暂停输入，点继续喵"
-        signals.typingActive -> "正在哒哒哒发字中…"
-        signals.aiBusy -> "AI 正在认真润色喵…"
-        signals.hasErrorAlert -> "链路有提示，点顶部看看"
-        signals.connected && signals.usbMounted == false -> "蓝牙连啦，USB 还没插电脑"
-        signals.connected && signals.pcPasteReady -> "瞬发粘贴就绪，0.2s 秒贴！"
-        signals.connected && signals.clipboardSubscribed -> "双向通道就绪，随时传字"
-        signals.connected -> "已连好啦，随时发字喵~"
-        signals.reconnecting -> "正在努力重连开发板…"
-        else -> "点左上角药丸连上设备喵~"
+    private fun buildTapBubbleText(wasSleeping: Boolean): String = when {
+        signals.typingActive && signals.typingPaused -> dialogues.typingPausedLine
+        signals.typingActive -> dialogues.typingActiveLine
+        signals.aiBusy -> dialogues.aiBusyLine
+        signals.hasErrorAlert -> dialogues.errorAlertLine
+        signals.connected && signals.usbMounted == false -> dialogues.usbUnmountedLine
+        signals.reconnecting -> dialogues.reconnectingLine
+        wasSleeping -> dialogues.sleepLine
+        else -> nextTapCycleLine()
+    }
+
+    private fun nextTapCycleLine(): String {
+        val lines = dialogues.tapCycleLines
+        if (lines.isEmpty()) return ""
+        val chosen = lines[tapCycleIndex % lines.size]
+        tapCycleIndex = (tapCycleIndex + 1) % lines.size
+        return chosen
     }
 
     private fun randomLongInclusive(minMs: Long, maxMs: Long): Long {

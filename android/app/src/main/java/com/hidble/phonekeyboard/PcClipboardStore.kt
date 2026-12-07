@@ -396,9 +396,9 @@ object PcClipboardStore {
     fun getPixelPetSkinId(context: Context): String =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_PIXEL_PET_SKIN_ID, "orange_cat")
+            .getString(KEY_PIXEL_PET_SKIN_ID, "shinchan")
             ?.takeIf { it.isNotBlank() }
-            ?: "orange_cat"
+            ?: "shinchan"
 
     fun setPixelPetSkinId(context: Context, skinId: String) {
         context.applicationContext

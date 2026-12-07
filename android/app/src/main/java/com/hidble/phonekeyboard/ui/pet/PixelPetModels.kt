@@ -29,12 +29,12 @@ enum class PetMotionMode(
     ROAM(
         code = 0,
         label = "漫步互动",
-        description = "在底部导航栏上沿自由散步、联动状态，支持点击与拖拽"
+        description = "在底部导航栏上沿自由散步、联动状态，支持轻点与拖拽"
     ),
     QUIET(
         code = 1,
         label = "安静停靠",
-        description = "安静蹲在导航栏上沿，保留状态反应、点击与拖拽"
+        description = "安静停在导航栏上沿，保留状态反应、轻点与拖拽"
     );
 
     companion object {
@@ -44,33 +44,59 @@ enum class PetMotionMode(
 }
 
 /**
- * 精灵图皮肤元信息（预留多皮肤扩展能力）。
+ * 精灵图皮肤元信息（支持不同单帧分辨率与精确脚底落脚补偿）。
  */
 data class PetSkinSpec(
     val id: String,
     val name: String,
+    val shortLabel: String,
     val subtitle: String,
     val assetPath: String,
     val frameWidthPx: Int = 32,
     val frameHeightPx: Int = 32,
     val cols: Int = 4,
-    val rows: Int = 8
+    val rows: Int = 8,
+    val displaySizeDp: Float = 48f,
+    val groundingOverlapDp: Float = 3f
 )
 
 object PetSkins {
-    const val DEFAULT_SKIN_ID = "orange_cat"
+    const val SKIN_SHINCHAN_ID = "shinchan"
+    const val SKIN_ORANGE_CAT_ID = "orange_cat"
+    const val DEFAULT_SKIN_ID = SKIN_SHINCHAN_ID
 
-    val ORANGE_CAT = PetSkinSpec(
-        id = DEFAULT_SKIN_ID,
-        name = "像素小橘猫",
-        subtitle = "橘白条纹小猫 · 8 组状态动作",
-        assetPath = "pets/orange_cat/sheet.png"
+    val SHINCHAN = PetSkinSpec(
+        id = SKIN_SHINCHAN_ID,
+        name = "像素蜡笔小新",
+        shortLabel = "蜡笔小新",
+        subtitle = "64×64 精细像素 · 俏皮台词轮播",
+        assetPath = "pets/shinchan/sheet.png",
+        frameWidthPx = 64,
+        frameHeightPx = 64,
+        cols = 4,
+        rows = 8,
+        displaySizeDp = 52f,
+        groundingOverlapDp = 4.5f
     )
 
-    val all: List<PetSkinSpec> = listOf(ORANGE_CAT)
+    val ORANGE_CAT = PetSkinSpec(
+        id = SKIN_ORANGE_CAT_ID,
+        name = "像素小橘猫",
+        shortLabel = "小橘猫",
+        subtitle = "32×32 复古像素 · 橘白条纹猫咪",
+        assetPath = "pets/orange_cat/sheet.png",
+        frameWidthPx = 32,
+        frameHeightPx = 32,
+        cols = 4,
+        rows = 8,
+        displaySizeDp = 48f,
+        groundingOverlapDp = 3f
+    )
+
+    val all: List<PetSkinSpec> = listOf(SHINCHAN, ORANGE_CAT)
 
     fun byId(id: String?): PetSkinSpec =
-        all.firstOrNull { it.id == id } ?: ORANGE_CAT
+        all.firstOrNull { it.id == id } ?: SHINCHAN
 }
 
 /**

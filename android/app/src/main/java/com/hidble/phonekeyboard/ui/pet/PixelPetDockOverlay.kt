@@ -57,11 +57,13 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -75,8 +77,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-private val PET_DISPLAY_SIZE = 48.dp
-private val PET_GROUNDING_OVERLAP = 3.dp
 private val PILL_CORNER_SAFE_INSET = 10.dp
 private val PET_DRAG_LIFT_ABOVE_FINGER = 56.dp
 private const val PET_DRAG_LIFT_SCALE = 1.15f
@@ -131,7 +131,10 @@ fun PixelPetDockOverlay(
     }
 
     val engine = remember(skin.id) {
-        PixelPetEngine(initialNowMs = SystemClock.uptimeMillis())
+        PixelPetEngine(
+            initialNowMs = SystemClock.uptimeMillis(),
+            skinId = skin.id
+        )
     }
     var renderState by remember(skin.id) { mutableStateOf(engine.snapshot()) }
 
@@ -146,8 +149,9 @@ fun PixelPetDockOverlay(
     var containerHeightPx by remember { mutableIntStateOf(0) }
     var petCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    val petSizePx = with(density) { PET_DISPLAY_SIZE.toPx() }
-    val groundingOverlapPx = with(density) { PET_GROUNDING_OVERLAP.toPx() }
+    val petDisplaySize = skin.displaySizeDp.dp
+    val petSizePx = with(density) { petDisplaySize.toPx() }
+    val groundingOverlapPx = with(density) { skin.groundingOverlapDp.dp.toPx() }
     val pillCornerInsetPx = with(density) { PILL_CORNER_SAFE_INSET.toPx() }
     val dragLiftPx = with(density) { PET_DRAG_LIFT_ABOVE_FINGER.toPx() }
     val edgeMarginPx = with(density) { 8.dp.toPx() }
@@ -155,12 +159,12 @@ fun PixelPetDockOverlay(
     val navBarBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
 
     // 根据屏幕密度标定自然步行速度（约 34dp/秒）
-    LaunchedEffect(density) {
+    LaunchedEffect(density, skin.id) {
         engine.setWalkSpeedPxPerSec(with(density) { 34.dp.toPx() })
     }
 
     // 响应 3 Tab / 4 Tab 切换、横竖屏旋转与分屏尺寸变化
-    LaunchedEffect(pillWidthPx, petSizePx, pillCornerInsetPx) {
+    LaunchedEffect(skin.id, pillWidthPx, petSizePx, pillCornerInsetPx) {
         val halfTrack = if (pillWidthPx > 0) {
             ((pillWidthPx.toFloat() - petSizePx - pillCornerInsetPx * 2f) / 2f).coerceAtLeast(0f)
         } else {
@@ -170,12 +174,12 @@ fun PixelPetDockOverlay(
         renderState = engine.snapshot()
     }
 
-    LaunchedEffect(motionMode) {
+    LaunchedEffect(skin.id, motionMode) {
         engine.setMotionMode(motionMode, SystemClock.uptimeMillis())
         renderState = engine.snapshot()
     }
 
-    LaunchedEffect(signals) {
+    LaunchedEffect(skin.id, signals) {
         engine.updateSignals(signals, SystemClock.uptimeMillis())
         renderState = engine.snapshot()
     }
@@ -187,7 +191,7 @@ fun PixelPetDockOverlay(
     val currentNavBottom by rememberUpdatedState(navBarBottomPx)
 
     // 主帧调度循环：仅在可见、无弹窗遮挡、资源已就绪且 Activity 处于 RESUMED 时运行
-    LaunchedEffect(lifecycleOwner, visible, pausedByOverlay, sheet) {
+    LaunchedEffect(lifecycleOwner, skin.id, visible, pausedByOverlay, sheet) {
         if (!visible || pausedByOverlay || sheet == null) {
             liftAnimJob?.cancel()
             dropAnimJob?.cancel()
@@ -233,8 +237,8 @@ fun PixelPetDockOverlay(
     }
 
     val baseOffsetYPx = -(effectivePillTopPx - groundingOverlapPx)
-    val bubbleGapPx = with(density) { 4.dp.toPx() }
-    val bubbleHalfReservePx = with(density) { 88.dp.toPx() }
+    val bubbleGapPx = with(density) { 6.dp.toPx() }
+    val bubbleHalfReservePx = with(density) { 130.dp.toPx() }
 
     Box(
         modifier = modifier
@@ -282,7 +286,7 @@ fun PixelPetDockOverlay(
             if (loadedSheet == null) return@AnimatedVisibility
             Box(
                 modifier = Modifier
-                    .size(PET_DISPLAY_SIZE)
+                    .size(petDisplaySize)
                     .onGloballyPositioned { petCoords = it }
                     .semantics {
                         contentDescription = "${skin.name}，轻点查看状态或拖动互动"
@@ -572,19 +576,23 @@ private fun PixelPetStatusBubble(
 ) {
     val cs = MaterialTheme.colorScheme
     Surface(
-        modifier = modifier.widthIn(max = 200.dp),
-        shape = RoundedCornerShape(14.dp),
+        modifier = modifier.widthIn(max = 252.dp),
+        shape = RoundedCornerShape(16.dp),
         color = cs.surfaceContainerHighest.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f)),
         shadowElevation = 4.dp
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Medium,
+                lineHeight = 16.sp
+            ),
             color = cs.onSurface,
-            maxLines = 1,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
     }
 }
@@ -594,7 +602,7 @@ private fun PixelPetStatusBubble(
  */
 @Composable
 fun PixelPetPreviewTile(
-    skin: PetSkinSpec = PetSkins.ORANGE_CAT,
+    skin: PetSkinSpec = PetSkins.SHINCHAN,
     animate: Boolean = true,
     size: Dp = 44.dp,
     modifier: Modifier = Modifier

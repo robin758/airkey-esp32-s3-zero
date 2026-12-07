@@ -43,7 +43,6 @@ class PixelPetEngineTest {
         // 取消拖拽后回到活跃高优先级状态
         engine.onDragCancel(1_300L)
         assertFalse(engine.snapshot().isDragging)
-        // reactUntilMs = 2_500L，仍在点击反应窗口内
         assertEquals(PetMood.HAPPY, engine.step(1_350L, 50L).mood)
 
         // 点击窗口过期后回到 TYPING -> 关闭发字回 THINKING -> 关闭 AI 回 ALERT
@@ -63,8 +62,65 @@ class PixelPetEngineTest {
     }
 
     @Test
+    fun shinchanSingleTapCyclesThroughAllConfiguredLinesInOrder() {
+        val engine = PixelPetEngine(
+            random = Random(2),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_SHINCHAN_ID
+        )
+        engine.updateSignals(PetSignalSnapshot(connected = true, usbMounted = true), nowMs = 0L)
+
+        val expected = PixelPetDialogues.SHINCHAN.tapCycleLines
+        assertEquals(5, expected.size)
+
+        var now = 1_000L
+        expected.forEach { line ->
+            assertTrue(engine.onTap(now))
+            assertEquals(line, engine.snapshot().bubbleText)
+            now += 400L
+        }
+        // 播完一轮后无缝回到第 1 句
+        assertTrue(engine.onTap(now))
+        assertEquals(expected.first(), engine.snapshot().bubbleText)
+    }
+
+    @Test
+    fun sleepingTapAndEnterSleepTriggerSkinSpecificSleepLine() {
+        val shinchan = PixelPetEngine(
+            random = Random(6),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_SHINCHAN_ID
+        )
+        shinchan.updateSignals(PetSignalSnapshot(connected = false), nowMs = 0L)
+
+        val tSleep = PixelPetEngine.DISCONNECTED_SLEEP_DELAY_MS + 100L
+        val sleeping = shinchan.step(tSleep, 100L)
+        assertEquals(PetMood.SLEEP, sleeping.mood)
+        assertEquals(PixelPetDialogues.SHINCHAN.sleepLine, sleeping.bubbleText)
+
+        // 趴睡状态下轻点依然弹出趴睡专属台词并唤醒
+        assertTrue(shinchan.onTap(tSleep + 5_000L))
+        assertEquals(PetMood.HAPPY, shinchan.snapshot().mood)
+        assertEquals(PixelPetDialogues.SHINCHAN.sleepLine, shinchan.snapshot().bubbleText)
+
+        // 小橘猫使用独立的猫咪趴睡与单点台词包
+        val cat = PixelPetEngine(
+            random = Random(6),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_ORANGE_CAT_ID
+        )
+        cat.updateSignals(PetSignalSnapshot(connected = false), nowMs = 0L)
+        val catSleep = cat.step(tSleep, 100L)
+        assertEquals(PixelPetDialogues.ORANGE_CAT.sleepLine, catSleep.bubbleText)
+    }
+
+    @Test
     fun coldStartDoesNotCelebrateExistingClipboardAndNewClipTriggersCelebrate() {
-        val engine = PixelPetEngine(random = Random(7), initialNowMs = 0L)
+        val engine = PixelPetEngine(
+            random = Random(7),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_SHINCHAN_ID
+        )
         engine.updateSignals(
             PetSignalSnapshot(connected = true, usbMounted = true, latestClipId = 10L),
             nowMs = 0L
@@ -72,24 +128,28 @@ class PixelPetEngineTest {
         assertEquals(PetMood.IDLE, engine.step(100L, 100L).mood)
         assertNull(engine.snapshot().bubbleText)
 
-        // 新剪贴板到达（id 递增）触发短暂开心与气泡
+        // 新剪贴板到达（id 递增）触发短暂开心与小新气泡
         engine.updateSignals(
             PetSignalSnapshot(connected = true, usbMounted = true, latestClipId = 11L),
             nowMs = 200L
         )
         val celebrating = engine.step(300L, 100L)
         assertEquals(PetMood.HAPPY, celebrating.mood)
-        assertEquals("收到电脑剪贴板啦", celebrating.bubbleText)
+        assertEquals(PixelPetDialogues.SHINCHAN.clipboardReceivedLine, celebrating.bubbleText)
 
-        // 庆祝窗口结束后回落且气泡消失
-        val after = engine.step(200L + PixelPetEngine.CELEBRATE_CLIP_DURATION_MS + 50L, 50L)
+        // 庆祝与气泡窗口全部结束后回落且气泡消失
+        val after = engine.step(200L + 4_500L, 50L)
         assertTrue(after.mood == PetMood.IDLE || after.mood == PetMood.WALK)
         assertNull(after.bubbleText)
     }
 
     @Test
     fun typingCompletionCelebratesOnlyWhenSucceeded() {
-        val engine = PixelPetEngine(random = Random(9), initialNowMs = 0L)
+        val engine = PixelPetEngine(
+            random = Random(9),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_ORANGE_CAT_ID
+        )
         engine.updateSignals(
             PetSignalSnapshot(connected = true, usbMounted = true, typingActive = true),
             nowMs = 0L
@@ -114,12 +174,16 @@ class PixelPetEngineTest {
         )
         val done = engine.step(450L, 50L)
         assertEquals(PetMood.HAPPY, done.mood)
-        assertEquals("发送完成喵！", done.bubbleText)
+        assertEquals(PixelPetDialogues.ORANGE_CAT.sendDoneLine, done.bubbleText)
     }
 
     @Test
-    fun dragClampsToScreenBoundsAndLandsClampedOnPillTrack() {
-        val engine = PixelPetEngine(random = Random(3), initialNowMs = 0L)
+    fun dragClampsToScreenBoundsAndLandsWithDialogueOnPillTrack() {
+        val engine = PixelPetEngine(
+            random = Random(3),
+            initialNowMs = 0L,
+            skinId = PetSkins.SKIN_SHINCHAN_ID
+        )
         engine.setTrackHalfWidth(80f)
         engine.updateSignals(PetSignalSnapshot(connected = true, usbMounted = true), nowMs = 0L)
 
@@ -137,7 +201,7 @@ class PixelPetEngineTest {
         assertEquals(-400f, mid.dragOffsetYPx, 0.01f)
         assertTrue(mid.facingRight)
 
-        // 松手时水平落脚点被钳制回药丸安全轨道 [-80, 80]
+        // 松手时水平落脚点被钳制回药丸安全轨道 [-80, 80] 并弹出落地俏皮台词
         val drop = engine.onDragEnd(200L)
         assertEquals(200f, drop.releaseTotalXPx, 0.01f)
         assertEquals(-400f, drop.releaseOffsetYPx, 0.01f)
@@ -149,6 +213,7 @@ class PixelPetEngineTest {
         assertEquals(0f, landed.dragOffsetXPx, 0.01f)
         assertEquals(0f, landed.dragOffsetYPx, 0.01f)
         assertEquals(PetMood.HAPPY, landed.mood)
+        assertEquals(PixelPetDialogues.SHINCHAN.dragLandLine, landed.bubbleText)
 
         // 屏幕旋转或切 3 Tab 轨道变窄时自动钳制坐标
         engine.setTrackHalfWidth(50f)
