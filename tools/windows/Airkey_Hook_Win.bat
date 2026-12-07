@@ -190,7 +190,7 @@ namespace AirkeyHook
         public const uint VK_F20 = 0x83;
         public const long FRAME_TIMEOUT_MS = 1500;
 
-        private bool _receiving = false;
+        private volatile bool _receiving = false;
         private long _lastKeyTickMs = 0;
         private readonly StringBuilder _buf = new StringBuilder(256);
 
@@ -283,11 +283,20 @@ namespace AirkeyHook
     {
         public static readonly UIntPtr MAGIC_EXTRA_INFO = new UIntPtr(0x414B484Bu);
 
+        public const int PACED_BATCH_INPUTS = 16;
+        public const int PACED_BATCH_DELAY_MS = 12;
+
         private const uint INPUT_KEYBOARD = 1;
         private const uint KEYEVENTF_KEYUP = 0x0002;
         private const uint KEYEVENTF_UNICODE = 0x0004;
         private const ushort VK_TAB = 0x09;
         private const ushort VK_RETURN = 0x0D;
+        private const ushort VK_CONTROL = 0x11;
+        private const ushort VK_V = 0x56;
+        private const ushort SCAN_TAB = 0x0F;
+        private const ushort SCAN_RETURN = 0x1C;
+        private const ushort SCAN_CONTROL = 0x1D;
+        private const ushort SCAN_V = 0x2F;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct INPUT
@@ -341,12 +350,12 @@ namespace AirkeyHook
             return Marshal.SizeOf(typeof(INPUT));
         }
 
-        private static INPUT MakeVirtualKey(ushort vk, bool keyUp)
+        private static INPUT MakeVirtualKey(ushort vk, ushort scanCode, bool keyUp)
         {
             INPUT inp = new INPUT();
             inp.type = INPUT_KEYBOARD;
             inp.U.ki.wVk = vk;
-            inp.U.ki.wScan = 0;
+            inp.U.ki.wScan = scanCode;
             inp.U.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0u;
             inp.U.ki.time = 0;
             inp.U.ki.dwExtraInfo = MAGIC_EXTRA_INFO;
@@ -365,26 +374,57 @@ namespace AirkeyHook
             return inp;
         }
 
+        public static string NormalizeForClipboard(string rawText)
+        {
+            if (string.IsNullOrEmpty(rawText)) return "";
+            return rawText.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+        }
+
+        public static bool SendCtrlV(out int win32Err)
+        {
+            win32Err = 0;
+            int cbSize = Marshal.SizeOf(typeof(INPUT));
+            INPUT[] ctrlDown = new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, false) };
+            if (SendInput(1, ctrlDown, cbSize) < 1)
+            {
+                win32Err = Marshal.GetLastWin32Error();
+                return false;
+            }
+            Thread.Sleep(5);
+            INPUT[] vDown = new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, false) };
+            if (SendInput(1, vDown, cbSize) < 1)
+            {
+                win32Err = Marshal.GetLastWin32Error();
+                SendInput(1, new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, true) }, cbSize);
+                return false;
+            }
+            Thread.Sleep(15);
+            SendInput(1, new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, true) }, cbSize);
+            Thread.Sleep(5);
+            SendInput(1, new INPUT[] { MakeVirtualKey(VK_CONTROL, SCAN_CONTROL, true) }, cbSize);
+            return true;
+        }
+
         public static bool InjectText(string rawText, out int win32Err)
         {
             win32Err = 0;
             if (string.IsNullOrEmpty(rawText)) return true;
             string text = rawText.Replace("\r\n", "\n").Replace("\r", "\n");
             int cbSize = Marshal.SizeOf(typeof(INPUT));
-            List<INPUT> batch = new List<INPUT>(64);
+            List<INPUT> batch = new List<INPUT>(PACED_BATCH_INPUTS + 4);
 
             for (int i = 0; i < text.Length; i++)
             {
                 char ch = text[i];
                 if (ch == '\n')
                 {
-                    batch.Add(MakeVirtualKey(VK_RETURN, false));
-                    batch.Add(MakeVirtualKey(VK_RETURN, true));
+                    batch.Add(MakeVirtualKey(VK_RETURN, SCAN_RETURN, false));
+                    batch.Add(MakeVirtualKey(VK_RETURN, SCAN_RETURN, true));
                 }
                 else if (ch == '\t')
                 {
-                    batch.Add(MakeVirtualKey(VK_TAB, false));
-                    batch.Add(MakeVirtualKey(VK_TAB, true));
+                    batch.Add(MakeVirtualKey(VK_TAB, SCAN_TAB, false));
+                    batch.Add(MakeVirtualKey(VK_TAB, SCAN_TAB, true));
                 }
                 else if (char.IsHighSurrogate(ch) && (i + 1) < text.Length && char.IsLowSurrogate(text[i + 1]))
                 {
@@ -400,7 +440,7 @@ namespace AirkeyHook
                     batch.Add(MakeUnicodeUnit(ch, true));
                 }
 
-                if (batch.Count >= 60)
+                if (batch.Count >= PACED_BATCH_INPUTS)
                 {
                     uint sent = SendInput((uint)batch.Count, batch.ToArray(), cbSize);
                     if (sent < (uint)batch.Count)
@@ -409,7 +449,7 @@ namespace AirkeyHook
                         return false;
                     }
                     batch.Clear();
-                    Thread.Sleep(2);
+                    Thread.Sleep(PACED_BATCH_DELAY_MS);
                 }
             }
 
@@ -420,6 +460,10 @@ namespace AirkeyHook
                 {
                     win32Err = Marshal.GetLastWin32Error();
                     return false;
+                }
+                if (text.Length >= 4)
+                {
+                    Thread.Sleep(8);
                 }
             }
             return true;
@@ -468,8 +512,12 @@ namespace AirkeyHook
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("user32.dll")]
+        private static extern uint GetClipboardSequenceNumber();
+
         private readonly NotifyIcon _tray;
         private readonly ToolStripMenuItem _toggleItem;
+        private readonly ToolStripMenuItem _pasteItem;
         private readonly ToolStripMenuItem _statsItem;
         private readonly LowLevelKeyboardProc _hookProc;
         private readonly FrameStateMachine _fsm = new FrameStateMachine();
@@ -481,10 +529,13 @@ namespace AirkeyHook
         private IntPtr _hookHandle = IntPtr.Zero;
         private Thread _workerThread = null;
         private volatile bool _enabled = true;
+        private volatile bool _pasteMode = false;
         private volatile bool _stopping = false;
         private long _okCount = 0;
         private long _errCount = 0;
         private long _lastUipiWarnMs = -60000;
+        private long _lastDropWarnMs = -60000;
+        private long _lastTipUpdateMs = -5000;
 
         public HookTrayForm()
         {
@@ -499,6 +550,17 @@ namespace AirkeyHook
 
             ContextMenuStrip menu = new ContextMenuStrip();
 
+            _statsItem = new ToolStripMenuItem("状态：监听中·平滑逐字 | OK 0 / 丢弃 0");
+            _statsItem.Click += delegate
+            {
+                long ok = Interlocked.Read(ref _okCount);
+                long err = Interlocked.Read(ref _errCount);
+                string modeLabel = _pasteMode ? "粘贴加速 (Ctrl+V)" : "平滑逐字 (纯键盘)";
+                string msg = string.Format("状态：{0} | 上屏：{1}\n已翻译：{2} 帧 | 丢弃：{3} 帧",
+                    _enabled ? "监听中" : "已暂停", modeLabel, ok, err);
+                ShowBalloon("Airkey 翻译钩子状态", msg, ToolTipIcon.Info);
+            };
+
             _toggleItem = new ToolStripMenuItem("翻译钩子已开启（点击暂停）");
             _toggleItem.Checked = true;
             _toggleItem.Click += delegate
@@ -511,19 +573,26 @@ namespace AirkeyHook
                 }
                 _toggleItem.Checked = _enabled;
                 _toggleItem.Text = _enabled ? "翻译钩子已开启（点击暂停）" : "翻译钩子已暂停（点击恢复）";
-                _tray.Text = _enabled
-                    ? "Airkey 翻译钩子（监听中 · F19/F20 零误触）"
-                    : "Airkey 翻译钩子（已暂停）";
+                RefreshStatusUi();
             };
 
-            _statsItem = new ToolStripMenuItem("查看运行统计");
-            _statsItem.Click += delegate
+            _pasteItem = new ToolStripMenuItem("粘贴加速 (Ctrl+V)：关（当前平滑逐字）");
+            _pasteItem.Checked = false;
+            _pasteItem.Click += delegate
             {
-                long ok = Interlocked.Read(ref _okCount);
-                long err = Interlocked.Read(ref _errCount);
-                string msg = string.Format("状态：{0} | 已翻译：{1} 帧 | 校验丢弃：{2} 帧",
-                    _enabled ? "监听中" : "已暂停", ok, err);
-                ShowBalloon("Airkey 翻译钩子状态", msg, ToolTipIcon.Info);
+                _pasteMode = !_pasteMode;
+                _pasteItem.Checked = _pasteMode;
+                _pasteItem.Text = _pasteMode
+                    ? "粘贴加速 (Ctrl+V)：开（长文防卡顿）"
+                    : "粘贴加速 (Ctrl+V)：关（当前平滑逐字）";
+                RefreshStatusUi();
+                ShowBalloon(
+                    _pasteMode ? "已开启粘贴加速 (Ctrl+V)" : "已切回平滑逐字输入",
+                    _pasteMode
+                        ? "解码后合并暂存剪贴板并粘贴，适合医院 HIS 长文防卡顿；发完自动还原原剪贴板文本。"
+                        : "纯键盘小批平滑吐字，不占用剪贴板，适合禁用粘贴的输入框。",
+                    ToolTipIcon.Info
+                );
             };
 
             ToolStripMenuItem rehookItem = new ToolStripMenuItem("重新挂载键盘钩子");
@@ -532,18 +601,43 @@ namespace AirkeyHook
             ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 Airkey 翻译钩子");
             exitItem.Click += delegate { Close(); };
 
-            menu.Items.Add(_toggleItem);
             menu.Items.Add(_statsItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(_toggleItem);
+            menu.Items.Add(_pasteItem);
             menu.Items.Add(rehookItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
+            menu.Opening += delegate { RefreshStatusUi(); };
 
             _tray = new NotifyIcon();
             _tray.Icon = BuildTrayIcon();
-            _tray.Text = "Airkey 翻译钩子（监听中 · F19/F20 零误触）";
+            _tray.Text = "Airkey钩子[逐字] OK:0 丢:0";
             _tray.ContextMenuStrip = menu;
             _tray.DoubleClick += delegate { _statsItem.PerformClick(); };
             _tray.Visible = true;
+        }
+
+        private void RefreshStatusUi()
+        {
+            if (this.IsDisposed || _stopping) return;
+            long ok = Interlocked.Read(ref _okCount);
+            long err = Interlocked.Read(ref _errCount);
+            string modeFull = _enabled ? (_pasteMode ? "监听中·粘贴加速" : "监听中·平滑逐字") : "已暂停";
+            string modeShort = _enabled ? (_pasteMode ? "粘贴" : "逐字") : "暂停";
+            _statsItem.Text = string.Format("状态：{0} | OK {1} / 丢弃 {2}", modeFull, ok, err);
+            string tip = string.Format("Airkey钩子[{0}] OK:{1} 丢:{2}", modeShort, ok, err);
+            if (tip.Length > 63) tip = tip.Substring(0, 63);
+            _tray.Text = tip;
+        }
+
+        private void ScheduleStatusRefresh(bool force)
+        {
+            long nowMs = _clock.ElapsedMilliseconds;
+            long prevMs = Interlocked.Read(ref _lastTipUpdateMs);
+            if (!force && (nowMs - prevMs) < 500) return;
+            Interlocked.Exchange(ref _lastTipUpdateMs, nowMs);
+            SafeBeginInvoke(new Action(RefreshStatusUi));
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -556,6 +650,7 @@ namespace AirkeyHook
             _fsm.Reset();
 
             _workerThread = new Thread(WorkerLoop);
+            _workerThread.SetApartmentState(ApartmentState.STA);
             _workerThread.IsBackground = true;
             _workerThread.Name = "AirkeyHookInjector";
             _workerThread.Start();
@@ -567,7 +662,7 @@ namespace AirkeyHook
             {
                 ShowBalloon(
                     "Airkey 翻译钩子已就绪",
-                    "手机选「通用 · 钩子翻译」即可无视 GBK/UTF-8 与输入法零误触上屏。",
+                    "手机选「通用 · 钩子翻译」即可零误触上屏；右键托盘可切换「平滑逐字 / 粘贴加速」并查看 OK/丢帧。",
                     ToolTipIcon.Info
                 );
             }
@@ -707,55 +802,228 @@ namespace AirkeyHook
             return CallNextHookEx(_hookHandle, nCode, wParam, lParam);
         }
 
+        private static bool TryBackupClipboardText(out string prevText, out bool hadText)
+        {
+            prevText = null;
+            hadText = false;
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    if (Clipboard.ContainsText())
+                    {
+                        prevText = Clipboard.GetText();
+                        hadText = true;
+                    }
+                    return true;
+                }
+                catch
+                {
+                    Thread.Sleep(20);
+                }
+            }
+            return false;
+        }
+
+        private static bool TrySetClipboardText(string text, out uint seqAfter)
+        {
+            seqAfter = 0;
+            try
+            {
+                Clipboard.SetDataObject(text, true, 8, 25);
+                seqAfter = GetClipboardSequenceNumber();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void WarnUipiIfNeeded()
+        {
+            long nowMs = _clock.ElapsedMilliseconds;
+            if (nowMs - Interlocked.Read(ref _lastUipiWarnMs) >= 8000)
+            {
+                Interlocked.Exchange(ref _lastUipiWarnMs, nowMs);
+                SafeBeginInvoke(new Action(delegate
+                {
+                    ShowBalloon(
+                        "目标窗口拒绝输入（UIPI）",
+                        "前台窗口可能是管理员权限程序，普通权限钩子无法写入。请以管理员身份运行本脚本，或改用双向瞬发粘贴。",
+                        ToolTipIcon.Warning
+                    );
+                }));
+            }
+        }
+
+        private void OnFrameDropped()
+        {
+            long errTotal = Interlocked.Increment(ref _errCount);
+            ScheduleStatusRefresh(true);
+            long nowMs = _clock.ElapsedMilliseconds;
+            if (nowMs - Interlocked.Read(ref _lastDropWarnMs) >= 15000)
+            {
+                Interlocked.Exchange(ref _lastDropWarnMs, nowMs);
+                SafeBeginInvoke(new Action(delegate
+                {
+                    ShowBalloon(
+                        "检测到丢帧（CRC 校验未通过）",
+                        string.Format("累计丢弃 {0} 帧；高速档下系统易丢键，建议将手机速度调至 6–7 档。", errTotal),
+                        ToolTipIcon.Warning
+                    );
+                }));
+            }
+        }
+
+        private void InjectPacedWithAccounting(string text, int frameCount)
+        {
+            try
+            {
+                int win32Err;
+                if (UnicodeInjector.InjectText(text, out win32Err))
+                {
+                    Interlocked.Add(ref _okCount, frameCount);
+                    ScheduleStatusRefresh(false);
+                }
+                else
+                {
+                    Interlocked.Add(ref _errCount, frameCount);
+                    ScheduleStatusRefresh(true);
+                    WarnUipiIfNeeded();
+                }
+            }
+            catch
+            {
+                Interlocked.Add(ref _errCount, frameCount);
+                ScheduleStatusRefresh(true);
+            }
+        }
+
         private void WorkerLoop()
         {
+            bool hasBackup = false;
+            bool backupHadText = false;
+            string backupText = null;
+            uint lastClipSeq = 0;
+            long lastPasteTick = 0;
+
             while (!_stopping)
             {
                 string payload;
                 if (!_queue.TryDequeue(out payload))
                 {
-                    _queueEvent.WaitOne(250);
+                    if (hasBackup && !_fsm.IsReceiving &&
+                        (_clock.ElapsedMilliseconds - lastPasteTick) >= 260)
+                    {
+                        if (backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
+                        {
+                            try { Clipboard.SetDataObject(backupText, true, 6, 25); } catch { }
+                        }
+                        hasBackup = false;
+                        backupHadText = false;
+                        backupText = null;
+                        ScheduleStatusRefresh(true);
+                    }
+                    _queueEvent.WaitOne(hasBackup ? 100 : 250);
                     continue;
                 }
 
-                string text;
+                string firstText;
                 string err;
-                if (HookCodec.TryDecodeFramePayload(payload, out text, out err))
+                if (!HookCodec.TryDecodeFramePayload(payload, out firstText, out err))
                 {
-                    try
+                    OnFrameDropped();
+                    continue;
+                }
+
+                if (_pasteMode)
+                {
+                    // 粘贴加速模式：自动合并队列中已积压的多帧，减少 Ctrl+V 次数与 HIS 重绘开销
+                    StringBuilder burst = new StringBuilder(firstText);
+                    int frameCount = 1;
+                    string extra;
+                    while (burst.Length < 4096 && _queue.TryDequeue(out extra))
                     {
-                        int win32Err;
-                        if (UnicodeInjector.InjectText(text, out win32Err))
+                        string extraText;
+                        string extraErr;
+                        if (HookCodec.TryDecodeFramePayload(extra, out extraText, out extraErr))
                         {
-                            Interlocked.Increment(ref _okCount);
+                            burst.Append(extraText);
+                            frameCount++;
                         }
                         else
                         {
-                            Interlocked.Increment(ref _errCount);
-                            long nowMs = _clock.ElapsedMilliseconds;
-                            if (nowMs - Interlocked.Read(ref _lastUipiWarnMs) >= 8000)
-                            {
-                                Interlocked.Exchange(ref _lastUipiWarnMs, nowMs);
-                                SafeBeginInvoke(new Action(delegate
-                                {
-                                    ShowBalloon(
-                                        "目标窗口拒绝输入（UIPI）",
-                                        "前台窗口可能是管理员权限程序，普通权限钩子无法写入。请以管理员身份运行本脚本，或改用双向瞬发粘贴。",
-                                        ToolTipIcon.Warning
-                                    );
-                                }));
-                            }
+                            OnFrameDropped();
                         }
                     }
-                    catch
+
+                    string chunk = burst.ToString();
+                    if (!hasBackup)
                     {
-                        Interlocked.Increment(ref _errCount);
+                        TryBackupClipboardText(out backupText, out backupHadText);
+                    }
+
+                    uint seqAfter;
+                    if (TrySetClipboardText(UnicodeInjector.NormalizeForClipboard(chunk), out seqAfter))
+                    {
+                        hasBackup = true;
+                        lastClipSeq = seqAfter;
+                        try
+                        {
+                            int win32Err;
+                            bool ok = UnicodeInjector.SendCtrlV(out win32Err);
+                            lastPasteTick = _clock.ElapsedMilliseconds;
+                            if (ok)
+                            {
+                                Interlocked.Add(ref _okCount, frameCount);
+                                ScheduleStatusRefresh(false);
+                                // 留出 HIS 响应 Ctrl+V 读取剪贴板的时间，防止下一批过快覆盖
+                                Thread.Sleep(110);
+                            }
+                            else
+                            {
+                                Interlocked.Add(ref _errCount, frameCount);
+                                ScheduleStatusRefresh(true);
+                                WarnUipiIfNeeded();
+                            }
+                        }
+                        catch
+                        {
+                            Interlocked.Add(ref _errCount, frameCount);
+                            ScheduleStatusRefresh(true);
+                        }
+                    }
+                    else
+                    {
+                        if (!hasBackup)
+                        {
+                            backupText = null;
+                            backupHadText = false;
+                        }
+                        // 剪贴板临时被占用时无感降级为平滑逐字输入，绝不丢字
+                        InjectPacedWithAccounting(chunk, frameCount);
                     }
                 }
                 else
                 {
-                    Interlocked.Increment(ref _errCount);
+                    if (hasBackup)
+                    {
+                        if (backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
+                        {
+                            try { Clipboard.SetDataObject(backupText, true, 6, 25); } catch { }
+                        }
+                        hasBackup = false;
+                        backupHadText = false;
+                        backupText = null;
+                    }
+                    InjectPacedWithAccounting(firstText, 1);
                 }
+            }
+
+            if (hasBackup && backupHadText && GetClipboardSequenceNumber() == lastClipSeq)
+            {
+                try { Clipboard.SetDataObject(backupText, true, 3, 20); } catch { }
             }
         }
 
@@ -919,7 +1187,16 @@ if ($modeArg -eq "--self-test") {
     $toSw = $fsm.OnKeyDown(0x41, 4000, [ref]$completed)
     if ($toSw -or $fsm.IsReceiving) { throw "Timeout did not reset hook state" }
 
-    Write-Host ("[SELF-TEST OK] Airkey_Hook_Win.bat compiled, INPUT={0}B, CRC16=0x{1:X4}, round-trip & safety valves OK" -f $actualInputSize, $crc) -ForegroundColor Green
+    # 验证平滑节拍参数与剪贴板换行规范化
+    if ([AirkeyHook.UnicodeInjector]::PACED_BATCH_INPUTS -ne 16) {
+        throw "Unexpected PACED_BATCH_INPUTS"
+    }
+    $normClip = [AirkeyHook.UnicodeInjector]::NormalizeForClipboard("a`nb`r`nc`rd")
+    if ($normClip -ne "a`r`nb`r`nc`r`nd") {
+        throw "NormalizeForClipboard mismatch"
+    }
+
+    Write-Host ("[SELF-TEST OK] Airkey_Hook_Win.bat compiled, INPUT={0}B, CRC16=0x{1:X4}, paced/paste & safety valves OK" -f $actualInputSize, $crc) -ForegroundColor Green
     exit 0
 }
 

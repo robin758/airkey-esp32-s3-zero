@@ -196,7 +196,8 @@ jobs:
           if ($fsm.K(0x1B, 1010, [ref]$comp) -or $fsm.Rx) { throw "ESC failed" }
           [void]$fsm.K(0x82, 2000, [ref]$comp)
           if ($fsm.K(0x41, 4000, [ref]$comp) -or $fsm.Rx) { throw "Timeout failed" }
-          Write-Host "[OK] Extracted Windows Hook Lite compiled & passed INPUT=40B, FSM, Base32/CRC16 & safety valves!" -ForegroundColor Green
+          if ([AKH.I]::Nc("a`nb`r`nc`rd") -ne "a`r`nb`r`nc`r`nd") { throw "AKH Nc mismatch" }
+          Write-Host "[OK] Extracted Windows Hook Lite compiled & passed INPUT=40B, FSM, Base32/CRC16, Nc & safety valves!" -ForegroundColor Green
 
   verify-macos-and-web:
     runs-on: macos-latest
