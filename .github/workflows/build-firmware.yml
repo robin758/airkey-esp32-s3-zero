@@ -6,6 +6,11 @@ on:
     paths:
       - 'firmware/**'
       - '.github/workflows/build-firmware.yml'
+  pull_request:
+    branches: [ main, 'feat/**' ]
+    paths:
+      - 'firmware/**'
+      - '.github/workflows/build-firmware.yml'
   workflow_dispatch:
     inputs:
       usb_profile:
@@ -48,6 +53,22 @@ permissions:
   contents: read
 
 jobs:
+  host-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Compile & run firmware protocol_core C99 unit tests (ASan + UBSan)
+        shell: bash
+        run: |
+          set -euo pipefail
+          gcc -std=c99 -Wall -Wextra -Werror -fsanitize=address,undefined \
+            firmware/main/protocol_core.c \
+            firmware/tests/test_protocol_core.c \
+            -o /tmp/test_protocol_core
+          /tmp/test_protocol_core
+
   prepare:
     runs-on: ubuntu-latest
     outputs:
@@ -74,14 +95,14 @@ jobs:
       matrix:
         profile: ${{ fromJson(needs.prepare.outputs.profiles) }}
     container:
-      image: espressif/idf:v5.2.2
+      image: espressif/idf:v5.2.2@sha256:782e5a5dc615adffea73f8c9461573b6cb20e39464e7f928f3df68f5f65bdad9
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Resolve build options
         id: opts
@@ -236,7 +257,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload firmware artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: esp32-s3-zero-${{ steps.opts.outputs.board }}-${{ steps.opts.outputs.profile }}-firmware
           path: dist/${{ steps.opts.outputs.profile }}/

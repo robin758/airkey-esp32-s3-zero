@@ -52,26 +52,8 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "gbk_table.h"
-
-#ifndef RGB_LED_ENABLE
-#define RGB_LED_ENABLE 1
-#endif
-#ifndef RGB_LED_GPIO
-#define RGB_LED_GPIO 21
-#endif
-#ifndef RGB_LED_COLOR_ORDER_RGB
-#define RGB_LED_COLOR_ORDER_RGB 1
-#endif
-#ifndef RGB_LED_BRIGHTNESS
-#define RGB_LED_BRIGHTNESS 18u
-#endif
-#ifndef LED_IDLE_OFF_MS
-#define LED_IDLE_OFF_MS 120000u   /* 空闲 2 分钟自动息灯（夜间护眼），有事件即亮 */
-#endif
-
-#if RGB_LED_ENABLE
-#include "led_strip.h"
-#endif
+#include "protocol_core.h"
+#include "rgb_led.h"
 
 static const char *TAG = "AIRKEY_ZERO";
 
@@ -323,73 +305,23 @@ static SemaphoreHandle_t s_hid_tx_done_sem = NULL;
 static volatile bool s_key_down = false;
 static volatile TickType_t s_key_down_since = 0;
 
-/* LED 临时脉冲提示状态（统一由 s_state_spinlock 保护，避免双核跨任务丢更新或下溢瞬熄） */
-static bool s_typing_led_active = false;
-static TickType_t s_typing_led_until = 0;
-static bool s_stop_led_active = false;
-static TickType_t s_stop_led_until = 0;
-static bool s_err_led_active = false;
-static TickType_t s_err_led_until = 0;
-static TickType_t s_last_activity_tick = 0;
-#if ENABLE_BIDIRECTIONAL_HID
-static bool s_clip_led_active = false;
-static TickType_t s_clip_led_until = 0;
-#endif
-
 static inline bool tick_before(TickType_t now, TickType_t deadline)
 {
     return (int32_t)(now - deadline) < 0;
 }
 
-static void mark_activity(void)
-{
-    TickType_t now = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_state_spinlock);
-    s_last_activity_tick = now;
-    portEXIT_CRITICAL(&s_state_spinlock);
-}
-
-static void mark_typing_led(uint32_t duration_ms)
-{
-    TickType_t now = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_state_spinlock);
-    s_last_activity_tick = now;
-    s_typing_led_until = now + pdMS_TO_TICKS(duration_ms);
-    s_typing_led_active = true;
-    portEXIT_CRITICAL(&s_state_spinlock);
-}
-
-static void mark_stop_led(uint32_t duration_ms)
-{
-    TickType_t now = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_state_spinlock);
-    s_last_activity_tick = now;
-    s_stop_led_until = now + pdMS_TO_TICKS(duration_ms);
-    s_stop_led_active = true;
-    portEXIT_CRITICAL(&s_state_spinlock);
-}
-
-static void mark_err_led(uint32_t duration_ms)
-{
-    TickType_t now = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_state_spinlock);
-    s_last_activity_tick = now;
-    s_err_led_until = now + pdMS_TO_TICKS(duration_ms);
-    s_err_led_active = true;
-    portEXIT_CRITICAL(&s_state_spinlock);
-}
-
+/* LED 状态转发（实现已独立至 rgb_led.c，与 BLE/USB 解耦） */
+static inline void mark_activity(void) { airkey_rgb_led_mark_activity(); }
+static inline void mark_typing_led(uint32_t duration_ms) { airkey_rgb_led_mark_typing(duration_ms); }
+static inline void mark_stop_led(uint32_t duration_ms) { airkey_rgb_led_mark_stop(duration_ms); }
+static inline void mark_err_led(uint32_t duration_ms) { airkey_rgb_led_mark_err(duration_ms); }
 #if ENABLE_BIDIRECTIONAL_HID
-static void mark_clip_led(uint32_t duration_ms)
-{
-    TickType_t now = xTaskGetTickCount();
-    portENTER_CRITICAL(&s_state_spinlock);
-    s_last_activity_tick = now;
-    s_clip_led_until = now + pdMS_TO_TICKS(duration_ms);
-    s_clip_led_active = true;
-    portEXIT_CRITICAL(&s_state_spinlock);
-}
+static inline void mark_clip_led(uint32_t duration_ms) { airkey_rgb_led_mark_clip(duration_ms); }
 #endif
+
+static bool led_hook_is_typing(void) { return s_typing_active; }
+static bool led_hook_is_ble_connected(void) { return s_conn_handle != BLE_HS_CONN_HANDLE_NONE; }
+static bool led_hook_is_usb_mounted(void) { return tud_mounted(); }
 
 /* ---------- NVS 断电记忆（1.5s 防抖提交，避免高频拖动滑块反复阻塞 Flash 写缓存与磨损） ---------- */
 #define NVS_SAVE_DEBOUNCE_MS 1500u
@@ -451,31 +383,18 @@ static void nvs_save_prefs(void)
     }
 }
 
-/* ---------- PSRAM 环形缓冲（单生产者 BLE 回调 / 单消费者任务；整包空间不足时原子拒收防残片破坏行边界） ---------- */
+/* ---------- PSRAM 环形缓冲（算法由 protocol_core.c 提供，此处封装 FreeRTOS 互斥锁） ---------- */
+static airkey_rb_t s_rb_core = {0};
 static uint8_t *s_rb = NULL;
 static size_t s_rb_cap = 0;
-static volatile size_t s_rb_head = 0;
-static volatile size_t s_rb_tail = 0;
 static SemaphoreHandle_t s_rb_mtx = NULL;
 static SemaphoreHandle_t s_rx_sem = NULL;
 
 static size_t rb_push(const uint8_t *data, size_t len)
 {
-    if (!s_rb || !s_rb_mtx || len == 0) return 0;
+    if (!s_rb_mtx || len == 0) return 0;
     xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
-    size_t head = s_rb_head;
-    size_t tail = s_rb_tail;
-    size_t free_space = (tail > head) ? (tail - head - 1u) : (s_rb_cap - head + tail - 1u);
-    if (free_space < len) {
-        xSemaphoreGive(s_rb_mtx);
-        return 0;
-    }
-    size_t written = 0;
-    while (written < len) {
-        s_rb[head] = data[written++];
-        head = (head + 1u) % s_rb_cap;
-    }
-    s_rb_head = head;
+    size_t written = airkey_rb_push_atomic(&s_rb_core, data, len);
     xSemaphoreGive(s_rb_mtx);
     return written;
 }
@@ -484,20 +403,15 @@ static void rb_clear(void)
 {
     if (!s_rb_mtx) return;
     xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
-    s_rb_head = s_rb_tail = 0;
+    airkey_rb_clear(&s_rb_core);
     xSemaphoreGive(s_rb_mtx);
 }
 
 static bool rb_pop(uint8_t *out)
 {
-    if (!s_rb || !s_rb_mtx) return false;
-    bool ok = false;
+    if (!s_rb_mtx) return false;
     xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
-    if (s_rb_head != s_rb_tail) {
-        *out = s_rb[s_rb_tail];
-        s_rb_tail = (s_rb_tail + 1) % s_rb_cap;
-        ok = true;
-    }
+    bool ok = airkey_rb_pop(&s_rb_core, out);
     xSemaphoreGive(s_rb_mtx);
     return ok;
 }
@@ -927,148 +841,6 @@ static void usb_keepalive_task(void *arg)
     }
 }
 
-/* ---------- 板载 WS2812 RGB 状态灯（GPIO21） ---------- */
-#if RGB_LED_ENABLE
-static led_strip_handle_t s_led_strip = NULL;
-
-static void rgb_led_init(void)
-{
-    led_strip_config_t strip_config = {
-        .strip_gpio_num = RGB_LED_GPIO,
-        .max_leds = 1,
-        .led_model = LED_MODEL_WS2812,
-        .color_component_format =
-#if RGB_LED_COLOR_ORDER_RGB
-            LED_STRIP_COLOR_COMPONENT_FMT_RGB,
-#else
-            LED_STRIP_COLOR_COMPONENT_FMT_GRB,
-#endif
-        .flags = {
-            .invert_out = false,
-        },
-    };
-    led_strip_rmt_config_t rmt_config = {
-        .clk_src = RMT_CLK_SRC_DEFAULT,
-        .resolution_hz = 10 * 1000 * 1000,
-        .flags = {
-            .with_dma = false,
-        },
-    };
-    esp_err_t err = led_strip_new_rmt_device(&strip_config, &rmt_config, &s_led_strip);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "RGB LED init failed on GPIO%d (err=%d), continuing without LED",
-                 RGB_LED_GPIO, (int)err);
-        s_led_strip = NULL;
-        return;
-    }
-    led_strip_clear(s_led_strip);
-    ESP_LOGI(TAG, "RGB LED ready on GPIO%d (order=%s)",
-             RGB_LED_GPIO, RGB_LED_COLOR_ORDER_RGB ? "RGB" : "GRB");
-}
-
-static void led_status_task(void *arg)
-{
-    uint8_t last_r = 255, last_g = 255, last_b = 255;
-    uint32_t phase = 0;
-
-    while (1) {
-        if (s_led_strip) {
-            uint8_t r = 0, g = 0, b = 0;
-            const uint8_t hi = RGB_LED_BRIGHTNESS;
-            const uint8_t mid = RGB_LED_BRIGHTNESS / 2u;
-
-            bool stop_flash = false;
-            bool err_flash = false;
-            bool typing_flash = false;
-            TickType_t last_act = 0;
-#if ENABLE_BIDIRECTIONAL_HID
-            bool clip_flash = false;
-#endif
-            portENTER_CRITICAL(&s_state_spinlock);
-            TickType_t now = xTaskGetTickCount();
-            last_act = s_last_activity_tick;
-            if (s_stop_led_active) {
-                if (tick_before(now, s_stop_led_until)) {
-                    stop_flash = true;
-                } else {
-                    s_stop_led_active = false;
-                }
-            }
-            if (s_err_led_active) {
-                if (tick_before(now, s_err_led_until)) {
-                    err_flash = true;
-                } else {
-                    s_err_led_active = false;
-                }
-            }
-#if ENABLE_BIDIRECTIONAL_HID
-            if (s_clip_led_active) {
-                if (tick_before(now, s_clip_led_until)) {
-                    clip_flash = true;
-                } else {
-                    s_clip_led_active = false;
-                }
-            }
-#endif
-            if (s_typing_led_active) {
-                if (tick_before(now, s_typing_led_until)) {
-                    typing_flash = true;
-                } else {
-                    s_typing_led_active = false;
-                }
-            }
-            portEXIT_CRITICAL(&s_state_spinlock);
-
-            if (stop_flash) {
-                /* 急停触发：红灯快闪 */
-                if ((phase & 1u) == 0) r = hi;
-            } else if (err_flash) {
-                /* HID 异常：紫红闪烁 */
-                if ((phase & 2u) == 0) { r = hi; b = hi; }
-            }
-#if ENABLE_BIDIRECTIONAL_HID
-            else if (clip_flash) {
-                /* 剪贴板回传成功：亮白青双闪 */
-                if ((phase & 1u) == 0) { r = hi; g = hi; b = hi; }
-            }
-#endif
-            else {
-                bool typing_now = s_typing_active || typing_flash;
-                int32_t idle_ticks = (int32_t)(now - last_act);
-                if (typing_now) {
-                    /* 正在输出文字：绿灯快闪 */
-                    if ((phase & 1u) == 0) g = hi;
-                } else if (LED_IDLE_OFF_MS > 0u &&
-                           idle_ticks >= (int32_t)pdMS_TO_TICKS(LED_IDLE_OFF_MS)) {
-                    /* 夜间护眼：连续空闲超过 2 分钟自动熄灭 RGB 灯，任何事件触发立即亮起 */
-                    r = 0; g = 0; b = 0;
-                } else if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-                    /* BLE 已连接就绪：蓝青灯常亮 */
-                    g = mid / 2u;
-                    b = hi;
-                } else if (tud_mounted()) {
-                    /* USB 已挂载，等待手机连接：琥珀黄慢闪 */
-                    if ((phase % 12u) < 4u) { r = hi; g = mid; }
-                } else {
-                    /* 仅供电未挂载 USB：暗红慢闪 */
-                    if ((phase % 12u) < 3u) r = mid;
-                }
-            }
-
-            if (r != last_r || g != last_g || b != last_b) {
-                led_strip_set_pixel(s_led_strip, 0, r, g, b);
-                led_strip_refresh(s_led_strip);
-                last_r = r;
-                last_g = g;
-                last_b = b;
-            }
-        }
-        phase++;
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-}
-#endif /* RGB_LED_ENABLE */
-
 /* ASCII -> (modifier, usage)，不支持的返回 false */
 static bool ascii_to_hid(char ch, uint8_t *mod, uint8_t *usage)
 {
@@ -1190,49 +962,14 @@ static uint8_t modifiers_from_string(const char *name)
     return 0;
 }
 
-static bool parse_uint_strict(const char *s, int base, uint32_t *out)
+static inline bool parse_uint_strict(const char *s, int base, uint32_t *out)
 {
-    if (!s || !out) return false;
-    while (*s == ' ' || *s == '\t') s++;
-    if (*s == '\0' || *s == '-' || *s == '+') return false;
-    char *end = NULL;
-    unsigned long v = strtoul(s, &end, base);
-    if (end == s || *end != '\0' || v > UINT32_MAX) return false;
-    *out = (uint32_t)v;
-    return true;
+    return airkey_parse_uint_strict(s, base, out);
 }
 
-/* UTF-8 -> 码点；遇到截断、过长编码、代理区或非法续字节时安全跳过 1 字节并返回 0 */
-static uint32_t utf8_next(const uint8_t *s, size_t len, size_t *consumed)
+static inline uint32_t utf8_next(const uint8_t *s, size_t len, size_t *consumed)
 {
-    if (!s || len == 0) { *consumed = 0; return 0; }
-    uint8_t c = s[0];
-    if (c < 0x80u) { *consumed = 1; return c; }
-    if ((c & 0xE0u) == 0xC0u && len >= 2 && (s[1] & 0xC0u) == 0x80u) {
-        uint32_t cp = ((uint32_t)(c & 0x1Fu) << 6) | (uint32_t)(s[1] & 0x3Fu);
-        if (cp >= 0x80u) { *consumed = 2; return cp; }
-    } else if ((c & 0xF0u) == 0xE0u && len >= 3 &&
-               (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u) {
-        uint32_t cp = ((uint32_t)(c & 0x0Fu) << 12) |
-                      ((uint32_t)(s[1] & 0x3Fu) << 6) |
-                      (uint32_t)(s[2] & 0x3Fu);
-        if (cp >= 0x800u && !(cp >= 0xD800u && cp <= 0xDFFFu)) {
-            *consumed = 3;
-            return cp;
-        }
-    } else if ((c & 0xF8u) == 0xF0u && len >= 4 &&
-               (s[1] & 0xC0u) == 0x80u && (s[2] & 0xC0u) == 0x80u && (s[3] & 0xC0u) == 0x80u) {
-        uint32_t cp = ((uint32_t)(c & 0x07u) << 18) |
-                      ((uint32_t)(s[1] & 0x3Fu) << 12) |
-                      ((uint32_t)(s[2] & 0x3Fu) << 6) |
-                      (uint32_t)(s[3] & 0x3Fu);
-        if (cp >= 0x10000u && cp <= 0x10FFFFu) {
-            *consumed = 4;
-            return cp;
-        }
-    }
-    *consumed = 1;
-    return 0;
+    return airkey_utf8_next(s, len, consumed);
 }
 
 
@@ -1399,67 +1136,14 @@ static void type_alt_numpad_decimal(uint32_t value, bool leading_zero)
     release_alt_after_combo();
 }
 
-/* CRC-16/CCITT-FALSE (256 项 .rodata 查表法，较逐位计算提速 ~8 倍): poly=0x1021, init=0xFFFF */
-static const uint16_t s_crc16_table[256] = {
-    0x0000u, 0x1021u, 0x2042u, 0x3063u, 0x4084u, 0x50A5u, 0x60C6u, 0x70E7u,
-    0x8108u, 0x9129u, 0xA14Au, 0xB16Bu, 0xC18Cu, 0xD1ADu, 0xE1CEu, 0xF1EFu,
-    0x1231u, 0x0210u, 0x3273u, 0x2252u, 0x52B5u, 0x4294u, 0x72F7u, 0x62D6u,
-    0x9339u, 0x8318u, 0xB37Bu, 0xA35Au, 0xD3BDu, 0xC39Cu, 0xF3FFu, 0xE3DEu,
-    0x2462u, 0x3443u, 0x0420u, 0x1401u, 0x64E6u, 0x74C7u, 0x44A4u, 0x5485u,
-    0xA56Au, 0xB54Bu, 0x8528u, 0x9509u, 0xE5EEu, 0xF5CFu, 0xC5ACu, 0xD58Du,
-    0x3653u, 0x2672u, 0x1611u, 0x0630u, 0x76D7u, 0x66F6u, 0x5695u, 0x46B4u,
-    0xB75Bu, 0xA77Au, 0x9719u, 0x8738u, 0xF7DFu, 0xE7FEu, 0xD79Du, 0xC7BCu,
-    0x48C4u, 0x58E5u, 0x6886u, 0x78A7u, 0x0840u, 0x1861u, 0x2802u, 0x3823u,
-    0xC9CCu, 0xD9EDu, 0xE98Eu, 0xF9AFu, 0x8948u, 0x9969u, 0xA90Au, 0xB92Bu,
-    0x5AF5u, 0x4AD4u, 0x7AB7u, 0x6A96u, 0x1A71u, 0x0A50u, 0x3A33u, 0x2A12u,
-    0xDBFDu, 0xCBDCu, 0xFBBFu, 0xEB9Eu, 0x9B79u, 0x8B58u, 0xBB3Bu, 0xAB1Au,
-    0x6CA6u, 0x7C87u, 0x4CE4u, 0x5CC5u, 0x2C22u, 0x3C03u, 0x0C60u, 0x1C41u,
-    0xEDAEu, 0xFD8Fu, 0xCDECu, 0xDDCDu, 0xAD2Au, 0xBD0Bu, 0x8D68u, 0x9D49u,
-    0x7E97u, 0x6EB6u, 0x5ED5u, 0x4EF4u, 0x3E13u, 0x2E32u, 0x1E51u, 0x0E70u,
-    0xFF9Fu, 0xEFBEu, 0xDFDDu, 0xCFFCu, 0xBF1Bu, 0xAF3Au, 0x9F59u, 0x8F78u,
-    0x9188u, 0x81A9u, 0xB1CAu, 0xA1EBu, 0xD10Cu, 0xC12Du, 0xF14Eu, 0xE16Fu,
-    0x1080u, 0x00A1u, 0x30C2u, 0x20E3u, 0x5004u, 0x4025u, 0x7046u, 0x6067u,
-    0x83B9u, 0x9398u, 0xA3FBu, 0xB3DAu, 0xC33Du, 0xD31Cu, 0xE37Fu, 0xF35Eu,
-    0x02B1u, 0x1290u, 0x22F3u, 0x32D2u, 0x4235u, 0x5214u, 0x6277u, 0x7256u,
-    0xB5EAu, 0xA5CBu, 0x95A8u, 0x8589u, 0xF56Eu, 0xE54Fu, 0xD52Cu, 0xC50Du,
-    0x34E2u, 0x24C3u, 0x14A0u, 0x0481u, 0x7466u, 0x6447u, 0x5424u, 0x4405u,
-    0xA7DBu, 0xB7FAu, 0x8799u, 0x97B8u, 0xE75Fu, 0xF77Eu, 0xC71Du, 0xD73Cu,
-    0x26D3u, 0x36F2u, 0x0691u, 0x16B0u, 0x6657u, 0x7676u, 0x4615u, 0x5634u,
-    0xD94Cu, 0xC96Du, 0xF90Eu, 0xE92Fu, 0x99C8u, 0x89E9u, 0xB98Au, 0xA9ABu,
-    0x5844u, 0x4865u, 0x7806u, 0x6827u, 0x18C0u, 0x08E1u, 0x3882u, 0x28A3u,
-    0xCB7Du, 0xDB5Cu, 0xEB3Fu, 0xFB1Eu, 0x8BF9u, 0x9BD8u, 0xABBBu, 0xBB9Au,
-    0x4A75u, 0x5A54u, 0x6A37u, 0x7A16u, 0x0AF1u, 0x1AD0u, 0x2AB3u, 0x3A92u,
-    0xFD2Eu, 0xED0Fu, 0xDD6Cu, 0xCD4Du, 0xBDAAu, 0xAD8Bu, 0x9DE8u, 0x8DC9u,
-    0x7C26u, 0x6C07u, 0x5C64u, 0x4C45u, 0x3CA2u, 0x2C83u, 0x1CE0u, 0x0CC1u,
-    0xEF1Fu, 0xFF3Eu, 0xCF5Du, 0xDF7Cu, 0xAF9Bu, 0xBFBAu, 0x8FD9u, 0x9FF8u,
-    0x6E17u, 0x7E36u, 0x4E55u, 0x5E74u, 0x2E93u, 0x3EB2u, 0x0ED1u, 0x1EF0u,
-};
-
-static uint16_t crc16_ccitt(const uint8_t *data, size_t len)
+static inline uint16_t crc16_ccitt(const uint8_t *data, size_t len)
 {
-    uint16_t crc = 0xFFFFu;
-    for (size_t i = 0; i < len; i++) {
-        crc = (uint16_t)((crc << 8) ^ s_crc16_table[((crc >> 8) ^ data[i]) & 0xFFu]);
-    }
-    return crc;
+    return airkey_crc16_ccitt(data, len);
 }
 
 /* ---------- 跨平台纯键盘钩子协议（F19 + Base32(UTF-8 + CRC16-BE) + F20） ---------- */
 #define HOOK_CHUNK_MAX_UTF8 48u
 
-static uint8_t hook_b32_to_usage(uint8_t sym)
-{
-    /* RFC 4648 Base32: 0..25 -> 'a'..'z' (0x04..0x1D), 26..31 -> '2'..'7' (0x1F..0x24) */
-    if (sym < 26u) return (uint8_t)(KEY_A + sym);
-    return (uint8_t)(0x1Fu + (sym - 26u));
-}
-
-/*
- * 发送一帧纯键盘翻译钩子数据（Windows / macOS 通用）：
- *   - 全程不带 Shift/Alt/Ctrl/GUI 修饰键，不做 CapsLock Shift 反转；
- *   - 帧头 F19 (0x6E)，帧尾 F20 (0x6F)，跨 Windows/macOS 原生物理键码零冲突；
- *   - 中途遇急停直接中断不发 F20，PC 钩子自动超时丢弃残帧。
- */
 static void send_hook_utf8_chunk(const uint8_t *utf8, size_t len)
 {
     if (!utf8 || len == 0 || len > HOOK_CHUNK_MAX_UTF8 || s_stop_requested) return;
@@ -1468,28 +1152,18 @@ static void send_hook_utf8_chunk(const uint8_t *utf8, size_t len)
     uint16_t crc = crc16_ccitt(utf8, len);
     raw[len] = (uint8_t)((crc >> 8) & 0xFFu);
     raw[len + 1u] = (uint8_t)(crc & 0xFFu);
-    size_t raw_len = len + 2u;
+
+    uint8_t syms[96];
+    size_t sym_count = airkey_hook_base32_encode_syms(raw, len + 2u, syms, sizeof(syms));
+    if (sym_count == 0u) return;
 
     wait_after_alt_before_plain();
     s_prev_ascii_usage = 0;
     hid_press_ascii(0, KEY_F19);
     if (s_stop_requested || s_hid_failed) return;
 
-    uint32_t bit_buf = 0;
-    int bit_count = 0;
-    for (size_t i = 0; i < raw_len && !s_stop_requested && !s_hid_failed; i++) {
-        bit_buf = (bit_buf << 8) | raw[i];
-        bit_count += 8;
-        while (bit_count >= 5 && !s_stop_requested && !s_hid_failed) {
-            bit_count -= 5;
-            uint8_t sym = (uint8_t)((bit_buf >> bit_count) & 0x1Fu);
-            hid_press_ascii(0, hook_b32_to_usage(sym));
-        }
-        bit_buf &= (bit_count > 0) ? ((1u << bit_count) - 1u) : 0u;
-    }
-    if (bit_count > 0 && !s_stop_requested && !s_hid_failed) {
-        uint8_t sym = (uint8_t)((bit_buf << (5 - bit_count)) & 0x1Fu);
-        hid_press_ascii(0, hook_b32_to_usage(sym));
+    for (size_t i = 0; i < sym_count && !s_stop_requested && !s_hid_failed; i++) {
+        hid_press_ascii(0, airkey_hook_b32_to_usage(syms[i]));
     }
     if (s_stop_requested || s_hid_failed) return;
 
@@ -1500,46 +1174,14 @@ static void send_hook_utf8_chunk(const uint8_t *utf8, size_t len)
     }
 }
 
-static size_t encode_utf8_cp(uint32_t cp, uint8_t out[4])
+static inline size_t encode_utf8_cp(uint32_t cp, uint8_t out[4])
 {
-    if (cp == 0 || cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) return 0;
-    if (cp < 0x80u) {
-        out[0] = (uint8_t)cp;
-        return 1;
-    } else if (cp < 0x800u) {
-        out[0] = (uint8_t)(0xC0u | (cp >> 6));
-        out[1] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        return 2;
-    } else if (cp < 0x10000u) {
-        out[0] = (uint8_t)(0xE0u | (cp >> 12));
-        out[1] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-        out[2] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        return 3;
-    } else {
-        out[0] = (uint8_t)(0xF0u | (cp >> 18));
-        out[1] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
-        out[2] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-        out[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        return 4;
-    }
+    return airkey_encode_utf8_cp(cp, out);
 }
 
-static uint32_t gbk_clinical_fallback_cp(uint32_t cp)
+static inline uint32_t gbk_clinical_fallback_cp(uint32_t cp)
 {
-    /* 医院 GBK (CP936) 码表缺失的高频临床上下标与项目符号，安全降级为等效可显示字符防 HIS 乱码 */
-    switch (cp) {
-        case 0x2080u: return '0'; /* ₀ */
-        case 0x2081u: return '1'; /* ₁ */
-        case 0x2082u: return '2'; /* ₂ (如 SpO₂ / CO₂ / O₂) */
-        case 0x2083u: return '3'; /* ₃ */
-        case 0x2084u: return '4'; /* ₄ */
-        case 0x00B9u: return '1'; /* ¹ */
-        case 0x00B2u: return '2'; /* ² (如 kg/m²) */
-        case 0x00B3u: return '3'; /* ³ (如 cm³) */
-        case 0x2022u: return 0x00B7u; /* • -> · (GBK 0xA1A4) */
-        case 0x00A0u: return ' '; /* NBSP -> 普通空格 */
-        default: return 0;
-    }
+    return airkey_gbk_clinical_fallback_cp(cp);
 }
 
 static void type_codepoint(uint32_t cp)
@@ -1708,12 +1350,9 @@ static void handle_text_escaped(const char *payload)
     s_prev_ascii_usage = 0;
 }
 
-static void trim_trailing_spaces(char *s)
+static inline void trim_trailing_spaces(char *s)
 {
-    size_t n = strlen(s);
-    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t')) {
-        s[--n] = 0;
-    }
+    airkey_trim_trailing_spaces(s);
 }
 
 static void handle_command(char *line)
@@ -2001,18 +1640,9 @@ static void data_task(void *arg)
 }
 
 /* ---------- BLE GATT ---------- */
-static bool contains_stop_command(const uint8_t *data, size_t len)
+static inline bool contains_stop_command(const uint8_t *data, size_t len)
 {
-    /* 仅把独立的急停命令包（"STOP" / "\nSTOP\n" / "STOP \n" 等，忽略大小写与首尾空白）识别为插队急停 */
-    size_t s = 0;
-    size_t e = len;
-    while (s < e && (data[s] == '\n' || data[s] == '\r' || data[s] == ' ' || data[s] == '\t')) s++;
-    while (e > s && (data[e - 1] == '\n' || data[e - 1] == '\r' || data[e - 1] == ' ' || data[e - 1] == '\t')) e--;
-    if (e - s == 4 &&
-        strncasecmp((const char *)(data + s), "STOP", 4) == 0) {
-        return true;
-    }
-    return false;
+    return airkey_contains_stop_command(data, len);
 }
 
 /* NimBLE host 任务单线程回调，使用 static 静态缓冲避免占用 4KB host 栈 */
@@ -2393,14 +2023,9 @@ static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
 }
 
 /* ---------- 手机 -> 板子 -> PC 瞬发粘贴（Base64 接收 + Raw HID 0xCC 推送 + 硬件粘贴） ---------- */
-static int b64_char_val(char c)
+static inline int b64_char_val(char c)
 {
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return (c - 'a') + 26;
-    if (c >= '0' && c <= '9') return (c - '0') + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
+    return airkey_b64_char_val(c);
 }
 
 static void paste_reset_rx(void)
@@ -3214,9 +2839,7 @@ void app_main(void)
     }
 #endif
 
-#if RGB_LED_ENABLE
-    rgb_led_init();
-#endif
+    airkey_rgb_led_init();
 
     /* 1) USB HID 键盘（可选双接口 Vendor Raw HID） */
     usb_hid_init();
@@ -3230,6 +2853,7 @@ void app_main(void)
         ESP_LOGW(TAG, "PSRAM alloc failed, fallback to %d bytes", RX_BUF_FALLBACK);
     }
     if (!s_rb) { ESP_LOGE(TAG, "no mem for ring buffer"); return; }
+    airkey_rb_init(&s_rb_core, s_rb, s_rb_cap);
     s_rb_mtx = xSemaphoreCreateMutex();
     s_rx_sem = xSemaphoreCreateBinary();
     if (!s_rb_mtx || !s_rx_sem) { ESP_LOGE(TAG, "no mem for ring sync"); return; }
@@ -3266,13 +2890,12 @@ void app_main(void)
         ESP_LOGE(TAG, "create clip_tx failed");
     }
 #endif
-#if RGB_LED_ENABLE
-    if (s_led_strip) {
-        if (xTaskCreate(led_status_task, "led_status", 3072, NULL, 3, NULL) != pdPASS) {
-            ESP_LOGE(TAG, "create led_status failed");
-        }
-    }
-#endif
+    const airkey_led_status_hooks_t led_hooks = {
+        .is_typing = led_hook_is_typing,
+        .is_ble_connected = led_hook_is_ble_connected,
+        .is_usb_mounted = led_hook_is_usb_mounted,
+    };
+    airkey_rgb_led_start_task(&led_hooks);
 
 #if ENABLE_BIDIRECTIONAL_HID
     ESP_LOGI(TAG, "BRIDGE READY (BIDIR): %s | USB Keyboard+RawHID(0x%04X:0x%04X) + BLE(0x1234..0x1237) | buf=%u KB",

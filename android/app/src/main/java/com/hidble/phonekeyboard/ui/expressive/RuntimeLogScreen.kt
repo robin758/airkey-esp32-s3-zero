@@ -206,14 +206,7 @@ fun RuntimeLogScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     itemsIndexed(displayList, key = { _, e -> e.id }) { index, entry ->
-                        val topCorner = if (index == 0) 24.dp else 6.dp
-                        val bottomCorner = if (index == displayList.lastIndex) 24.dp else 6.dp
-                        val shape = RoundedCornerShape(
-                            topStart = topCorner,
-                            topEnd = topCorner,
-                            bottomStart = bottomCorner,
-                            bottomEnd = bottomCorner
-                        )
+                        val shape = segmentedCardShape(index, displayList.lastIndex, outerCorner = 24.dp)
                         val (lvBg, lvFg) = levelColors(entry.level, cs)
                         Surface(
                             modifier = Modifier.fillMaxWidth(),

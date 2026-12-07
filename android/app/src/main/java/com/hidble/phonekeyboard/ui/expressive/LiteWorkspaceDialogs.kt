@@ -129,10 +129,10 @@ fun LiteWorkspaceDialogsHost(
                     keyRollingEnabled = keyRollingEnabled,
                     postDeployUnicodeMode = if (isHookScript) com.hidble.phonekeyboard.TypingEngine.MODE_HOOK else null,
                     onPostDeployModeApplied = { nextMode ->
-                        if (opt.id == "win_hook" && nextMode == com.hidble.phonekeyboard.TypingEngine.MODE_HOOK) {
-                            onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
-                        }
-                        onSelectUnicodeMode(nextMode)
+                        vm.emitApplyUnicodeMode(
+                            mode = nextMode,
+                            rememberWinPreferred = (opt.id == "win_hook" && nextMode == com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
+                        )
                     },
                     onNotConnected = onOpenConnection,
                     onBeforeStart = {
@@ -144,7 +144,7 @@ fun LiteWorkspaceDialogsHost(
                         vm.showMinimalFullscreenEditor = false
                         onSwitchToTab(LiteTabs.INPUT)
                     },
-                    onToast = onShowToast
+                    onToast = vm::emitToast
                 )
             },
             onCopySource = { opt ->
@@ -407,8 +407,7 @@ fun LiteWorkspaceDialogsHost(
                         context = context,
                         patientId = activePatient.id,
                         deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
-                        groupId = newGroupId,
-                        onToast = onShowToast
+                        groupId = newGroupId
                     )
                 } else {
                     vm.expandedCourseGroupId = null
@@ -659,8 +658,7 @@ fun LiteWorkspaceDialogsHost(
                                 req.patientId,
                                 req.deptDiseaseLabel,
                                 req.group,
-                                req.targetBlock,
-                                onToast = onShowToast
+                                req.targetBlock
                             )
                         }) {
                             Text("覆盖重生成", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
@@ -684,7 +682,7 @@ fun LiteWorkspaceDialogsHost(
                     confirmButton = {
                         TextButton(onClick = {
                             vm.pendingAiFillConfirm = null
-                            vm.applyConflictAiBlockResult(context, req, onShowToast)
+                            vm.applyConflictAiBlockResult(context, req)
                         }) {
                             Text("采用 AI 结果", fontWeight = FontWeight.Bold)
                         }
@@ -726,8 +724,7 @@ fun LiteWorkspaceDialogsHost(
                                         req.deptDiseaseLabel,
                                         req.rawCapture,
                                         req.templates,
-                                        overwriteExisting = false,
-                                        onToast = onShowToast
+                                        overwriteExisting = false
                                     )
                                 is PendingAiFillConfirm.FirstCourseGenerate ->
                                     vm.executeFirstCourseAiGenerate(
@@ -736,8 +733,7 @@ fun LiteWorkspaceDialogsHost(
                                         req.deptDiseaseLabel,
                                         req.group,
                                         req.admissionSummary,
-                                        overwriteExisting = false,
-                                        onToast = onShowToast
+                                        overwriteExisting = false
                                     )
                                 else -> Unit
                             }
@@ -760,8 +756,7 @@ fun LiteWorkspaceDialogsHost(
                                             req.deptDiseaseLabel,
                                             req.rawCapture,
                                             req.templates,
-                                            overwriteExisting = true,
-                                            onToast = onShowToast
+                                            overwriteExisting = true
                                         )
                                     is PendingAiFillConfirm.FirstCourseGenerate ->
                                         vm.executeFirstCourseAiGenerate(
@@ -770,8 +765,7 @@ fun LiteWorkspaceDialogsHost(
                                             req.deptDiseaseLabel,
                                             req.group,
                                             req.admissionSummary,
-                                            overwriteExisting = true,
-                                            onToast = onShowToast
+                                            overwriteExisting = true
                                         )
                                     else -> Unit
                                 }
@@ -798,8 +792,7 @@ fun LiteWorkspaceDialogsHost(
                 TextButton(onClick = {
                     vm.confirmTemplateImport(
                         context,
-                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.COPY_AS_NEW,
-                        onShowToast
+                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.COPY_AS_NEW
                     )
                 }) {
                     Text("另存为副本", fontWeight = FontWeight.Bold)
@@ -813,8 +806,7 @@ fun LiteWorkspaceDialogsHost(
                     TextButton(onClick = {
                         vm.confirmTemplateImport(
                             context,
-                            com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE,
-                            onShowToast
+                            com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE
                         )
                     }) {
                         Text("覆盖同名", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)

@@ -33,7 +33,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+
+sealed interface WorkspaceUiEvent {
+    data class ShowToast(val message: String, val isLong: Boolean = false) : WorkspaceUiEvent
+    data class ApplyUnicodeMode(val mode: Int, val rememberWinPreferred: Boolean = false) : WorkspaceUiEvent
+}
 
 data class BatchAiScope(
     val patientId: String,
@@ -148,7 +155,18 @@ class LiteWorkspaceViewModel(
 
     private val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    private val _uiEvents = Channel<WorkspaceUiEvent>(Channel.BUFFERED)
+    val uiEvents = _uiEvents.receiveAsFlow()
+
     val outputController = OutputSessionController(vmScope)
+
+    fun emitToast(message: String, isLong: Boolean = false) {
+        _uiEvents.trySend(WorkspaceUiEvent.ShowToast(message, isLong))
+    }
+
+    fun emitApplyUnicodeMode(mode: Int, rememberWinPreferred: Boolean = false) {
+        _uiEvents.trySend(WorkspaceUiEvent.ApplyUnicodeMode(mode, rememberWinPreferred))
+    }
 
     // SAF 待导出临时文件路径（通过 SavedStateHandle 持久化，防止拉起系统文件选择器期间进程被杀导致静默留空文件）
     var pendingExportTemplatesPath: String?
@@ -252,7 +270,7 @@ class LiteWorkspaceViewModel(
     fun applyConflictAiBlockResult(
         context: Context,
         conflict: PendingAiFillConfirm.BlockConflict,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val latest = PatientNotesStore.state.value.patients
@@ -285,7 +303,7 @@ class LiteWorkspaceViewModel(
     fun confirmTemplateImport(
         context: Context,
         policy: TemplateImportConflictPolicy,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val preview = pendingTemplateImportPreview ?: return
         pendingTemplateImportPreview = null
@@ -411,7 +429,7 @@ class LiteWorkspaceViewModel(
     fun startQuickAiPolish(
         context: Context,
         rawText: String,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiPolishing) return
         val app = context.applicationContext
@@ -448,7 +466,7 @@ class LiteWorkspaceViewModel(
         }
     }
 
-    fun undoQuickAiPolish(onToast: (String, Boolean) -> Unit) {
+    fun undoQuickAiPolish(onToast: (String, Boolean) -> Unit = ::emitToast) {
         val old = preQuickAiBackup ?: return
         textValue = TextFieldValue(old, TextRange(old.length))
         preQuickAiBackup = null
@@ -478,7 +496,7 @@ class LiteWorkspaceViewModel(
         dischargeRecordContext: String = "",
         hasDischargeCourse: Boolean = false,
         courseTitle: String = "",
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiPolishing) return
         if (isPatientAiBusy(patientId)) {
@@ -595,7 +613,7 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         disease: DiseaseNode,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
             onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
@@ -635,7 +653,7 @@ class LiteWorkspaceViewModel(
         rawCapture: String,
         templates: List<BlockTemplateNode>,
         overwriteExisting: Boolean,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
@@ -692,7 +710,7 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
             onToast("当前患者已有 AI 任务在进行中，请稍候或先取消", false)
@@ -738,7 +756,7 @@ class LiteWorkspaceViewModel(
         group: CourseNoteGroup,
         admissionSummary: String,
         overwriteExisting: Boolean,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
@@ -810,7 +828,7 @@ class LiteWorkspaceViewModel(
         patient: PatientRecord,
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (group.stage == RecordStage.COURSE) {
             requestFirstCourseAiGenerate(context, patient, deptDiseaseLabel, group, onToast)
@@ -870,7 +888,7 @@ class LiteWorkspaceViewModel(
         patientId: String,
         deptDiseaseLabel: String,
         groupId: String,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patientId)) return
         val app = context.applicationContext
@@ -907,7 +925,7 @@ class LiteWorkspaceViewModel(
         deptDiseaseLabel: String,
         group: CourseNoteGroup,
         targetBlock: PatientBlock,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
@@ -1020,7 +1038,7 @@ class LiteWorkspaceViewModel(
         aiBatchBusyScope = null
     }
 
-    fun undoBatchAi(context: Context, onToast: (String, Boolean) -> Unit) {
+    fun undoBatchAi(context: Context, onToast: (String, Boolean) -> Unit = ::emitToast) {
         val patch = batchUndoPatch ?: return
         PatientNotesStore.applyBatchUndoPatch(context.applicationContext, patch)
         batchUndoPatch = null
@@ -1034,7 +1052,7 @@ class LiteWorkspaceViewModel(
         aiPolishTargetPatientId = null
     }
 
-    fun undoAiPolish(context: Context, onToast: (String, Boolean) -> Unit) {
+    fun undoAiPolish(context: Context, onToast: (String, Boolean) -> Unit = ::emitToast) {
         val backup = preAiBackup ?: return
         val (target, oldText) = backup
         PatientNotesStore.updateBlock(
@@ -1050,7 +1068,7 @@ class LiteWorkspaceViewModel(
 
     fun testAiConnection(
         draftConfig: AiPolishConfig,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         aiTestJob?.cancel()
         aiTestingConnection = true
@@ -1078,7 +1096,7 @@ class LiteWorkspaceViewModel(
         context: Context,
         baseUrl: String,
         apiKey: String,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
         val app = context.applicationContext
         aiFetchModelsJob?.cancel()

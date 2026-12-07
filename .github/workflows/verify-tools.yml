@@ -7,6 +7,18 @@ on:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/offline_templates/**'
+      - 'scripts/build_zero.sh'
+      - 'scripts/flash_zero.sh'
+      - 'android/app/src/main/assets/pc_scripts/**'
+      - '.github/workflows/verify-tools.yml'
+  pull_request:
+    branches: [ main, 'feat/**' ]
+    paths:
+      - 'tools/**'
+      - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/offline_templates/**'
+      - 'scripts/build_zero.sh'
+      - 'scripts/flash_zero.sh'
       - 'android/app/src/main/assets/pc_scripts/**'
       - '.github/workflows/verify-tools.yml'
   workflow_dispatch:
@@ -19,7 +31,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Run full Airkey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
         shell: cmd
@@ -190,7 +202,36 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Verify offline bootstrap generator sync & shell scripts
+        run: |
+          set -euo pipefail
+          python3 scripts/gen_android_bootstrap_assets.py --check
+          bash -n scripts/build_zero.sh scripts/flash_zero.sh tools/web/serve.sh
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning scripts/build_zero.sh scripts/flash_zero.sh tools/web/serve.sh
+          fi
+
+      - name: Simulate macOS blank-terminal Heredoc auto-deploy into Downloads
+        run: |
+          set -euo pipefail
+          FAKE_HOME="$(mktemp -d)"
+          trap 'rm -rf "$FAKE_HOME"' EXIT
+          for pair in \
+            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
+            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do
+            IFS=: read -r boot target tpl <<< "$pair"
+            {
+              printf 'd="$HOME/Downloads"; f="$d/%s"; o="$d/%s"\n' "$boot" "$target"
+              printf 'mkdir -p "$d" && cat << '\''EOF_AK'\'' >| "$f" && bash "$f" --extract-only && rm -f "$f" && test -f "$o"\n'
+              cat "android/app/src/main/assets/pc_scripts/$boot"
+              printf '\nEOF_AK\n'
+            } | HOME="$FAKE_HOME" bash -euo pipefail
+            test ! -e "$FAKE_HOME/Downloads/$boot"
+            cmp -s "$FAKE_HOME/Downloads/$target" "scripts/offline_templates/$tpl"
+            echo "[OK] macOS Heredoc auto-deploy verified byte-for-byte -> Downloads/$target"
+          done
 
       - name: Run full Airkey_Clipboard_Mac.command --self-test
         run: ./tools/macos/Airkey_Clipboard_Mac.command --self-test

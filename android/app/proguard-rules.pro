@@ -1,7 +1,8 @@
 # Airkey BLE HID Keyboard ProGuard / R8 Rules
 -keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
-# 允许 R8 裁剪应用内死代码，同时保留 ViewModel 构造器、枚举、蓝牙与协程相关类
+# 允许 R8 裁剪应用与依赖库死代码（kotlinx-coroutines 自带 consumer rules）
+# 仅显式保留 ViewModel 构造器与业务枚举反射入口
 -keep class * extends androidx.lifecycle.ViewModel {
     <init>(...);
 }
@@ -9,5 +10,3 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
--keep class android.bluetooth.** { *; }
--keep class kotlinx.coroutines.** { *; }

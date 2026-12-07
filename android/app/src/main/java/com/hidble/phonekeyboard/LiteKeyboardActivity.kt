@@ -353,6 +353,21 @@ class LiteKeyboardActivity : AppCompatActivity() {
             val aiConfig by AiPolishStore.config.collectAsStateWithLifecycle()
             val aiKeyStoreWarning by AiPolishStore.keyStoreWarning.collectAsStateWithLifecycle()
 
+            LaunchedEffect(vm) {
+                vm.uiEvents.collect { event ->
+                    when (event) {
+                        is WorkspaceUiEvent.ShowToast -> showToast(event.message, event.isLong)
+                        is WorkspaceUiEvent.ApplyUnicodeMode -> {
+                            if (event.rememberWinPreferred) {
+                                PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, event.mode)
+                                lastAutoAppliedOs = "WIN"
+                            }
+                            applyUnicodeMode(event.mode)
+                        }
+                    }
+                }
+            }
+
             LaunchedEffect(vm.textValue.text) {
                 delay(350L)
                 PcClipboardStore.setMinimalDraft(this@LiteKeyboardActivity, vm.textValue.text)
@@ -510,9 +525,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onOpenConnection = { openConnectionActivity() },
                                         onOpenQuickModeSheet = { vm.showQuickModeSheet = true },
                                         onOpenFullscreenEditor = { vm.showMinimalFullscreenEditor = true },
-                                        onAiPolish = { vm.startQuickAiPolish(this@LiteKeyboardActivity, vm.textValue.text, showToast) },
+                                        onAiPolish = { vm.startQuickAiPolish(this@LiteKeyboardActivity, vm.textValue.text) },
                                         onCancelAiPolish = { vm.cancelAiPolish() },
-                                        onUndoAiPolish = { vm.undoQuickAiPolish(showToast) },
+                                        onUndoAiPolish = { vm.undoQuickAiPolish() },
                                         onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
                                         onDismissAiError = { vm.dismissAiPolishError() },
                                         onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
@@ -599,8 +614,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                                     context = this@LiteKeyboardActivity,
                                                     patient = activePatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
-                                                    disease = activeDisease,
-                                                    onToast = showToast
+                                                    disease = activeDisease
                                                 )
                                             }
                                         },
@@ -610,13 +624,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                                     context = this@LiteKeyboardActivity,
                                                     patient = activePatient,
                                                     deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
-                                                    group = grp,
-                                                    onToast = showToast
+                                                    group = grp
                                                 )
                                             }
                                         },
                                         onCancelBatchAi = { vm.cancelBatchAi() },
-                                        onUndoBatchAi = { vm.undoBatchAi(this@LiteKeyboardActivity, showToast) },
+                                        onUndoBatchAi = { vm.undoBatchAi(this@LiteKeyboardActivity) },
                                         onDismissBatchAiError = { vm.dismissBatchAiError() },
                                         onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
                                         onToggleCourseExpand = { gid ->
@@ -821,7 +834,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
                                         onOpenConnection = { openConnectionActivity() },
                                         onRunDiagnostics = {
-                                            vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, showToast)
+                                            vm.outputController.runBoardDiagnostics(this@LiteKeyboardActivity, vm::emitToast)
                                         },
                                         onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
                                         onSelectUnicodeMode = { mode ->
@@ -1022,12 +1035,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         recentCoursesContext = aiPayload.recentCoursesContext,
                                         dischargeRecordContext = aiPayload.dischargeRecordContext,
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
-                                        courseTitle = latestBlock.courseTitle,
-                                        onToast = showToast
+                                        courseTitle = latestBlock.courseTitle
                                     )
                                 },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
-                                onUndoAiPolish = { vm.undoAiPolish(this@LiteKeyboardActivity, showToast) },
+                                onUndoAiPolish = { vm.undoAiPolish(this@LiteKeyboardActivity) },
                                 onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                 onDismissAiError = { vm.dismissAiPolishError() },
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
@@ -1160,9 +1172,9 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 aiPolishing = vm.aiPolishing,
                                 aiError = vm.quickAiError(),
                                 canUndoAiPolish = vm.preQuickAiBackup != null,
-                                onAiPolish = { draft -> vm.startQuickAiPolish(this@LiteKeyboardActivity, draft, showToast) },
+                                onAiPolish = { draft -> vm.startQuickAiPolish(this@LiteKeyboardActivity, draft) },
                                 onCancelAiPolish = { vm.cancelAiPolish() },
-                                onUndoAiPolish = { vm.undoQuickAiPolish(showToast) },
+                                onUndoAiPolish = { vm.undoQuickAiPolish() },
                                 onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                 onDismissAiError = { vm.dismissAiPolishError() },
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
@@ -1215,10 +1227,10 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                 testStatus = vm.aiTestStatus,
                                 initialExpandedSceneId = vm.aiSettingsInitialSceneId,
                                 onFetchModels = { url, key ->
-                                    vm.fetchAiModels(this@LiteKeyboardActivity, url, key, showToast)
+                                    vm.fetchAiModels(this@LiteKeyboardActivity, url, key)
                                 },
                                 onTestConnection = { draftCfg ->
-                                    vm.testAiConnection(draftCfg, showToast)
+                                    vm.testAiConnection(draftCfg)
                                 },
                                 onSave = { savedCfg ->
                                     val ok = AiPolishStore.save(this@LiteKeyboardActivity, savedCfg)
@@ -1744,7 +1756,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             singleLineSafeEnabled = singleLineSafeEnabled,
             fallbackDeviceName = rememberedDevice?.name,
             onNotConnected = { openConnectionActivity() },
-            onToast = showToast
+            onToast = vm::emitToast
         )
     }
 

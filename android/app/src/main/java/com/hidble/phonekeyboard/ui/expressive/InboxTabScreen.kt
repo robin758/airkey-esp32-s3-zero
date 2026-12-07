@@ -296,14 +296,7 @@ fun InboxTabScreen(
 
                 val rest = items.drop(1)
                 itemsIndexed(rest, key = { _, it -> it.id }) { index, item ->
-                    val topCorner = if (index == 0) 26.dp else 6.dp
-                    val bottomCorner = if (index == rest.lastIndex) 26.dp else 6.dp
-                    val cardShape = RoundedCornerShape(
-                        topStart = topCorner,
-                        topEnd = topCorner,
-                        bottomStart = bottomCorner,
-                        bottomEnd = bottomCorner
-                    )
+                    val cardShape = segmentedCardShape(index, rest.lastIndex, outerCorner = 26.dp)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -1,0 +1,61 @@
+#ifndef AIRKEY_PROTOCOL_CORE_H
+#define AIRKEY_PROTOCOL_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * 100% 平台无关的纯 C99 协议核心模块：
+ *  - CRC-16/CCITT-FALSE（256 项查表，与 Android / Win / Mac / WebHID 严格一致）
+ *  - 严格无符号整数解析（拒绝符号、后缀垃圾、空串与 uint32 溢出）
+ *  - 严格 UTF-8 编解码（过滤过长编码、代理对 D800..DFFF 与超界码点）
+ *  - 临床高频上下标 GBK 降级映射
+ *  - RFC 4648 Base32 编码（F19/F20 翻译钩子协议）与 Base64 字符解码
+ *  - 整包原子写入环形缓冲（空间不足全包拒收，杜绝半截命令污染行边界）
+ */
+
+typedef struct {
+    uint8_t *buf;
+    size_t cap;
+    size_t head;
+    size_t tail;
+} airkey_rb_t;
+
+void airkey_rb_init(airkey_rb_t *rb, uint8_t *backing, size_t cap);
+void airkey_rb_clear(airkey_rb_t *rb);
+size_t airkey_rb_free(const airkey_rb_t *rb);
+size_t airkey_rb_used(const airkey_rb_t *rb);
+/** 原子整包入队：仅当剩余空间 >= len 时全部写入并返回 len，否则返回 0 不写入任何字节 */
+size_t airkey_rb_push_atomic(airkey_rb_t *rb, const uint8_t *data, size_t len);
+bool airkey_rb_pop(airkey_rb_t *rb, uint8_t *out);
+
+uint16_t airkey_crc16_ccitt(const uint8_t *data, size_t len);
+
+bool airkey_parse_uint_strict(const char *s, int base, uint32_t *out);
+
+uint32_t airkey_utf8_next(const uint8_t *s, size_t len, size_t *consumed);
+size_t airkey_encode_utf8_cp(uint32_t cp, uint8_t out[4]);
+uint32_t airkey_gbk_clinical_fallback_cp(uint32_t cp);
+
+/** 将 data[0..len) 编码为 RFC 4648 Base32 符号索引序列（0..31），返回输出符号数（缓冲区不足返回 0） */
+size_t airkey_hook_base32_encode_syms(const uint8_t *data, size_t len, uint8_t *out_syms, size_t out_cap);
+/** 将 5-bit Base32 符号（0..31）映射为标准 USB HID Usage（'a'..'z'=0x04..0x1D, '2'..'7'=0x1F..0x24） */
+uint8_t airkey_hook_b32_to_usage(uint8_t sym);
+
+int airkey_b64_char_val(char c);
+/** 解码一段单行 Base64（忽略空白，拒绝非法字符/非法长度/溢出），成功返回 true 并写入 *out_len */
+bool airkey_b64_decode(const char *b64, uint8_t *out, size_t out_cap, size_t *out_len);
+
+bool airkey_contains_stop_command(const uint8_t *data, size_t len);
+void airkey_trim_trailing_spaces(char *s);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* AIRKEY_PROTOCOL_CORE_H */

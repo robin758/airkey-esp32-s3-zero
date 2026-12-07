@@ -423,14 +423,7 @@ fun PatientsTabScreen(
             itemsIndexed(filtered, key = { _, p -> p.id }) { index, patient ->
                 val isCurrent = patient.id == activePatientId
                 val (deptName, disName) = resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
-                val topCorner = if (index == 0) 28.dp else 6.dp
-                val bottomCorner = if (index == filtered.lastIndex) 28.dp else 6.dp
-                val cardShape = RoundedCornerShape(
-                    topStart = topCorner,
-                    topEnd = topCorner,
-                    bottomStart = bottomCorner,
-                    bottomEnd = bottomCorner
-                )
+                val cardShape = segmentedCardShape(index, filtered.lastIndex, outerCorner = 28.dp)
                 val accent = patientAvatarAccents[index % patientAvatarAccents.size]
                 val (avatarBg, avatarFg) = expressiveTonalPair(accent)
 
@@ -1051,14 +1044,7 @@ fun PatientDetailScreen(
                 }
             } else {
                 itemsIndexed(visibleBlocks, key = { _, b -> b.id }) { index, block ->
-                    val topCorner = if (index == 0) 28.dp else 6.dp
-                    val bottomCorner = if (index == visibleBlocks.lastIndex) 28.dp else 6.dp
-                    val shape = RoundedCornerShape(
-                        topStart = topCorner,
-                        topEnd = topCorner,
-                        bottomStart = bottomCorner,
-                        bottomEnd = bottomCorner
-                    )
+                    val shape = segmentedCardShape(index, visibleBlocks.lastIndex, outerCorner = 28.dp)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = shape,

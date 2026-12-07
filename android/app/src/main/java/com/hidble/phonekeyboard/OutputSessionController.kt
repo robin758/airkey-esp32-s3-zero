@@ -40,6 +40,79 @@ class OutputSessionController(
         private const val BOARD_BATCH_SAFE_UTF8_BYTES = 48
         private val SAFE_DEPLOY_FILENAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
         private const val WIN_CMD_STAGE_PAUSE_MS = 3200L
+
+        internal fun isSafeDeployFileName(name: String): Boolean =
+            SAFE_DEPLOY_FILENAME_REGEX.matches(name) && !name.contains("..") && name != "."
+
+        /** 将纯文本转为固件 TEXTN: 转义载荷（仅转义 \\ / \n / \t，UTF-8 中文零膨胀） */
+        internal fun escapeForTextN(raw: String): String {
+            val sb = StringBuilder(raw.length + 8)
+            for (i in raw.indices) {
+                when (val ch = raw[i]) {
+                    '\\' -> sb.append("\\\\")
+                    '\n' -> sb.append("\\n")
+                    '\t' -> sb.append("\\t")
+                    '\r' -> {}
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        /**
+         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与纯 Base64 载荷，生成空白 cmd 免手敲两阶段指令：
+         * - stage1：12 行短 cmd set + powershell ReadLine() 接收器；
+         * - stage2：纯 Base64 行 + EOF_AK（无临时 Deploy_*.bat 文件，直接落盘 %USERPROFILE%\Downloads 并弹出资源管理器定位）。
+         */
+        internal fun buildWinCmdAutoDeployPlan(
+            scriptLines: List<String>,
+            restoredFileName: String
+        ): Pair<List<String>, List<String>>? {
+            if (!isSafeDeployFileName(restoredFileName)) return null
+            val hashLine = scriptLines.firstOrNull { it.startsWith("set \"H=") && it.endsWith("\"") } ?: return null
+            val sha256 = hashLine.removePrefix("set \"H=").removeSuffix("\"").trim()
+            if (sha256.length != 64 || !sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+            val markerIdx = scriptLines.indexOf("---AKB64---")
+            if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
+            val b64Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+            if (b64Lines.isEmpty()) return null
+            if (b64Lines.any { it.trim() == "EOF_AK" }) return null
+
+            val stage1 = listOf(
+                "set \"D=%USERPROFILE%\\Downloads\"",
+                "set \"O=%D%\\$restoredFileName\"",
+                "set \"H=$sha256\"",
+                "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim() -ne 'EOF_AK'){\$b+=\$x.Trim()};\"",
+                "set \"P=%P%\$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String(\$b));\"",
+                "set \"P=%P%\$cm=[IO.Compression.CompressionMode]0;\$ds=New-Object IO.Compression.DeflateStream(\$ms,\$cm);\"",
+                "set \"P=%P%\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
+                "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
+                "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
+                "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)\"",
+                "set \"P=%P%}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
+                "powershell -NoP -Ep Bypass -C \"%P%\""
+            )
+            val stage2 = buildList(b64Lines.size + 1) {
+                addAll(b64Lines)
+                add("EOF_AK")
+            }
+            return stage1 to stage2
+        }
+
+        internal fun buildMacHeredocAutoDeployLines(
+            scriptLines: List<String>,
+            targetFileName: String,
+            finalName: String
+        ): List<String>? {
+            if (!isSafeDeployFileName(targetFileName) || !isSafeDeployFileName(finalName)) return null
+            if (scriptLines.any { it.trim() == "EOF_AK" }) return null
+            return buildList(scriptLines.size + 3) {
+                add("d=\"\$HOME/Downloads\"; f=\"\$d/$targetFileName\"; o=\"\$d/$finalName\"")
+                add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
+                addAll(scriptLines)
+                add("EOF_AK")
+            }
+        }
     }
 
     var outputProgress by mutableStateOf(OutputProgressState())
@@ -474,8 +547,8 @@ class OutputSessionController(
         val scriptLines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
         val restoredFile = option.restoredFileName
         val finalName = restoredFile ?: option.targetFileName
-        if (!SAFE_DEPLOY_FILENAME_REGEX.matches(option.targetFileName) ||
-            !SAFE_DEPLOY_FILENAME_REGEX.matches(finalName)
+        if (!isSafeDeployFileName(option.targetFileName) ||
+            !isSafeDeployFileName(finalName)
         ) {
             onToast("离线脚本文件名校验失败，已中止部署", true)
             return false
@@ -489,16 +562,12 @@ class OutputSessionController(
         val stagePauseMs: Long
         when (option.autoDeployMode) {
             OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
-                if (scriptLines.any { it.trim() == "EOF_AK" }) {
-                    onToast("离线脚本包含保留结束标记，已中止自动部署", true)
+                val macLines = buildMacHeredocAutoDeployLines(scriptLines, option.targetFileName, finalName)
+                if (macLines == null) {
+                    onToast("离线脚本包含保留结束标记或非法文件名，已中止自动部署", true)
                     return false
                 }
-                stage1Lines = buildList(scriptLines.size + 3) {
-                    add("d=\"\$HOME/Downloads\"; f=\"\$d/${option.targetFileName}\"; o=\"\$d/$finalName\"")
-                    add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
-                    addAll(scriptLines)
-                    add("EOF_AK")
-                }
+                stage1Lines = macLines
                 stage2Lines = emptyList()
                 stagePauseMs = 0L
             }
@@ -772,59 +841,6 @@ class OutputSessionController(
         }
     }
 
-    /** 将纯文本转为固件 TEXTN: 转义载荷（仅转义 \\ / \n / \t，UTF-8 中文零膨胀） */
-    private fun escapeForTextN(raw: String): String {
-        val sb = StringBuilder(raw.length + 8)
-        for (i in raw.indices) {
-            when (val ch = raw[i]) {
-                '\\' -> sb.append("\\\\")
-                '\n' -> sb.append("\\n")
-                '\t' -> sb.append("\\t")
-                '\r' -> {}
-                else -> sb.append(ch)
-            }
-        }
-        return sb.toString()
-    }
-
-    /**
-     * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与纯 Base64 载荷，生成空白 cmd 免手敲两阶段指令：
-     * - stage1：12 行短 cmd set + powershell ReadLine() 接收器；
-     * - stage2：纯 Base64 行 + EOF_AK（无临时 Deploy_*.bat 文件，直接落盘 %USERPROFILE%\Downloads 并弹出资源管理器定位）。
-     */
-    private fun buildWinCmdAutoDeployPlan(
-        scriptLines: List<String>,
-        restoredFileName: String
-    ): Pair<List<String>, List<String>>? {
-        val hashLine = scriptLines.firstOrNull { it.startsWith("set \"H=") && it.endsWith("\"") } ?: return null
-        val sha256 = hashLine.removePrefix("set \"H=").removeSuffix("\"").trim()
-        if (sha256.length != 64) return null
-        val markerIdx = scriptLines.indexOf("---AKB64---")
-        if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
-        val b64Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
-        if (b64Lines.isEmpty()) return null
-
-        val stage1 = listOf(
-            "set \"D=%USERPROFILE%\\Downloads\"",
-            "set \"O=%D%\\$restoredFileName\"",
-            "set \"H=$sha256\"",
-            "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim() -ne 'EOF_AK'){\$b+=\$x.Trim()};\"",
-            "set \"P=%P%\$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String(\$b));\"",
-            "set \"P=%P%\$cm=[IO.Compression.CompressionMode]0;\$ds=New-Object IO.Compression.DeflateStream(\$ms,\$cm);\"",
-            "set \"P=%P%\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
-            "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
-            "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
-            "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)\"",
-            "set \"P=%P%}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
-            "powershell -NoP -Ep Bypass -C \"%P%\""
-        )
-        val stage2 = buildList(b64Lines.size + 1) {
-            addAll(b64Lines)
-            add("EOF_AK")
-        }
-        return stage1 to stage2
-    }
-
     private suspend fun sendOfflineLinesPhoneHid(
         lines: List<String>,
         sentOffset: Int,
@@ -1055,7 +1071,7 @@ class OutputSessionController(
         }.getOrDefault(fallback)
     }
 
-    private fun parseDebugReport(raw: String): DebugReportState {
+    internal fun parseDebugReport(raw: String): DebugReportState {
         val body = raw.removePrefix("DBG:").trim()
         val kv = linkedMapOf<String, String>()
         body.split(' ').forEach { token ->

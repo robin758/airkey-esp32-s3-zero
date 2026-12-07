@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "bridge.c" "gbk_table.c"
+    SRCS "bridge.c" "gbk_table.c" "protocol_core.c" "rgb_led.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES nvs_flash bt driver
 )

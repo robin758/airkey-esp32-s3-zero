@@ -942,52 +942,11 @@ private fun ImmersiveTextEditorCore(
                         }
                     }
                 } else if (aiError != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.errorContainer.copy(alpha = 0.55f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = aiError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "去配置",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = cs.primary,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        onDismissAiError()
-                                        onOpenAiSettings(aiRuleSceneId)
-                                    }
-                                    .padding(horizontal = 6.dp, vertical = 3.dp)
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable { onDismissAiError() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = "关闭提示",
-                                    tint = cs.onErrorContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
+                    AiInlineErrorBanner(
+                        errorMessage = aiError,
+                        onOpenSettings = { onOpenAiSettings(aiRuleSceneId) },
+                        onDismiss = onDismissAiError
+                    )
                 } else if (canUndoAiPolish) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
