@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
-> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-07 同步：现已进一步模块化拆分为 `bridge.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c`，并新增 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 单测）
-> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）、P2（第 6–8 项）及 2026-12-07 全栈深度审查整改（Raw HID 应答独立队列/任务解耦、BLE 连接代数防串扰、C11 原子环形缓冲与自旋锁、256 项查表 CRC-16、Windows 初始 LED 保留等）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（Commit `0947515` / Run `47734575244`，其中 `bidirectional_hid` 已刷入真机 ESP32-S3-Zero 并实测医院 Windows 双向秒贴与 GBK+`ASCII_ALT=1` 畅通；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
+> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-08 同步：现已进一步模块化拆分为 `bridge.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c`，并新增 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 门禁单测）
+> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）、P2（第 6–8 项）、2026-12-07 全栈深度审查整改及 2026-12-08 Phase 1+2 深度加固（`host-unit-tests` 强门禁阻塞构建、环形缓冲批量 `memcpy`、行首 `STOP` 严检、原子 `s_stop_seq` 与钩子急停补发 `F20`、低 MTU=23 通知拆分、`tud_mount/umount` KVM 重置、24.85 天 tick 回绕修复、GPIO0 下降沿中断唤醒与 `rgb_led` 任务通知休眠等）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（最新固件 Commit `dfc2200` / Run `47873596786`，`bidirectional_hid` 已刷入真机 ESP32-S3-Zero 并完成 `-- verify OK` 与 macOS `Airkey Dual HID` / `--ping` 握手验证；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
 
 ---
 
