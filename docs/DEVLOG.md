@@ -5,6 +5,24 @@
 
 ---
 
+## 2026-12-08（续）｜AI 按键升级 Material 3 分裂按钮全端统一与设置页角落按日期开发摘要（Commit `122a2ae` / `v4.10.0`）
+
+- **真机截图反馈与痛点定位**：
+  - 真机切换到「手机 AI 接力」模式后，极简首页、沉浸输入与单块编辑页底部三按钮（`[📱 接力...] + [📱] + [发送]`）因 `OrionActionButton` 默认 `24dp` 宽水平内边距与 `56dp` 独立圆钮挤占导致文字被截成 `接...` / `接力...`，且左右两个 AI 按钮同为 `PhoneAndroid` 图标难以区分；同时编辑页键盘收起态上方快捷栏还存在第 3 枚重复的 `📱 手机AI` 胶囊，入院拆块与病程/评估/沟通横幅也存在同样双手机图标撞车；
+  - 另需在设置页角落提供一个安静、精简的按日期开发摘要入口，方便随时回看演进记录。
+- **核心实现变更**：
+  1. **Material 3 分裂按钮全端统一（`ExpressiveComponents.kt` / `KeyboardTabScreen.kt` / `BlockEditorScreen.kt` / `BlockWorkspaceScreen.kt` / `ExternalAiRelaySheets.kt`）**：
+     - 新增 `OrionAiSplitActionButton`（56dp 高度，与 `OrionActionButton` 严格对齐：`28dp` 外圆角 + `6dp` 内圆角 + `2dp` 分割缝 + `38dp` 窄尾翼 `▾`）、`OrionCompactAiSplitButton`（34dp 紧凑版）与 `resolveSplitAiButtonLabel()`：接力模式去除冗余 `接力·` 前缀直显简短目标名（`GPT` / `Gemini` / `DeepSeek` / `豆包` / `选 AI` / `分享`），API 模式超长场景文案自动收敛为 `AI 润色` / `AI 生成`（编辑器顶部 AI 规则提示条保持完整规则名不变）；左主区单点执行默认 AI、长按或点击右尾翼 `▾` 弹出 AI 切换/手机接力选择面板（`ExternalAiAppPickerSheet` 已配 API 时标题同步切换为「切换 AI / 手机接力」）；
+     - 极简输入首页、沉浸/单块编辑页底部全面改为「AI 分裂按钮 + 发送到电脑」双主区布局（同步开放 `OrionActionButton` 可选 `contentPadding` 收紧至 `16dp`）；编辑页键盘收起态移除上方重复的 `手机AI` 胶囊，键盘弹起单行工具栏同步区分图标（接力模式下辅助切换胶囊改为 `SyncAlt` + `换AI`）；入院拆块与病程/评估/沟通横幅同步换用 `OrionCompactAiSplitButton`，彻底消除全端双手机图标撞车。
+  2. **设置页角落按日期开发摘要（`DevlogDigestSheet.kt` / `SettingsTabScreen.kt` / `LiteWorkspaceViewModel.kt` / `LiteKeyboardActivity.kt` / `LiteWorkspaceDialogs.kt`）**：
+     - 新增纯离线 `DevlogDigestSheet.kt` 与 `AirkeyDevlogDigests`（按日期倒序精简汇总 `2026-12-01` 至 `2026-12-08` 共 7 个开发日里程碑）；
+     - 在 `SettingsTabScreen` 首页右下角新增低调入口 `Airkey v4.10.0 · 开发摘要 ›`，同时将右上角版本号胶囊设为可点触发；`LiteWorkspaceViewModel.showDevlogDigestSheet` 纳入 `hasActiveModalOverlay` 确保抽屉弹出时像素宠物自动暂停隐藏。
+  3. **单测与语义化升版**：新增 `AiSplitAndDevlogTest.kt`（9 组 JVM 单元测试覆盖分裂按钮标签收敛与开发摘要日期倒序完整性校验）；按新增特性递增 `android/app/build.gradle` 至 `versionName "4.10.0"` / `versionCode 40063`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `122a2ae`，Run `47966993430`，3m49s）：离线脚本与像素精灵图双 `--check` + 9 组 JVM 单元测试 + R8 打包一次全绿，产出 `Airkey-Bidirectional-v4.10.0.apk`（`versionCode 40063`，6,089,416 B / ~5.8 MB，SHA-256 `2aeb0cbc258c6b4d8a9d034e69ab80a283bcc8e36cfedb8e64993169e943bd8e`），已拉回本机 `dist/airkey-bidirectional-apk/` 完成 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK` 并确认 4 份离线脚本与双宠物图集完整入包（固件沿用 `dfc2200` Run `47873596786`，PC 脚本沿用 `1883942` Run `47872763448`；待真机装包复测按钮视觉与开发摘要抽屉）。
+
+---
+
 ## 2026-12-08｜全栈审阅优化与 Phase 1+2 深度加固（固件 + Android + PC 工具 + CI 门禁）（Commits `1883942`..`c171d52` / `v4.9.1`）
 
 - **背景与范围**：
