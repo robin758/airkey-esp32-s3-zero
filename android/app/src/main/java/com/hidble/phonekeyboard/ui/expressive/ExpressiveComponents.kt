@@ -11,9 +11,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -45,11 +49,14 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -541,10 +548,12 @@ fun OrionActionButton(
     enabled: Boolean = true,
     tonal: Boolean = false,
     loading: Boolean = false,
-    colors: ButtonColors? = null
+    colors: ButtonColors? = null,
+    contentPadding: PaddingValues? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val h = ButtonDefaults.MediumContainerHeight
+    val resolvedPadding = contentPadding ?: ButtonDefaults.contentPaddingFor(h)
     val content: @Composable RowScope.() -> Unit = {
         if (loading) {
             LoadingIndicator(
@@ -565,6 +574,7 @@ fun OrionActionButton(
             text = text,
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -580,7 +590,7 @@ fun OrionActionButton(
             enabled = enabled,
             shapes = ButtonDefaults.shapesFor(h),
             colors = colors ?: ButtonDefaults.filledTonalButtonColors(),
-            contentPadding = ButtonDefaults.contentPaddingFor(h),
+            contentPadding = resolvedPadding,
             content = content
         )
     } else {
@@ -590,9 +600,274 @@ fun OrionActionButton(
             enabled = enabled,
             shapes = ButtonDefaults.shapesFor(h),
             colors = colors ?: ButtonDefaults.buttonColors(),
-            contentPadding = ButtonDefaults.contentPaddingFor(h),
+            contentPadding = resolvedPadding,
             content = content
         )
+    }
+}
+
+/** 统一收敛分裂 AI 按钮主文案：接力模式直显目标短名（去冗余「接力·」前缀），API 超长文案收敛为「AI 润色 / AI 生成」防止窄屏截断 */
+internal fun resolveSplitAiButtonLabel(
+    primaryLabel: String,
+    loadingLabel: String,
+    aiConfigured: Boolean,
+    externalAiRelayTag: String?,
+    loading: Boolean,
+    unconfiguredLabel: String = "配置 AI"
+): String = when {
+    loading -> loadingLabel
+    !externalAiRelayTag.isNullOrBlank() -> externalAiRelayTag.trim()
+    !aiConfigured -> unconfiguredLabel
+    primaryLabel.length <= 5 -> primaryLabel
+    primaryLabel.contains("润色") -> "AI 润色"
+    else -> "AI 生成"
+}
+
+/**
+ * Material 3 Expressive 风格 AI 分裂按钮（56dp 高度，与 OrionActionButton 严格对齐）：
+ * - 左主区：点击直达默认 AI（API 润色用 ✨，手机接力用 📱 + 简短目标名），长按也可打开切换面板；
+ * - 右尾翼：2dp 分割缝 + ▾ 下拉箭头，单点打开手机 AI 接力 / 切 API 选择面板，彻底避免双图标撞车与文字截断。
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun OrionAiSplitActionButton(
+    primaryLabel: String,
+    aiConfigured: Boolean,
+    externalAiRelayTag: String?,
+    loading: Boolean,
+    enabled: Boolean,
+    onPrimaryClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    loadingLabel: String = "处理中…",
+    pickerEnabled: Boolean = enabled,
+    onOpenPicker: (() -> Unit)? = null
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val h = ButtonDefaults.MediumContainerHeight
+    val isExternalRelay = !externalAiRelayTag.isNullOrBlank()
+    val displayLabel = resolveSplitAiButtonLabel(
+        primaryLabel = primaryLabel,
+        loadingLabel = loadingLabel,
+        aiConfigured = aiConfigured,
+        externalAiRelayTag = externalAiRelayTag,
+        loading = loading
+    )
+    val mainBg = if (enabled) cs.secondaryContainer else cs.onSurface.copy(alpha = 0.12f)
+    val mainFg = if (enabled) cs.onSecondaryContainer else cs.onSurface.copy(alpha = 0.38f)
+    val wingBg = if (pickerEnabled) cs.secondaryContainer else cs.onSurface.copy(alpha = 0.12f)
+    val wingFg = if (pickerEnabled) cs.onSecondaryContainer else cs.onSurface.copy(alpha = 0.38f)
+
+    val outerRadius = 28.dp
+    val innerRadius = 6.dp
+    val leftShape = if (onOpenPicker != null) {
+        RoundedCornerShape(topStart = outerRadius, bottomStart = outerRadius, topEnd = innerRadius, bottomEnd = innerRadius)
+    } else {
+        CircleShape
+    }
+    val rightShape = RoundedCornerShape(topStart = innerRadius, bottomStart = innerRadius, topEnd = outerRadius, bottomEnd = outerRadius)
+
+    Row(
+        modifier = modifier.height(h),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            shape = leftShape,
+            color = mainBg,
+            contentColor = mainFg
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .combinedClickable(
+                        enabled = enabled,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrimaryClick()
+                        },
+                        onLongClick = if (onOpenPicker != null && pickerEnabled) {
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenPicker()
+                            }
+                        } else {
+                            null
+                        }
+                    )
+                    .padding(start = 12.dp, end = if (onOpenPicker != null) 8.dp else 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = mainFg
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = mainFg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = displayLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = mainFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onOpenPicker != null) {
+            Spacer(Modifier.width(2.dp))
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenPicker()
+                },
+                enabled = pickerEnabled,
+                modifier = Modifier
+                    .width(38.dp)
+                    .fillMaxHeight(),
+                shape = rightShape,
+                color = wingBg,
+                contentColor = wingFg
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "切换 AI 或选择手机 AI App",
+                        tint = wingFg,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 紧凑型 AI 分裂按钮（34dp 高度，用于入院拆块与病程/评估/沟通生成横幅，避免双手机图标撞车） */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun OrionCompactAiSplitButton(
+    primaryLabel: String,
+    aiConfigured: Boolean,
+    externalAiRelayTag: String?,
+    enabled: Boolean,
+    pickerEnabled: Boolean = enabled,
+    containerColor: Color,
+    contentColor: Color,
+    disabledContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    disabledContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    unconfiguredLabel: String = "配置 AI",
+    onPrimaryClick: () -> Unit,
+    onOpenPicker: (() -> Unit)? = null
+) {
+    val haptic = LocalHapticFeedback.current
+    val isExternalRelay = !externalAiRelayTag.isNullOrBlank()
+    val displayLabel = resolveSplitAiButtonLabel(
+        primaryLabel = primaryLabel,
+        loadingLabel = primaryLabel,
+        aiConfigured = aiConfigured,
+        externalAiRelayTag = externalAiRelayTag,
+        loading = false,
+        unconfiguredLabel = unconfiguredLabel
+    )
+    val mainBg = if (enabled) containerColor else disabledContainerColor
+    val mainFg = if (enabled) contentColor else disabledContentColor
+    val wingBg = if (pickerEnabled) containerColor else disabledContainerColor
+    val wingFg = if (pickerEnabled) contentColor else disabledContentColor
+
+    val outerRadius = 18.dp
+    val innerRadius = 4.dp
+    val leftShape = if (onOpenPicker != null) {
+        RoundedCornerShape(topStart = outerRadius, bottomStart = outerRadius, topEnd = innerRadius, bottomEnd = innerRadius)
+    } else {
+        CircleShape
+    }
+    val rightShape = RoundedCornerShape(topStart = innerRadius, bottomStart = innerRadius, topEnd = outerRadius, bottomEnd = outerRadius)
+
+    Row(
+        modifier = Modifier.height(34.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxHeight(),
+            shape = leftShape,
+            color = mainBg,
+            contentColor = mainFg
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .combinedClickable(
+                        enabled = enabled,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrimaryClick()
+                        },
+                        onLongClick = if (onOpenPicker != null && pickerEnabled) {
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenPicker()
+                            }
+                        } else {
+                            null
+                        }
+                    )
+                    .padding(start = 11.dp, end = if (onOpenPicker != null) 8.dp else 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = mainFg,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = displayLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = mainFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (onOpenPicker != null) {
+            Spacer(Modifier.width(2.dp))
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenPicker()
+                },
+                enabled = pickerEnabled,
+                modifier = Modifier
+                    .width(28.dp)
+                    .fillMaxHeight(),
+                shape = rightShape,
+                color = wingBg,
+                contentColor = wingFg
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "切换 AI 或选择手机 AI App",
+                        tint = wingFg,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

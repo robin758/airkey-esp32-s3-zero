@@ -901,6 +901,19 @@ fun LiteWorkspaceDialogsHost(
         )
     }
 
+    if (vm.showDevlogDigestSheet) {
+        val versionLabel = remember(context) {
+            val raw = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName
+            }.getOrNull().orEmpty()
+            if (raw.isBlank()) "v4.10.0" else "v${raw.substringBefore('-')}"
+        }
+        DevlogDigestSheet(
+            appVersionLabel = versionLabel,
+            onDismiss = { vm.showDevlogDigestSheet = false }
+        )
+    }
+
     if (vm.showStopOutputBackDialog) {
         AlertDialog(
             onDismissRequest = { vm.showStopOutputBackDialog = false },

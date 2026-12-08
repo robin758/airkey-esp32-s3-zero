@@ -158,7 +158,8 @@ fun SettingsTabScreen(
     onSelectPalette: (String) -> Unit,
     onTogglePixelPet: (Boolean) -> Unit = {},
     onSelectPixelPetMotionMode: (Int) -> Unit = {},
-    onSelectPixelPetSkin: (String) -> Unit = {}
+    onSelectPixelPetSkin: (String) -> Unit = {},
+    onOpenDevlogDigest: () -> Unit = {}
 ) {
     AnimatedContent(
         targetState = activeSubPage,
@@ -190,7 +191,8 @@ fun SettingsTabScreen(
                 onToggleMinimalMode = onToggleMinimalMode,
                 onOpenTemplateManager = onOpenTemplateManager,
                 onOpenAiSettings = onOpenAiSettings,
-                onOpenOfflineScriptDeploy = onOpenOfflineScriptDeploy
+                onOpenOfflineScriptDeploy = onOpenOfflineScriptDeploy,
+                onOpenDevlogDigest = onOpenDevlogDigest
             )
 
             SettingsSubPage.CONNECTION -> SettingsConnectionSubPage(
@@ -287,9 +289,11 @@ private fun SettingsHomeOverview(
     onToggleMinimalMode: (Boolean) -> Unit,
     onOpenTemplateManager: () -> Unit,
     onOpenAiSettings: () -> Unit,
-    onOpenOfflineScriptDeploy: () -> Unit
+    onOpenOfflineScriptDeploy: () -> Unit,
+    onOpenDevlogDigest: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val appVersionLabel = remember(context) {
         val raw = runCatching {
@@ -401,7 +405,14 @@ private fun SettingsHomeOverview(
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Surface(shape = CircleShape, color = cs.primaryContainer) {
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenDevlogDigest()
+                },
+                shape = CircleShape,
+                color = cs.primaryContainer
+            ) {
                 Text(
                     text = appVersionLabel,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -589,6 +600,45 @@ private fun SettingsHomeOverview(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
+                )
+            }
+        }
+
+        // 右下角低调入口：按日期开发摘要
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 2.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenDevlogDigest()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Article,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Airkey $appVersionLabel · 开发摘要",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }

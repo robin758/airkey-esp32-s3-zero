@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -1141,68 +1140,47 @@ private fun AdmissionUnifiedCaptureCard(
                             })
                         }
                         Spacer(Modifier.weight(1f))
-                        if (!parsing) {
+                        if (parsing) {
                             Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    flushCaptureNow()
-                                    onTriggerExternalRelay()
-                                },
-                                enabled = !otherAiBusy && localCapture.isNotBlank(),
                                 shape = CircleShape,
-                                color = if (!otherAiBusy && localCapture.isNotBlank()) cs.secondaryContainer else cs.surfaceContainerHighest
+                                color = cs.surfaceContainerHighest
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhoneAndroid,
-                                        contentDescription = "手机 AI 接力拆块",
-                                        tint = if (!otherAiBusy && localCapture.isNotBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = cs.primary
                                     )
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "手机AI",
+                                        text = "拆解中…",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (!otherAiBusy && localCapture.isNotBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant
+                                        color = cs.onSurfaceVariant
                                     )
                                 }
                             }
-                        }
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                flushCaptureNow()
-                                if (!aiConfigured) onOpenAiSettings() else onTriggerParse()
-                            },
-                            enabled = !parsing && !otherAiBusy && (localCapture.isNotBlank() || !aiConfigured),
-                            shape = CircleShape,
-                            color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.primary else cs.surfaceContainerHighest
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = when {
-                                        parsing -> "拆解中…"
-                                        !externalAiRelayTag.isNullOrBlank() -> "接力拆块"
-                                        !aiConfigured -> "先配置 AI"
-                                        else -> "AI 拆解填入"
-                                    },
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (!parsing && (localCapture.isNotBlank() || !aiConfigured)) cs.onPrimary else cs.onSurfaceVariant
-                                )
-                            }
+                        } else {
+                            OrionCompactAiSplitButton(
+                                primaryLabel = "AI 拆块",
+                                aiConfigured = aiConfigured,
+                                externalAiRelayTag = externalAiRelayTag,
+                                enabled = !otherAiBusy && (localCapture.isNotBlank() || !aiConfigured),
+                                pickerEnabled = !otherAiBusy && localCapture.isNotBlank(),
+                                containerColor = cs.primary,
+                                contentColor = cs.onPrimary,
+                                unconfiguredLabel = "配置 AI",
+                                onPrimaryClick = {
+                                    flushCaptureNow()
+                                    if (!aiConfigured) onOpenAiSettings() else onTriggerParse()
+                                },
+                                onOpenPicker = {
+                                    flushCaptureNow()
+                                    onTriggerExternalRelay()
+                                }
+                            )
                         }
                     }
 
@@ -1471,48 +1449,20 @@ private fun CourseNoteGroupCard(
                                         )
                                     }
                                     Spacer(Modifier.width(6.dp))
-                                    if (!aiGeneratingThis) {
+                                    if (aiGeneratingThis) {
                                         Surface(
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onTriggerExternalRelay()
+                                                onCancelBatchAi()
                                             },
                                             enabled = !otherAiBusy,
                                             shape = CircleShape,
-                                            color = cs.secondaryContainer
+                                            color = cs.errorContainer
                                         ) {
-                                            Box(
-                                                modifier = Modifier.size(32.dp),
-                                                contentAlignment = Alignment.Center
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PhoneAndroid,
-                                                    contentDescription = "选择手机 AI 接力生成",
-                                                    tint = cs.onSecondaryContainer,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(6.dp))
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            when {
-                                                aiGeneratingThis -> onCancelBatchAi()
-                                                !aiConfigured -> onOpenAiSettings()
-                                                else -> onTriggerFirstCourseAi()
-                                            }
-                                        },
-                                        enabled = !otherAiBusy,
-                                        shape = CircleShape,
-                                        color = if (aiGeneratingThis) cs.errorContainer else ExpressiveAccents.Indigo
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (aiGeneratingThis) {
                                                 CircularProgressIndicator(
                                                     modifier = Modifier.size(13.dp),
                                                     strokeWidth = 1.8.dp,
@@ -1520,25 +1470,23 @@ private fun CourseNoteGroupCard(
                                                 )
                                                 Spacer(Modifier.width(5.dp))
                                                 Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
-                                            } else {
-                                                Icon(
-                                                    imageVector = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    text = when {
-                                                        !externalAiRelayTag.isNullOrBlank() -> "接力生成"
-                                                        aiConfigured -> "AI 生成"
-                                                        else -> "配 AI"
-                                                    },
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = Color.White
-                                                )
                                             }
                                         }
+                                    } else {
+                                        OrionCompactAiSplitButton(
+                                            primaryLabel = "AI 生成",
+                                            aiConfigured = aiConfigured,
+                                            externalAiRelayTag = externalAiRelayTag,
+                                            enabled = !otherAiBusy,
+                                            pickerEnabled = !otherAiBusy,
+                                            containerColor = ExpressiveAccents.Indigo,
+                                            contentColor = Color.White,
+                                            unconfiguredLabel = "配 AI",
+                                            onPrimaryClick = {
+                                                if (!aiConfigured) onOpenAiSettings() else onTriggerFirstCourseAi()
+                                            },
+                                            onOpenPicker = onTriggerExternalRelay
+                                        )
                                     }
                                 }
                                 if (aiErrorText != null) {

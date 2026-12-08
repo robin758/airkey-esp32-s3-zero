@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -1054,7 +1056,8 @@ private fun ImmersiveTextEditorCore(
                 ) {
                     if (onAiPolish != null) {
                         AiPolishCompactPill(
-                            label = aiActionLabel,
+                            label = if (!externalAiRelayTag.isNullOrBlank()) externalAiRelayTag else aiActionLabel,
+                            isExternalRelay = !externalAiRelayTag.isNullOrBlank(),
                             configured = aiConfigured,
                             polishing = aiPolishing,
                             enabled = !outputProgress.active,
@@ -1089,7 +1092,11 @@ private fun ImmersiveTextEditorCore(
                         }
                     }
                     if (onAiExternalRelay != null && !aiPolishing) {
-                        CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
+                        val isRelayDefault = !externalAiRelayTag.isNullOrBlank()
+                        CompactIconTextPill(
+                            icon = if (isRelayDefault) Icons.Rounded.SyncAlt else Icons.Rounded.PhoneAndroid,
+                            label = if (isRelayDefault) "换AI" else "手机AI"
+                        ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
                         }
@@ -1181,12 +1188,6 @@ private fun ImmersiveTextEditorCore(
                             requestClearText()
                         }
                     }
-                    if (onAiExternalRelay != null && !aiPolishing) {
-                        CompactIconTextPill(Icons.Rounded.PhoneAndroid, "手机AI") {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
-                        }
-                    }
                     if (onAiPolish != null) {
                         CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1260,55 +1261,33 @@ private fun ImmersiveTextEditorCore(
                 }
 
                 if (onAiPolish != null) {
-                    val primaryAiLabel = when {
-                        aiPolishing -> "处理中…"
-                        !externalAiRelayTag.isNullOrBlank() -> "接力·$externalAiRelayTag"
-                        !aiConfigured -> "配置 AI"
-                        else -> aiActionLabel
-                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OrionActionButton(
-                            text = primaryAiLabel,
-                            icon = if (!externalAiRelayTag.isNullOrBlank()) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
-                            tonal = true,
+                        OrionAiSplitActionButton(
+                            primaryLabel = aiActionLabel,
+                            loadingLabel = "处理中…",
+                            aiConfigured = aiConfigured,
+                            externalAiRelayTag = externalAiRelayTag,
+                            loading = aiPolishing,
                             enabled = !aiPolishing,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPrimaryClick = {
                                 if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             },
-                            modifier = Modifier.weight(0.84f)
+                            onOpenPicker = onAiExternalRelay?.let { relayCb ->
+                                { relayCb(textValue.text, qcChecklist?.items.orEmpty()) }
+                            },
+                            modifier = Modifier.weight(0.96f)
                         )
-                        if (onAiExternalRelay != null) {
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
-                                },
-                                enabled = !aiPolishing,
-                                shape = CircleShape,
-                                color = cs.secondaryContainer,
-                                modifier = Modifier.size(56.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PhoneAndroid,
-                                        contentDescription = "选择手机 AI App 接力",
-                                        tint = if (!aiPolishing) cs.onSecondaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                }
-                            }
-                        }
                         OrionActionButton(
                             text = "发送到电脑",
                             icon = Icons.AutoMirrored.Rounded.Send,
                             enabled = textValue.text.isNotBlank() && !aiPolishing,
                             onClick = { onSendText(textValue.text) },
+                            contentPadding = PaddingValues(horizontal = 16.dp),
                             modifier = Modifier.weight(1.04f)
                         )
                     }
@@ -1437,12 +1416,12 @@ private fun ImmersiveTextEditorCore(
 @Composable
 private fun AiPolishCompactPill(
     label: String,
+    isExternalRelay: Boolean = false,
     configured: Boolean,
     polishing: Boolean,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    val cs = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .clip(CircleShape)
@@ -1459,7 +1438,7 @@ private fun AiPolishCompactPill(
             )
         } else {
             Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
+                imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
                 contentDescription = label,
                 tint = ExpressiveAccents.Indigo,
                 modifier = Modifier.size(14.dp)

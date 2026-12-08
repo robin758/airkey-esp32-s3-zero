@@ -1,0 +1,213 @@
+package com.hidble.phonekeyboard.ui.expressive
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Article
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+
+/** 按日期归档的精简开发摘要条目 */
+data class DevlogDayDigest(
+    val date: String,
+    val headline: String,
+    val highlights: List<String>
+)
+
+/**
+ * Airkey 按日期开发摘要（精选自 docs/DEVLOG.md，按日期倒序展示，纯离线零依赖）。
+ */
+object AirkeyDevlogDigests {
+    val entries: List<DevlogDayDigest> = listOf(
+        DevlogDayDigest(
+            date = "2026-12-08",
+            headline = "全栈深度加固与交互细节打磨",
+            highlights = listOf(
+                "底部 AI 按键升级为 Material 3 分裂按钮（主执行区 + 下拉切换尾翼），消除文字截断与图标撞车；设置页角落新增按日期开发摘要。",
+                "固件、Android 端与 Win/Mac 脚本全面加固：优化急停恢复、低 MTU 分包与长时间运行稳定性，增强手机 AI 接力后台防丢、Windows 剪贴板保护与 macOS 休眠自恢复。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-07",
+            headline = "手机 AI 接力、像素宠物与向导精简",
+            highlights = listOf(
+                "新增「手机 AI 接力」模式，免 API Key 一键唤起 ChatGPT / Gemini / DeepSeek / 豆包并回填。",
+                "上线底部药丸像素陪伴宠物（默认蜡笔小新 + 小橘猫双皮肤），支持专属台词与防遮挡拖拽。",
+                "Windows 翻译钩子升级「平滑逐字 / 粘贴加速 (Ctrl+V)」双模式；默认启用极简模式、8 档速度与防中文输入法截胡。",
+                "设置页重构为紧凑主屏 + 4 个分类子页，新增仅首次显示的 Win/Mac 电脑适配向导。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-06",
+            headline = "更名 Airkey、翻译钩子与极速纯键盘",
+            highlights = listOf(
+                "全栈正式更名 Airkey，同步应用与托盘图标；完成纯键盘防误触加固与 9 场景临床 AI 省 Token 改造。",
+                "固件落地 USB 1ms 帧同步、多行流水线提速与跨平台「翻译钩子」协议，编码精简为「Win GBK / 钩子翻译」两项。",
+                "离线脚本瘦身约 60%，支持 Windows 空白 cmd 与 macOS 空白终端免手敲自动落盘「下载」；macOS 助手支持原生全局 Control+Option+C 热键。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-04",
+            headline = "临床 9 场景 AI 闭环与安全加密",
+            highlights = listOf(
+                "补齐入院、首程、查房、评估、医患沟通与出院 9 场景 AI 联动及透明规则配置，编辑器顶部可直达对应规则。",
+                "评估、沟通与其他文书升级为按日期折叠时间轴与 M3 日历/时钟选择器；接入 Android Keystore 加密存储 API Key。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-03",
+            headline = "临床模板引擎与 AI 润色上线",
+            highlights = listOf(
+                "落地「科室 → 疾病谱 → 文书分类 → 分块」三层可编辑临床模板库与「上参考 + 下录入」双区编辑器，支持按日期病程管理。",
+                "接入 DeepSeek / OpenAI 兼容防幻觉 AI 润色、入院语音自动拆块、首程联动生成与思考强度选择。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-02",
+            headline = "双向剪贴板、Orion 界面与离线部署",
+            highlights = listOf(
+                "打通 ESP32 双向 Raw HID + BLE 剪贴板回传，Win/Mac 助手精简为单文件并支持通过键盘免联网离线部署。",
+                "Android 端重构为 Material 3 Expressive（Orion 风格）多主题界面，新增双链路状态、自由分块与 Obsidian .md 导出、极简模式与内存运行日志。"
+            )
+        ),
+        DevlogDayDigest(
+            date = "2026-12-01",
+            headline = "项目建仓与双系统键盘基线",
+            highlights = listOf(
+                "完成 ESP32-S3-Zero 蓝牙 ↔ USB HID 键盘建仓与云端自动编译，支持 Win GBK 中文与 macOS 编码、WS2812 状态灯及物理急停。"
+            )
+        )
+    )
+}
+
+/** 设置页角落弹出的轻量按日期开发摘要抽屉 */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun DevlogDigestSheet(
+    appVersionLabel: String,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OrionSheetHeader(
+                title = "开发摘要",
+                subtitle = "Airkey $appVersionLabel · 共 ${AirkeyDevlogDigests.entries.size} 个开发日记录",
+                icon = Icons.Rounded.Article,
+                accent = ExpressiveAccents.Ocean
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AirkeyDevlogDigests.entries.forEachIndexed { index, entry ->
+                    val isLatest = index == 0
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isLatest) cs.surfaceContainerHigh else cs.surfaceContainer,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isLatest) cs.primary.copy(alpha = 0.28f) else cs.outlineVariant.copy(alpha = 0.22f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isLatest) cs.primaryContainer else cs.surfaceContainerHighest
+                                ) {
+                                    Text(
+                                        text = entry.date,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isLatest) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = entry.headline,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                entry.highlights.forEach { bullet ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 7.dp)
+                                                .size(4.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLatest) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.55f))
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = bullet,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = cs.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -951,7 +951,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
                                         onSelectPalette = { applyPalette(it) },
                                         onTogglePixelPet = { applyPixelPetEnabled(it) },
                                         onSelectPixelPetMotionMode = { applyPixelPetMotionMode(it) },
-                                        onSelectPixelPetSkin = { applyPixelPetSkin(it) }
+                                        onSelectPixelPetSkin = { applyPixelPetSkin(it) },
+                                        onOpenDevlogDigest = { vm.showDevlogDigestSheet = true }
                                     )
                                 }
                             }

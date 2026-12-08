@@ -239,6 +239,7 @@ class LiteWorkspaceViewModel(
     var pendingAiFillConfirm by mutableStateOf<PendingAiFillConfirm?>(null)
     var pendingTemplateImportPreview by mutableStateOf<TemplateImportPreview?>(null)
     var showStopOutputBackDialog by mutableStateOf(false)
+    var showDevlogDigestSheet by mutableStateOf(false)
 
     // 外部 AI App 接力状态（快捷选 App 面板 / 等待回程任务 / 回程预览确认 / 无挂起接力时的系统分享接收）
     private var relayAppContext: Context? = null
@@ -298,6 +299,7 @@ class LiteWorkspaceViewModel(
             pendingAiFillConfirm != null ||
             pendingTemplateImportPreview != null ||
             showStopOutputBackDialog ||
+            showDevlogDigestSheet ||
             pendingExternalAiPickerRequest != null ||
             pendingExternalAiReturn != null ||
             incomingStandaloneShareText != null

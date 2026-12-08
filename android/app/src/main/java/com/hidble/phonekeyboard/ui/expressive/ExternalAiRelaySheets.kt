@@ -103,7 +103,11 @@ fun ExternalAiAppPickerSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OrionSheetHeader(
-                title = "选择手机 AI App 接力",
+                title = if (request.apiFallbackAction != null && !apiModelName.isNullOrBlank()) {
+                    "切换 AI / 手机接力"
+                } else {
+                    "选择手机 AI App 接力"
+                },
                 subtitle = "${request.sceneLabel} · 已拼好上下文（${request.promptText.length} 字）",
                 icon = Icons.Rounded.PhoneAndroid,
                 accent = ExpressiveAccents.Indigo
