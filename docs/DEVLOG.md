@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-18｜临床模板补全：入院现病史「一般情况」与首次病程「病例特点」2–3 行查体概括模板及 AI 联动（Commit `1b4e174` / `v4.10.1`）
+
+- **临床实际使用反馈与根因定位**：
+  - 日常使用中发现两处临床书写缺口：① 入院记录「现病史」仅写了 6 步提纲，缺乏《病历书写基本规范》标准的「发病以来一般情况」常规模板句，且 `AiPolishClient.compactTemplateHintForAdmissionSplit()` 对非标准化分块在 **160 字处硬截断**，导致入院统一语音采集做 AI 拆块时现病史第 4–6 步（含一般情况）根本未传给模型；② 首次病程记录「病例特点」未像查房/日常病程/出院记录那样附带 2–3 行基本生命体征与心肺腹查体概括模板，且原首程 AI 提示词写着“无鉴别意义的常规阴性项不必写入”，容易引导模型在生成病例特点时遗漏基本查体概括。
+- **核心实现变更**：
+  1. **补齐规范临床模板与质控要点（`ClinicalTemplateCatalog.kt` / `ClinicalQualityGuard.kt`）**：
+     - 在「入院记录 → 现病史」新增 `HPI_GENERAL_CONDITION_TEMPLATE`（`患者自发病以来，一般情况可，精神状态良好，饮食、睡眠正常，大小便无明显异常，体力无明显下降，近期体重无明显增减。`）及防前后矛盾提示；
+     - 在「首次病程记录 → 病例特点」新增 `CASE_SUMMARY_PE_TEMPLATE`（与查房/日常病程保持统一的 2–3 行生命体征、神志、双肺、心脏、腹部及双下肢查体概括常规模板）；
+     - 同步更新 `ClinicalQualityGuard.kt` 现病史质控并补齐 `CASE_SUMMARY` 病例特点质控要点。
+  2. **编辑器「填入正文」纯净插句升级（`ClinicalTemplateCatalog.extractInsertableTemplateAction` / `BlockEditorScreen.kt`）**：
+     - 识别现病史「一般情况常规模板：」、病例特点「查体概括常规模板：」以及既往/个人/婚育/家族史/体格检查的常规模板段，按钮自动显示为 **`填入一般情况`** / **`填入查体模板`** / **`填入模板`**，点击仅在光标处插入纯净可入病历的模板正文，不混入写作教学提纲与括号提示。
+  3. **修复 AI 截断与升级 3 组默认临床提示词（`AiPolishClient.kt` / `AiPolishStore.kt` / `LiteWorkspaceViewModel.kt` / `AiSettingsScreen.kt`）**：
+     - 修复 `compactTemplateHintForAdmissionSplit()` 对 `SectionKeys.HPI` 的 160 字截断问题，确保一般情况常规模板完整透传给 API 直连与手机 AI 接力；`LiteWorkspaceViewModel.executeFirstCourseAiGenerate()` 为空白 `templateHint` 的首程病例特点补齐默认查体概括模板兜底；
+     - 升级 `DEFAULT_BLOCK_POLISH_PROMPT`、`DEFAULT_ADMISSION_SPLIT_PROMPT`、`DEFAULT_FIRST_COURSE_PROMPT`：现病史拆分/润色要求末尾按一般情况常规模板规范收尾并自动剔除与前文阳性症状冲突表述；首程病例特点要求保留 2–3 行基本生命体征与心肺腹/双下肢查体概括（阳性前置替换、未测数值保留 `___`，禁照抄入院长查体亦禁省略查体）；同步加入 `KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3` 无损迁移（不覆盖用户手改提示词）。
+  4. **老用户本地模板树与已有患者无损升级（`ClinicalTemplateStore.kt` / `PatientNotesStore.kt`）**：
+     - 模板库 `CURRENT_SCHEMA_VERSION` 升至 `4`，对未手改的旧版默认现病史/病例特点自动无损升级，用户自建/手改模板完整保留；
+     - `PatientNotesStore.loadFromDiskLocked()` 同步刷新已有患者档案中仍严格等于旧版默认的 `templateHint`，确保老患者开箱即生效；
+     - 同步在 `DevlogDigestSheet.kt` 追加 `2026-12-18` 摘要、`LiteWorkspaceDialogs.kt` 同步默认回退版本，新增 7 项 JVM 单测（`ClinicalTemplateSchemaTest` + `AiPolishClientTest`），按修订号递增 `android/app/build.gradle` 至 `versionName "4.10.1"` / `versionCode 40064`。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `1b4e174`，Run `50308080386`，4m38s）：离线脚本与像素精灵图双 `--check` + 9 组 JVM 单元测试 + R8 打包一次全绿，产出 `Airkey-Bidirectional-v4.10.1.apk`（`versionCode 40064`，6,089,416 B / ~5.8 MB，SHA-256 `ea50c43f85c44dca5b59a18f7d90b556dcb07846581da7f43a803e70d1abc340`），已拉回本机 `dist/airkey-bidirectional-apk/` 完成 `shasum -a 256 -c SHA256SUMS.txt` 校验 `OK` 并确认 4 份离线脚本与双宠物图集完整入包（固件沿用 `dfc2200` Run `47873596786`，PC 脚本沿用 `1883942` Run `47872763448`；待真机装包复测新模板与 AI 输出效果）。
+
+---
+
 ## 2026-12-08（续）｜AI 按键升级 Material 3 分裂按钮全端统一与设置页角落按日期开发摘要（Commit `122a2ae` / `v4.10.0`）
 
 - **真机截图反馈与痛点定位**：

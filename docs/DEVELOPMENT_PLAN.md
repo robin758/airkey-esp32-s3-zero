@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3 全部开发、全栈深度加固与云端 CI 验证已完成（`v4.10.0` / 固件 `dfc2200`），进入阶段 4 完整真机端到端验收**  
-> 更新日期：2026-12-08  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.10.0**）
+> 文档状态：**阶段 1–3 全部开发、全栈深度加固与云端 CI 验证已完成（`v4.10.1` / 固件 `dfc2200`），进入阶段 4 完整真机端到端验收**  
+> 更新日期：2026-12-18  
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.10.1**）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 512KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN 2-in-Flight / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.10.0\n(Orion M3 Expressive · AI 分裂按钮 + 像素宠物)"]
+    PHONE["Android 手机 · Airkey v4.10.1\n(Orion M3 Expressive · AI 分裂按钮 + 像素宠物)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -79,13 +79,13 @@ flowchart LR
   - 双向剪贴板助手：`tools/windows/Airkey_Clipboard_Win.bat`（Overlapped I/O `GCHandle` 钉住 + 迟到包补读 + 优雅停线程发 `Hello(0)` + 32×32 GDI+ 托盘图标）与 `tools/macos/Airkey_Clipboard_Mac.command`（IOKit `CFRetain/CFRelease` + 原生 Carbon `RegisterEventHotKey` 全局 `Control+Option+C` 热键 + 45s 大文本续租 + 非阻塞单实例锁）；
   - 纯键盘翻译钩子：`tools/windows/Airkey_Hook_Win.bat`（免管理员 `WH_KEYBOARD_LL` + 独立 STA 后台线程，托盘支持「平滑逐字 / 粘贴加速 (`Ctrl+V`)」互斥切换、图片/文件非文本剪贴板保护、`Win+V` 排除标记与实时 `OK/丢帧` 提示）与 `tools/macos/Airkey_Hook_Mac.command`（`CGEventTap` + 自动辅助功能轮询 + 2s 休眠唤醒自恢复重建）；
   - 4 份极简离线模板（`scripts/offline_templates/*_Lite.*`）+ `scripts/gen_android_bootstrap_assets.py`，纯 ASCII 离线引导包保持 **5.5–8.7 KB（68–103 行）**，全路径兼容含 `!` 目录，支持 Win 空白 `cmd` 与 Mac 空白终端零手敲自动落盘「下载」，全套通过 GitHub Actions `windows-latest` 与 `macos-latest` 解压编译与自动落盘仿真测试。
-- **阶段 3 · Android Airkey（Orion Material 3 Expressive）客户端、双模式 AI 与像素宠物**：[x] 已完成（最新 Commit `122a2ae` / Run `47966993430`）
+- **阶段 3 · Android Airkey（Orion Material 3 Expressive）客户端、双模式 AI 与像素宠物**：[x] 已完成（最新 Commit `1b4e174` / Run `50308080386`）
   - 默认极简快速输入模式（持久化记忆，默认 8 档速度 + 默认开启 `ASCII_ALT`）+ 可切 4 Tab 临床分块工作台（精简通用科室/通用模板 9 类标准文书、病程/评估/沟通/其他 4 栏目按日期时间轴、9 场景透明 AI 配置与手改冲突保护、Obsidian `.md` 导出）；
   - `BoardBleManager` 串行队列 + `commandMutex` 差量配置同步与防抖 + 操作级独立超时 token/`stopEpoch` + 2-in-Flight 流水线 + `OutputSessionController` 动态超时瞬发粘贴优先与 Win/Mac 空白终端免手敲离线部署；全栈深度审计与 Phase 1+2 加固（含 9 组纯 JVM 单测与 R8 精简）；
   - 全栈更名 Airkey，编码极简为 2 项（`Windows · GBK` + `通用 · 钩子翻译`），设置页二级分类精简、仅首次 Win/Mac 电脑适配向导与设置页角落**按日期开发摘要抽屉**（`DevlogDigestSheet.kt`）上线；
   - 新增纯只读观察的**底部悬浮药丸像素陪伴宠物**（`ui/pet/`：默认 `64×64` 像素蜡笔小新 + 可切 `32×32` 像素小橘猫，8 组工况联动动作、单次轻点顺序轮播台词与双行防截断气泡、手指拎起浮升 `56dp` 防拇指遮挡拖拽与松手弹性回落、`RESUMED` 生命周期与拖拽异常自动复位）；
-  - 新增**手机 AI App 一键接力模式**（`clinical/ExternalAiRelay.kt` + `ExternalAiRelaySheets.kt`：与 DeepSeek API 直连双模式共存，零 API 携 9 场景临床上下文唤起 ChatGPT / Gemini / DeepSeek App / 豆包，支持后台持久化防丢、剪贴板元数据去重防 Android 12–15 弹窗误读、JSON 预览卡展开与系统分享一键解析回填），并将全端 AI 入口统一升级为 **Material 3 分裂按钮**（左主区直显短名防截断 + 右 `▾` 尾翼/长按切换来源），当前版本 **`v4.10.0`（`versionCode 40063`）**。
-- **阶段 4 · 端到端真机联调与验收**：[ ] 进行中（新版固件 `dfc2200` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK` 与 macOS `Airkey Dual HID` / `--ping` 握手验证，待装包 `v4.10.0` 完整验收）
+  - 新增**手机 AI App 一键接力模式**（`clinical/ExternalAiRelay.kt` + `ExternalAiRelaySheets.kt`：与 DeepSeek API 直连双模式共存，零 API 携 9 场景临床上下文唤起 ChatGPT / Gemini / DeepSeek App / 豆包，支持后台持久化防丢、剪贴板元数据去重防 Android 12–15 弹窗误读、JSON 预览卡展开与系统分享一键解析回填），并将全端 AI 入口统一升级为 **Material 3 分裂按钮**（左主区直显短名防截断 + 右 `▾` 尾翼/长按切换来源）；随后补齐入院现病史「发病以来一般情况」常规模板、首次病程「病例特点」2–3 行查体概括模板、编辑器纯净插句、AI 无截断透传与老用户无损迁移，当前版本 **`v4.10.1`（`versionCode 40064`）**。
+- **阶段 4 · 端到端真机联调与验收**：[ ] 进行中（新版固件 `dfc2200` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK` 与 macOS `Airkey Dual HID` / `--ping` 握手验证，待装包 `v4.10.1` 完整验收）
   - 按 [STATUS.md](STATUS.md) 第 4 节与 [REQUIREMENTS.md](REQUIREMENTS.md) 第 4 节清单，在 ESP32-S3-Zero 真机、Android 手机、老旧 Windows（GBK / Beta UTF-8 / HIS）与 macOS 上完成全链路实机验收。
 
 ---
