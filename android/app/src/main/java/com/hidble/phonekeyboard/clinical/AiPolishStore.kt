@@ -117,6 +117,7 @@ object AiPolishStore {
     private const val KEY_CACHED_MODELS = "cached_models"
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
     private const val KEY_PROMPT_CONCISE_MIGRATED_V2 = "prompt_concise_v2_migrated"
+    private const val KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3 = "prompt_clinical_template_v3_migrated"
 
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
@@ -126,17 +127,17 @@ object AiPolishStore {
         "请修正以下文字的语音错别字、标点与语病，保持原意、不扩写、不增补未提及信息，篇幅与原文基本相当；仅直接输出纯文本正文（不要 Markdown 井号、星号或解释）。"
 
     val DEFAULT_BLOCK_POLISH_PROMPT: String =
-        "请按本病历分块规范润色上述草稿：忠于原始事实与数值单位、严禁编造或抄录模板虚构数值；去口语赘词、简明客观，不堆砌无鉴别意义的阴性表述（主诉控制在20字以内）；直接输出可录入 HIS 的纯文本正文，不要 Markdown 井号、星号或额外说明。"
+        "请按本病历分块规范润色上述草稿：忠于原始事实与数值单位、严禁编造或抄录模板虚构数值；去口语赘词、简明客观（主诉控制在20字以内）；若为现病史且草稿未交代发病以来一般情况，参照模板中「一般情况常规模板」精炼收尾并自动剔除与前文阳性症状冲突的表述；若为病例特点，须保留2–3行基本生命体征与查体概括；直接输出可录入 HIS 的纯文本正文，不要 Markdown 井号、星号或额外说明。"
 
     val DEFAULT_ADMISSION_SPLIT_PROMPT: String = """
-1. 【忠实提炼块】（主诉、现病史、辅检、初步诊断等）：忠于原文，规范术语与计量单位；主诉≤20字（主症+时长，加重注加重时间）；现病史按时间序紧凑写全关键要素（约200–350字，按鉴别需要选写阴性，严禁前后时间或二便矛盾）；未提及辅检输出""；初步诊断逐项编号列出。
+1. 【忠实提炼块】（主诉、现病史、辅检、初步诊断等）：忠于原文，规范术语与计量单位；主诉≤20字（主症+时长，加重注加重时间）；现病史按时间序紧凑写全关键要素（约200–350字，按鉴别需要选写阴性），末尾须交代发病以来一般情况——原文未提及的常规项参照现病史「一般情况常规模板」补全，与前文阳性症状（如纳差、失眠、腹泻、少尿、黑便、消瘦等）冲突的项须如实改写，严禁前后矛盾；未提及辅检输出""；初步诊断逐项编号列出。
 2. 【模板特异性前置块】（既往史、个人史、婚育史、家族史、体格检查）：先把原文提及的阳性/特异性信息（慢病用药、过敏、烟酒、实测生命体征与异常体征）前置写明，再参照参考模板精炼补全其余常规阴性项，自动剔除与前文矛盾的否认句。
 3. 严禁编造未提及数据或把模板范例虚构数值抄入正文。
     """.trimIndent()
 
     val DEFAULT_FIRST_COURSE_PROMPT: String = """
 依据入院记录精炼生成首次病程核心块，严禁编造未提及数值或体征：
-1. 病例特点（约200–300字）：高度浓缩患者概况与主诉、起病演变及院前诊治疗效、相关既往/危险因素/过敏史、重点查体与关键辅检；无鉴别意义的常规阴性项不必写入，严禁照抄整段现病史。
+1. 病例特点（约220–350字）：高度浓缩患者概况与主诉、起病演变及院前诊治疗效、相关既往/危险因素/过敏史、入院查体概括与关键辅检；其中查体须保留2–3行基本生命体征与心肺腹/双下肢概括（实测生命体征与阳性/具鉴别意义体征前置替换，其余常规部位参照「查体概括常规模板」精炼概括，未提供具体生命体征数值时保留「___」占位，严禁整段照抄入院长查体，也不要省略基本查体概括）；严禁照抄整段现病史。
 2. 初步诊断：入院已明确时须逐字一致；未明确时按主病在前、伴随病在后编号列出，未确诊写“××待查”。
 3. 诊断依据（每条主要诊断约80–130字）：严格对应每条初步诊断，按①②③分列具体病史、关键体征与辅检数值单位，严禁写“现病史+既往史+查体+辅检”套话，不展开鉴别或治疗。
     """.trimIndent()
@@ -241,6 +242,29 @@ object AiPolishStore {
             )
     )
 
+    /** v2 旧版默认提示词对照表：用于无感升级至 v3（补齐现病史一般情况与首程病例特点 2–3 行查体概括规则），绝不覆盖用户手改内容 */
+    internal val LEGACY_V2_TO_V3_PROMPTS: Map<String, Pair<String, String>> = mapOf(
+        KEY_BLOCK_POLISH_PROMPT to (
+            "请按本病历分块规范润色上述草稿：忠于原始事实与数值单位、严禁编造或抄录模板虚构数值；去口语赘词、简明客观，不堆砌无鉴别意义的阴性表述（主诉控制在20字以内）；直接输出可录入 HIS 的纯文本正文，不要 Markdown 井号、星号或额外说明。" to
+                DEFAULT_BLOCK_POLISH_PROMPT
+            ),
+        KEY_ADMISSION_SPLIT_PROMPT to (
+            """
+1. 【忠实提炼块】（主诉、现病史、辅检、初步诊断等）：忠于原文，规范术语与计量单位；主诉≤20字（主症+时长，加重注加重时间）；现病史按时间序紧凑写全关键要素（约200–350字，按鉴别需要选写阴性，严禁前后时间或二便矛盾）；未提及辅检输出""；初步诊断逐项编号列出。
+2. 【模板特异性前置块】（既往史、个人史、婚育史、家族史、体格检查）：先把原文提及的阳性/特异性信息（慢病用药、过敏、烟酒、实测生命体征与异常体征）前置写明，再参照参考模板精炼补全其余常规阴性项，自动剔除与前文矛盾的否认句。
+3. 严禁编造未提及数据或把模板范例虚构数值抄入正文。
+            """.trimIndent() to DEFAULT_ADMISSION_SPLIT_PROMPT
+            ),
+        KEY_FIRST_COURSE_PROMPT to (
+            """
+依据入院记录精炼生成首次病程核心块，严禁编造未提及数值或体征：
+1. 病例特点（约200–300字）：高度浓缩患者概况与主诉、起病演变及院前诊治疗效、相关既往/危险因素/过敏史、重点查体与关键辅检；无鉴别意义的常规阴性项不必写入，严禁照抄整段现病史。
+2. 初步诊断：入院已明确时须逐字一致；未明确时按主病在前、伴随病在后编号列出，未确诊写“××待查”。
+3. 诊断依据（每条主要诊断约80–130字）：严格对应每条初步诊断，按①②③分列具体病史、关键体征与辅检数值单位，严禁写“现病史+既往史+查体+辅检”套话，不展开鉴别或治疗。
+            """.trimIndent() to DEFAULT_FIRST_COURSE_PROMPT
+            )
+    )
+
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
 
     val PRESETS: List<AiProviderPreset> = listOf(
@@ -329,6 +353,20 @@ object AiPolishStore {
                     }
                 }
                 editor.putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true).apply()
+            }
+
+            if (!prefs.getBoolean(KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3, false)) {
+                val editor = prefs.edit()
+                LEGACY_V2_TO_V3_PROMPTS.forEach { (prefKey, pair) ->
+                    val (oldDefault, newDefault) = pair
+                    if (prefs.contains(prefKey)) {
+                        val stored = prefs.getString(prefKey, "").orEmpty().trim()
+                        if (stored == oldDefault.trim()) {
+                            editor.putString(prefKey, newDefault)
+                        }
+                    }
+                }
+                editor.putBoolean(KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3, true).apply()
             }
 
             fun readScenePrompt(key: String, defaultValue: String): String =
@@ -424,6 +462,7 @@ object AiPolishStore {
                 .putString(KEY_CACHED_MODELS, arr.toString())
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
                 .putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true)
+                .putBoolean(KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3, true)
             if (encryptedKey != null) {
                 editor.putString(KEY_API_KEY, encryptedKey)
                 _keyStoreWarning.value = null

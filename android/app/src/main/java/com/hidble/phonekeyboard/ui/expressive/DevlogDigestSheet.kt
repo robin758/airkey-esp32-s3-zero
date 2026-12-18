@@ -45,6 +45,14 @@ data class DevlogDayDigest(
 object AirkeyDevlogDigests {
     val entries: List<DevlogDayDigest> = listOf(
         DevlogDayDigest(
+            date = "2026-12-18",
+            headline = "现病史一般情况与首程查体概括模板补全",
+            highlights = listOf(
+                "入院「现病史」补齐《病历书写基本规范》发病以来一般情况常规模板，首次病程「病例特点」补齐 2–3 行生命体征与心肺腹查体概括模板，并支持老用户模板与已有患者无损自动升级。",
+                "修复入院 AI 拆块对现病史模板的 160 字截断问题，升级单块润色、入院拆块与首程生成默认提示词；编辑器支持一键「填入一般情况 / 填入查体模板」纯净插句。"
+            )
+        ),
+        DevlogDayDigest(
             date = "2026-12-08",
             headline = "全栈深度加固与交互细节打磨",
             highlights = listOf(

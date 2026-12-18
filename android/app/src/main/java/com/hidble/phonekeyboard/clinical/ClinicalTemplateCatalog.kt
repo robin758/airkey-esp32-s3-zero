@@ -15,6 +15,121 @@ object ClinicalTemplateCatalog {
     internal const val LEGACY_DEPT_CARDIO_ID = "dept_cardiology"
     const val DISEASE_GENERAL_ID = "disease_general"
 
+    /** 现病史「发病以来一般情况」标准常规模板句（符合《病历书写基本规范》） */
+    const val HPI_GENERAL_CONDITION_TEMPLATE =
+        "患者自发病以来，一般情况可，精神状态良好，饮食、睡眠正常，大小便无明显异常，体力无明显下降，近期体重无明显增减。"
+
+    /** 首次病程「病例特点」标准 2–3 行查体概括常规模板（与查房/日常病程保持统一风格） */
+    const val CASE_SUMMARY_PE_TEMPLATE =
+        "查体：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，神志清楚，自主体位，查体合作；口唇无发绀，双肺呼吸音清，未闻及明显干湿性啰音；心率 ___次/分，心律齐，各瓣膜听诊区未闻及明显病理性杂音；腹平软，无压痛及反跳痛；双下肢无明显水肿。"
+
+    private const val HPI_TEMPLATE_MARKER = "一般情况常规模板："
+    private const val CASE_SUMMARY_PE_MARKER = "查体概括常规模板："
+    private val TRAILING_NOTE_IN_SNIPPET_REGEX =
+        Regex("（(?:若有|若前文已提及|有异常阳性体征|未婚|异常阳性体征|外科/专科|如有)[^）]*）\\s*$")
+
+    /** 旧版（v3 及以前）默认现病史提示：仅用于老用户无损升级，绝不覆盖用户手改内容 */
+    internal val LEGACY_DEFAULT_HPI_PROMPT: String = """
+全科通用 6 步主线（适用于任意内/外科或暂未明确单一病种的患者）：
+1. 起病与诱因：起病时间（严格与主诉一致，区分总病程与本次加重时间）、缓急及明确诱因（受凉/劳累/饮食/外伤/停药漏服等）。
+2. 主要症状特征与演变：部位、性质、程度、范围/放射、持续时长、发作频次、加重或缓解因素及动态变化。
+3. 伴随症状与具鉴别意义的阴性症状：按鉴别需要选写关键阴性（切忌大段照抄无关阴性，前文已写尿少/黑便/腹泻时结尾勿再笼统写“二便正常”）。
+4. 院前诊疗经过：就诊日期、医疗机构、主要检查结果及单位；具体药名、剂量、给药途径、频次及疗效；慢性病平素长期用药及近期停药/漏服史（入院后尚未出结果者勿写成院前）。
+5. 入院目的：为进一步明确诊断及治疗拟“××”收入院。
+6. 发病以来一般情况：精神、食欲/饮食、睡眠、大小便及近期体重变化。
+    """.trimIndent()
+
+    /** 新版默认现病史模板提示（含可直接套用与供 AI 补全的「发病以来一般情况」常规模板） */
+    val DEFAULT_HPI_PROMPT: String = """
+全科通用 6 步主线（适用于任意内/外科或暂未明确单一病种的患者）：
+1. 起病与诱因：起病时间（严格与主诉一致，区分总病程与本次加重时间）、缓急及明确诱因（受凉/劳累/饮食/外伤/停药漏服等）。
+2. 主要症状特征与演变：部位、性质、程度、范围/放射、持续时长、发作频次、加重或缓解因素及动态变化。
+3. 伴随症状与具鉴别意义的阴性症状：按鉴别需要选写关键阴性（切忌大段照抄无关阴性，前文已写尿少/黑便/腹泻时结尾勿再笼统写“二便正常”）。
+4. 院前诊疗经过：就诊日期、医疗机构、主要检查结果及单位；具体药名、剂量、给药途径、频次及疗效；慢性病平素长期用药及近期停药/漏服史（入院后尚未出结果者勿写成院前）。
+5. 入院目的：为进一步明确诊断及治疗拟“××”收入院。
+6. 发病以来一般情况：交代精神、饮食、睡眠、大小便、体力及体重变化。
+
+$HPI_TEMPLATE_MARKER
+$HPI_GENERAL_CONDITION_TEMPLATE（若前文已提及纳差、失眠、腹泻、少尿、黑便、乏力或消瘦等阳性表现，须如实改写对应项，严禁前后矛盾）
+    """.trimIndent()
+
+    /** 旧版（v3 及以前）默认首次病程「病例特点」提示：仅用于老用户无损升级，绝不覆盖用户手改内容 */
+    internal val LEGACY_DEFAULT_CASE_SUMMARY_PROMPT: String =
+        "提示（全科通用，支持一键依据入院记录 AI 生成）：\n1. 患者性别、年龄及主诉；\n2. 本次起病诱因、症状演变及院前诊治疗效（无鉴别意义的阴性项可省略）；\n3. 相关既往史、危险因素、长期用药及过敏史；\n4. 入院生命体征与重点阳性/具鉴别意义阴性体征；\n5. 已回报的关键实验室及影像检查日期与结果。"
+
+    /** 新版默认首次病程「病例特点」模板提示（含 2–3 行生命体征与心肺腹查体概括常规模板） */
+    val DEFAULT_CASE_SUMMARY_PROMPT: String = """
+提示（全科通用，支持一键依据入院记录 AI 生成）：
+1. 患者性别、年龄及主诉；
+2. 本次起病诱因、症状演变及院前诊治疗效（无鉴别意义的阴性项可省略）；
+3. 相关既往史、危险因素、长期用药及过敏史；
+4. 入院生命体征与重点查体概括（2–3行：生命体征 + 阳性/具鉴别意义体征前置 + 心肺腹与双下肢常规概括）；
+5. 已回报的关键实验室及影像检查日期与结果。
+
+$CASE_SUMMARY_PE_MARKER
+$CASE_SUMMARY_PE_TEMPLATE（有异常阳性体征请前置或替换对应部位，切忌整段照抄入院长体格检查）
+    """.trimIndent()
+
+    internal fun isLegacyDefaultHpiPrompt(raw: String): Boolean =
+        raw.trim() == LEGACY_DEFAULT_HPI_PROMPT
+
+    internal fun isLegacyDefaultCaseSummaryPrompt(raw: String): Boolean =
+        raw.trim() == LEGACY_DEFAULT_CASE_SUMMARY_PROMPT
+
+    /** 无损刷新已有患者块中仍为旧版内置默认的 templateHint（用户自定义内容绝不改动） */
+    internal fun upgradeLegacyBlockTemplateHint(sectionKey: String, title: String, rawHint: String): String {
+        val trimmed = rawHint.trim()
+        if (trimmed.isEmpty()) return rawHint
+        val isHpi = sectionKey == SectionKeys.HPI || title == "现病史"
+        if (isHpi && isLegacyDefaultHpiPrompt(trimmed)) return DEFAULT_HPI_PROMPT
+        val isCaseSummary = sectionKey == SectionKeys.CASE_SUMMARY || title.contains("病例特点")
+        if (isCaseSummary && isLegacyDefaultCaseSummaryPrompt(trimmed)) return DEFAULT_CASE_SUMMARY_PROMPT
+        return rawHint
+    }
+
+    /**
+     * 为编辑器「填入正文」提取纯净可入病历的模板段与按钮文案：
+     * - 现病史提取「一般情况常规模板」正文，按钮显示「填入一般情况」；
+     * - 病例特点提取「查体概括常规模板」正文，按钮显示「填入查体模板」；
+     * - 既往/个人/婚育/家族史/体格检查剥离「常规模板：」前缀与尾部括号注释，直接插入干净正文；
+     * - 其他模板与用户完全自定义模板保持原样插入。
+     */
+    fun extractInsertableTemplateAction(templateHint: String): Pair<String, String> {
+        val raw = templateHint.trim()
+        if (raw.isEmpty()) return "填入正文" to ""
+
+        val hpiIdx = raw.indexOf(HPI_TEMPLATE_MARKER)
+        if (hpiIdx >= 0) {
+            val body = raw.substring(hpiIdx + HPI_TEMPLATE_MARKER.length).trim()
+            val clean = TRAILING_NOTE_IN_SNIPPET_REGEX.replace(body, "").trim()
+            if (clean.isNotEmpty()) return "填入一般情况" to clean
+        }
+
+        val peSummaryIdx = raw.indexOf(CASE_SUMMARY_PE_MARKER)
+        if (peSummaryIdx >= 0) {
+            val body = raw.substring(peSummaryIdx + CASE_SUMMARY_PE_MARKER.length).trim()
+            val clean = TRAILING_NOTE_IN_SNIPPET_REGEX.replace(body, "").trim()
+            if (clean.isNotEmpty()) return "填入查体模板" to clean
+        }
+
+        if (raw.startsWith("常规模板：")) {
+            val body = raw.removePrefix("常规模板：").trim()
+            val clean = TRAILING_NOTE_IN_SNIPPET_REGEX.replace(body, "").trim()
+            if (clean.isNotEmpty()) return "填入模板" to clean
+        }
+
+        if (raw.startsWith("全科标准常规模板")) {
+            val nlIdx = raw.indexOf('\n')
+            if (nlIdx >= 0 && nlIdx < raw.lastIndex) {
+                val body = raw.substring(nlIdx + 1).trim()
+                val clean = TRAILING_NOTE_IN_SNIPPET_REGEX.replace(body, "").trim()
+                if (clean.isNotEmpty()) return "填入模板" to clean
+            }
+        }
+
+        return "填入正文" to raw
+    }
+
     fun buildGeneralDepartment(): DepartmentNode = DepartmentNode(
         id = DEPT_GENERAL_ID,
         name = "通用科室",
@@ -258,15 +373,7 @@ object ClinicalTemplateCatalog {
     private fun buildAdmissionCategory(d: String): DocCategoryNode {
         val ccPrompt = "写法：促使本次就诊的主要症状（或体征）＋持续时间；慢性病急性加重者写明“总病程＋加重时间”，一般20字以内，且必须能推导第一初步诊断。\n多科示例：发热、咳嗽3天；反复上腹痛1年，加重伴黑便1天；突发右侧肢体无力4小时；胸痛2小时；发现右下腹痛6小时。"
 
-        val hpiPrompt = """
-全科通用 6 步主线（适用于任意内/外科或暂未明确单一病种的患者）：
-1. 起病与诱因：起病时间（严格与主诉一致，区分总病程与本次加重时间）、缓急及明确诱因（受凉/劳累/饮食/外伤/停药漏服等）。
-2. 主要症状特征与演变：部位、性质、程度、范围/放射、持续时长、发作频次、加重或缓解因素及动态变化。
-3. 伴随症状与具鉴别意义的阴性症状：按鉴别需要选写关键阴性（切忌大段照抄无关阴性，前文已写尿少/黑便/腹泻时结尾勿再笼统写“二便正常”）。
-4. 院前诊疗经过：就诊日期、医疗机构、主要检查结果及单位；具体药名、剂量、给药途径、频次及疗效；慢性病平素长期用药及近期停药/漏服史（入院后尚未出结果者勿写成院前）。
-5. 入院目的：为进一步明确诊断及治疗拟“××”收入院。
-6. 发病以来一般情况：精神、食欲/饮食、睡眠、大小便及近期体重变化。
-        """.trimIndent()
+        val hpiPrompt = DEFAULT_HPI_PROMPT
 
         val pePrompt = "全科标准常规模板（异常阳性体征请前置/替换对应部位，危重患者勿套“步入病房”，吸氧血氧须注明吸氧方式）：\n生命体征：T ___℃、P ___次/分、R ___次/分、BP ___/___ mmHg，SpO₂ ___%（未吸氧）。\n一般情况：发育正常，营养中等，神志清楚，自主体位，对答切题，查体合作。全身皮肤黏膜无黄染、皮疹及出血点，浅表淋巴结未触及肿大。\n头颈部：头颅无畸形，睑结膜无苍白，巩膜无黄染，双侧瞳孔等大等圆、直径约3 mm，对光反射灵敏；口唇无发绀，咽无充血，双侧扁桃体无肿大；颈软无抵抗，气管居中，甲状腺未触及肿大，颈静脉无怒张。\n胸肺部：胸廓对称无畸形，双侧呼吸动度对称，双肺叩诊清音，双肺呼吸音清，未闻及干湿性啰音及胸膜摩擦音。\n心脏：心前区无隆起，心界不大，心率 ___次/分，律齐，心音有力，各瓣膜听诊区未闻及病理性杂音。\n腹部：腹平软，无压痛、反跳痛及肌紧张，肝脾肋下未触及，Murphy征阴性，移动性浊音阴性，双肾区无叩击痛，肠鸣音正常（约4次/分）。\n脊柱四肢及神经：脊柱生理弯曲存在，四肢关节无红肿畸形、活动自如，双下肢无水肿；四肢肌力V级、肌张力正常，生理反射存在，病理反射未引出。（外科/专科异常情况可单列补充）"
 
@@ -366,7 +473,7 @@ object ClinicalTemplateCatalog {
                     "病例特点",
                     RecordStage.COURSE,
                     SectionKeys.CASE_SUMMARY,
-                    "提示（全科通用，支持一键依据入院记录 AI 生成）：\n1. 患者性别、年龄及主诉；\n2. 本次起病诱因、症状演变及院前诊治疗效（无鉴别意义的阴性项可省略）；\n3. 相关既往史、危险因素、长期用药及过敏史；\n4. 入院生命体征与重点阳性/具鉴别意义阴性体征；\n5. 已回报的关键实验室及影像检查日期与结果。"
+                    DEFAULT_CASE_SUMMARY_PROMPT
                 ),
                 buildFirstCoursePrelimDxBlock(d),
                 BlockTemplateNode("${d}_fc_dx", "诊断依据", RecordStage.COURSE, SectionKeys.DX_BASIS, dxBasisPrompt),

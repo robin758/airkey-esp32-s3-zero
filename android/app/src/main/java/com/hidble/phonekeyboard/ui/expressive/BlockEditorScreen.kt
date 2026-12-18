@@ -89,6 +89,7 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
+import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.SectionKeys
 
 /**
@@ -717,6 +718,9 @@ private fun ImmersiveTextEditorCore(
 
                 // 2.2 上框：可折叠「模板参考提示」卡
                 if (templateHint.isNotBlank()) {
+                    val (insertActionLabel, insertableSnippet) = remember(templateHint) {
+                        ClinicalTemplateCatalog.extractInsertableTemplateAction(templateHint)
+                    }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(18.dp),
@@ -752,22 +756,22 @@ private fun ImmersiveTextEditorCore(
                                     modifier = Modifier
                                         .clip(CircleShape)
                                         .background(cs.primaryContainer.copy(alpha = 0.85f))
-                                        .clickable(enabled = !editorLocked) {
+                                        .clickable(enabled = !editorLocked && insertableSnippet.isNotBlank()) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            insertAtCursor(templateHint)
+                                            insertAtCursor(insertableSnippet)
                                         }
                                         .padding(horizontal = 9.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ContentPasteGo,
-                                        contentDescription = "填入正文",
+                                        contentDescription = insertActionLabel,
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(3.dp))
                                     Text(
-                                        text = "填入正文",
+                                        text = insertActionLabel,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = cs.onPrimaryContainer
                                     )

@@ -67,7 +67,7 @@ object AiPolishClient {
     private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>\\s*")
     private val FENCED_JSON_REGEX = Regex("(?is)```(?:json)?\\s*(\\{.*?\\})\\s*```")
     private val REFERENCE_EXAMPLE_REGEX = Regex("(?s)\\n?(?:参考范例|参考示例|多科示例)[：:].*$")
-    private val TRAILING_TEMPLATE_NOTE_REGEX = Regex("（(?:若有|未婚|异常阳性体征|外科/专科|如有).*?）")
+    private val TRAILING_TEMPLATE_NOTE_REGEX = Regex("（(?:若有|若前文已提及|有异常阳性体征|未婚|异常阳性体征|外科/专科|如有).*?）")
     private val UI_ACTION_HINT_REGEX = Regex("（(?:支持一键|可一键|全科通用，支持一键)[^）]*）")
 
     private val PREFILLED_LONG_TEMPLATE_KEYS: Set<String> = setOf(
@@ -344,13 +344,30 @@ object AiPolishClient {
             clean.startsWith("沟通时间：___年___月___日")
     }
 
-    private fun compactTemplateHintForAdmissionSplit(target: AdmissionTargetBlock): String {
+    internal fun compactTemplateHintForAdmissionSplit(target: AdmissionTargetBlock): String {
         val raw = target.templateHint.trim()
         if (raw.isEmpty()) return ""
         return if (target.isTemplateStandardized) {
             TRAILING_TEMPLATE_NOTE_REGEX.replace(raw, "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
+        } else if (target.sectionKey == SectionKeys.HPI) {
+            // 现病史需完整保留末尾「一般情况常规模板」，避免 160 字截断导致 AI 漏掉一般情况收尾
+            val cleaned = TRAILING_TEMPLATE_NOTE_REGEX.replace(stripReferenceExamples(raw), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleaned.length > 460) {
+                val markerIdx = cleaned.indexOf("一般情况常规模板")
+                if (markerIdx >= 0) {
+                    val tail = cleaned.substring(markerIdx).trim()
+                    val headBudget = (460 - tail.length - 2).coerceAtLeast(80)
+                    cleaned.take(headBudget).trimEnd() + "… " + tail
+                } else {
+                    cleaned.take(460) + "…"
+                }
+            } else {
+                cleaned
+            }
         } else {
             val noExample = stripReferenceExamples(raw)
                 .replace(Regex("\\s+"), " ")

@@ -1463,7 +1463,9 @@ class LiteWorkspaceViewModel(
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        val summaryHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.CASE_SUMMARY }?.templateHint.orEmpty()
+        val summaryHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.CASE_SUMMARY }
+            ?.templateHint.orEmpty()
+            .ifBlank { ClinicalTemplateCatalog.DEFAULT_CASE_SUMMARY_PROMPT }
         val prelimHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.PRELIM_DX }?.templateHint.orEmpty()
         val dxHint = group.blocks.firstOrNull { it.sectionKey == SectionKeys.DX_BASIS }?.templateHint.orEmpty()
         val targets = listOf(

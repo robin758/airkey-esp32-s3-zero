@@ -44,7 +44,7 @@ object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
     private const val FILE_NAME = "airkey_template_tree_v1.json"
-    private const val CURRENT_SCHEMA_VERSION = 3
+    private const val CURRENT_SCHEMA_VERSION = 4
     private const val MAX_IMPORT_JSON_BYTES = 5 * 1024 * 1024
     private const val MAX_CORRUPT_BACKUPS = 3
 
@@ -484,7 +484,8 @@ object ClinicalTemplateStore {
     /**
      * 本地模板库版本迁移：
      *  - v1 → v2：补齐通用科室与 6 栏目结构；
-     *  - v2 → v3：自动移除旧版内置心血管内科（dept_cardiology），完整保留通用科室与用户自建科室。
+     *  - v2 → v3：自动移除旧版内置心血管内科（dept_cardiology），完整保留通用科室与用户自建科室；
+     *  - v3 → v4：为未手改的旧版默认「现病史」补齐一般情况常规模板、为首次病程「病例特点」补齐 2–3 行查体概括模板。
      */
     internal fun migrateLocalTemplates(
         list: List<DepartmentNode>,
@@ -496,12 +497,39 @@ object ClinicalTemplateStore {
         } else {
             afterStage
         }
-        return if (afterPrune.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
+        val withGeneral = if (afterPrune.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
             afterPrune
         } else {
             listOf(ClinicalTemplateCatalog.buildGeneralDepartment()) + afterPrune
         }
+        return if (fromSchemaVersion < 4) {
+            upgradeLegacyHpiAndCaseSummaryTemplates(withGeneral)
+        } else {
+            withGeneral
+        }
     }
+
+    /** v3 → v4 无损迁移：仅升级仍与旧版默认完全一致的现病史与病例特点模板，绝不覆盖用户自定义模板 */
+    private fun upgradeLegacyHpiAndCaseSummaryTemplates(list: List<DepartmentNode>): List<DepartmentNode> =
+        list.map { dept ->
+            dept.copy(
+                diseases = dept.diseases.map { dis ->
+                    dis.copy(
+                        categories = dis.categories.map { cat ->
+                            val upgradedBlocks = cat.blocks.map { blk ->
+                                val upgradedPrompt = ClinicalTemplateCatalog.upgradeLegacyBlockTemplateHint(
+                                    sectionKey = blk.sectionKey,
+                                    title = blk.title,
+                                    rawHint = blk.promptText
+                                )
+                                if (upgradedPrompt != blk.promptText) blk.copy(promptText = upgradedPrompt) else blk
+                            }
+                            if (upgradedBlocks == cat.blocks) cat else cat.copy(blocks = upgradedBlocks)
+                        }
+                    )
+                }
+            )
+        }
 
     /**
      * 向下兼容无损升级：

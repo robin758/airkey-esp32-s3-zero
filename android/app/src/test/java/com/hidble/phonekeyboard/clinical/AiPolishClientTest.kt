@@ -111,4 +111,77 @@ class AiPolishClientTest {
         assertTrue("Nested object keys should be flattened", pe.contains("生命体征：T 38.5℃，P 96次/分"))
         assertTrue("Nested array items should be flattened", pe.contains("右下肺可闻及湿啰音"))
     }
+
+    @Test
+    fun buildAdmissionSplitPromptPreservesHpiGeneralConditionTemplateWithout160CharTruncation() {
+        val hpiTarget = AdmissionTargetBlock(
+            sectionKey = SectionKeys.HPI,
+            title = "现病史",
+            templateHint = ClinicalTemplateCatalog.DEFAULT_HPI_PROMPT,
+            isTemplateStandardized = false
+        )
+        val payload = AiPolishClient.buildAdmissionSplitPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            rawCapture = "患者3天前受凉后发热咳嗽咳白痰，最高体温38.6℃，自服感冒药效果不佳入院。",
+            targets = listOf(hpiTarget)
+        ).getOrThrow()
+
+        assertTrue(
+            "HPI general condition template must survive admission split prompt compaction",
+            payload.userPrompt.contains(ClinicalTemplateCatalog.HPI_GENERAL_CONDITION_TEMPLATE)
+        )
+        assertTrue(
+            "Admission split rule should instruct general condition completion",
+            payload.userPrompt.contains("一般情况常规模板")
+        )
+    }
+
+    @Test
+    fun buildFirstCoursePromptIncludesCaseSummaryPeSummaryTemplateAndRule() {
+        val payload = AiPolishClient.buildFirstCoursePrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            admissionSummary = "【主诉】发热、咳嗽3天。\n【现病史】3天前受凉后发热咳嗽。",
+            targets = listOf(
+                CourseTargetBlock(
+                    sectionKey = SectionKeys.CASE_SUMMARY,
+                    title = "病例特点",
+                    templateHint = ClinicalTemplateCatalog.DEFAULT_CASE_SUMMARY_PROMPT
+                ),
+                CourseTargetBlock(
+                    sectionKey = SectionKeys.DX_BASIS,
+                    title = "诊断依据",
+                    templateHint = ""
+                )
+            ),
+            fixedPrelimDx = "1. 社区获得性肺炎"
+        ).getOrThrow()
+
+        assertTrue(
+            "First course prompt should include concise 2-3 line PE summary template",
+            payload.userPrompt.contains(ClinicalTemplateCatalog.CASE_SUMMARY_PE_TEMPLATE)
+        )
+        assertTrue(
+            "First course rule should require retaining 2-3 line PE summary",
+            payload.userPrompt.contains("2–3行基本生命体征")
+        )
+    }
+
+    @Test
+    fun legacyV2ToV3PromptMigrationCoversAllUpdatedDefaultPrompts() {
+        assertEquals(3, AiPolishStore.LEGACY_V2_TO_V3_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
+            AiPolishStore.LEGACY_V2_TO_V3_PROMPTS["block_polish_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
+            AiPolishStore.LEGACY_V2_TO_V3_PROMPTS["admission_split_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+            AiPolishStore.LEGACY_V2_TO_V3_PROMPTS["first_course_prompt"]?.second
+        )
+    }
 }

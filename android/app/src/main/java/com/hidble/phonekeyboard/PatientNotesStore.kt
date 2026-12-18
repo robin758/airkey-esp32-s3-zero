@@ -1905,7 +1905,11 @@ object PatientNotesStore {
                                     id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
                                     title = bTitle,
                                     content = bContent,
-                                    templateHint = b.optString("templateHint", ""),
+                                    templateHint = ClinicalTemplateCatalog.upgradeLegacyBlockTemplateHint(
+                                        sectionKey = bSectionKey,
+                                        title = bTitle,
+                                        rawHint = b.optString("templateHint", "")
+                                    ),
                                     stage = migratedStage,
                                     docCategoryTitle = bCatTitle,
                                     sectionKey = bSectionKey,

@@ -906,7 +906,7 @@ fun LiteWorkspaceDialogsHost(
             val raw = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName
             }.getOrNull().orEmpty()
-            if (raw.isBlank()) "v4.10.0" else "v${raw.substringBefore('-')}"
+            if (raw.isBlank()) "v4.10.1" else "v${raw.substringBefore('-')}"
         }
         DevlogDigestSheet(
             appVersionLabel = versionLabel,
