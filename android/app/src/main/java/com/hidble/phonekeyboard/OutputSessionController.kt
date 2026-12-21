@@ -31,7 +31,7 @@ class OutputSessionController(
         const val ASSET_WIN_HOOK_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Hook_Win.bat"
         const val ASSET_MAC_HOOK_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Hook_Mac.command"
 
-        private const val MAX_INSTANT_PASTE_BYTES = 32 * 1024
+        private const val MAX_INSTANT_PASTE_V1_BYTES = ClipboardCodecV2.V1_MAX_BYTES
         private const val BOARD_BATCH_FAST_CODEPOINTS = 48
         private const val BOARD_BATCH_FAST_UTF8_BYTES = 180
         private const val BOARD_BATCH_MID_CODEPOINTS = 24
@@ -277,10 +277,36 @@ class OutputSessionController(
             else -> fallbackDeviceName
         } ?: terminal.displayName
         val total = text.codePointCount(0, text.length)
-        val canTryInstantPaste = terminal.isBoard &&
-            instantPasteEnabled &&
-            BoardLink.isPcPasteReady() &&
-            text.toByteArray(Charsets.UTF_8).size in 1..MAX_INSTANT_PASTE_BYTES
+        val utf8Bytes = text.toByteArray(Charsets.UTF_8).size
+        val pasteChannelOnline = terminal.isBoard && instantPasteEnabled && BoardLink.isPcPasteReady()
+        var canTryInstantPaste = false
+        if (pasteChannelOnline) {
+            when (
+                val plan = ClipboardCodecV2.encodeForInstantPaste(
+                    text = text,
+                    boardMaxWireBytes = BoardLink.boardClipV2MaxWireBytes(),
+                    helperSupportsV2 = BoardLink.isPcHelperClipV2()
+                )
+            ) {
+                ClipboardCodecV2.PasteEncodePlan.Empty -> Unit
+                is ClipboardCodecV2.PasteEncodePlan.Ready -> {
+                    canTryInstantPaste = true
+                }
+                is ClipboardCodecV2.PasteEncodePlan.UpgradeRequired -> {
+                    // 超过 32 KiB 但缺少 V2 支持：明确告知待升级组件，严禁静默降级为逐字狂打数万字
+                    LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "瞬发粘贴已拦截（需升级 ${plan.component}）：${plan.reason}")
+                    customStatusBanner = StatusBannerState(plan.reason, StatusTone.WARN)
+                    onToast(plan.reason, true)
+                    return
+                }
+                is ClipboardCodecV2.PasteEncodePlan.TooLarge -> {
+                    LogStore.append(LogChannel.BOARD_PC, LogLevel.WARN, "瞬发粘贴已拦截（超限）：${plan.reason}")
+                    customStatusBanner = StatusBannerState(plan.reason, StatusTone.WARN)
+                    onToast(plan.reason, true)
+                    return
+                }
+            }
+        }
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
@@ -328,7 +354,19 @@ class OutputSessionController(
                         val t0 = SystemClock.elapsedRealtime()
                         outputProgress = outputProgress.copy(taskTitle = "瞬发粘贴 · $taskTitle")
                         val pasteResult = try {
-                            BoardLink.sendInstantPasteAwait(text, autoPaste = true, timeoutMs = 4500L)
+                            BoardLink.sendInstantPasteAwait(
+                                text = text,
+                                autoPaste = true,
+                                timeoutMs = 4500L,
+                                onProgress = { sentBytes, totalBytes ->
+                                    if (totalBytes > 0) {
+                                        val approxChars = (total.toLong() * sentBytes.toLong() / totalBytes.toLong())
+                                            .toInt()
+                                            .coerceIn(0, total)
+                                        control.onProgress?.invoke(approxChars, total)
+                                    }
+                                }
+                            )
                         } catch (_: TimeoutCancellationException) {
                             "ERR:PASTE_TIMEOUT"
                         } catch (ce: CancellationException) {
@@ -342,8 +380,38 @@ class OutputSessionController(
                             finishOutput(generation, true, "瞬发完成：$total 字（${elapsedMs}ms）")
                             return@launch
                         }
+                        if (pasteResult == "OK:PASTED_MANUAL") {
+                            val elapsedMs = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1L)
+                            control.onProgress?.invoke(total, total)
+                            finishOutput(
+                                generation,
+                                true,
+                                "已写入电脑剪贴板（${total} 字，${elapsedMs}ms）：检测到窗口已切换，请手动粘贴"
+                            )
+                            return@launch
+                        }
                         if (control.cancelled) throw CancellationException("Output stopped")
                         if (!BoardLink.isConnected()) error("开发板连接已断开")
+                        // 大文本（>32 KiB）或显式版本/容量错误严禁静默降级为逐字硬件打字
+                        if (utf8Bytes > MAX_INSTANT_PASTE_V1_BYTES ||
+                            pasteResult.startsWith("ERR:UPGRADE:") ||
+                            pasteResult.startsWith("ERR:PASTE_OLD_HELPER") ||
+                            pasteResult.startsWith("ERR:PASTE_TOO_LARGE")
+                        ) {
+                            val errMsg = when {
+                                pasteResult.startsWith("ERR:UPGRADE:") ->
+                                    pasteResult.substringAfter("ERR:UPGRADE:").substringAfter(':', pasteResult)
+                                pasteResult.startsWith("ERR:PASTE_TOO_LARGE:") ->
+                                    pasteResult.removePrefix("ERR:PASTE_TOO_LARGE:")
+                                pasteResult == "ERR:PASTE_OLD_HELPER" ->
+                                    "电脑剪贴板助手为旧版（仅支持 32 KiB），请更新电脑端脚本后重试"
+                                else ->
+                                    "大文本瞬发未成功（$pasteResult），为防误触已取消自动降级逐字打字，请检查连接后重试"
+                            }
+                            LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, errMsg)
+                            finishOutput(generation, false, errMsg)
+                            return@launch
+                        }
                         LogStore.append(
                             LogChannel.BOARD_PC,
                             LogLevel.WARN,

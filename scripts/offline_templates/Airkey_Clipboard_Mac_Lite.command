@@ -8,10 +8,11 @@ done
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKCM###
-import ctypes,fcntl,os,select,signal,subprocess,sys,tempfile,threading,time
+import ctypes,fcntl,os,select,signal,subprocess,sys,tempfile,threading,time,zlib
 from collections import deque
 VID,PID,UP=0x303A,0x4012,0xFF00
-EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail"}
+V1M,MW,MP=32768,131072,393216
+EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail",8:"Upgrade App"}
 CB=ctypes.CFUNCTYPE(None,ctypes.c_void_p,ctypes.c_int32,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_uint32,ctypes.POINTER(ctypes.c_uint8),ctypes.c_long)
 def crc16(d):
  c=0xFFFF
@@ -19,19 +20,50 @@ def crc16(d):
   c^=b<<8
   for _ in range(8):c=((c<<1)^0x1021 if c&0x8000 else c<<1)&0xFFFF
  return c
+def dfz(r):
+ o=zlib.compressobj(6,zlib.DEFLATED,-15);return o.compress(r)+o.flush()
+def ifz(c,mx=MP):
+ if not c:raise ValueError
+ d=zlib.decompressobj(-15);o=d.decompress(c,mx+1)
+ if len(o)>mx or d.unconsumed_tail:raise ValueError
+ t=d.flush()
+ if len(o)+len(t)>mx or not d.eof or not (o or t):raise ValueError
+ return o+t
+_FC=None
+def fpid():
+ global _FC
+ try:
+  if _FC is None:
+   o=ctypes.CDLL("/usr/lib/libobjc.dylib");ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+   o.objc_getClass.argtypes=[ctypes.c_char_p];o.objc_getClass.restype=ctypes.c_void_p
+   o.sel_registerName.argtypes=[ctypes.c_char_p];o.sel_registerName.restype=ctypes.c_void_p
+   mp=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_void_p)(("objc_msgSend",o))
+   mi=ctypes.CFUNCTYPE(ctypes.c_int32,ctypes.c_void_p,ctypes.c_void_p)(("objc_msgSend",o))
+   _FC=(mp,mi,o.objc_getClass(b"NSWorkspace"),o.sel_registerName(b"sharedWorkspace"),o.sel_registerName(b"frontmostApplication"),o.sel_registerName(b"processIdentifier"))
+  mp,mi,wc,ss,sf,sp=_FC;ws=mp(wc,ss);ap=mp(ws,sf) if ws else 0
+  return int(mi(ap,sp)) if ap else 0
+ except:return 0
 def mkf(cmd,mid,a=0,pl=b"",meta=None):
  b=bytearray(64);b[0]=0xCA;b[1]=cmd&255;b[2]=mid&255;b[3]=(len(pl) if meta is None else meta)&255;b[4]=a&255;b[5]=(a>>8)&255
  if pl:b[6:6+len(pl)]=pl
  return bytes(b)
+def mks(mid,ln,fl=0):
+ b=bytearray(64);b[0]=0xCA;b[1]=1;b[2]=mid&255;b[3]=fl&255;b[4]=ln&255;b[5]=(ln>>8)&255;b[6]=(ln>>16)&255;b[7]=(ln>>24)&255;return bytes(b)
+def fcap(r):
+ if r and len(r)>=64 and r[60]==0x56 and r[61]==2:
+  kb=r[62]|(r[63]<<8)
+  if kb>=32:return min(kb*1024,MW)
+ return V1M
 class PA:
  def __init__(s):s.R()
- def R(s):s.on=False;s.mid=s.el=s.sq=0;s.b=bytearray()
+ def R(s):s.on=False;s.mid=s.el=s.sq=s.fl=s.sp=0;s.b=bytearray()
  def feed(s,f):
   if len(f)<64 or f[0]!=0xCC:return None
   c,mid,m,a=f[1],f[2],f[3],f[4]|(f[5]<<8)
   if c==1:
-   if a==0 or a>32768:s.R();return("E",mid,2)
-   s.on=True;s.mid=mid;s.el=a;s.sq=0;s.b=bytearray();return None
+   tl=f[4]|(f[5]<<8)|(f[6]<<16)|(f[7]<<24)
+   if (m&~3) or tl<=0 or tl>MW:s.R();return("E",mid,2)
+   s.on=True;s.mid=mid;s.fl=m;s.sp=fpid();s.el=tl;s.sq=0;s.b=bytearray();return None
   if c==4:
    if s.on and mid==s.mid:s.R()
    return None
@@ -42,9 +74,14 @@ class PA:
    s.sq+=1;return None
   if c==3:
    if not s.on or mid!=s.mid:return None
-   r,e=bytes(s.b),s.el;s.R()
+   r,e,fl,sp=bytes(s.b),s.el,s.fl,s.sp;s.R()
    if len(r)!=e:return("E",mid,2)
-   return("OK",mid,r) if crc16(r)==a else("E",mid,1)
+   if crc16(r)!=a:return("E",mid,1)
+   if fl&2:
+    try:r=ifz(r,MP)
+    except:return("E",mid,1)
+   elif len(r)>MP:return("E",mid,2)
+   return("OK",mid,(r,fl,sp))
 class IO:
  def __init__(s):
   c=s.c=ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
@@ -121,7 +158,7 @@ class Hid:
    rem=dl-time.monotonic()
    if rem<=0:break
    s.io.c.CFRunLoopRunInMode(s.io.dm,min(0.05,rem),True)
- def hello(s,sec=12):s.wf(mkf(0x20,s.mid(),sec,meta=2))
+ def hello(s,sec=12):b=bytearray(mkf(0x20,s.mid(),sec,meta=2));b[6]=2;s.wf(bytes(b))
  def ack(s,mid,st,ln=0):s.wf(mkf(0x21,mid,ln&65535,meta=st))
  def poll(s):
   if not s.pq:s.io.c.CFRunLoopRunInMode(s.io.dm,0.03,True)
@@ -132,20 +169,33 @@ class Hid:
  def send(s,t,renew=False):
   if not t:return False,"Empty"
   u=t.encode("utf-8")
-  if len(u)>32768:return False,"Too large"
-  if renew and len(u)>2048:
-   try:s.hello(45)
-   except:pass
+  if len(u)>MP:return False,"Too large (>384KiB)"
   try:
    for at in range(2):
-    s.rq.clear();mid=s.mid();c=crc16(u);s.wf(mkf(1,mid,len(u)))
+    s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5)
+    fv2=pv2=False;cap=V1M
+    if pr:
+     fl=pr[3]
+     if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
+     fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
+    v2=fv2 and pv2
+    if not v2 and len(u)>V1M:return False,("Upgrade FW" if not fv2 else "Upgrade App")
+    w=u;sf=0
+    if v2 and len(u)>=128:
+     d=dfz(u)
+     if d and len(d)<len(u):w=d;sf=1
+    if len(w)>cap:return False,"Too large"
+    if renew and len(w)>2048:
+     try:s.hello(90 if len(w)>V1M else 60)
+     except:pass
+    s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf))
     sr=s.rsp(mid,2.0)
     if not sr:return False,"No ACK"
     if sr[1]!=0:
      if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
      return False,EM.get(sr[1],f"Err {sr[1]}")
-    for sq,off in enumerate(range(0,len(u),58)):s.wf(mkf(2,mid,sq,u[off:off+58]))
-    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(35.0,max(10.0,10.0+len(u)/1000.0)))
+    for sq,off in enumerate(range(0,len(w),58)):s.wf(mkf(2,mid,sq,w[off:off+58]))
+    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(90.0,max(12.0,12.0+len(w)/1000.0)))
     if not fr:return False,"Timeout"
     if fr[1]==1:return True,f"OK {len(t)}"
     if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
@@ -267,8 +317,16 @@ def main():
       ev=asm.feed(pf)
       if not ev:continue
       if ev[0]=="OK":
-       ok=wclip(ev[2].decode("utf-8","replace"));h.ack(ev[1],0 if ok else 3,len(ev[2]) if ok else 0)
-       if ok:print(f"[PASTE] {len(ev[2])}B",flush=True)
+       pl,fl,sp=ev[2]
+       try:tx=pl.decode("utf-8","strict")
+       except UnicodeDecodeError:h.ack(ev[1],1,0);continue
+       ok=wclip(tx)
+       if not ok:h.ack(ev[1],3,0)
+       else:
+        ep=fpid();ch=bool(fl&1) and sp>0 and ep>0 and ep!=sp
+        h.ack(ev[1],4 if ch else 0,len(pl))
+        if ch:print(f"[PASTE-MANUAL] {len(tx)} chars (Cmd+V)",flush=True);ntf("Airkey Clip","Focus changed; press Cmd+V")
+        else:print(f"[PASTE] {len(pl)}B",flush=True)
       else:h.ack(ev[1],ev[2],0)
     except Exception as e:
      print(f"[OFFLINE] {e}",flush=True)

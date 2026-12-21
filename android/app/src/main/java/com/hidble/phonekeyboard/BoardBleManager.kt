@@ -89,7 +89,8 @@ class BoardBleManager(private val context: Context) {
             val characteristic: BluetoothGattCharacteristic,
             val payload: ByteArray,
             val cmdId: Long,
-            val isStopCommand: Boolean = false
+            val isStopCommand: Boolean = false,
+            val onWritten: (() -> Unit)? = null
         ) : GattOp()
 
         class WriteDesc(
@@ -137,9 +138,12 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var usbMounted: Boolean? = null
     @Volatile private var pcPasteReady = false
     @Volatile private var pcHelperOs: String? = null
+    @Volatile private var pcHelperClipV2 = false
     @Volatile private var detectedHostOs: String? = null
     @Volatile private var supportsTextEscaped = false
     @Volatile private var supportsHookMode: Boolean? = null
+    @Volatile private var boardClipV2MaxWireBytes = 0
+    @Volatile private var clipCapHandshakeSent = false
     @Volatile private var syncedSpeed: Int? = null
     @Volatile private var syncedUmod: Int? = null
     @Volatile private var syncedAsciiAlt: Boolean? = null
@@ -235,7 +239,9 @@ class BoardBleManager(private val context: Context) {
             pcPasteReady = ready && pcPasteReady,
             pcHelperOs = if (ready && pcPasteReady) pcHelperOs else null,
             detectedHostOs = if (ready) detectedHostOs else null,
-            supportsHookMode = if (ready) supportsHookMode else null
+            supportsHookMode = if (ready) supportsHookMode else null,
+            boardClipV2MaxWireBytes = if (ready) boardClipV2MaxWireBytes else 0,
+            pcHelperClipV2 = ready && pcPasteReady && pcHelperClipV2
         )
     }
 
@@ -458,6 +464,8 @@ class BoardBleManager(private val context: Context) {
     fun detectedHostOs(): String? = if (ready) detectedHostOs else null
     fun supportsTextEscaped(): Boolean = ready && supportsTextEscaped
     fun supportsHookMode(): Boolean? = if (ready) supportsHookMode else null
+    fun boardClipV2MaxWireBytes(): Int = if (ready) boardClipV2MaxWireBytes else 0
+    fun isPcHelperClipV2(): Boolean = ready && pcPasteReady && pcHelperClipV2
     fun currentAddress(): String? = connectedAddress
     fun currentDeviceName(): String? = connectedDeviceName
 
@@ -511,7 +519,7 @@ class BoardBleManager(private val context: Context) {
                 return false
             }
             val payload = (command + "\n").toByteArray(Charsets.UTF_8)
-            val chunkSize = (mtu - 3).coerceIn(20, 244)
+            val chunkSize = (mtu - 3).coerceIn(20, 509)
             val id = cmdSeq.getAndIncrement()
             var offset = 0
             while (offset < payload.size) {
@@ -724,6 +732,7 @@ class BoardBleManager(private val context: Context) {
         pendingAddress = null
         val negotiatedMtu = mtu
         val clipSub = clipboardSubscribed
+        val shouldHandshakeV2 = clipSub && boardClipV2MaxWireBytes > 0 && !clipCapHandshakeSent
         completeConnectWaiterLocked(true)
         publishState()
         handler.post {
@@ -740,7 +749,39 @@ class BoardBleManager(private val context: Context) {
                 "蓝牙链路就绪：$name (MTU=$negotiatedMtu，0x1237=${if (clipSub) "双向已订阅" else "单向/未订阅"})"
             )
         }
+        if (shouldHandshakeV2) {
+            scheduleClipCapV2Handshake()
+        }
         dispatchConnectionChanged(true)
+    }
+
+    /** 通过 commandMutex 串行下发 CLIP_CAP:2 并消费其 OK 回执，杜绝孤儿 OK 串包污染打字/粘贴流水线 */
+    private fun scheduleClipCapV2Handshake() {
+        configScope.launch {
+            try {
+                commandMutex.withLock {
+                    if (!ready || !clipboardSubscribed || boardClipV2MaxWireBytes <= 0 || clipCapHandshakeSent) {
+                        return@withLock
+                    }
+                    clipCapHandshakeSent = true
+                    val resp = awaitSingleCommandAck("CLIP_CAP:2", 5_000L)
+                    if (resp == "OK") {
+                        LogStore.append(
+                            LogChannel.PHONE_BOARD,
+                            LogLevel.OK,
+                            "双向剪贴板 V2 握手成功（线上限 ${boardClipV2MaxWireBytes / 1024} KiB，自动压缩最高 384 KiB）"
+                        )
+                    } else {
+                        clipCapHandshakeSent = false
+                    }
+                }
+            } catch (_: CancellationException) {
+                clipCapHandshakeSent = false
+            } catch (e: Exception) {
+                clipCapHandshakeSent = false
+                Log.w(TAG, "CLIP_CAP:2 handshake skipped: ${e.message}")
+            }
+        }
     }
 
     private fun failConnection(message: String) {
@@ -800,9 +841,12 @@ class BoardBleManager(private val context: Context) {
         usbMounted = null
         pcPasteReady = false
         pcHelperOs = null
+        pcHelperClipV2 = false
         detectedHostOs = null
         supportsTextEscaped = false
         supportsHookMode = null
+        boardClipV2MaxWireBytes = 0
+        clipCapHandshakeSent = false
         syncedSpeed = null
         syncedUmod = null
         syncedAsciiAlt = null
@@ -1171,29 +1215,39 @@ class BoardBleManager(private val context: Context) {
     }
 
     /**
-     * 双向 Raw HID 瞬发粘贴：经 BLE 0x1235 高速推送 Base64 分片，板子通过 Raw HID (0xCC) 传给电脑剪贴板
-     * 并自动发硬件 Ctrl+V / Cmd+V；返回 "OK:PASTED" 或 "ERR:PASTE_*"（供上层无感降级打字）。
-     *
-     * 加固项：
-     * - 根据载荷大小与实际协商 MTU 动态放宽等待超时，避免接近 32 KB 或低 MTU 机型误判超时；
-     * - 超时或取消时自动剔除队列中尚未发出的 PASTE_B64 / PASTE_END 残留（保留正在发出的单条行尾防粘连），
-     *   避免降级打字时被旧粘贴包堵塞或滞后触发粘贴。
+     * 双向 Raw HID 瞬发粘贴（支持 V1 32 KiB 与 V2 128 KiB 物理 / 384 KiB Raw Deflate 压缩）：
+     * 经 BLE 0x1235 推送 Base64 分片，板子经 Raw HID (0xCC) 传给电脑剪贴板并按窗口焦点状态决定
+     * 触发硬件 Ctrl+V/Cmd+V（返回 "OK:PASTED"）或仅写剪贴板防误贴（返回 "OK:PASTED_MANUAL"）。
      */
     suspend fun sendInstantPasteAwait(
         text: String,
         autoPaste: Boolean = true,
-        timeoutMs: Long = 4500L
+        timeoutMs: Long = 4500L,
+        onProgress: ((sentPlainBytes: Int, totalPlainBytes: Int) -> Unit)? = null
     ): String = commandMutex.withLock {
-        val utf8 = text.toByteArray(Charsets.UTF_8)
-        if (utf8.isEmpty()) return@withLock "OK:PASTED"
-        if (utf8.size > 32 * 1024) return@withLock "ERR:PASTE_TOO_LARGE"
-        val crc = Crc16Ccitt.compute(utf8)
+        val plan = ClipboardCodecV2.encodeForInstantPaste(
+            text = text,
+            boardMaxWireBytes = boardClipV2MaxWireBytes,
+            helperSupportsV2 = pcHelperClipV2
+        )
+        val readyPlan = when (plan) {
+            ClipboardCodecV2.PasteEncodePlan.Empty -> return@withLock "OK:PASTED"
+            is ClipboardCodecV2.PasteEncodePlan.UpgradeRequired ->
+                return@withLock "ERR:UPGRADE:${plan.component}:${plan.reason}"
+            is ClipboardCodecV2.PasteEncodePlan.TooLarge ->
+                return@withLock "ERR:PASTE_TOO_LARGE:${plan.reason}"
+            is ClipboardCodecV2.PasteEncodePlan.Ready -> plan
+        }
+
+        val wire = readyPlan.wireBytes
+        val flags = (if (autoPaste) ClipboardCodecV2.PASTE_FLAG_AUTO_PASTE else 0) or
+            (if (readyPlan.compressed) ClipboardCodecV2.PASTE_FLAG_DEFLATE else 0)
         val beginCmd = String.format(
             Locale.US,
             "PASTE_BEGIN:%d:%04X:%d",
-            utf8.size,
-            crc,
-            if (autoPaste) 1 else 0
+            wire.size,
+            readyPlan.crc16,
+            flags
         )
 
         val enqueuedCmdIds = HashSet<Long>()
@@ -1209,13 +1263,15 @@ class BoardBleManager(private val context: Context) {
             cancelAllPendingAcksLocked("Superseded")
             entry = PendingAck(
                 deferred = CompletableDeferred(),
-                filter = { resp -> resp == "OK:PASTED" || resp.startsWith("ERR") },
+                filter = { resp ->
+                    resp == "OK:PASTED" || resp == "OK:PASTED_MANUAL" || resp.startsWith("ERR")
+                },
                 epoch = stopAckTracker.stopEpoch
             )
             pendingCommandAcks.addLast(entry)
 
-            fun enqueuePasteLine(line: String) {
-                val pair = enqueueSingleCommandDeferredPumpLocked(line)
+            fun enqueuePasteLine(line: String, onLastChunkWritten: (() -> Unit)? = null) {
+                val pair = enqueueSingleCommandDeferredPumpLocked(line, onLastChunkWritten)
                     ?: run {
                         pendingCommandAcks.remove(entry)
                         error("发送命令失败：开发板未就绪")
@@ -1225,13 +1281,22 @@ class BoardBleManager(private val context: Context) {
             }
 
             enqueuePasteLine(beginCmd)
-            // 每片 162 字节（3 的倍数，Base64 恰好 216 字符，加前缀共 227 字节，单包塞入 MTU=247）
-            val rawChunkSize = 162
+            val rawChunkSize = ClipboardCodecV2.pasteRawChunkSizeForMtu(currentMtu)
             var offset = 0
-            while (offset < utf8.size) {
-                val end = minOf(offset + rawChunkSize, utf8.size)
-                val b64 = Base64.encodeToString(utf8, offset, end - offset, Base64.NO_WRAP)
-                enqueuePasteLine("PASTE_B64:$b64")
+            while (offset < wire.size) {
+                val end = minOf(offset + rawChunkSize, wire.size)
+                val b64 = Base64.encodeToString(wire, offset, end - offset, Base64.NO_WRAP)
+                val reportedPlain = if (end >= wire.size) {
+                    (readyPlan.plainBytes * 95L / 100L).toInt().coerceAtMost(readyPlan.plainBytes)
+                } else {
+                    (readyPlan.plainBytes.toLong() * end.toLong() * 95L / (wire.size.toLong() * 100L)).toInt()
+                }
+                val progressCb = if (onProgress != null) {
+                    { onProgress.invoke(reportedPlain, readyPlan.plainBytes) }
+                } else {
+                    null
+                }
+                enqueuePasteLine("PASTE_B64:$b64", progressCb)
                 offset = end
             }
             enqueuePasteLine("PASTE_END")
@@ -1239,10 +1304,10 @@ class BoardBleManager(private val context: Context) {
         }
 
         val estimatedBleMs = totalGattPackets * 20L
-        val estimatedUsbAndPcMs = 2600L + (utf8.size / 12L)
+        val estimatedUsbAndPcMs = 3500L + (wire.size / 12L)
         val effectiveTimeoutMs = maxOf(
             timeoutMs,
-            (estimatedBleMs + estimatedUsbAndPcMs).coerceIn(4500L, 25_000L)
+            (estimatedBleMs + estimatedUsbAndPcMs).coerceIn(4500L, 45_000L)
         )
 
         var completedNormally = false
@@ -1254,7 +1319,7 @@ class BoardBleManager(private val context: Context) {
             LogStore.append(
                 LogChannel.PHONE_BOARD,
                 LogLevel.WARN,
-                "瞬发粘贴等待超时 (${effectiveTimeoutMs}ms，${utf8.size}B，MTU=$currentMtu，共${totalGattPackets}包)，已清理残留分片"
+                "瞬发粘贴等待超时 (${effectiveTimeoutMs}ms，原文${readyPlan.plainBytes}B/线上${wire.size}B，MTU=$currentMtu，共${totalGattPackets}包)，已清理残留分片"
             )
             throw e
         } finally {
@@ -1312,14 +1377,18 @@ class BoardBleManager(private val context: Context) {
     }
 
     /** 必须在 gattLock 内调用：仅入队不立即触发 pump，返回 (cmdId, packetCount) 供批量入队调用方统计与清理 */
-    private fun enqueueSingleCommandDeferredPumpLocked(command: String): Pair<Long, Int>? {
+    private fun enqueueSingleCommandDeferredPumpLocked(
+        command: String,
+        onLastChunkWritten: (() -> Unit)? = null
+    ): Pair<Long, Int>? {
         val currentGatt = gatt ?: return null
         val characteristic = cmdCharacteristic ?: return null
         if (!ready) return null
         val chunks = BleCommandChunker.chunkCommandForMtu(command, mtu)
         val id = cmdSeq.getAndIncrement()
-        for (chunk in chunks) {
-            gattOpQueue.addLast(GattOp.WriteChar(currentGatt, characteristic, chunk, id))
+        chunks.forEachIndexed { idx, chunk ->
+            val cb = if (idx == chunks.lastIndex) onLastChunkWritten else null
+            gattOpQueue.addLast(GattOp.WriteChar(currentGatt, characteristic, chunk, id, onWritten = cb))
         }
         return id to chunks.size
     }
@@ -1471,8 +1540,8 @@ class BoardBleManager(private val context: Context) {
                 Log.d(TAG, "Connected, requesting high priority + MTU")
                 synchronized(gattLock) { servicesDiscoveryStarted = false }
                 runCatching { callbackGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
-                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，启用高速连接间隔并请求 MTU=247")
-                if (callbackGatt.requestMtu(247)) {
+                LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，启用高速连接间隔并请求 MTU=517")
+                if (callbackGatt.requestMtu(517)) {
                     handler.removeCallbacks(mtuFallbackRunnable)
                     handler.postDelayed(mtuFallbackRunnable, MTU_FALLBACK_DELAY_MS)
                 } else {
@@ -1605,6 +1674,7 @@ class BoardBleManager(private val context: Context) {
             status: Int
         ) {
             var writeErr = false
+            var writtenCb: (() -> Unit)? = null
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
                 cancelActiveOpTimeoutLocked()
@@ -1620,12 +1690,16 @@ class BoardBleManager(private val context: Context) {
                         dropRemainingChunksOfCommandLocked(finished.cmdId)
                     }
                     failAllPendingAcksLocked(IllegalStateException("特征值写入失败 (GATT status=$status)"))
+                } else {
+                    writtenCb = finished?.onWritten
                 }
                 pumpNextGattOpLocked()
             }
             if (writeErr) {
                 LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "BLE 写入特征 0x1235 失败 (GATT status=$status)")
                 dispatchError("特征值写入失败: $status")
+            } else {
+                writtenCb?.let { runCatching { it.invoke() } }
             }
         }
 
@@ -1636,6 +1710,7 @@ class BoardBleManager(private val context: Context) {
         ) {
             var failMsg: String? = null
             var logEntry: Pair<LogLevel, String>? = null
+            var triggerClipV2Handshake = false
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
                 cancelActiveOpTimeoutLocked()
@@ -1671,6 +1746,10 @@ class BoardBleManager(private val context: Context) {
                     SUB_STEP_CLIPBOARD_TOGGLE_ON -> {
                         if (status == BluetoothGatt.GATT_SUCCESS) {
                             clipboardSubscribed = true
+                            clipCapHandshakeSent = false
+                            if (ready && boardClipV2MaxWireBytes > 0) {
+                                triggerClipV2Handshake = true
+                            }
                             logEntry = LogLevel.OK to "动态开启 0x1237 订阅：成功"
                         } else {
                             clipboardCharacteristic?.let { clip ->
@@ -1684,6 +1763,7 @@ class BoardBleManager(private val context: Context) {
                     }
                     SUB_STEP_CLIPBOARD_TOGGLE_OFF -> {
                         clipboardSubscribed = false
+                        clipCapHandshakeSent = false
                         Log.i(TAG, "Dynamic unsubscribe 0x1237 status=$status")
                         logEntry = LogLevel.INFO to "动态退订 0x1237（已切为纯单向，status=$status）"
                         publishState()
@@ -1697,6 +1777,9 @@ class BoardBleManager(private val context: Context) {
                 pumpNextGattOpLocked()
             }
             logEntry?.let { (level, msg) -> LogStore.append(LogChannel.PHONE_BOARD, level, msg) }
+            if (triggerClipV2Handshake) {
+                scheduleClipCapV2Handshake()
+            }
             failMsg?.let { failConnection(it) }
         }
     }
@@ -1706,6 +1789,7 @@ class BoardBleManager(private val context: Context) {
             val rawData = raw.toString(Charsets.UTF_8)
             if (rawData.isEmpty()) return
             var pendingKeyRollSync: Boolean? = null
+            var triggerClipV2Handshake = false
             var logEntry: Triple<LogChannel, LogLevel, String>? = null
             var resolvedData: String? = null
             val validConn = synchronized(gattLock) {
@@ -1719,6 +1803,7 @@ class BoardBleManager(private val context: Context) {
                         if (!notice.mounted) {
                             pcPasteReady = false
                             pcHelperOs = null
+                            pcHelperClipV2 = false
                             detectedHostOs = null
                         }
                         publishState()
@@ -1731,10 +1816,10 @@ class BoardBleManager(private val context: Context) {
                         }
                     }
                     is BleStatusNotice.Caps -> {
-                        // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN 与 STATUS:CAPS=HOOK
+                        // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN / HOOK / CLIP2=128
                         if (notice.hasHook) {
                             supportsHookMode = true
-                        } else if (supportsHookMode == null) {
+                        } else if (supportsHookMode == null && notice.clipV2MaxWireBytes == null) {
                             supportsHookMode = false
                         }
                         if (notice.hasTextN && !supportsTextEscaped) {
@@ -1743,6 +1828,12 @@ class BoardBleManager(private val context: Context) {
                             val pendingRoll = synchronized(configLock) { desiredKeyRolling }
                             if (pendingRoll != null && syncedKeyRolling != pendingRoll) {
                                 pendingKeyRollSync = pendingRoll
+                            }
+                        }
+                        notice.clipV2MaxWireBytes?.let { capBytes ->
+                            boardClipV2MaxWireBytes = capBytes
+                            if (ready && clipboardSubscribed && !clipCapHandshakeSent) {
+                                triggerClipV2Handshake = true
                             }
                         }
                         publishState()
@@ -1763,10 +1854,22 @@ class BoardBleManager(private val context: Context) {
                             logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel (${notice.raw})")
                         }
                     }
+                    is BleStatusNotice.PasteVersion -> {
+                        val changed = pcHelperClipV2 != notice.v2
+                        pcHelperClipV2 = notice.v2
+                        publishState()
+                        if (changed && notice.v2) {
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "电脑瞬发助手已就绪 V2 大文本压缩通道（最高 384 KiB）")
+                        }
+                    }
                     is BleStatusNotice.PasteState -> {
                         if (notice.ready) {
-                            val changed = !pcPasteReady || (notice.os != null && pcHelperOs != notice.os)
+                            val nextV2 = notice.helperV2 ?: false
+                            val changed = !pcPasteReady ||
+                                (notice.os != null && pcHelperOs != notice.os) ||
+                                pcHelperClipV2 != nextV2
                             pcPasteReady = true
+                            pcHelperClipV2 = nextV2
                             if (notice.os != null) {
                                 pcHelperOs = notice.os
                                 detectedHostOs = notice.os
@@ -1778,12 +1881,14 @@ class BoardBleManager(private val context: Context) {
                                     "WIN" -> "Windows"
                                     else -> "PC"
                                 }
-                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
+                                val verTag = if (pcHelperClipV2) " V2（最高 384 KiB）" else ""
+                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手$verTag在线（点击发送将秒出整段）")
                             }
                         } else {
                             val changed = pcPasteReady
                             pcPasteReady = false
                             pcHelperOs = null
+                            pcHelperClipV2 = false
                             publishState()
                             if (changed) {
                                 logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
@@ -1796,6 +1901,16 @@ class BoardBleManager(private val context: Context) {
                         if (notice.hasHelperUpdate) {
                             pcPasteReady = notice.pcPasteReady
                             pcHelperOs = notice.pcHelperOs
+                            if (!notice.pcPasteReady) {
+                                pcHelperClipV2 = false
+                            }
+                        }
+                        notice.pcHelperClipV2?.let { pcHelperClipV2 = it }
+                        notice.clipV2MaxWireBytes?.let { capBytes ->
+                            boardClipV2MaxWireBytes = capBytes
+                            if (ready && clipboardSubscribed && !clipCapHandshakeSent) {
+                                triggerClipV2Handshake = true
+                            }
                         }
                         if (notice.hasTextN) {
                             supportsTextEscaped = true
@@ -1850,6 +1965,9 @@ class BoardBleManager(private val context: Context) {
             val finalData = resolvedData ?: return
             logEntry?.let { (ch, lv, msg) -> LogStore.append(ch, lv, msg) }
             pendingKeyRollSync?.let { scheduleConfigSync(keyRollingEnabled = it) }
+            if (triggerClipV2Handshake) {
+                scheduleClipCapV2Handshake()
+            }
             dispatchData(finalData)
         } else if (uuid == CLIPBOARD_CHAR_UUID) {
             val active = synchronized(gattLock) { callbackGatt === gatt }
@@ -1936,6 +2054,8 @@ object BoardLink {
     fun detectedHostOs(): String? = manager?.detectedHostOs()
     fun supportsTextEscaped(): Boolean = manager?.supportsTextEscaped() == true
     fun supportsHookMode(): Boolean? = manager?.supportsHookMode()
+    fun boardClipV2MaxWireBytes(): Int = manager?.boardClipV2MaxWireBytes() ?: 0
+    fun isPcHelperClipV2(): Boolean = manager?.isPcHelperClipV2() == true
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =
         manager?.setClipboardReceiveEnabled(enabled) == true
     fun connectedAddress(): String? = manager?.currentAddress()
@@ -1976,11 +2096,12 @@ object BoardLink {
     suspend fun sendInstantPasteAwait(
         text: String,
         autoPaste: Boolean = true,
-        timeoutMs: Long = 4500L
+        timeoutMs: Long = 4500L,
+        onProgress: ((sentPlainBytes: Int, totalPlainBytes: Int) -> Unit)? = null
     ): String {
         val m = manager ?: error("外接键盘板未连接")
         if (!m.isConnected()) error("外接键盘板未连接")
-        return m.sendInstantPasteAwait(text, autoPaste, timeoutMs)
+        return m.sendInstantPasteAwait(text, autoPaste, timeoutMs, onProgress)
     }
 
     fun stopOutput(): Boolean = manager?.stopOutput() == true

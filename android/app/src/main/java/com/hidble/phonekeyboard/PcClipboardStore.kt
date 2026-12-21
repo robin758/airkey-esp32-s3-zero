@@ -20,6 +20,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.core.util.AtomicFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -37,12 +40,19 @@ data class ReceivedClipboardItem(
     val byteCount: Int
 )
 
+data class ClipboardReceiveProgress(
+    val receivedBytes: Int,
+    val totalWireBytes: Int,
+    val compressed: Boolean
+)
+
 /**
- * 全局「电脑 -> 手机」剪贴板接收与状态中心。
+ * 全局「电脑 -> 手机」剪贴板接收与状态中心（支持 V1 32 KiB 与 V2 128 KiB 压缩 / 384 KiB 明文）。
  *
  * 加固项：
- *  - BLE 0x1237 重组严格校验 totalChunks 上限（<= min(totalLen, 2048)）与累计字节上限（<= 32KB）防内存耗尽；
- *  - 剪贴板历史迁出 hidble_prefs.xml 到独立 AtomicFile JSON，后台单线程异步落盘不阻塞主线程；
+ *  - BLE 0x1237 重组严格校验 24 位长度、totalChunks 上限（<= min(wireLen, 8192)）、解压上限（<= 384 KiB 防 Zip Bomb）与严格 UTF-8 解码；
+ *  - 剪贴板历史迁出 hidble_prefs.xml 到独立 AtomicFile JSON，并施加 2 MiB 总字节预算防止历史膨胀；
+ *  - 极简模式草稿迁出 SharedPreferences 到独立 AtomicFile，解除 32,000 字截断并避免阻塞 XML 落盘；
  *  - 后台通知 Intent 仅传 item.id（不再跨进程传完整病历正文）并设置 VISIBILITY_PRIVATE 防锁屏泄露。
  */
 object PcClipboardStore {
@@ -51,6 +61,8 @@ object PcClipboardStore {
     private const val PREFS_NAME = "hidble_prefs"
     private const val LEGACY_KEY_HISTORY = "pc_clipboard_history"
     private const val HISTORY_FILE_NAME = "airkey_clipboard_history_v1.json"
+    private const val MINIMAL_DRAFT_FILE_NAME = "airkey_minimal_draft_v1.txt"
+    private const val MAX_MINIMAL_DRAFT_CHARS = 400_000
     private const val KEY_RECEIVE_ENABLED = "pc_clip_receive_enabled"
     private const val KEY_AUTO_COPY_ENABLED = "pc_clip_auto_copy_enabled"
     private const val KEY_HIDE_NOTIF_PREVIEW = "pc_clip_hide_notif_preview"
@@ -70,8 +82,8 @@ object PcClipboardStore {
     private const val KEY_PIXEL_PET_MOTION_MODE = "pixel_pet_motion_mode_v1"
     private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
     private const val MAX_HISTORY = 20
-    private const val MAX_CLIP_BYTES = 32 * 1024
-    private const val MAX_CLIP_CHUNKS = 2048
+    private const val MAX_CLIP_BYTES = ClipboardCodecV2.V2_MAX_WIRE_BYTES
+    private const val MAX_HISTORY_TOTAL_BYTES = ClipboardCodecV2.MAX_HISTORY_TOTAL_BYTES
 
     const val THEME_LIGHT = 0
     const val THEME_DARK = 1
@@ -122,12 +134,17 @@ object PcClipboardStore {
     private var initialized = false
     private val history = ArrayList<ReceivedClipboardItem>()
     private var lastGeneratedId = 0L
+    private var cachedMinimalDraft: String? = null
+
+    private val _receiveProgress = MutableStateFlow<ClipboardReceiveProgress?>(null)
+    val receiveProgress: StateFlow<ClipboardReceiveProgress?> = _receiveProgress.asStateFlow()
 
     // 当前正在重组的 BLE 0x1237 消息状态
     private var activeMsgId: Int = -1
     private var expectedTotalLen: Int = 0
     private var expectedCrc16: Int = 0
     private var expectedTotalChunks: Int = 0
+    private var activeCompressed: Boolean = false
     private var receivedChunks: Array<ByteArray?>? = null
     private var receivedChunkCount: Int = 0
     private var receivedByteCount: Int = 0
@@ -352,19 +369,74 @@ object PcClipboardStore {
         notifyListeners()
     }
 
-    /** 极简模式单框输入草稿持久化，防后台回收丢稿 */
-    fun getMinimalDraft(context: Context): String =
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_MINIMAL_DRAFT, "")
-            .orEmpty()
+    /** 极简模式单框输入草稿持久化（独立 AtomicFile，支持最高 40 万字并兼容旧 SharedPreferences 一次性迁移） */
+    fun getMinimalDraft(context: Context): String {
+        val appContext = context.applicationContext
+        synchronized(lock) {
+            cachedMinimalDraft?.let { return it }
+            val file = File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME)
+            val fromFile: String? = try {
+                AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            } catch (_: FileNotFoundException) {
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to read minimal draft file", e)
+                null
+            }
+            if (fromFile != null) {
+                cachedMinimalDraft = fromFile
+                return fromFile
+            }
+            val legacy = appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_MINIMAL_DRAFT, "")
+                .orEmpty()
+            cachedMinimalDraft = legacy
+            if (legacy.isNotEmpty()) {
+                persistMinimalDraftAsync(appContext, legacy, clearLegacyKeyOnSuccess = true)
+            }
+            return legacy
+        }
+    }
 
     fun setMinimalDraft(context: Context, text: String) {
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_MINIMAL_DRAFT, text.take(32_000))
-            .apply()
+        val appContext = context.applicationContext
+        val bounded = if (text.length > MAX_MINIMAL_DRAFT_CHARS) text.take(MAX_MINIMAL_DRAFT_CHARS) else text
+        synchronized(lock) {
+            if (cachedMinimalDraft == bounded) return
+            cachedMinimalDraft = bounded
+        }
+        persistMinimalDraftAsync(appContext, bounded, clearLegacyKeyOnSuccess = true)
+    }
+
+    private fun persistMinimalDraftAsync(
+        context: Context,
+        draft: String,
+        clearLegacyKeyOnSuccess: Boolean
+    ) {
+        val appContext = context.applicationContext
+        ioExecutor.execute {
+            runCatching {
+                val file = File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME)
+                val atomic = AtomicFile(file)
+                val out = atomic.startWrite()
+                try {
+                    out.write(draft.toByteArray(Charsets.UTF_8))
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
+                if (clearLegacyKeyOnSuccess) {
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .remove(KEY_MINIMAL_DRAFT)
+                        .apply()
+                }
+            }.onFailure {
+                Log.e(TAG, "Failed to persist minimal draft", it)
+            }
+        }
     }
 
     /** 是否已完成首次使用电脑适配引导（完成后不再自动展示首次轻引导条，但仍可随时从设置手动打开） */
@@ -470,31 +542,37 @@ object PcClipboardStore {
         synchronized(lock) {
             when (pktType) {
                 PKT_START -> {
-                    if (packet.size < 10) {
-                        Log.w(TAG, "Ignoring short START packet len=${packet.size}")
-                        return
-                    }
-                    val msgId = packet[1].toInt() and 0xFF
-                    val totalLen = (packet[2].toInt() and 0xFF) or ((packet[3].toInt() and 0xFF) shl 8)
-                    val crc16 = (packet[4].toInt() and 0xFF) or ((packet[5].toInt() and 0xFF) shl 8)
-                    val totalChunks = (packet[6].toInt() and 0xFF) or ((packet[7].toInt() and 0xFF) shl 8)
-                    val maxAllowedChunks = minOf(totalLen, MAX_CLIP_CHUNKS)
-                    if (totalLen <= 0 || totalLen > MAX_CLIP_BYTES || totalChunks <= 0 || totalChunks > maxAllowedChunks) {
-                        lastAssemblerError = "收到非法剪贴板头 (len=$totalLen, chunks=$totalChunks)"
+                    val header = ClipboardCodecV2.parseBleClipStartHeader(packet)
+                    if (header == null) {
+                        lastAssemblerError = "收到非法剪贴板头 (pktLen=${packet.size})"
                         Log.w(TAG, lastAssemblerError!!)
                         LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                         resetAssemblerLocked()
                         return
                     }
-                    activeMsgId = msgId
-                    expectedTotalLen = totalLen
-                    expectedCrc16 = crc16
-                    expectedTotalChunks = totalChunks
-                    receivedChunks = arrayOfNulls(totalChunks)
+                    activeMsgId = header.msgId
+                    expectedTotalLen = header.wireLen
+                    expectedCrc16 = header.crc16
+                    expectedTotalChunks = header.totalChunks
+                    activeCompressed = header.compressed
+                    receivedChunks = arrayOfNulls(header.totalChunks)
                     receivedChunkCount = 0
                     receivedByteCount = 0
                     lastAssemblerError = null
-                    Log.d(TAG, "Clipboard RX start: msg=$msgId len=$totalLen chunks=$totalChunks crc=0x${crc16.toString(16)}")
+                    if (header.totalChunks > 2) {
+                        _receiveProgress.value = ClipboardReceiveProgress(
+                            receivedBytes = 0,
+                            totalWireBytes = header.wireLen,
+                            compressed = header.compressed
+                        )
+                    } else {
+                        _receiveProgress.value = null
+                    }
+                    Log.d(
+                        TAG,
+                        "Clipboard RX start: msg=${header.msgId} wireLen=${header.wireLen} " +
+                            "chunks=${header.totalChunks} deflate=${header.compressed} crc=0x${header.crc16.toString(16)}"
+                    )
                 }
 
                 PKT_DATA -> {
@@ -518,6 +596,13 @@ object PcClipboardStore {
                         chunks[seq] = packet.copyOfRange(4, packet.size)
                         receivedChunkCount++
                         receivedByteCount += payloadLen
+                        if (expectedTotalChunks > 2) {
+                            _receiveProgress.value = ClipboardReceiveProgress(
+                                receivedBytes = receivedByteCount,
+                                totalWireBytes = expectedTotalLen,
+                                compressed = activeCompressed
+                            )
+                        }
                     }
                     if (receivedChunkCount == expectedTotalChunks) {
                         val out = ByteArrayOutputStream(expectedTotalLen)
@@ -526,36 +611,53 @@ object PcClipboardStore {
                         }
                         val fullBytes = out.toByteArray()
                         val actualCrc = crc16Ccitt(fullBytes)
+                        val isCompressed = activeCompressed
                         if (fullBytes.size != expectedTotalLen || actualCrc != expectedCrc16) {
                             lastAssemblerError = "剪贴板校验失败 (len=${fullBytes.size}/$expectedTotalLen, crc=0x${actualCrc.toString(16)}/0x${expectedCrc16.toString(16)})"
                             Log.e(TAG, lastAssemblerError!!)
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                             resetAssemblerLocked()
                         } else {
-                            val decoded = String(fullBytes, Charsets.UTF_8)
-                            val now = System.currentTimeMillis()
-                            val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
-                            lastGeneratedId = uniqueId
-                            val item = ReceivedClipboardItem(
-                                id = uniqueId,
-                                text = decoded,
-                                timestampMs = now,
-                                byteCount = fullBytes.size
-                            )
-                            history.add(0, item)
-                            while (history.size > MAX_HISTORY) {
-                                history.removeAt(history.lastIndex)
+                            val decodedResult = runCatching {
+                                ClipboardCodecV2.decodeReceivedClipboardPayload(fullBytes, isCompressed)
                             }
-                            snapshotToPersist = history.toList()
-                            lastAssemblerError = null
-                            resetAssemblerLocked()
-                            completedItem = item
-                            Log.i(TAG, "Clipboard RX complete: ${decoded.length} chars (${fullBytes.size} bytes)")
-                            LogStore.append(
-                                LogChannel.BOARD_PC,
-                                LogLevel.OK,
-                                "收到电脑剪贴板：${decoded.length} 字 (${fullBytes.size}B，CRC-16 校验通过)"
-                            )
+                            if (decodedResult.isFailure) {
+                                lastAssemblerError = decodedResult.exceptionOrNull()?.message ?: "剪贴板解压或 UTF-8 校验失败"
+                                Log.e(TAG, lastAssemblerError!!, decodedResult.exceptionOrNull())
+                                LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
+                                resetAssemblerLocked()
+                            } else {
+                                val decoded = decodedResult.getOrThrow()
+                                val plainByteCount = decoded.toByteArray(Charsets.UTF_8).size
+                                val now = System.currentTimeMillis()
+                                val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
+                                lastGeneratedId = uniqueId
+                                val item = ReceivedClipboardItem(
+                                    id = uniqueId,
+                                    text = decoded,
+                                    timestampMs = now,
+                                    byteCount = plainByteCount
+                                )
+                                history.add(0, item)
+                                val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
+                                    items = history,
+                                    maxItems = MAX_HISTORY,
+                                    maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+                                )
+                                history.clear()
+                                history.addAll(trimmed)
+                                snapshotToPersist = trimmed
+                                lastAssemblerError = null
+                                resetAssemblerLocked()
+                                completedItem = item
+                                val wireInfo = if (isCompressed) "压缩 ${fullBytes.size}B -> 原文 ${plainByteCount}B" else "${plainByteCount}B"
+                                Log.i(TAG, "Clipboard RX complete: ${decoded.length} chars ($wireInfo)")
+                                LogStore.append(
+                                    LogChannel.BOARD_PC,
+                                    LogLevel.OK,
+                                    "收到电脑剪贴板：${decoded.length} 字 ($wireInfo，CRC-16 与严格 UTF-8 校验通过)"
+                                )
+                            }
                         }
                     }
                     Unit
@@ -579,7 +681,7 @@ object PcClipboardStore {
                         lastAutoCopiedFingerprint = com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper.computeTextFingerprint(item.text)
                         "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
                     } else {
-                        "已收到电脑剪贴板（${item.text.length} 字），请点击复制"
+                        "已收到电脑剪贴板（${item.text.length} 字），已完整存至收件箱（可点填入使用）"
                     }
                 } else {
                     "已收到电脑剪贴板（${item.text.length} 字），已存至收件箱"
@@ -691,9 +793,11 @@ object PcClipboardStore {
         expectedTotalLen = 0
         expectedCrc16 = 0
         expectedTotalChunks = 0
+        activeCompressed = false
         receivedChunks = null
         receivedChunkCount = 0
         receivedByteCount = 0
+        _receiveProgress.value = null
     }
 
     private fun loadHistoryLocked(context: Context) {
@@ -745,7 +849,11 @@ object PcClipboardStore {
         clearLegacyKeyOnSuccess: Boolean = false
     ) {
         val appContext = context.applicationContext
-        val snapshot = items.take(MAX_HISTORY)
+        val snapshot = ClipboardCodecV2.enforceHistoryByteBudget(
+            items = items,
+            maxItems = MAX_HISTORY,
+            maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+        )
         ioExecutor.execute {
             runCatching {
                 val arr = JSONArray()

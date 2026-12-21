@@ -189,6 +189,7 @@ static void usb_keepalive_task(void *arg)
 #if ENABLE_BIDIRECTIONAL_HID
     bool prev_paste_online = false;
     uint8_t prev_paste_os = PC_HELPER_OS_UNKNOWN;
+    bool prev_paste_v2 = false;
 #endif
     TickType_t last_keepalive = xTaskGetTickCount();
 
@@ -299,12 +300,16 @@ static void usb_keepalive_task(void *arg)
         clip_check_rx_timeout();
         bool now_paste_online = false;
         uint8_t now_paste_os = PC_HELPER_OS_UNKNOWN;
-        pc_helper_snapshot(&now_paste_online, &now_paste_os);
-        if (now_paste_online != prev_paste_online || now_paste_os != prev_paste_os) {
+        bool now_paste_v2 = false;
+        pc_helper_snapshot_ex(&now_paste_online, &now_paste_os, &now_paste_v2);
+        if (now_paste_online != prev_paste_online ||
+            now_paste_os != prev_paste_os ||
+            now_paste_v2 != prev_paste_v2) {
             prev_paste_online = now_paste_online;
             prev_paste_os = now_paste_os;
-            ESP_LOGI(TAG, "PC paste helper state changed: online=%d os=%u",
-                     (int)now_paste_online, (unsigned)now_paste_os);
+            prev_paste_v2 = now_paste_v2;
+            ESP_LOGI(TAG, "PC paste helper state changed: online=%d os=%u v2=%d",
+                     (int)now_paste_online, (unsigned)now_paste_os, (int)now_paste_v2);
             notify_paste_state();
         }
 #endif
@@ -495,6 +500,13 @@ static void handle_command(char *line)
             nvs_mark_prefs_dirty();
         }
         notify_status("OK");
+    } else if (!strcasecmp(cmd, "CLIP_CAP")) {
+#if ENABLE_BIDIRECTIONAL_HID
+        airkey_trim_trailing_spaces(arg);
+        handle_clip_cap(arg);
+#else
+        notify_status("ERR:PASTE_UNSUPPORTED");
+#endif
     } else if (!strcasecmp(cmd, "PASTE_BEGIN")) {
 #if ENABLE_BIDIRECTIONAL_HID
         airkey_trim_trailing_spaces(arg);
@@ -512,14 +524,16 @@ static void handle_command(char *line)
         notify_status("ERR:PASTE_UNSUPPORTED");
 #endif
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[260];
+        char dbuf[300];
         const char *os_str = host_os_label(s_detected_host_os);
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = false;
         uint8_t p_os = PC_HELPER_OS_UNKNOWN;
-        pc_helper_snapshot(&p_on, &p_os);
+        bool p_v2 = false;
+        pc_helper_snapshot_ex(&p_on, &p_os, &p_v2);
+        unsigned clip2_kb = (unsigned)(raw_hid_clip_max_wire_bytes() / 1024u);
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK,CLIP2=%u pv2=%d hv2=%d sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
@@ -527,7 +541,8 @@ static void handle_command(char *line)
                  (int)s_ascii_alt_in_gbk, (int)s_key_rolling,
                  (int)s_clip_notify_en, (int)s_clip_indicate_en,
                  (int)p_on, (unsigned)(p_on ? p_os : 0u),
-                 os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
+                 os_str, (unsigned)configTICK_RATE_HZ,
+                 clip2_kb, (int)s_phone_clip_v2, (int)p_v2, s_serial_str);
 #else
         snprintf(dbuf, sizeof(dbuf),
                  "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK sn=%s",

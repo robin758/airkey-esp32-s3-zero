@@ -136,7 +136,7 @@
         <button id="btnSample">填入病历测试文本</button>
         <button id="btnClear">清空</button>
       </div>
-      <div id="byteCounter" class="hint">0 字 · 0 / 32768 字节</div>
+      <div id="byteCounter" class="hint">0 字 · 0 / 393216 字节（V2 最高 384 KiB）</div>
     </div>
 
     <div class="card">
@@ -155,7 +155,12 @@
     const FRAME_SIZE = 64;
     const HEADER_SIZE = 6;
     const PAYLOAD_MAX = 58;
-    const MAX_BYTES = 32768;
+    const V1_MAX_BYTES = 32768;
+    const MAX_WIRE_BYTES = 131072;
+    const MAX_BYTES = 393216; // 384 KiB 明文上限（V2 自动 Raw Deflate 压缩）
+    const CLIP_FLAG_DEFLATE = 0x01;
+    const FLAG_FW_V2 = 0x10;
+    const FLAG_PHONE_V2 = 0x20;
 
     const MAGIC_REQ = 0xCA;
     const MAGIC_RSP = 0xCB;
@@ -172,6 +177,7 @@
     const RSP_ERR_SEQ = 0x05;
     const RSP_ERR_BUSY = 0x06;
     const RSP_ERR_BLE_FAIL = 0x07;
+    const RSP_ERR_OLD_PHONE = 0x08;
 
     let device = null;
     let msgSeq = 0;
@@ -213,6 +219,47 @@
       return crc;
     }
 
+    async function deflateRawIfAvailable(bytes) {
+      if (typeof CompressionStream === "undefined") return null;
+      try {
+        const cs = new CompressionStream("deflate-raw");
+        const writer = cs.writable.getWriter();
+        writer.write(bytes);
+        writer.close();
+        const chunks = [];
+        const reader = cs.readable.getReader();
+        let total = 0;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          total += value.length;
+        }
+        const out = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) {
+          out.set(c, off);
+          off += c.length;
+        }
+        return out;
+      } catch {
+        return null;
+      }
+    }
+
+    function buildStartFrame(msgId, wireLen, flags = 0) {
+      const f = new Uint8Array(FRAME_SIZE);
+      f[0] = MAGIC_REQ;
+      f[1] = CMD_START;
+      f[2] = msgId;
+      f[3] = flags & 0xff;
+      f[4] = wireLen & 0xff;
+      f[5] = (wireLen >>> 8) & 0xff;
+      f[6] = (wireLen >>> 16) & 0xff;
+      f[7] = (wireLen >>> 24) & 0xff;
+      return f;
+    }
+
     function buildFrame(cmd, msgId, arg16 = 0, payload = null) {
       const f = new Uint8Array(FRAME_SIZE);
       f[0] = MAGIC_REQ;
@@ -228,14 +275,20 @@
     function parseRsp(bytes) {
       if (bytes.length < FRAME_SIZE || bytes[0] !== MAGIC_RSP) return null;
       let end = 6;
-      while (end < FRAME_SIZE && bytes[end] !== 0) end++;
+      while (end < 60 && bytes[end] !== 0) end++;
       const info = new TextDecoder("ascii").decode(bytes.subarray(6, end));
+      let fwCapBytes = V1_MAX_BYTES;
+      if (bytes[60] === 0x56 && bytes[61] === 0x02) {
+        const kb = bytes[62] | (bytes[63] << 8);
+        if (kb >= 32) fwCapBytes = Math.min(kb * 1024, MAX_WIRE_BYTES);
+      }
       return {
         status: bytes[1],
         msgId: bytes[2],
         flags: bytes[3],
         detail: bytes[4] | (bytes[5] << 8),
         info,
+        fwCapBytes,
       };
     }
 
@@ -245,7 +298,8 @@
           return (rsp.info === "NO_0x1237_SUB" || rsp.info === "OLD_APP")
             ? "手机已连蓝牙，但未订阅 0x1237（请安装双向版 Airkey App）"
             : "手机蓝牙未连接 ESP32-S3-Zero";
-        case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
+        case RSP_ERR_TOO_LARGE: return "文本超过开发板传输上限";
+        case RSP_ERR_OLD_PHONE: return "手机 Airkey App 为旧版（仅支持 32 KiB），请升级手机 App";
         case RSP_ERR_CRC: return "USB CRC16 校验失败";
         case RSP_ERR_SEQ: return "USB 分包序号异常";
         case RSP_ERR_BUSY: return "上一条剪贴板仍在推送中";
@@ -412,22 +466,54 @@
       if (busy) { log("当前正在传输中，请稍候"); return; }
       if (!text) { log("发送取消：文本为空"); return; }
       const utf8 = new TextEncoder().encode(text);
-      if (utf8.length > MAX_BYTES) { log(`发送失败：${utf8.length} 字节超过 32 KB 上限`); return; }
+      if (utf8.length > MAX_BYTES) { log(`发送失败：${Math.floor(utf8.length / 1024)} KiB 超过 384 KiB 上限`); return; }
 
       const myGen = sessionGen;
       const dev = device;
       busy = true;
       updateButtons();
       const t0 = performance.now();
-      const firstMsgId = nextMsgId();
-      const crc = crc16Ccitt(utf8);
       try {
+        // 先探测固件与手机端 V2 能力
+        let fwV2 = false, phoneV2 = false, fwCapBytes = V1_MAX_BYTES;
+        try {
+          const pid = nextMsgId();
+          const pwait = waitResponse(pid, 1500);
+          await dev.sendReport(0, buildFrame(CMD_PING, pid));
+          const prsp = await pwait;
+          if (myGen !== sessionGen || !dev.opened) return;
+          fwV2 = (prsp.flags & FLAG_FW_V2) !== 0;
+          phoneV2 = (prsp.flags & FLAG_PHONE_V2) !== 0;
+          fwCapBytes = prsp.fwCapBytes || V1_MAX_BYTES;
+        } catch {
+          clearPendingWaiter();
+        }
+        const canV2 = fwV2 && phoneV2;
+        if (!canV2 && utf8.length > V1_MAX_BYTES) {
+          log(!fwV2 ? "发送取消：超过 32 KiB，请升级 ESP32 固件至 V2" : "发送取消：超过 32 KiB，请升级手机 Airkey App 至 V2");
+          return;
+        }
+        let wire = utf8;
+        let startFlags = 0;
+        if (canV2 && utf8.length >= 128) {
+          const deflated = await deflateRawIfAvailable(utf8);
+          if (deflated && deflated.length > 0 && deflated.length < utf8.length) {
+            wire = deflated;
+            startFlags = CLIP_FLAG_DEFLATE;
+          }
+        }
+        if (wire.length > fwCapBytes) {
+          log(`发送失败：线上载荷 ${Math.ceil(wire.length / 1024)} KiB 超过开发板上限 ${fwCapBytes / 1024} KiB`);
+          return;
+        }
+        const firstMsgId = nextMsgId();
+        const crc = crc16Ccitt(wire);
         for (let attempt = 0; attempt < 2; attempt++) {
           if (myGen !== sessionGen || !dev.opened) return;
           const msgId = attempt === 0 ? firstMsgId : nextMsgId();
           const startWait = waitResponse(msgId, 2000);
           try {
-            await dev.sendReport(0, buildFrame(CMD_START, msgId, utf8.length));
+            await dev.sendReport(0, buildStartFrame(msgId, wire.length, startFlags));
           } catch (sendErr) {
             clearPendingWaiter();
             throw sendErr;
@@ -447,15 +533,15 @@
           }
 
           let seq = 0;
-          for (let off = 0; off < utf8.length; off += PAYLOAD_MAX) {
+          for (let off = 0; off < wire.length; off += PAYLOAD_MAX) {
             if (myGen !== sessionGen || !dev.opened) return;
-            const chunk = utf8.subarray(off, Math.min(off + PAYLOAD_MAX, utf8.length));
+            const chunk = wire.subarray(off, Math.min(off + PAYLOAD_MAX, wire.length));
             await dev.sendReport(0, buildFrame(CMD_DATA, msgId, seq, chunk));
             seq++;
           }
 
           if (myGen !== sessionGen || !dev.opened) return;
-          const finalTimeout = Math.min(35000, Math.max(10000, 10000 + utf8.length));
+          const finalTimeout = Math.min(90000, Math.max(12000, 12000 + wire.length));
           const endWait = waitResponse(msgId, finalTimeout);
           try {
             await dev.sendReport(0, buildFrame(CMD_END, msgId, crc));
@@ -467,7 +553,8 @@
           if (myGen !== sessionGen) return;
           const ms = Math.round(performance.now() - t0);
           if (finalRsp.status === RSP_OK_SENT) {
-            log(`发送成功: ${text.length} 字 (${utf8.length} B, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
+            const sizeDesc = startFlags ? `${utf8.length} B→压缩 ${wire.length} B` : `${utf8.length} B`;
+            log(`发送成功: ${text.length} 字 (${sizeDesc}, CRC=0x${crc.toString(16).toUpperCase()}, ${ms} ms)`);
             return;
           }
           const retryable = [RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY].includes(finalRsp.status);

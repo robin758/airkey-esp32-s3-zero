@@ -69,12 +69,19 @@
 #if ENABLE_BIDIRECTIONAL_HID
 #define DATA_CLIP_UUID     0x1237
 
-/* ---------- 双向剪贴板回传协议（PC -> Vendor Raw HID -> BLE 0x1237 -> Android） ---------- */
-#define CLIP_MAX_BYTES         (32u * 1024u)
-#define CLIP_USB_FRAME_SIZE    64u
-#define CLIP_USB_HEADER_SIZE   6u
-#define CLIP_USB_PAYLOAD_MAX   58u
-#define CLIP_RX_TIMEOUT_MS     5000u
+/* ---------- 双向剪贴板回传协议（V1 32KiB + V2 128KiB/Deflate 兼容） ---------- */
+#define CLIP_V1_MAX_BYTES         (32u * 1024u)
+#define CLIP_WIRE_PSRAM_BYTES     (128u * 1024u)
+#define CLIP_WIRE_FALLBACK_BYTES  (32u * 1024u)
+#define CLIP_MAX_BYTES            CLIP_WIRE_PSRAM_BYTES
+#define CLIP_USB_FRAME_SIZE       64u
+#define CLIP_USB_HEADER_SIZE      6u
+#define CLIP_USB_PAYLOAD_MAX      58u
+#define CLIP_RX_TIMEOUT_MS        5000u
+
+#define CLIP_FLAG_DEFLATE         0x01u
+#define PASTE_FLAG_AUTO_PASTE     0x01u
+#define PASTE_FLAG_DEFLATE        0x02u
 
 #define CLIP_USB_MAGIC_REQ     0xCAu
 #define CLIP_USB_MAGIC_RSP     0xCBu
@@ -97,6 +104,7 @@
 #define PASTE_ACK_ERR_CRC      0x01u
 #define PASTE_ACK_ERR_SEQ      0x02u
 #define PASTE_ACK_ERR_CLIP     0x03u
+#define PASTE_ACK_OK_MANUAL    0x04u
 
 #define PC_HELPER_OS_UNKNOWN   0u
 #define PC_HELPER_OS_WIN       1u
@@ -110,6 +118,7 @@
 #define CLIP_RSP_ERR_SEQ       0x05u
 #define CLIP_RSP_ERR_BUSY      0x06u
 #define CLIP_RSP_ERR_BLE_FAIL  0x07u
+#define CLIP_RSP_ERR_OLD_PHONE 0x08u
 
 #define CLIP_BLE_TYPE_START    0xC1u
 #define CLIP_BLE_TYPE_DATA     0xC2u
@@ -251,8 +260,10 @@ extern volatile bool s_rx_at_line_start;
 extern uint16_t s_clip_val_handle;
 extern volatile bool s_clip_notify_en;
 extern volatile bool s_clip_indicate_en;
+extern volatile bool s_phone_clip_v2;
 extern volatile bool s_pc_helper_has_lease;
 extern volatile uint8_t s_pc_helper_os;
+extern volatile bool s_pc_helper_v2;
 extern volatile TickType_t s_pc_helper_expire_tick;
 extern volatile uint32_t s_conn_gen;
 
@@ -310,7 +321,9 @@ bool hid_press_paste(uint8_t mod);
 #if ENABLE_BIDIRECTIONAL_HID
 bool raw_hid_clip_init(void);
 void raw_hid_clip_start_tasks(void);
+size_t raw_hid_clip_max_wire_bytes(void);
 void pc_helper_snapshot(bool *online, uint8_t *os);
+void pc_helper_snapshot_ex(bool *online, uint8_t *os, bool *v2);
 void pc_helper_clear_lease(void);
 void raw_rsp_queue_reset(void);
 void paste_wakeup_ack_on_stop(void);
@@ -320,6 +333,7 @@ void notify_paste_state(void);
 void notify_paste_state_paced(void);
 void clip_handle_usb_frame(const uint8_t *raw, uint16_t len);
 void paste_reset_rx(void);
+void handle_clip_cap(const char *arg);
 void handle_paste_begin(const char *arg);
 void handle_paste_b64(const char *arg);
 void handle_paste_end(void);

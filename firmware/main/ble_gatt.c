@@ -101,12 +101,27 @@ void notify_status_paced(const char *msg)
 
 void notify_caps_paced(void)
 {
+#if ENABLE_BIDIRECTIONAL_HID
+    unsigned cap_kb = (unsigned)(raw_hid_clip_max_wire_bytes() / 1024u);
+    char full_caps[48];
+    snprintf(full_caps, sizeof(full_caps), "STATUS:CAPS=TEXTN,HOOK,CLIP2=%u", cap_kb);
+    if (cur_notify_max_payload() < strlen(full_caps)) {
+        char clip_cap[24];
+        snprintf(clip_cap, sizeof(clip_cap), "STATUS:CAPS=CLIP2=%u", cap_kb);
+        notify_status_paced("STATUS:CAPS=TEXTN");
+        notify_status_paced("STATUS:CAPS=HOOK");
+        notify_status_paced(clip_cap);
+    } else {
+        notify_status_paced(full_caps);
+    }
+#else
     if (cur_notify_max_payload() < 22u) {
         notify_status_paced("STATUS:CAPS=TEXTN");
         notify_status_paced("STATUS:CAPS=HOOK");
     } else {
         notify_status_paced("STATUS:CAPS=TEXTN,HOOK");
     }
+#endif
 }
 
 void notify_numlock_unknown(void)
@@ -264,6 +279,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         s_conn_gen++;
         s_clip_notify_en = false;
         s_clip_indicate_en = false;
+        s_phone_clip_v2 = false;
         s_ind_in_flight = false;
         s_ind_status = BLE_HS_ENOTCONN;
 #endif
@@ -308,6 +324,9 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
             s_conn_handle = event->subscribe.conn_handle;
             s_clip_notify_en = (event->subscribe.cur_notify != 0);
             s_clip_indicate_en = (event->subscribe.cur_indicate != 0);
+            if (!s_clip_notify_en && !s_clip_indicate_en) {
+                s_phone_clip_v2 = false;
+            }
             portEXIT_CRITICAL(&s_state_spinlock);
             ESP_LOGI(TAG, "phone clipboard sub: notify=%d indicate=%d handle=%d",
                      (int)s_clip_notify_en, (int)s_clip_indicate_en, s_conn_handle);
@@ -397,6 +416,7 @@ static void on_reset(int reason)
     s_conn_gen++;
     s_clip_notify_en = false;
     s_clip_indicate_en = false;
+    s_phone_clip_v2 = false;
     s_ind_in_flight = false;
     s_ind_status = BLE_HS_ENOTCONN;
     if (s_ind_sem) xSemaphoreGive(s_ind_sem);
@@ -415,6 +435,7 @@ bool ble_gatt_init(void)
     ESP_ERROR_CHECK(nimble_port_init());
     ble_svc_gap_init();
     ble_svc_gatt_init();
+    (void)ble_att_set_preferred_mtu(517);
     ble_svc_gap_device_name_set(s_device_name);
     int rc = ble_gatts_count_cfg(s_svcs);
     if (rc != 0) { ESP_LOGE(TAG, "gatts_count_cfg: %d", rc); return false; }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -509,6 +511,38 @@ fun ClipboardDetailSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                val displayChunks = remember(item.id) {
+                    buildList {
+                        val lines = item.text.split('\n')
+                        val sb = StringBuilder()
+                        for ((idx, line) in lines.withIndex()) {
+                            if (line.length > 1500) {
+                                if (sb.isNotEmpty()) {
+                                    add(sb.toString())
+                                    sb.setLength(0)
+                                }
+                                var pos = 0
+                                while (pos < line.length) {
+                                    val end = minOf(pos + 1500, line.length)
+                                    add(line.substring(pos, end))
+                                    pos = end
+                                }
+                            } else {
+                                if (sb.isNotEmpty() && sb.length + line.length + 1 > 1500) {
+                                    add(sb.toString())
+                                    sb.setLength(0)
+                                }
+                                if (sb.isNotEmpty()) sb.append('\n')
+                                sb.append(line)
+                            }
+                            if (idx == lines.lastIndex && sb.isNotEmpty()) {
+                                add(sb.toString())
+                                sb.setLength(0)
+                            }
+                        }
+                        if (isEmpty()) add(item.text)
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = cs.surfaceContainerLowest,
@@ -517,14 +551,20 @@ fun ClipboardDetailSheet(
                         .fillMaxWidth()
                         .heightIn(min = 100.dp, max = 320.dp)
                 ) {
-                    Text(
-                        text = item.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurface,
+                    LazyColumn(
                         modifier = Modifier
-                            .verticalScroll(rememberScrollState())
-                            .padding(14.dp)
-                    )
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        itemsIndexed(displayChunks, key = { idx, _ -> idx }) { _, chunk ->
+                            Text(
+                                text = chunk,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = cs.onSurface
+                            )
+                        }
+                    }
                 }
 
                 Row(

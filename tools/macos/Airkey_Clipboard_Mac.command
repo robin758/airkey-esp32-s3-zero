@@ -51,6 +51,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from collections import deque
 
 DEFAULT_VID = 0x303A
@@ -60,7 +61,14 @@ RAW_USAGE_PAGE = 0xFF00
 FRAME_SIZE = 64
 HEADER_SIZE = 6
 PAYLOAD_MAX = 58
-MAX_BYTES = 32768
+V1_MAX_BYTES = 32768
+MAX_BYTES = 131072         # 128 KiB 物理线上载荷上限
+MAX_PLAIN_BYTES = 393216   # 384 KiB 明文/解压安全上限（约 13 万汉字）
+MIN_COMPRESS_BYTES = 128
+
+CLIP_FLAG_DEFLATE = 0x01
+PASTE_FLAG_AUTO_PASTE = 0x01
+PASTE_FLAG_DEFLATE = 0x02
 
 MAGIC_REQ = 0xCA
 MAGIC_RSP = 0xCB
@@ -83,8 +91,10 @@ PASTE_ACK_OK = 0x00
 PASTE_ACK_ERR_CRC = 0x01
 PASTE_ACK_ERR_SEQ = 0x02
 PASTE_ACK_ERR_CLIP = 0x03
+PASTE_ACK_OK_MANUAL = 0x04
 
 OS_CODE_MAC = 2
+HELPER_PROTO_V2 = 2
 HELPER_LEASE_SEC = 12
 HELPER_HEARTBEAT_SEC = 4.0
 
@@ -96,6 +106,13 @@ RSP_ERR_CRC = 0x04
 RSP_ERR_SEQ = 0x05
 RSP_ERR_BUSY = 0x06
 RSP_ERR_BLE_FAIL = 0x07
+RSP_ERR_OLD_PHONE = 0x08
+
+FLAG_BLE_CONN = 0x01
+FLAG_CLIP_SUB = 0x02
+FLAG_PASTE_ONLINE = 0x08
+FLAG_FW_V2 = 0x10
+FLAG_PHONE_V2 = 0x20
 
 kCFStringEncodingUTF8 = 0x08000100
 kCFNumberSInt32Type = 3
@@ -126,6 +143,60 @@ def crc16_ccitt(data: bytes) -> int:
     return crc
 
 
+def deflate_raw(raw: bytes) -> bytes:
+    comp = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+    return comp.compress(raw) + comp.flush()
+
+
+def inflate_raw_bounded(compressed: bytes, max_plain_bytes: int = MAX_PLAIN_BYTES) -> bytes:
+    if not compressed:
+        raise ValueError("empty compressed stream")
+    decomp = zlib.decompressobj(wbits=-15)
+    out = decomp.decompress(compressed, max_plain_bytes + 1)
+    if len(out) > max_plain_bytes or decomp.unconsumed_tail:
+        raise ValueError("decompressed payload exceeds safe limit")
+    tail = decomp.flush()
+    if len(out) + len(tail) > max_plain_bytes:
+        raise ValueError("decompressed payload exceeds safe limit")
+    full = out + tail
+    if not full or not decomp.eof:
+        raise ValueError("truncated deflate stream")
+    return full
+
+
+_OBJC_FRONTMOST_CACHE = None
+
+
+def get_frontmost_app_pid() -> int:
+    """零辅助功能权限、亚毫秒级获取 macOS 当前前台应用 PID（用于粘贴防误贴校验）。"""
+    global _OBJC_FRONTMOST_CACHE
+    try:
+        if _OBJC_FRONTMOST_CACHE is None:
+            objc = ctypes.CDLL("/usr/lib/libobjc.dylib")
+            ctypes.CDLL("/System/Library/Frameworks/AppKit.framework/AppKit")
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            msg_ptr = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+            msg_int = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.c_void_p)(("objc_msgSend", objc))
+            ws_cls = objc.objc_getClass(b"NSWorkspace")
+            sel_shared = objc.sel_registerName(b"sharedWorkspace")
+            sel_front = objc.sel_registerName(b"frontmostApplication")
+            sel_pid = objc.sel_registerName(b"processIdentifier")
+            _OBJC_FRONTMOST_CACHE = (msg_ptr, msg_int, ws_cls, sel_shared, sel_front, sel_pid)
+        msg_ptr, msg_int, ws_cls, sel_shared, sel_front, sel_pid = _OBJC_FRONTMOST_CACHE
+        ws = msg_ptr(ws_cls, sel_shared)
+        if not ws:
+            return 0
+        app = msg_ptr(ws, sel_front)
+        if not app:
+            return 0
+        return int(msg_int(app, sel_pid))
+    except Exception:
+        return 0
+
+
 def build_frame(
     cmd: int,
     msg_id: int,
@@ -147,8 +218,21 @@ def build_frame(
     return bytes(buf)
 
 
+def build_start_frame(msg_id: int, wire_len: int, flags: int = 0) -> bytes:
+    buf = bytearray(FRAME_SIZE)
+    buf[0] = MAGIC_REQ
+    buf[1] = CMD_START
+    buf[2] = msg_id & 0xFF
+    buf[3] = flags & 0xFF
+    buf[4] = wire_len & 0xFF
+    buf[5] = (wire_len >> 8) & 0xFF
+    buf[6] = (wire_len >> 16) & 0xFF
+    buf[7] = (wire_len >> 24) & 0xFF
+    return bytes(buf)
+
+
 class PastePushAssembler:
-    """接收并重组固件经 Raw HID IN (0xCC) 推送的「手机 -> Mac 瞬发粘贴」文本。"""
+    """接收并重组固件经 Raw HID IN (0xCC) 推送的「手机 -> Mac 瞬发粘贴」文本（兼容 V1 与 V2 压缩）。"""
 
     def __init__(self):
         self.reset()
@@ -157,6 +241,7 @@ class PastePushAssembler:
         self.active = False
         self.msg_id = 0
         self.flags = 0
+        self.start_pid = 0
         self.expected_len = 0
         self.expected_seq = 0
         self.buf = bytearray()
@@ -170,13 +255,15 @@ class PastePushAssembler:
         arg16 = frame[4] | (frame[5] << 8)
 
         if cmd == PUSH_START:
-            if arg16 == 0 or arg16 > MAX_BYTES:
+            total_len = frame[4] | (frame[5] << 8) | (frame[6] << 16) | (frame[7] << 24)
+            if (meta & ~(PASTE_FLAG_AUTO_PASTE | PASTE_FLAG_DEFLATE)) != 0 or total_len <= 0 or total_len > MAX_BYTES:
                 self.reset()
                 return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
             self.active = True
             self.msg_id = msg_id
             self.flags = meta
-            self.expected_len = arg16
+            self.start_pid = get_frontmost_app_pid()
+            self.expected_len = total_len
             self.expected_seq = 0
             self.buf = bytearray()
             return None
@@ -202,12 +289,22 @@ class PastePushAssembler:
                 return None
             raw = bytes(self.buf)
             expected_len = self.expected_len
+            flags = self.flags
+            start_pid = self.start_pid
             self.reset()
             if len(raw) != expected_len:
                 return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
             if crc16_ccitt(raw) != arg16:
                 return ("ERROR", msg_id, PASTE_ACK_ERR_CRC)
-            return ("COMPLETE", msg_id, raw)
+            plain = raw
+            if flags & PASTE_FLAG_DEFLATE:
+                try:
+                    plain = inflate_raw_bounded(raw, MAX_PLAIN_BYTES)
+                except Exception:
+                    return ("ERROR", msg_id, PASTE_ACK_ERR_CRC)
+            elif len(plain) > MAX_PLAIN_BYTES:
+                return ("ERROR", msg_id, PASTE_ACK_ERR_SEQ)
+            return ("COMPLETE", msg_id, (plain, flags, start_pid))
 
         return None
 
@@ -215,14 +312,20 @@ class PastePushAssembler:
 def parse_response(frame: bytes) -> dict:
     if len(frame) < FRAME_SIZE or frame[0] != MAGIC_RSP:
         raise ValueError("invalid response frame")
-    info_raw = frame[6:].split(b"\x00", 1)[0]
+    info_raw = frame[6:60].split(b"\x00", 1)[0]
     info = info_raw.decode("ascii", errors="replace")
+    fw_cap_bytes = V1_MAX_BYTES
+    if frame[60] == 0x56 and frame[61] == 0x02:
+        cap_kb = frame[62] | (frame[63] << 8)
+        if cap_kb >= 32:
+            fw_cap_bytes = min(cap_kb * 1024, MAX_BYTES)
     return {
         "status": frame[1],
         "msg_id": frame[2],
         "flags": frame[3],
         "detail": frame[4] | (frame[5] << 8),
         "info": info,
+        "fw_cap_bytes": fw_cap_bytes,
     }
 
 
@@ -236,7 +339,9 @@ def describe_error(status: int, info: str) -> str:
             return "手机已连蓝牙，但未安装双向版 Airkey App"
         return "手机蓝牙未连接 ESP32-S3-Zero"
     if status == RSP_ERR_TOO_LARGE:
-        return "文本超过 32 KB 上限"
+        return "文本超过开发板传输上限"
+    if status == RSP_ERR_OLD_PHONE:
+        return "手机 Airkey App 为旧版（仅支持 32 KiB），请升级手机 App"
     if status == RSP_ERR_CRC:
         return "USB 校验失败（CRC 不匹配），请重试"
     if status == RSP_ERR_SEQ:
@@ -473,27 +578,40 @@ class AirkeyMacHid:
             self.api.cf.CFRunLoopRunInMode(self.api.kCFRunLoopDefaultMode, min(0.05, remain), True)
         return None
 
-    def ping(self) -> tuple[bool, str]:
+    def ping_raw(self, timeout_sec: float = 2.0) -> dict | None:
         self._rx_queue.clear()
         msg_id = self._next_msg_id()
         self.write_frame(build_frame(CMD_PING, msg_id))
-        rsp = self.read_response(msg_id, timeout_sec=2.0)
+        return self.read_response(msg_id, timeout_sec=timeout_sec)
+
+    def ping(self) -> tuple[bool, str]:
+        rsp = self.ping_raw(timeout_sec=2.0)
         if not rsp:
             return False, "等待 ESP32-S3-Zero 响应超时"
-        ble_conn = bool(rsp["flags"] & 0x01)
-        clip_sub = bool(rsp["flags"] & 0x02)
-        paste_on = bool(rsp["flags"] & 0x08)
+        ble_conn = bool(rsp["flags"] & FLAG_BLE_CONN)
+        clip_sub = bool(rsp["flags"] & FLAG_CLIP_SUB)
+        paste_on = bool(rsp["flags"] & FLAG_PASTE_ONLINE)
+        fw_v2 = bool(rsp["flags"] & FLAG_FW_V2)
+        phone_v2 = bool(rsp["flags"] & FLAG_PHONE_V2)
+        cap_kb = rsp["fw_cap_bytes"] // 1024
         mtu = rsp["detail"]
         paste_tag = " · 瞬发粘贴在线" if paste_on else ""
+        v2_tag = (
+            f" · V2 压缩通道({cap_kb}KiB/最高384KiB)"
+            if (fw_v2 and phone_v2)
+            else (" · 固件V2(待手机升级)" if fw_v2 else " · V1(32KiB)")
+        )
         if ble_conn and clip_sub:
-            return True, f"USB 与手机双向通道全部就绪（BLE MTU={mtu}{paste_tag}）"
+            return True, f"USB 与手机双向通道全部就绪（BLE MTU={mtu}{paste_tag}{v2_tag}）"
         if ble_conn:
             return False, f"USB 正常、手机已连蓝牙，但手机未订阅 0x1237（请安装双向版 Airkey{paste_tag}）"
         return False, f"USB Raw HID 正常，但手机尚未连接蓝牙{paste_tag}"
 
     def send_helper_hello(self, lease_sec: int = HELPER_LEASE_SEC) -> None:
         msg_id = self._next_msg_id()
-        self.write_frame(build_frame(CMD_HELPER_HELLO, msg_id, arg16=lease_sec, meta=OS_CODE_MAC))
+        f = bytearray(build_frame(CMD_HELPER_HELLO, msg_id, arg16=lease_sec, meta=OS_CODE_MAC))
+        f[6] = HELPER_PROTO_V2
+        self.write_frame(bytes(f))
 
     def send_paste_ack(self, msg_id: int, status: int, byte_len: int = 0) -> None:
         self.write_frame(build_frame(CMD_PASTE_ACK, msg_id, arg16=byte_len & 0xFFFF, meta=status))
@@ -513,14 +631,9 @@ class AirkeyMacHid:
         self._push_queue.clear()
 
     def send_text(self, text: str, renew_paste_lease: bool = False) -> tuple[bool, str]:
-        if renew_paste_lease and len(text.encode("utf-8")) > 2048:
-            try:
-                self.send_helper_hello(45)
-            except Exception:
-                pass
         last_res = (False, "发送失败")
         for attempt in range(2):
-            ok, msg, retryable = self._send_text_once(text)
+            ok, msg, retryable = self._send_text_once(text, renew_paste_lease=renew_paste_lease)
             if ok or not retryable or attempt == 1:
                 self._push_queue.clear()
                 return ok, msg
@@ -529,19 +642,63 @@ class AirkeyMacHid:
         self._push_queue.clear()
         return last_res
 
-    def _send_text_once(self, text: str) -> tuple[bool, str, bool]:
+    def _send_text_once(self, text: str, renew_paste_lease: bool = False) -> tuple[bool, str, bool]:
         t0 = time.monotonic()
         if not text:
             return False, "剪贴板为空（无文本内容）", False
         utf8 = text.encode("utf-8")
-        if len(utf8) > MAX_BYTES:
-            return False, f"文本过长（{len(utf8)} 字节），超过 32 KB 上限", False
+        if len(utf8) > MAX_PLAIN_BYTES:
+            return False, f"文本过长（{len(utf8) // 1024} KiB），超过单次 384 KiB（约 13 万汉字）上限", False
+
+        fw_v2 = False
+        phone_v2 = False
+        fw_cap_bytes = V1_MAX_BYTES
+        prsp = self.ping_raw(timeout_sec=1.5)
+        if prsp:
+            pf = prsp["flags"]
+            if not (pf & FLAG_BLE_CONN):
+                return False, "手机蓝牙未连接 ESP32-S3-Zero", False
+            if not (pf & FLAG_CLIP_SUB):
+                return False, "手机已连蓝牙，但未订阅 0x1237（请安装双向版 Airkey App）", False
+            fw_v2 = bool(pf & FLAG_FW_V2)
+            phone_v2 = bool(pf & FLAG_PHONE_V2)
+            fw_cap_bytes = prsp["fw_cap_bytes"]
+
+        can_v2 = fw_v2 and phone_v2
+        if not can_v2 and len(utf8) > V1_MAX_BYTES:
+            hint = (
+                "文本超过 32 KiB，请升级 ESP32-S3-Zero 固件至 V2 版本"
+                if not fw_v2
+                else "文本超过 32 KiB，请升级手机 Airkey App 至 V2 版本"
+            )
+            return False, hint, False
+
+        wire = utf8
+        start_flags = 0
+        if can_v2 and len(utf8) >= MIN_COMPRESS_BYTES:
+            deflated = deflate_raw(utf8)
+            if deflated and len(deflated) < len(utf8):
+                wire = deflated
+                start_flags = CLIP_FLAG_DEFLATE
+
+        if len(wire) > fw_cap_bytes:
+            return (
+                False,
+                f"压缩后仍为 {(len(wire) + 1023) // 1024} KiB，超过开发板传输上限 {fw_cap_bytes // 1024} KiB",
+                False,
+            )
+
+        if renew_paste_lease and len(wire) > 2048:
+            try:
+                self.send_helper_hello(90 if len(wire) > V1_MAX_BYTES else 60)
+            except Exception:
+                pass
 
         self._rx_queue.clear()
         msg_id = self._next_msg_id()
-        crc = crc16_ccitt(utf8)
+        crc = crc16_ccitt(wire)
 
-        self.write_frame(build_frame(CMD_START, msg_id, arg16=len(utf8)))
+        self.write_frame(build_start_frame(msg_id, len(wire), start_flags))
         start_rsp = self.read_response(msg_id, timeout_sec=2.0)
         if not start_rsp:
             return False, "设备未响应 START 帧", False
@@ -551,20 +708,21 @@ class AirkeyMacHid:
 
         seq = 0
         offset = 0
-        while offset < len(utf8):
-            chunk = utf8[offset : offset + PAYLOAD_MAX]
+        while offset < len(wire):
+            chunk = wire[offset : offset + PAYLOAD_MAX]
             self.write_frame(build_frame(CMD_DATA, msg_id, arg16=seq, payload=chunk))
             offset += len(chunk)
             seq += 1
 
         self.write_frame(build_frame(CMD_END, msg_id, arg16=crc))
-        final_timeout = min(35.0, max(10.0, 10.0 + len(utf8) / 1000.0))
+        final_timeout = min(90.0, max(12.0, 12.0 + len(wire) / 1000.0))
         final_rsp = self.read_response(msg_id, timeout_sec=final_timeout)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         if not final_rsp:
             return False, "等待手机接收确认超时", False
         if final_rsp["status"] == RSP_OK_SENT:
-            return True, f"已发往手机：{len(text)} 字（{len(utf8)} B，耗时 {elapsed_ms} ms）", False
+            size_desc = f"{len(utf8)} B→压缩 {len(wire)} B" if start_flags else f"{len(utf8)} B"
+            return True, f"已发往手机：{len(text)} 字（{size_desc}，耗时 {elapsed_ms} ms）", False
         st = final_rsp["status"]
         return False, describe_error(st, final_rsp["info"]), st in (RSP_ERR_CRC, RSP_ERR_SEQ, RSP_ERR_BUSY)
 
@@ -909,7 +1067,44 @@ def run_self_test() -> int:
         ev = asm.feed(pf)
         if ev is not None:
             final_ev = ev
-    assert final_ev is not None and final_ev[0] == "COMPLETE" and final_ev[1] == 9 and final_ev[2] == raw
+    assert final_ev is not None and final_ev[0] == "COMPLETE" and final_ev[1] == 9 and final_ev[2][0] == raw
+
+    # 自检 V2：大文本 (>64 KiB) Raw Deflate 32位长度重组 + Zip Bomb 拦截 + 前台 PID 接口
+    v2_text = "  患者男性，68岁，SpO₂ 98%，一般情况可，心肺听诊无殊。\n" * 1800
+    v2_plain = v2_text.encode("utf-8")
+    assert len(v2_plain) > 65536
+    v2_wire = deflate_raw(v2_plain)
+    v2_crc = crc16_ccitt(v2_wire)
+    asm2 = PastePushAssembler()
+    sf2 = bytearray(FRAME_SIZE)
+    sf2[0], sf2[1], sf2[2], sf2[3] = MAGIC_PUSH, PUSH_START, 10, PASTE_FLAG_AUTO_PASTE | PASTE_FLAG_DEFLATE
+    sf2[4] = len(v2_wire) & 0xFF
+    sf2[5] = (len(v2_wire) >> 8) & 0xFF
+    sf2[6] = (len(v2_wire) >> 16) & 0xFF
+    sf2[7] = (len(v2_wire) >> 24) & 0xFF
+    assert asm2.feed(bytes(sf2)) is None
+    for sq, off in enumerate(range(0, len(v2_wire), PAYLOAD_MAX)):
+        ck = v2_wire[off : off + PAYLOAD_MAX]
+        df2 = bytearray(FRAME_SIZE)
+        df2[0], df2[1], df2[2], df2[3] = MAGIC_PUSH, PUSH_DATA, 10, len(ck)
+        df2[4], df2[5] = sq & 0xFF, (sq >> 8) & 0xFF
+        df2[HEADER_SIZE : HEADER_SIZE + len(ck)] = ck
+        assert asm2.feed(bytes(df2)) is None
+    ef2 = bytearray(FRAME_SIZE)
+    ef2[0], ef2[1], ef2[2], ef2[3] = MAGIC_PUSH, PUSH_END, 10, PASTE_FLAG_AUTO_PASTE | PASTE_FLAG_DEFLATE
+    ef2[4], ef2[5] = v2_crc & 0xFF, (v2_crc >> 8) & 0xFF
+    ev2 = asm2.feed(bytes(ef2))
+    assert ev2 is not None and ev2[0] == "COMPLETE" and ev2[2][0].decode("utf-8", errors="strict") == v2_text
+
+    bomb = deflate_raw(b"0" * (420 * 1024))
+    bomb_blocked = False
+    try:
+        inflate_raw_bounded(bomb, MAX_PLAIN_BYTES)
+    except ValueError:
+        bomb_blocked = True
+    assert bomb_blocked, "Zip bomb must be rejected"
+    _pid = get_frontmost_app_pid()
+    assert isinstance(_pid, int) and _pid >= 0
 
     api = _MacIOKit()
     assert api.iokit.IOHIDManagerCreate is not None
@@ -919,7 +1114,8 @@ def run_self_test() -> int:
         hk.close()
     print(
         f"[SELF-TEST OK] macOS single-file .command CRC16=0x{check:04X}, frames={len(frames)}, "
-        f"paste-push OK, IOKit OK, CarbonHotKey={'OK' if hk_ok else 'SKIP(' + hk_msg + ')'}."
+        f"V1+V2 deflate({len(v2_plain)}B->{len(v2_wire)}B) & ZipBomb OK, frontPID={_pid}, IOKit OK, "
+        f"CarbonHotKey={'OK' if hk_ok else 'SKIP(' + hk_msg + ')'}."
     )
     return 0
 
@@ -1029,16 +1225,42 @@ def run_listen(vid: int, pid: int, notify_on: bool, interactive: bool = False) -
                             continue
                         kind, mid, data = ev
                         if kind == "COMPLETE":
-                            text = data.decode("utf-8", errors="replace")
+                            plain_bytes, p_flags, start_pid = data
+                            try:
+                                text = plain_bytes.decode("utf-8", errors="strict")
+                            except UnicodeDecodeError:
+                                hid.send_paste_ack(mid, PASTE_ACK_ERR_CRC, 0)
+                                print("[FAIL] 收到非法 UTF-8 剪贴板数据，已拒绝写入", file=sys.stderr, flush=True)
+                                continue
                             if write_clipboard(text):
                                 last_pasted_text = text
                                 last_clip = text
-                                hid.send_paste_ack(mid, PASTE_ACK_OK, len(data))
-                                preview = text.replace("\n", " ")[:24]
-                                print(
-                                    f"[PASTE] 已瞬发粘贴 {len(text)} 字（{len(data)} B）：{preview}{'…' if len(text) > 24 else ''}",
-                                    flush=True,
+                                end_pid = get_frontmost_app_pid()
+                                focus_changed = (
+                                    bool(p_flags & PASTE_FLAG_AUTO_PASTE)
+                                    and start_pid > 0
+                                    and end_pid > 0
+                                    and end_pid != start_pid
                                 )
+                                ack_st = PASTE_ACK_OK_MANUAL if focus_changed else PASTE_ACK_OK
+                                hid.send_paste_ack(mid, ack_st, len(plain_bytes))
+                                preview = text.replace("\n", " ")[:24]
+                                if focus_changed:
+                                    print(
+                                        f"[PASTE-MANUAL] 窗口已切换，仅写入剪贴板 {len(text)} 字（{len(plain_bytes)} B），请手动 Cmd+V",
+                                        flush=True,
+                                    )
+                                    notify(
+                                        "已写入剪贴板（防误贴）",
+                                        f"检测到窗口已切换，已安全保存 {len(text)} 字，请手动按 Cmd+V",
+                                        notify_on,
+                                        nonblocking=True,
+                                    )
+                                else:
+                                    print(
+                                        f"[PASTE] 已瞬发粘贴 {len(text)} 字（{len(plain_bytes)} B）：{preview}{'…' if len(text) > 24 else ''}",
+                                        flush=True,
+                                    )
                             else:
                                 hid.send_paste_ack(mid, PASTE_ACK_ERR_CLIP, 0)
                                 print("[FAIL] 写入 macOS 剪贴板失败", file=sys.stderr, flush=True)

@@ -20,7 +20,9 @@ data class BoardLinkSnapshot(
     val pcPasteReady: Boolean = false,
     val pcHelperOs: String? = null,
     val detectedHostOs: String? = null,
-    val supportsHookMode: Boolean? = null
+    val supportsHookMode: Boolean? = null,
+    val boardClipV2MaxWireBytes: Int = 0,
+    val pcHelperClipV2: Boolean = false
 )
 
 /** 纯 Kotlin BLE 急停 ACK 计数与代次状态机（脱离 BluetoothGatt，便于 JVM 单元测试覆盖） */
@@ -146,7 +148,7 @@ internal object BleCommandChunker {
 
     fun chunkCommandForMtu(command: String, mtu: Int): List<ByteArray> {
         val payload = (command + "\n").toByteArray(Charsets.UTF_8)
-        val chunkSize = (mtu - 3).coerceIn(20, 244)
+        val chunkSize = (mtu - 3).coerceIn(20, 509)
         val out = ArrayList<ByteArray>((payload.size + chunkSize - 1) / chunkSize)
         var offset = 0
         while (offset < payload.size) {
@@ -161,10 +163,20 @@ internal object BleCommandChunker {
 /** 0x1236 通知行结构化事件 */
 internal sealed class BleStatusNotice {
     data class UsbState(val mounted: Boolean) : BleStatusNotice()
-    data class Caps(val hasTextN: Boolean, val hasHook: Boolean, val raw: String) : BleStatusNotice()
+    data class Caps(
+        val hasTextN: Boolean,
+        val hasHook: Boolean,
+        val raw: String,
+        val clipV2MaxWireBytes: Int? = null
+    ) : BleStatusNotice()
     data object NumLockUnknown : BleStatusNotice()
     data class HostOs(val os: String?, val raw: String) : BleStatusNotice()
-    data class PasteState(val ready: Boolean, val os: String?) : BleStatusNotice()
+    data class PasteState(
+        val ready: Boolean,
+        val os: String?,
+        val helperV2: Boolean? = null
+    ) : BleStatusNotice()
+    data class PasteVersion(val v2: Boolean) : BleStatusNotice()
     data class DebugReport(
         val raw: String,
         val usbMounted: Boolean?,
@@ -174,7 +186,9 @@ internal sealed class BleStatusNotice {
         val pcHelperOs: String?,
         val hasTextN: Boolean,
         val hasHook: Boolean,
-        val hasCapsField: Boolean
+        val hasCapsField: Boolean,
+        val clipV2MaxWireBytes: Int? = null,
+        val pcHelperClipV2: Boolean? = null
     ) : BleStatusNotice()
     data object StoppedAck : BleStatusNotice()
     data class FirmwareError(val raw: String, val isHidError: Boolean) : BleStatusNotice()
@@ -184,13 +198,16 @@ internal sealed class BleStatusNotice {
 
 internal object BleStatusLineParser {
 
+    private val CLIP2_REGEX = Regex("""CLIP2=(\d+)""", RegexOption.IGNORE_CASE)
+
     fun parse(data: String): BleStatusNotice = when {
         data.startsWith("STATUS:USB=1") -> BleStatusNotice.UsbState(mounted = true)
         data.startsWith("STATUS:USB=0") -> BleStatusNotice.UsbState(mounted = false)
         data.startsWith("STATUS:CAPS=") -> BleStatusNotice.Caps(
             hasTextN = data.contains("TEXTN", ignoreCase = true),
             hasHook = data.contains("HOOK", ignoreCase = true),
-            raw = data
+            raw = data,
+            clipV2MaxWireBytes = parseClip2Bytes(data)
         )
         data.startsWith("STATUS:NUMLOCK=UNKNOWN") || data.startsWith("STATUS:NUMLOCK=UNK") ->
             BleStatusNotice.NumLockUnknown
@@ -198,13 +215,18 @@ internal object BleStatusLineParser {
             os = parseOsTag(data),
             raw = data
         )
+        data.startsWith("STATUS:PASTE_V=") -> BleStatusNotice.PasteVersion(
+            v2 = data.substringAfter("STATUS:PASTE_V=").trim().toIntOrNull()?.let { it >= 2 } == true
+        )
         data.startsWith("STATUS:PASTE=1") -> BleStatusNotice.PasteState(
             ready = true,
-            os = parseOsTag(data)
+            os = parseOsTag(data),
+            helperV2 = parsePasteVersionTag(data)
         )
         data.startsWith("STATUS:PASTE=0") -> BleStatusNotice.PasteState(
             ready = false,
-            os = null
+            os = null,
+            helperV2 = false
         )
         data.startsWith("DBG:") -> parseDebugLine(data)
         data == "OK:STOPPED" -> BleStatusNotice.StoppedAck
@@ -220,6 +242,18 @@ internal object BleStatusLineParser {
         data.contains("OS=MAC", ignoreCase = true) -> "MAC"
         data.contains("OS=WIN", ignoreCase = true) -> "WIN"
         else -> null
+    }
+
+    private fun parseClip2Bytes(data: String): Int? {
+        val kb = CLIP2_REGEX.find(data)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+        if (kb <= 0) return null
+        return (kb * 1024).coerceAtMost(ClipboardCodecV2.V2_MAX_WIRE_BYTES)
+    }
+
+    private fun parsePasteVersionTag(data: String): Boolean? {
+        val m = Regex("""(?:^|,)V=(\d+)""", RegexOption.IGNORE_CASE).find(data) ?: return null
+        val ver = m.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+        return ver >= 2
     }
 
     private fun parseDebugLine(data: String): BleStatusNotice.DebugReport {
@@ -263,6 +297,12 @@ internal object BleStatusLineParser {
         val hasCapsField = data.contains("caps=", ignoreCase = true)
         val hasTextN = data.contains("caps=TEXTN", ignoreCase = true)
         val hasHook = hasCapsField && data.contains("HOOK", ignoreCase = true)
+        val clip2Bytes = parseClip2Bytes(data)
+        val hv2 = when {
+            data.contains("hv2=1") -> true
+            data.contains("hv2=0") -> false
+            else -> null
+        }
         return BleStatusNotice.DebugReport(
             raw = data,
             usbMounted = usbMounted,
@@ -272,7 +312,9 @@ internal object BleStatusLineParser {
             pcHelperOs = helperOs,
             hasTextN = hasTextN,
             hasHook = hasHook,
-            hasCapsField = hasCapsField
+            hasCapsField = hasCapsField,
+            clipV2MaxWireBytes = clip2Bytes,
+            pcHelperClipV2 = hv2
         )
     }
 }

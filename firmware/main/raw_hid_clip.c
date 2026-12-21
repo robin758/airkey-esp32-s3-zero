@@ -16,8 +16,10 @@ typedef enum {
 uint16_t s_clip_val_handle = 0;
 volatile bool s_clip_notify_en = false;
 volatile bool s_clip_indicate_en = false;
+volatile bool s_phone_clip_v2 = false;
 volatile bool s_pc_helper_has_lease = false;
 volatile uint8_t s_pc_helper_os = PC_HELPER_OS_UNKNOWN;
+volatile bool s_pc_helper_v2 = false;
 volatile TickType_t s_pc_helper_expire_tick = 0;
 volatile uint32_t s_conn_gen = 0;
 
@@ -27,7 +29,9 @@ volatile int s_ind_status = 0;
 volatile bool s_ind_in_flight = false;
 
 static uint8_t *s_clip_buf = NULL;
+static size_t s_clip_cap = 0;
 static uint8_t *s_paste_buf = NULL;
+static size_t s_paste_cap = 0;
 static SemaphoreHandle_t s_clip_mtx = NULL;
 static SemaphoreHandle_t s_raw_hid_mtx = NULL;
 static QueueHandle_t s_raw_rsp_queue = NULL;
@@ -36,10 +40,10 @@ static SemaphoreHandle_t s_paste_ack_sem = NULL;
 
 /* 手机 -> 板子 -> PC 瞬发粘贴状态（单消费者 data_task 写入，USB 回调回报 PASTE_ACK） */
 static bool s_paste_receiving = false;
-static uint16_t s_paste_expected_len = 0;
+static uint32_t s_paste_expected_len = 0;
 static uint16_t s_paste_expected_crc = 0;
 static uint8_t s_paste_flags = 0;
-static uint16_t s_paste_len = 0;
+static uint32_t s_paste_len = 0;
 static uint8_t s_paste_err = 0;
 static uint8_t s_paste_msg_seq = 0;
 static volatile uint8_t s_paste_active_msg_id = 0;
@@ -48,33 +52,48 @@ static volatile uint8_t s_paste_ack_status = 0xFFu;
 static clip_state_t s_clip_state = CLIP_STATE_IDLE;
 static uint8_t s_clip_msg_id = 0;
 static uint8_t s_clip_bad_state_msg_id = 0xFFu;
-static uint16_t s_clip_total_len = 0;
-static uint16_t s_clip_received_len = 0;
+static uint8_t s_clip_flags = 0;
+static uint32_t s_clip_total_len = 0;
+static uint32_t s_clip_received_len = 0;
 static uint16_t s_clip_expected_seq = 0;
 static uint16_t s_clip_expected_crc = 0;
 static TickType_t s_clip_last_rx_tick = 0;
 
-void pc_helper_snapshot(bool *online, uint8_t *os)
+size_t raw_hid_clip_max_wire_bytes(void)
+{
+    return (s_clip_cap < s_paste_cap) ? s_clip_cap : s_paste_cap;
+}
+
+void pc_helper_snapshot_ex(bool *online, uint8_t *os, bool *v2)
 {
     bool mounted = tud_mounted();
     TickType_t now = xTaskGetTickCount();
     bool active = false;
     uint8_t cur_os = PC_HELPER_OS_UNKNOWN;
+    bool cur_v2 = false;
     portENTER_CRITICAL(&s_state_spinlock);
     if (s_pc_helper_has_lease) {
         if (mounted && tick_before(now, s_pc_helper_expire_tick)) {
             active = true;
             cur_os = s_pc_helper_os;
+            cur_v2 = s_pc_helper_v2;
         } else if (!tick_before(now, s_pc_helper_expire_tick)) {
             /* 到期立即清除租约标志，彻底杜绝 24.85 天 tick 回绕后旧租约死灰复燃 */
             s_pc_helper_has_lease = false;
             s_pc_helper_os = PC_HELPER_OS_UNKNOWN;
+            s_pc_helper_v2 = false;
             s_pc_helper_expire_tick = 0;
         }
     }
     portEXIT_CRITICAL(&s_state_spinlock);
     if (online) *online = active;
     if (os) *os = cur_os;
+    if (v2) *v2 = cur_v2;
+}
+
+void pc_helper_snapshot(bool *online, uint8_t *os)
+{
+    pc_helper_snapshot_ex(online, os, NULL);
 }
 
 void pc_helper_clear_lease(void)
@@ -82,6 +101,7 @@ void pc_helper_clear_lease(void)
     portENTER_CRITICAL(&s_state_spinlock);
     s_pc_helper_has_lease = false;
     s_pc_helper_os = PC_HELPER_OS_UNKNOWN;
+    s_pc_helper_v2 = false;
     s_pc_helper_expire_tick = 0;
     portEXIT_CRITICAL(&s_state_spinlock);
 }
@@ -137,43 +157,51 @@ static bool pc_helper_is_online(void)
     return online;
 }
 
-static const char *paste_state_msg(void)
+static const char *paste_state_msg(bool online, uint8_t os, bool v2)
 {
-    bool online = false;
-    uint8_t os = PC_HELPER_OS_UNKNOWN;
-    pc_helper_snapshot(&online, &os);
-    if (online) {
-        if (os == PC_HELPER_OS_MAC) return "STATUS:PASTE=1,OS=MAC";
-        if (os == PC_HELPER_OS_WIN) return "STATUS:PASTE=1,OS=WIN";
-        return "STATUS:PASTE=1";
+    if (!online) return "STATUS:PASTE=0";
+    if (v2) {
+        if (os == PC_HELPER_OS_MAC) return "STATUS:PASTE=1,OS=MAC,V=2";
+        if (os == PC_HELPER_OS_WIN) return "STATUS:PASTE=1,OS=WIN,V=2";
+        return "STATUS:PASTE=1,V=2";
     }
-    return "STATUS:PASTE=0";
+    if (os == PC_HELPER_OS_MAC) return "STATUS:PASTE=1,OS=MAC";
+    if (os == PC_HELPER_OS_WIN) return "STATUS:PASTE=1,OS=WIN";
+    return "STATUS:PASTE=1";
 }
 
 void notify_paste_state(void)
 {
     bool online = false;
     uint8_t os = PC_HELPER_OS_UNKNOWN;
-    pc_helper_snapshot(&online, &os);
-    if (online && os != PC_HELPER_OS_UNKNOWN && cur_notify_max_payload() < 21u) {
+    bool v2 = false;
+    pc_helper_snapshot_ex(&online, &os, &v2);
+    const char *msg = paste_state_msg(online, os, v2);
+    if (online && strlen(msg) > cur_notify_max_payload()) {
         notify_status("STATUS:PASTE=1");
-        notify_status(os == PC_HELPER_OS_MAC ? "STATUS:OS=MAC" : "STATUS:OS=WIN");
+        if (os == PC_HELPER_OS_MAC) notify_status("STATUS:OS=MAC");
+        else if (os == PC_HELPER_OS_WIN) notify_status("STATUS:OS=WIN");
+        if (v2) notify_status("STATUS:PASTE_V=2");
         return;
     }
-    notify_status(paste_state_msg());
+    notify_status(msg);
 }
 
 void notify_paste_state_paced(void)
 {
     bool online = false;
     uint8_t os = PC_HELPER_OS_UNKNOWN;
-    pc_helper_snapshot(&online, &os);
-    if (online && os != PC_HELPER_OS_UNKNOWN && cur_notify_max_payload() < 21u) {
+    bool v2 = false;
+    pc_helper_snapshot_ex(&online, &os, &v2);
+    const char *msg = paste_state_msg(online, os, v2);
+    if (online && strlen(msg) > cur_notify_max_payload()) {
         notify_status_paced("STATUS:PASTE=1");
-        notify_status_paced(os == PC_HELPER_OS_MAC ? "STATUS:OS=MAC" : "STATUS:OS=WIN");
+        if (os == PC_HELPER_OS_MAC) notify_status_paced("STATUS:OS=MAC");
+        else if (os == PC_HELPER_OS_WIN) notify_status_paced("STATUS:OS=WIN");
+        if (v2) notify_status_paced("STATUS:PASTE_V=2");
         return;
     }
-    notify_status_paced(paste_state_msg());
+    notify_status_paced(msg);
 }
 
 static uint8_t clip_status_flags(void)
@@ -183,6 +211,8 @@ static uint8_t clip_status_flags(void)
     if (s_clip_notify_en || s_clip_indicate_en)   flags |= 0x02u;
     if (s_typing_active)                          flags |= 0x04u;
     if (pc_helper_is_online())                    flags |= 0x08u;
+    flags |= 0x10u; /* bit4: 固件支持双向剪贴板 V2（32 位长度 + Deflate 透传） */
+    if (s_phone_clip_v2)                          flags |= 0x20u; /* bit5: 手机 App 已确认支持 V2 */
     return flags;
 }
 
@@ -223,9 +253,15 @@ static void clip_usb_send_rsp(uint8_t status, uint8_t msg_id, uint16_t detail,
     rsp[4] = (uint8_t)(detail & 0xFFu);
     rsp[5] = (uint8_t)((detail >> 8) & 0xFFu);
     if (text && text[0]) {
-        strncpy((char *)&rsp[6], text, CLIP_USB_FRAME_SIZE - 7u);
-        rsp[CLIP_USB_FRAME_SIZE - 1u] = '\0';
+        strncpy((char *)&rsp[6], text, 53u);
+        rsp[59] = '\0';
     }
+    /* 帧尾 4 字节统一附带 V2 元信息（'V', 0x02, cap_kb_lo, cap_kb_hi），旧脚本按 '\0' 截断 ASCII 串完全无感 */
+    uint16_t cap_kb = (uint16_t)(raw_hid_clip_max_wire_bytes() / 1024u);
+    rsp[60] = 0x56u; /* 'V' */
+    rsp[61] = 0x02u;
+    rsp[62] = (uint8_t)(cap_kb & 0xFFu);
+    rsp[63] = (uint8_t)((cap_kb >> 8) & 0xFFu);
 
     /* wait_ms == 0 在 tusb_tsk 回调内调用，严禁同步阻塞等待 s_raw_hid_tx_done_sem */
     if (clip_usb_send_raw(rsp, wait_ms, wait_ms > 0u)) {
@@ -287,13 +323,15 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
     if (cmd == CLIP_USB_CMD_HELPER_HELLO) {
         uint8_t os_code = (plen <= PC_HELPER_OS_MAC) ? plen : PC_HELPER_OS_UNKNOWN;
         uint16_t lease_sec = arg16;
+        bool helper_v2 = (len >= 7u && raw[6] >= 2u);
         if (lease_sec == 0) {
             pc_helper_clear_lease();
         } else {
-            if (lease_sec > 60u) lease_sec = 60u;
+            if (lease_sec > 120u) lease_sec = 120u;
             TickType_t exp = xTaskGetTickCount() + pdMS_TO_TICKS((uint32_t)lease_sec * 1000u);
             portENTER_CRITICAL(&s_state_spinlock);
             s_pc_helper_os = os_code;
+            s_pc_helper_v2 = helper_v2;
             s_pc_helper_expire_tick = exp;
             s_pc_helper_has_lease = true;
             if (os_code == PC_HELPER_OS_MAC) {
@@ -345,8 +383,20 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             clip_usb_send_rsp(CLIP_RSP_ERR_NO_PHONE, msg_id, 0, reason, 0);
             return;
         }
-        if (arg16 == 0 || arg16 > CLIP_MAX_BYTES) {
-            clip_usb_send_rsp(CLIP_RSP_ERR_TOO_LARGE, msg_id, CLIP_MAX_BYTES, "TOO_LARGE", 0);
+        uint8_t start_flags = plen;
+        if ((start_flags & ~CLIP_FLAG_DEFLATE) != 0u) {
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, start_flags, "BAD_FLAGS", 0);
+            return;
+        }
+        uint32_t total_len = airkey_clip_decode_usb_len32(raw, len);
+        if (airkey_clip_requires_v2(total_len, start_flags, CLIP_FLAG_DEFLATE) && !s_phone_clip_v2) {
+            mark_err_led(500);
+            clip_usb_send_rsp(CLIP_RSP_ERR_OLD_PHONE, msg_id, CLIP_V1_MAX_BYTES, "OLD_APP", 0);
+            return;
+        }
+        if (total_len == 0u || total_len > s_clip_cap) {
+            uint16_t cap_detail = (s_clip_cap <= 0xFFFFu) ? (uint16_t)s_clip_cap : 0xFFFFu;
+            clip_usb_send_rsp(CLIP_RSP_ERR_TOO_LARGE, msg_id, cap_detail, "TOO_LARGE", 0);
             return;
         }
 
@@ -369,14 +419,15 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
         s_clip_state = CLIP_STATE_RECEIVING;
         s_clip_msg_id = msg_id;
         s_clip_bad_state_msg_id = 0xFFu;
-        s_clip_total_len = arg16;
+        s_clip_flags = start_flags;
+        s_clip_total_len = total_len;
         s_clip_received_len = 0;
         s_clip_expected_seq = 0;
         s_clip_expected_crc = 0;
         s_clip_last_rx_tick = now;
         xSemaphoreGive(s_clip_mtx);
 
-        clip_usb_send_rsp(CLIP_RSP_ACK_OK, msg_id, arg16, "START_OK", 0);
+        clip_usb_send_rsp(CLIP_RSP_ACK_OK, msg_id, (uint16_t)(total_len & 0xFFFFu), "START_OK", 0);
         return;
     }
 
@@ -393,7 +444,7 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
         }
         if (arg16 != s_clip_expected_seq || plen > CLIP_USB_PAYLOAD_MAX ||
             (size_t)(CLIP_USB_HEADER_SIZE + plen) > len ||
-            (uint32_t)s_clip_received_len + plen > s_clip_total_len) {
+            s_clip_received_len + (uint32_t)plen > s_clip_total_len) {
             if (s_clip_buf && s_clip_received_len > 0) {
                 memset(s_clip_buf, 0, s_clip_received_len);
             }
@@ -407,7 +458,7 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
         }
         if (plen > 0) {
             memcpy(s_clip_buf + s_clip_received_len, raw + CLIP_USB_HEADER_SIZE, plen);
-            s_clip_received_len = (uint16_t)(s_clip_received_len + plen);
+            s_clip_received_len += (uint32_t)plen;
         }
         s_clip_expected_seq++;
         s_clip_last_rx_tick = xTaskGetTickCount();
@@ -423,7 +474,7 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             return;
         }
         if (s_clip_received_len != s_clip_total_len) {
-            uint16_t got = s_clip_received_len;
+            uint32_t got = s_clip_received_len;
             if (s_clip_buf && got > 0) {
                 memset(s_clip_buf, 0, got);
             }
@@ -431,7 +482,7 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             s_clip_received_len = 0;
             xSemaphoreGive(s_clip_mtx);
             mark_err_led(600);
-            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, got, "LEN_MISMATCH", 0);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, (uint16_t)(got & 0xFFFFu), "LEN_MISMATCH", 0);
             return;
         }
         s_clip_expected_crc = arg16;
@@ -464,6 +515,21 @@ void paste_reset_rx(void)
     paste_clear_rx(true);
 }
 
+void handle_clip_cap(const char *arg)
+{
+    uint32_t ver = 0;
+    if (!arg || !airkey_parse_uint_strict(arg, 10, &ver) || ver == 0u || ver > 16u) {
+        notify_status("ERR:INVALID_ARG");
+        return;
+    }
+    portENTER_CRITICAL(&s_state_spinlock);
+    s_phone_clip_v2 = (ver >= 2u);
+    portEXIT_CRITICAL(&s_state_spinlock);
+    ESP_LOGI(TAG, "Phone clipboard capability set: v=%lu (v2=%d)",
+             (unsigned long)ver, (int)s_phone_clip_v2);
+    notify_status("OK");
+}
+
 void handle_paste_begin(const char *arg)
 {
     paste_reset_rx();
@@ -493,20 +559,27 @@ void handle_paste_begin(const char *arg)
     }
     uint32_t total_len = 0;
     uint32_t crc_hex = 0;
-    uint32_t flags = 1u;
+    uint32_t flags = PASTE_FLAG_AUTO_PASTE;
     if (!airkey_parse_uint_strict(tmp, 10, &total_len) ||
         !airkey_parse_uint_strict(p_crc, 16, &crc_hex) ||
         crc_hex > 0xFFFFu ||
-        (p_flags && (!airkey_parse_uint_strict(p_flags, 10, &flags) || flags > 0xFFu))) {
+        (p_flags && (!airkey_parse_uint_strict(p_flags, 10, &flags) ||
+                     (flags & ~(uint32_t)(PASTE_FLAG_AUTO_PASTE | PASTE_FLAG_DEFLATE)) != 0u))) {
         s_paste_err = 2;
         return;
     }
-    if (total_len == 0 || total_len > CLIP_MAX_BYTES) {
-        s_paste_err = (total_len > CLIP_MAX_BYTES) ? 1u : 2u;
+    if (total_len == 0u || total_len > s_paste_cap) {
+        s_paste_err = (total_len > s_paste_cap) ? 1u : 2u;
+        return;
+    }
+    bool helper_v2 = false;
+    pc_helper_snapshot_ex(NULL, NULL, &helper_v2);
+    if (airkey_clip_requires_v2(total_len, (uint8_t)flags, PASTE_FLAG_DEFLATE) && !helper_v2) {
+        s_paste_err = 3u;
         return;
     }
     s_paste_receiving = true;
-    s_paste_expected_len = (uint16_t)total_len;
+    s_paste_expected_len = total_len;
     s_paste_expected_crc = (uint16_t)crc_hex;
     s_paste_flags = (uint8_t)flags;
     s_paste_len = 0;
@@ -524,7 +597,7 @@ void handle_paste_b64(const char *arg)
         s_paste_err = 2;
         return;
     }
-    s_paste_len = (uint16_t)(s_paste_len + decoded);
+    s_paste_len += (uint32_t)decoded;
 }
 
 static bool paste_push_frame(uint8_t cmd, uint8_t msg_id, uint8_t meta, uint16_t arg16,
@@ -545,11 +618,23 @@ static bool paste_push_frame(uint8_t cmd, uint8_t msg_id, uint8_t meta, uint16_t
     return clip_usb_send_raw(frame, 120u, true);
 }
 
+static bool paste_push_start_frame(uint8_t msg_id, uint8_t flags, uint32_t total_len)
+{
+    uint8_t frame[CLIP_USB_FRAME_SIZE];
+    memset(frame, 0, sizeof(frame));
+    frame[0] = PASTE_USB_MAGIC_PUSH;
+    frame[1] = PASTE_PUSH_START;
+    frame[2] = msg_id;
+    frame[3] = flags;
+    airkey_clip_encode_usb_len32(frame, sizeof(frame), total_len);
+    return clip_usb_send_raw(frame, 120u, true);
+}
+
 void handle_paste_end(void)
 {
     bool was_rx = s_paste_receiving;
-    uint16_t total_len = s_paste_len;
-    uint16_t expected_len = s_paste_expected_len;
+    uint32_t total_len = s_paste_len;
+    uint32_t expected_len = s_paste_expected_len;
     uint16_t expected_crc = s_paste_expected_crc;
     uint8_t flags = s_paste_flags;
     uint8_t err = s_paste_err;
@@ -560,9 +645,18 @@ void handle_paste_end(void)
         notify_status("ERR:HID_NOT_READY");
         return;
     }
-    if (!pc_helper_is_online()) {
+    bool helper_online = false;
+    uint8_t helper_os = PC_HELPER_OS_UNKNOWN;
+    bool helper_v2 = false;
+    pc_helper_snapshot_ex(&helper_online, &helper_os, &helper_v2);
+    if (!helper_online) {
         if (s_paste_buf && total_len > 0) memset(s_paste_buf, 0, total_len);
         notify_status("ERR:PASTE_NO_HELPER");
+        return;
+    }
+    if (err == 3u) {
+        if (s_paste_buf && total_len > 0) memset(s_paste_buf, 0, total_len);
+        notify_status("ERR:PASTE_OLD_HELPER");
         return;
     }
     if (err == 1u) {
@@ -570,9 +664,14 @@ void handle_paste_end(void)
         notify_status("ERR:PASTE_TOO_LARGE");
         return;
     }
-    if (!was_rx || err != 0 || total_len == 0 || total_len != expected_len) {
+    if (!was_rx || err != 0 || total_len == 0u || total_len != expected_len) {
         if (s_paste_buf && total_len > 0) memset(s_paste_buf, 0, total_len);
         notify_status("ERR:PASTE_LEN");
+        return;
+    }
+    if (airkey_clip_requires_v2(total_len, flags, PASTE_FLAG_DEFLATE) && !helper_v2) {
+        if (s_paste_buf && total_len > 0) memset(s_paste_buf, 0, total_len);
+        notify_status("ERR:PASTE_OLD_HELPER");
         return;
     }
     uint16_t calc_crc = airkey_crc16_ccitt(s_paste_buf, total_len);
@@ -592,8 +691,8 @@ void handle_paste_end(void)
     s_paste_ack_status = 0xFFu;
     s_paste_active_msg_id = msg_id;
 
-    bool ok = paste_push_frame(PASTE_PUSH_START, msg_id, flags, total_len, NULL, 0);
-    uint16_t offset = 0;
+    bool ok = paste_push_start_frame(msg_id, flags, total_len);
+    uint32_t offset = 0;
     uint16_t seq = 0;
     while (ok && offset < total_len) {
         if (s_stop_requested) {
@@ -602,10 +701,10 @@ void handle_paste_end(void)
             memset(s_paste_buf, 0, total_len);
             return;
         }
-        uint16_t rem = (uint16_t)(total_len - offset);
+        uint32_t rem = total_len - offset;
         uint8_t chunk = (rem > CLIP_USB_PAYLOAD_MAX) ? (uint8_t)CLIP_USB_PAYLOAD_MAX : (uint8_t)rem;
         ok = paste_push_frame(PASTE_PUSH_DATA, msg_id, chunk, seq, s_paste_buf + offset, chunk);
-        offset = (uint16_t)(offset + chunk);
+        offset += chunk;
         seq++;
     }
     memset(s_paste_buf, 0, total_len);
@@ -620,7 +719,7 @@ void handle_paste_end(void)
     }
 
     bool got_ack = false;
-    for (uint32_t waited = 0; waited < 2000u; waited += 50u) {
+    for (uint32_t waited = 0; waited < 3500u; waited += 50u) {
         if (s_stop_requested) {
             s_paste_active_msg_id = 0;
             return;
@@ -647,6 +746,16 @@ void handle_paste_end(void)
         notify_status("ERR:PASTE_TIMEOUT");
         return;
     }
+    if (ack_st == PASTE_ACK_OK_MANUAL) {
+        /* 电脑助手检测到传输途中前台窗口已切换：已安全写剪贴板，跳过自动 Ctrl+V/Cmd+V 防误贴 */
+        mark_clip_led(450);
+        if (!s_stop_requested) {
+            notify_status("OK:PASTED_MANUAL");
+        }
+        ESP_LOGI(TAG, "Instant paste wrote clipboard only (focus changed, %lu bytes)",
+                 (unsigned long)total_len);
+        return;
+    }
     if (ack_st != PASTE_ACK_OK) {
         mark_err_led(600);
         if (ack_st == PASTE_ACK_ERR_CRC) notify_status("ERR:PASTE_PC_CRC");
@@ -655,9 +764,8 @@ void handle_paste_end(void)
         return;
     }
 
-    if ((flags & 0x01u) != 0) {
+    if ((flags & PASTE_FLAG_AUTO_PASTE) != 0u) {
         vTaskDelay(pdMS_TO_TICKS(15));
-        uint8_t helper_os = PC_HELPER_OS_UNKNOWN;
         pc_helper_snapshot(NULL, &helper_os);
         uint8_t eff_os = (helper_os != PC_HELPER_OS_UNKNOWN) ? helper_os : s_detected_host_os;
         uint8_t mod = (eff_os == HOST_OS_MAC) ? MOD_LGUI : MOD_LCTRL;
@@ -675,7 +783,8 @@ void handle_paste_end(void)
     if (!s_stop_requested) {
         notify_status("OK:PASTED");
     }
-    ESP_LOGI(TAG, "Instant paste completed (%u bytes)", (unsigned)total_len);
+    ESP_LOGI(TAG, "Instant paste completed (%lu wire bytes, flags=0x%02X)",
+             (unsigned long)total_len, (unsigned)flags);
 }
 
 static bool clip_ble_send_packet(uint16_t conn, uint32_t conn_gen, const uint8_t *pkt, size_t len)
@@ -754,7 +863,7 @@ static bool clip_ble_send_packet(uint16_t conn, uint32_t conn_gen, const uint8_t
 static void clip_tx_task(void *arg)
 {
     (void)arg;
-    static uint8_t pkt[256];
+    static uint8_t pkt[516];
 
     while (1) {
         xSemaphoreTake(s_clip_tx_sem, portMAX_DELAY);
@@ -763,7 +872,8 @@ static void clip_tx_task(void *arg)
         xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
         bool ready_to_send = (s_clip_state == CLIP_STATE_SENDING_BLE);
         uint8_t msg_id = s_clip_msg_id;
-        uint16_t total_len = s_clip_total_len;
+        uint8_t clip_flags = s_clip_flags;
+        uint32_t total_len = s_clip_total_len;
         uint16_t expected_crc = s_clip_expected_crc;
         xSemaphoreGive(s_clip_mtx);
 
@@ -786,15 +896,26 @@ static void clip_tx_task(void *arg)
         uint16_t conn = BLE_HS_CONN_HANDLE_NONE;
         bool ind_en = false;
         bool ntf_en = false;
+        bool phone_v2 = false;
         portENTER_CRITICAL(&s_state_spinlock);
         conn_gen = s_conn_gen;
         conn = s_conn_handle;
         ind_en = s_clip_indicate_en;
         ntf_en = s_clip_notify_en;
+        phone_v2 = s_phone_clip_v2;
         portEXIT_CRITICAL(&s_state_spinlock);
         if (conn == BLE_HS_CONN_HANDLE_NONE || (!ind_en && !ntf_en)) {
             mark_err_led(600);
             clip_usb_send_rsp(CLIP_RSP_ERR_NO_PHONE, msg_id, 0, "NO_PHONE", 500);
+            memset(s_clip_buf, 0, total_len);
+            xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
+            s_clip_state = CLIP_STATE_IDLE;
+            xSemaphoreGive(s_clip_mtx);
+            continue;
+        }
+        if (airkey_clip_requires_v2(total_len, clip_flags, CLIP_FLAG_DEFLATE) && !phone_v2) {
+            mark_err_led(600);
+            clip_usb_send_rsp(CLIP_RSP_ERR_OLD_PHONE, msg_id, CLIP_V1_MAX_BYTES, "OLD_APP", 500);
             memset(s_clip_buf, 0, total_len);
             xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
             s_clip_state = CLIP_STATE_IDLE;
@@ -806,26 +927,17 @@ static void clip_tx_task(void *arg)
         if (mtu < 23u) mtu = 23u;
         size_t max_payload = (size_t)(mtu - 3u - 4u);
         if (max_payload < 16u) max_payload = 16u;
-        if (max_payload > 240u) max_payload = 240u;
+        if (max_payload > 505u) max_payload = 505u;
         uint16_t total_chunks = (uint16_t)((total_len + max_payload - 1u) / max_payload);
 
-        ESP_LOGI(TAG, "Clipboard -> BLE: msg=%u len=%u crc=0x%04X mtu=%u chunks=%u mode=%s",
-                 (unsigned)msg_id, (unsigned)total_len, (unsigned)crc, (unsigned)mtu,
-                 (unsigned)total_chunks, s_clip_indicate_en ? "IND" : "NTF");
+        ESP_LOGI(TAG, "Clipboard -> BLE: msg=%u len=%lu flags=0x%02X crc=0x%04X mtu=%u chunks=%u mode=%s",
+                 (unsigned)msg_id, (unsigned long)total_len, (unsigned)clip_flags, (unsigned)crc,
+                 (unsigned)mtu, (unsigned)total_chunks, ind_en ? "IND" : "NTF");
 
-        pkt[0] = CLIP_BLE_TYPE_START;
-        pkt[1] = msg_id;
-        pkt[2] = (uint8_t)(total_len & 0xFFu);
-        pkt[3] = (uint8_t)((total_len >> 8) & 0xFFu);
-        pkt[4] = (uint8_t)(crc & 0xFFu);
-        pkt[5] = (uint8_t)((crc >> 8) & 0xFFu);
-        pkt[6] = (uint8_t)(total_chunks & 0xFFu);
-        pkt[7] = (uint8_t)((total_chunks >> 8) & 0xFFu);
-        pkt[8] = 0u;
-        pkt[9] = 0u;
+        airkey_clip_build_ble_start(pkt, msg_id, total_len, crc, total_chunks, clip_flags);
 
         bool ok = clip_ble_send_packet(conn, conn_gen, pkt, 10u);
-        uint16_t sent = 0;
+        uint32_t sent = 0;
 
         for (uint16_t seq = 0; ok && seq < total_chunks; seq++) {
             size_t chunk_len = total_len - sent;
@@ -837,7 +949,7 @@ static void clip_tx_task(void *arg)
             memcpy(&pkt[4], s_clip_buf + sent, chunk_len);
             ok = clip_ble_send_packet(conn, conn_gen, pkt, 4u + chunk_len);
             if (ok) {
-                sent = (uint16_t)(sent + chunk_len);
+                sent += (uint32_t)chunk_len;
             }
         }
 
@@ -845,12 +957,13 @@ static void clip_tx_task(void *arg)
 
         if (ok) {
             mark_clip_led(500);
-            clip_usb_send_rsp(CLIP_RSP_OK_SENT, msg_id, total_len, "OK", 1000);
-            ESP_LOGI(TAG, "Clipboard -> BLE complete (%u bytes)", (unsigned)total_len);
+            clip_usb_send_rsp(CLIP_RSP_OK_SENT, msg_id, (uint16_t)(total_len & 0xFFFFu), "OK", 1000);
+            ESP_LOGI(TAG, "Clipboard -> BLE complete (%lu wire bytes)", (unsigned long)total_len);
         } else {
             mark_err_led(800);
-            clip_usb_send_rsp(CLIP_RSP_ERR_BLE_FAIL, msg_id, sent, "BLE_TX_FAIL", 1000);
-            ESP_LOGW(TAG, "Clipboard -> BLE failed at %u/%u bytes", (unsigned)sent, (unsigned)total_len);
+            clip_usb_send_rsp(CLIP_RSP_ERR_BLE_FAIL, msg_id, (uint16_t)(sent & 0xFFFFu), "BLE_TX_FAIL", 1000);
+            ESP_LOGW(TAG, "Clipboard -> BLE failed at %lu/%lu bytes",
+                     (unsigned long)sent, (unsigned long)total_len);
         }
 
         xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
@@ -875,13 +988,19 @@ int gatt_clip_access(uint16_t conn_handle, uint16_t attr_handle,
 
 bool raw_hid_clip_init(void)
 {
-    s_clip_buf = (uint8_t *)heap_caps_malloc(CLIP_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_clip_buf) {
-        s_clip_buf = (uint8_t *)malloc(CLIP_MAX_BYTES);
+    s_clip_buf = (uint8_t *)heap_caps_malloc(CLIP_WIRE_PSRAM_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_clip_buf) {
+        s_clip_cap = CLIP_WIRE_PSRAM_BYTES;
+    } else {
+        s_clip_buf = (uint8_t *)malloc(CLIP_WIRE_FALLBACK_BYTES);
+        s_clip_cap = s_clip_buf ? CLIP_WIRE_FALLBACK_BYTES : 0u;
     }
-    s_paste_buf = (uint8_t *)heap_caps_malloc(CLIP_MAX_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!s_paste_buf) {
-        s_paste_buf = (uint8_t *)malloc(CLIP_MAX_BYTES);
+    s_paste_buf = (uint8_t *)heap_caps_malloc(CLIP_WIRE_PSRAM_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_paste_buf) {
+        s_paste_cap = CLIP_WIRE_PSRAM_BYTES;
+    } else {
+        s_paste_buf = (uint8_t *)malloc(CLIP_WIRE_FALLBACK_BYTES);
+        s_paste_cap = s_paste_buf ? CLIP_WIRE_FALLBACK_BYTES : 0u;
     }
     s_clip_mtx = xSemaphoreCreateMutex();
     s_raw_hid_mtx = xSemaphoreCreateMutex();
@@ -896,6 +1015,8 @@ bool raw_hid_clip_init(void)
         ESP_LOGE(TAG, "no mem for bidirectional clipboard resources");
         return false;
     }
+    ESP_LOGI(TAG, "Bidirectional clipboard buffers ready: clip=%u KB, paste=%u KB",
+             (unsigned)(s_clip_cap / 1024u), (unsigned)(s_paste_cap / 1024u));
     return true;
 }
 

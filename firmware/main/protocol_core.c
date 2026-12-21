@@ -385,3 +385,44 @@ size_t airkey_debug_next_chunk(const char *body, size_t offset, size_t max_body_
     out[take] = '\0';
     return take;
 }
+
+/* ---------- 双向剪贴板 V2 帧编解码（V1 兼容） ---------- */
+uint32_t airkey_clip_decode_usb_len32(const uint8_t *raw, size_t len)
+{
+    if (!raw || len < 6u) return 0u;
+    uint32_t lo = (uint32_t)raw[4] | ((uint32_t)raw[5] << 8);
+    uint32_t hi = (len >= 8u) ? ((uint32_t)raw[6] | ((uint32_t)raw[7] << 8)) : 0u;
+    return lo | (hi << 16);
+}
+
+void airkey_clip_encode_usb_len32(uint8_t *frame, size_t frame_cap, uint32_t total_len)
+{
+    if (!frame || frame_cap < 6u) return;
+    frame[4] = (uint8_t)(total_len & 0xFFu);
+    frame[5] = (uint8_t)((total_len >> 8) & 0xFFu);
+    if (frame_cap >= 8u) {
+        frame[6] = (uint8_t)((total_len >> 16) & 0xFFu);
+        frame[7] = (uint8_t)((total_len >> 24) & 0xFFu);
+    }
+}
+
+void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total_len,
+                                 uint16_t crc16, uint16_t total_chunks, uint8_t flags)
+{
+    if (!out) return;
+    out[0] = 0xC1u;
+    out[1] = msg_id;
+    out[2] = (uint8_t)(total_len & 0xFFu);
+    out[3] = (uint8_t)((total_len >> 8) & 0xFFu);
+    out[4] = (uint8_t)(crc16 & 0xFFu);
+    out[5] = (uint8_t)((crc16 >> 8) & 0xFFu);
+    out[6] = (uint8_t)(total_chunks & 0xFFu);
+    out[7] = (uint8_t)((total_chunks >> 8) & 0xFFu);
+    out[8] = flags;
+    out[9] = (uint8_t)((total_len >> 16) & 0xFFu);
+}
+
+bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_mask)
+{
+    return (wire_len > (32u * 1024u)) || ((flags & deflate_mask) != 0u);
+}

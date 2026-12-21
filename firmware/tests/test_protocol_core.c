@@ -228,6 +228,42 @@ static void test_all_24_clinical_fallbacks(void)
     assert(airkey_gbk_clinical_fallback_cp('A') == 0u);
 }
 
+static void test_clipboard_v2_framing(void)
+{
+    /* 1. V1 compatible <= 32 KiB frame */
+    uint8_t usb_frame[64];
+    memset(usb_frame, 0, sizeof(usb_frame));
+    airkey_clip_encode_usb_len32(usb_frame, sizeof(usb_frame), 32768u);
+    assert(usb_frame[4] == 0x00u && usb_frame[5] == 0x80u);
+    assert(usb_frame[6] == 0x00u && usb_frame[7] == 0x00u);
+    assert(airkey_clip_decode_usb_len32(usb_frame, sizeof(usb_frame)) == 32768u);
+    assert(airkey_clip_decode_usb_len32(usb_frame, 6u) == 32768u);
+    assert(!airkey_clip_requires_v2(32768u, 0x00u, 0x01u));
+
+    /* 2. V2 > 64 KiB (128 KiB = 0x00020000) + Deflate flag */
+    airkey_clip_encode_usb_len32(usb_frame, sizeof(usb_frame), 131072u);
+    assert(usb_frame[4] == 0x00u && usb_frame[5] == 0x00u);
+    assert(usb_frame[6] == 0x02u && usb_frame[7] == 0x00u);
+    assert(airkey_clip_decode_usb_len32(usb_frame, sizeof(usb_frame)) == 131072u);
+    assert(airkey_clip_requires_v2(131072u, 0x00u, 0x01u));
+    assert(airkey_clip_requires_v2(1024u, 0x01u, 0x01u));
+    assert(airkey_clip_requires_v2(1024u, 0x03u, 0x02u));
+    assert(!airkey_clip_requires_v2(1024u, 0x01u, 0x02u));
+
+    /* 3. BLE 0xC1 START header: 10 bytes, V1 has pkt[8..9]==0, V2 packs flags + byte2 */
+    uint8_t ble_v1[10];
+    airkey_clip_build_ble_start(ble_v1, 7u, 12345u, 0xBEEFu, 52u, 0x00u);
+    assert(ble_v1[0] == 0xC1u && ble_v1[1] == 7u);
+    assert(ble_v1[8] == 0x00u && ble_v1[9] == 0x00u);
+
+    uint8_t ble_v2[10];
+    airkey_clip_build_ble_start(ble_v2, 9u, 0x01F456u, 0x1234u, 255u, 0x01u);
+    assert(ble_v2[0] == 0xC1u && ble_v2[1] == 9u);
+    uint32_t decoded_len = (uint32_t)ble_v2[2] | ((uint32_t)ble_v2[3] << 8) | ((uint32_t)ble_v2[9] << 16);
+    assert(decoded_len == 0x01F456u);
+    assert(ble_v2[8] == 0x01u);
+}
+
 int main(void)
 {
     test_crc16();
@@ -238,6 +274,7 @@ int main(void)
     test_stop_and_trim();
     test_debug_chunking_lossless();
     test_all_24_clinical_fallbacks();
+    test_clipboard_v2_framing();
     printf("[OK] firmware protocol_core host unit tests passed!\n");
     return 0;
 }

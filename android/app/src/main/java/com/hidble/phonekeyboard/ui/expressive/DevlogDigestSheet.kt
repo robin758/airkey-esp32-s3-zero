@@ -46,11 +46,11 @@ object AirkeyDevlogDigests {
     val entries: List<DevlogDayDigest> = listOf(
         DevlogDayDigest(
             date = "2026-12-21",
-            headline = "全栈稳定性加固、核心模块化拆解与 v4.11.0 基线收口",
+            headline = "双向剪贴板 V2 十二倍扩容（384 KiB）、MTU 517 提速与全栈加固",
             highlights = listOf(
-                "固件修复 BLE 断连清环、急停防误报、WS2812 刷新风暴与低 MTU 诊断分片（DBG+: / DBG:END），并将 3,345 行 bridge.c 模块化拆解为 ble_gatt / usb_keyboard / raw_hid_clip / nvs_prefs 独立编译单元。",
-                "Android 修复急停计数漂移、Keystore 密文保护与免重启重试、HTTP 取消竞态及跨重启通知复制，同步 24 项临床上下标；拆分 AiPolishClient、BoardBleProtocol 与 SAF/剪贴板协调器并扩充纯 JVM 状态机单测。",
-                "Windows / macOS 助手与钩子修复退出死锁、补齐 Win+V 隐私排除标记与修饰键冲突降级逐字；CI 接入 Android lintLite 门禁与源码同源自动落盘校验，正式合入 main 并发布 v4.11.0 基线。"
+                "双向剪贴板升级 V2（v4.12.0）：ESP32-S3 PSRAM 物理缓冲升至 128 KiB（无 PSRAM 自动回退 32 KiB），PC 与手机端自动 Raw Deflate 透明压缩，同步上限由 32 KiB（~1 万字）提升至 384 KiB（约 13 万纯汉字 / 15–20 万混排）；BLE 协商 MTU=517 叠加压缩提速 5–7 倍。",
+                "补齐临床级安全护栏：三端 V1/V2 能力握手并精确提示待升级组件、超限严禁静默降级逐字打字、Win/Mac 传输首尾窗口焦点比对防误贴（切窗仅写剪贴板并提示手动粘贴）、防 Zip Bomb 流式解压、严格 UTF-8 校验、实时收发进度条与 10 万字懒加载渲染。",
+                "完成全栈稳定性加固与核心模块化拆解（bridge.c、AiPolishClient、BoardBleProtocol、SAF/剪贴板协调器），极简草稿迁出 SharedPreferences 至独立 AtomicFile，CI 接入 lintLite 与源码同源落盘门禁。"
             )
         ),
         DevlogDayDigest(

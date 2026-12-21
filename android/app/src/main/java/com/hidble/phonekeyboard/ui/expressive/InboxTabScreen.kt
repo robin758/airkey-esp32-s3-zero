@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
+import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,6 +78,7 @@ fun InboxTabScreen(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
+    val rxProgress by PcClipboardStore.receiveProgress.collectAsState()
 
     LazyColumn(
         modifier = Modifier
@@ -197,6 +202,50 @@ fun InboxTabScreen(
             }
         }
 
+        // 2.5 大文本接收实时进度条
+        val activeRx = rxProgress
+        if (activeRx != null && activeRx.totalWireBytes > 0) {
+            item(key = "rx_progress") {
+                val frac = (activeRx.receivedBytes.toFloat() / activeRx.totalWireBytes.toFloat()).coerceIn(0f, 1f)
+                val pct = (frac * 100f).toInt()
+                val recvKb = (activeRx.receivedBytes + 512) / 1024
+                val totalKb = (activeRx.totalWireBytes + 512) / 1024
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.secondaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, cs.secondary.copy(alpha = 0.28f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (activeRx.compressed) "正在接收电脑长文本（压缩传输）" else "正在接收电脑剪贴板",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSecondaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$pct% · ${recvKb}/${totalKb} KB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSecondaryContainer
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { frac },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+            }
+        }
+
         // 3. 空状态 vs 历史记录列表（Orion 28dp/4dp 分段圆角卡片）
         if (items.isEmpty()) {
             item {
@@ -249,8 +298,11 @@ fun InboxTabScreen(
                             )
                         }
 
+                        val latestPreview = remember(latest.id) {
+                            if (latest.text.length > 400) latest.text.take(400) + "…" else latest.text
+                        }
                         Text(
-                            text = latest.text,
+                            text = latestPreview,
                             style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurface,
                             maxLines = 4,
@@ -346,8 +398,11 @@ fun InboxTabScreen(
                                     )
                                 }
                             }
+                            val itemPreview = remember(item.id) {
+                                if (item.text.length > 240) item.text.take(240) + "…" else item.text
+                            }
                             Text(
-                                text = item.text,
+                                text = itemPreview,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = cs.onSurface,
                                 maxLines = 3,

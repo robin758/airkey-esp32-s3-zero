@@ -154,8 +154,39 @@ class BoardBleProtocolHelpersTest {
             BleStatusLineParser.parse("OK:PASTED")
         )
 
+        assertEquals(
+            BleStatusNotice.Caps(
+                hasTextN = true,
+                hasHook = true,
+                raw = "STATUS:CAPS=TEXTN,HOOK,CLIP2=128",
+                clipV2MaxWireBytes = 128 * 1024
+            ),
+            BleStatusLineParser.parse("STATUS:CAPS=TEXTN,HOOK,CLIP2=128")
+        )
+        assertEquals(
+            BleStatusNotice.Caps(
+                hasTextN = false,
+                hasHook = false,
+                raw = "STATUS:CAPS=CLIP2=32",
+                clipV2MaxWireBytes = 32 * 1024
+            ),
+            BleStatusLineParser.parse("STATUS:CAPS=CLIP2=32")
+        )
+        assertEquals(
+            BleStatusNotice.PasteState(ready = true, os = "WIN", helperV2 = true),
+            BleStatusLineParser.parse("STATUS:PASTE=1,OS=WIN,V=2")
+        )
+        assertEquals(
+            BleStatusNotice.PasteVersion(v2 = true),
+            BleStatusLineParser.parse("STATUS:PASTE_V=2")
+        )
+        assertEquals(
+            BleStatusNotice.PlainAck("OK:PASTED_MANUAL"),
+            BleStatusLineParser.parse("OK:PASTED_MANUAL")
+        )
+
         val dbg = BleStatusLineParser.parse(
-            "DBG:mount=1 susp=0 ready=1 umod=4 spd=8 bidir=1 phelp=1/2 os=UNK caps=TEXTN,HOOK sn=1234"
+            "DBG:mount=1 susp=0 ready=1 umod=4 spd=8 bidir=1 phelp=1/2 os=UNK caps=TEXTN,HOOK,CLIP2=128 pv2=1 hv2=1 sn=1234"
         ) as BleStatusNotice.DebugReport
         assertEquals(true, dbg.usbMounted)
         assertEquals("MAC", dbg.detectedHostOs)
@@ -164,6 +195,8 @@ class BoardBleProtocolHelpersTest {
         assertEquals("MAC", dbg.pcHelperOs)
         assertTrue(dbg.hasTextN)
         assertTrue(dbg.hasHook)
+        assertEquals(128 * 1024, dbg.clipV2MaxWireBytes)
+        assertEquals(true, dbg.pcHelperClipV2)
     }
 
     @Test

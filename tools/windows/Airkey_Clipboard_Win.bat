@@ -39,6 +39,8 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -68,7 +70,14 @@ namespace AirkeyClipboard
         public const int FRAME_SIZE = 64;
         public const int HEADER_SIZE = 6;
         public const int PAYLOAD_MAX = 58;
-        public const int MAX_BYTES = 32768;
+        public const int V1_MAX_BYTES = 32768;
+        public const int MAX_BYTES = 131072;        // 128 KiB 物理线上载荷上限
+        public const int MAX_PLAIN_BYTES = 393216;  // 384 KiB 明文/解压安全上限（约 13 万汉字）
+        public const int MIN_COMPRESS_BYTES = 128;
+
+        public const byte CLIP_FLAG_DEFLATE = 0x01;
+        public const byte PASTE_FLAG_AUTO_PASTE = 0x01;
+        public const byte PASTE_FLAG_DEFLATE = 0x02;
 
         public const byte MAGIC_REQ = 0xCA;
         public const byte MAGIC_RSP = 0xCB;
@@ -91,8 +100,10 @@ namespace AirkeyClipboard
         public const byte PASTE_ACK_ERR_CRC = 0x01;
         public const byte PASTE_ACK_ERR_SEQ = 0x02;
         public const byte PASTE_ACK_ERR_CLIP = 0x03;
+        public const byte PASTE_ACK_OK_MANUAL = 0x04;
 
         public const byte OS_CODE_WIN = 1;
+        public const byte HELPER_PROTO_V2 = 2;
         public const ushort HELPER_LEASE_SEC = 12;
 
         public const byte RSP_ACK_OK = 0x00;
@@ -103,6 +114,64 @@ namespace AirkeyClipboard
         public const byte RSP_ERR_SEQ = 0x05;
         public const byte RSP_ERR_BUSY = 0x06;
         public const byte RSP_ERR_BLE_FAIL = 0x07;
+        public const byte RSP_ERR_OLD_PHONE = 0x08;
+
+        public const byte FLAG_BLE_CONN = 0x01;
+        public const byte FLAG_CLIP_SUB = 0x02;
+        public const byte FLAG_PASTE_ONLINE = 0x08;
+        public const byte FLAG_FW_V2 = 0x10;
+        public const byte FLAG_PHONE_V2 = 0x20;
+
+        public static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        public static byte[] DeflateRaw(byte[] raw)
+        {
+            using (MemoryStream ms = new MemoryStream())
+            {
+                using (DeflateStream ds = new DeflateStream(ms, CompressionMode.Compress, true))
+                {
+                    ds.Write(raw, 0, raw.Length);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        public static byte[] InflateRawBounded(byte[] compressed, int maxPlainBytes)
+        {
+            if (compressed == null || compressed.Length == 0)
+                throw new InvalidDataException("Empty compressed stream");
+            using (MemoryStream src = new MemoryStream(compressed))
+            using (DeflateStream ds = new DeflateStream(src, CompressionMode.Decompress))
+            using (MemoryStream dst = new MemoryStream())
+            {
+                byte[] buf = new byte[4096];
+                int total = 0;
+                int n;
+                while ((n = ds.Read(buf, 0, buf.Length)) > 0)
+                {
+                    total += n;
+                    if (total > maxPlainBytes)
+                        throw new InvalidDataException("Decompressed payload exceeds safe limit");
+                    dst.Write(buf, 0, n);
+                }
+                if (total == 0)
+                    throw new InvalidDataException("Decompressed payload is empty");
+                return dst.ToArray();
+            }
+        }
+
+        public static int ExtractFwCapBytes(byte[] rsp)
+        {
+            if (rsp != null && rsp.Length >= FRAME_SIZE && rsp[60] == 0x56 && rsp[61] == 0x02)
+            {
+                int kb = rsp[62] | (rsp[63] << 8);
+                if (kb >= 32) return Math.Min(kb * 1024, MAX_BYTES);
+            }
+            return V1_MAX_BYTES;
+        }
 
         private const uint DIGCF_PRESENT = 0x00000002;
         private const uint DIGCF_DEVICEINTERFACE = 0x00000010;
@@ -551,6 +620,7 @@ namespace AirkeyClipboard
             frame[3] = OS_CODE_WIN;
             frame[4] = (byte)(leaseSec & 0xFF);
             frame[5] = (byte)((leaseSec >> 8) & 0xFF);
+            frame[6] = HELPER_PROTO_V2;
             return WriteFrame(handle, outReportLen, frame, 600);
         }
 
@@ -690,7 +760,8 @@ namespace AirkeyClipboard
                     if (info == "NO_0x1237_SUB" || info == "OLD_APP")
                         return "手机已连蓝牙，但未安装双向版 Airkey App";
                     return "手机蓝牙未连接 ESP32-S3-Zero";
-                case RSP_ERR_TOO_LARGE: return "文本超过 32 KB 上限";
+                case RSP_ERR_TOO_LARGE: return "文本超过开发板传输上限";
+                case RSP_ERR_OLD_PHONE: return "手机 Airkey App 为旧版（仅支持 32 KiB），请升级手机 App";
                 case RSP_ERR_CRC: return "USB 校验失败（CRC 不匹配），请重试";
                 case RSP_ERR_SEQ: return "USB 分包序号异常，请重试";
                 case RSP_ERR_BUSY: return "上一条仍在推送给手机，请稍候";
@@ -734,13 +805,19 @@ namespace AirkeyClipboard
 
                 byte flags = rsp[3];
                 ushort mtu = (ushort)(rsp[4] | (rsp[5] << 8));
-                bool bleConn = (flags & 0x01) != 0;
-                bool clipSub = (flags & 0x02) != 0;
-                bool pasteOn = (flags & 0x08) != 0;
+                bool bleConn = (flags & FLAG_BLE_CONN) != 0;
+                bool clipSub = (flags & FLAG_CLIP_SUB) != 0;
+                bool pasteOn = (flags & FLAG_PASTE_ONLINE) != 0;
+                bool fwV2 = (flags & FLAG_FW_V2) != 0;
+                bool phoneV2 = (flags & FLAG_PHONE_V2) != 0;
+                int capKb = ExtractFwCapBytes(rsp) / 1024;
                 string pasteTag = pasteOn ? " · 瞬发粘贴在线" : "";
+                string v2Tag = (fwV2 && phoneV2)
+                    ? string.Format(" · V2 压缩通道({0}KiB/最高384KiB)", capKb)
+                    : (fwV2 ? " · 固件V2(待手机升级)" : " · V1(32KiB)");
                 string summary;
                 if (bleConn && clipSub)
-                    summary = string.Format("USB 与手机双向通道全部就绪（BLE MTU={0}{1}）", mtu, pasteTag);
+                    summary = string.Format("USB 与手机双向通道全部就绪（BLE MTU={0}{1}{2}）", mtu, pasteTag, v2Tag);
                 else if (bleConn)
                     summary = "USB 正常、手机已连蓝牙，但手机端未订阅 0x1237（请安装双向版 Airkey" + pasteTag + "）";
                 else
@@ -788,14 +865,14 @@ namespace AirkeyClipboard
             }
 
             byte[] utf8 = Encoding.UTF8.GetBytes(text);
-            if (utf8.Length > MAX_BYTES)
+            if (utf8.Length > MAX_PLAIN_BYTES)
             {
                 return new SendResult
                 {
                     Success = false,
                     ByteCount = utf8.Length,
                     CharCount = text.Length,
-                    Message = string.Format("文本过长（{0} 字节），超过 32 KB 上限", utf8.Length)
+                    Message = string.Format("文本过长（{0} KiB），超过单次 384 KiB（约 13 万汉字）上限", utf8.Length / 1024)
                 };
             }
 
@@ -812,22 +889,94 @@ namespace AirkeyClipboard
                     };
                 }
 
-                // 若大文本回传可能耗时超过 12s，提前将瞬发租约延至 45s 防中途瞬发掉线
-                if (keepPasteLease && utf8.Length > 2048)
+                // 探测固件与手机端 V2 能力（约 2ms），确保旧端零乱码并精确指出需升级组件
+                byte pingId = NextMsgId();
+                byte[] pingFrame = new byte[FRAME_SIZE];
+                pingFrame[0] = MAGIC_REQ;
+                pingFrame[1] = CMD_PING;
+                pingFrame[2] = pingId;
+                bool fwV2 = false;
+                bool phoneV2 = false;
+                int fwCapBytes = V1_MAX_BYTES;
+                if (WriteFrame(handle, outLen, pingFrame, 1000))
                 {
-                    SendHelperHello(handle, outLen, 45);
+                    byte[] prsp = ReadResponse(handle, inLen, 1500, pingId);
+                    if (prsp != null)
+                    {
+                        byte pf = prsp[3];
+                        if ((pf & FLAG_BLE_CONN) == 0)
+                        {
+                            return new SendResult { Success = false, StatusCode = RSP_ERR_NO_PHONE, ElapsedMs = sw.ElapsedMilliseconds, Message = "手机蓝牙未连接 ESP32-S3-Zero" };
+                        }
+                        if ((pf & FLAG_CLIP_SUB) == 0)
+                        {
+                            return new SendResult { Success = false, StatusCode = RSP_ERR_NO_PHONE, ElapsedMs = sw.ElapsedMilliseconds, Message = "手机已连蓝牙，但未订阅 0x1237（请安装双向版 Airkey App）" };
+                        }
+                        fwV2 = (pf & FLAG_FW_V2) != 0;
+                        phoneV2 = (pf & FLAG_PHONE_V2) != 0;
+                        fwCapBytes = ExtractFwCapBytes(prsp);
+                    }
+                }
+
+                bool canUseV2 = fwV2 && phoneV2;
+                if (!canUseV2 && utf8.Length > V1_MAX_BYTES)
+                {
+                    string upgradeHint = !fwV2
+                        ? "文本超过 32 KiB，请升级 ESP32-S3-Zero 固件至 V2 版本"
+                        : "文本超过 32 KiB，请升级手机 Airkey App 至 V2 版本";
+                    return new SendResult
+                    {
+                        Success = false,
+                        StatusCode = !fwV2 ? RSP_ERR_TOO_LARGE : RSP_ERR_OLD_PHONE,
+                        ByteCount = utf8.Length,
+                        CharCount = text.Length,
+                        ElapsedMs = sw.ElapsedMilliseconds,
+                        Message = upgradeHint
+                    };
+                }
+
+                byte[] wire = utf8;
+                byte startFlags = 0;
+                if (canUseV2 && utf8.Length >= MIN_COMPRESS_BYTES)
+                {
+                    byte[] deflated = DeflateRaw(utf8);
+                    if (deflated.Length > 0 && deflated.Length < utf8.Length)
+                    {
+                        wire = deflated;
+                        startFlags = CLIP_FLAG_DEFLATE;
+                    }
+                }
+                if (wire.Length > fwCapBytes)
+                {
+                    return new SendResult
+                    {
+                        Success = false,
+                        StatusCode = RSP_ERR_TOO_LARGE,
+                        ByteCount = utf8.Length,
+                        CharCount = text.Length,
+                        ElapsedMs = sw.ElapsedMilliseconds,
+                        Message = string.Format("压缩后仍为 {0} KiB，超过开发板传输上限 {1} KiB", (wire.Length + 1023) / 1024, fwCapBytes / 1024)
+                    };
+                }
+
+                // 若大文本回传可能耗时超过 12s，提前将瞬发租约延至 60~90s 防中途瞬发掉线
+                if (keepPasteLease && wire.Length > 2048)
+                {
+                    SendHelperHello(handle, outLen, wire.Length > V1_MAX_BYTES ? (ushort)90 : (ushort)60);
                 }
 
                 byte msgId = NextMsgId();
-                ushort crc = Crc16Ccitt(utf8);
+                ushort crc = Crc16Ccitt(wire);
 
                 byte[] frame = new byte[FRAME_SIZE];
                 frame[0] = MAGIC_REQ;
                 frame[1] = CMD_START;
                 frame[2] = msgId;
-                frame[3] = 0;
-                frame[4] = (byte)(utf8.Length & 0xFF);
-                frame[5] = (byte)((utf8.Length >> 8) & 0xFF);
+                frame[3] = startFlags;
+                frame[4] = (byte)(wire.Length & 0xFF);
+                frame[5] = (byte)((wire.Length >> 8) & 0xFF);
+                frame[6] = (byte)((wire.Length >> 16) & 0xFF);
+                frame[7] = (byte)((wire.Length >> 24) & 0xFF);
 
                 if (!WriteFrame(handle, outLen, frame, 1500))
                 {
@@ -853,9 +1002,9 @@ namespace AirkeyClipboard
 
                 ushort seq = 0;
                 int offset = 0;
-                while (offset < utf8.Length)
+                while (offset < wire.Length)
                 {
-                    int chunk = Math.Min(PAYLOAD_MAX, utf8.Length - offset);
+                    int chunk = Math.Min(PAYLOAD_MAX, wire.Length - offset);
                     Array.Clear(frame, 0, FRAME_SIZE);
                     frame[0] = MAGIC_REQ;
                     frame[1] = CMD_DATA;
@@ -863,7 +1012,7 @@ namespace AirkeyClipboard
                     frame[3] = (byte)chunk;
                     frame[4] = (byte)(seq & 0xFF);
                     frame[5] = (byte)((seq >> 8) & 0xFF);
-                    Buffer.BlockCopy(utf8, offset, frame, HEADER_SIZE, chunk);
+                    Buffer.BlockCopy(wire, offset, frame, HEADER_SIZE, chunk);
 
                     if (!WriteFrame(handle, outLen, frame, 2000))
                     {
@@ -886,7 +1035,7 @@ namespace AirkeyClipboard
                     return new SendResult { Success = false, ElapsedMs = sw.ElapsedMilliseconds, Message = "发送 END 帧失败" };
                 }
 
-                int finalTimeoutMs = Math.Min(35000, Math.Max(10000, 10000 + utf8.Length));
+                int finalTimeoutMs = Math.Min(90000, Math.Max(12000, 12000 + wire.Length));
                 byte[] finalRsp = ReadResponse(handle, inLen, finalTimeoutMs, msgId);
                 if (finalRsp == null)
                 {
@@ -894,6 +1043,9 @@ namespace AirkeyClipboard
                 }
 
                 bool ok = (finalRsp[1] == RSP_OK_SENT);
+                string sizeDesc = (startFlags != 0)
+                    ? string.Format("{0} B→压缩 {1} B", utf8.Length, wire.Length)
+                    : string.Format("{0} B", utf8.Length);
                 return new SendResult
                 {
                     Success = ok,
@@ -904,7 +1056,7 @@ namespace AirkeyClipboard
                     CharCount = text.Length,
                     ElapsedMs = sw.ElapsedMilliseconds,
                     Message = ok
-                        ? string.Format("已发往手机：{0} 字（{1} B，耗时 {2} ms）", text.Length, utf8.Length, sw.ElapsedMilliseconds)
+                        ? string.Format("已发往手机：{0} 字（{1}，耗时 {2} ms）", text.Length, sizeDesc, sw.ElapsedMilliseconds)
                         : DescribeError(finalRsp[1], ExtractAsciiInfo(finalRsp))
                 };
             }
@@ -916,7 +1068,9 @@ namespace AirkeyClipboard
         public bool IsComplete { get; set; }
         public bool IsError { get; set; }
         public byte MsgId { get; set; }
+        public byte Flags { get; set; }
         public byte ErrorStatus { get; set; }
+        public IntPtr StartForegroundHwnd { get; set; }
         public byte[] Utf8Bytes { get; set; }
     }
 
@@ -924,6 +1078,8 @@ namespace AirkeyClipboard
     {
         private bool _active;
         private byte _msgId;
+        private byte _flags;
+        private IntPtr _startHwnd;
         private int _expectedLen;
         private int _expectedSeq;
         private byte[] _buf;
@@ -933,6 +1089,8 @@ namespace AirkeyClipboard
         {
             _active = false;
             _msgId = 0;
+            _flags = 0;
+            _startHwnd = IntPtr.Zero;
             _expectedLen = 0;
             _expectedSeq = 0;
             _buf = null;
@@ -952,16 +1110,20 @@ namespace AirkeyClipboard
 
             if (cmd == NativeHid.PUSH_START)
             {
-                if (arg16 == 0 || arg16 > NativeHid.MAX_BYTES)
+                int totalLen = frame[4] | (frame[5] << 8) | (frame[6] << 16) | (frame[7] << 24);
+                if ((meta & ~(NativeHid.PASTE_FLAG_AUTO_PASTE | NativeHid.PASTE_FLAG_DEFLATE)) != 0 ||
+                    totalLen <= 0 || totalLen > NativeHid.MAX_BYTES)
                 {
                     Reset();
                     return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_SEQ };
                 }
                 _active = true;
                 _msgId = msgId;
-                _expectedLen = arg16;
+                _flags = meta;
+                _startHwnd = NativeHid.GetForegroundWindow();
+                _expectedLen = totalLen;
                 _expectedSeq = 0;
-                _buf = new byte[arg16];
+                _buf = new byte[totalLen];
                 _receivedLen = 0;
                 return null;
             }
@@ -995,6 +1157,8 @@ namespace AirkeyClipboard
                 byte[] raw = _buf;
                 int gotLen = _receivedLen;
                 int wantLen = _expectedLen;
+                byte flags = _flags;
+                IntPtr startHwnd = _startHwnd;
                 Reset();
                 if (raw == null || gotLen != wantLen)
                 {
@@ -1005,7 +1169,30 @@ namespace AirkeyClipboard
                 {
                     return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_CRC };
                 }
-                return new PastePushResult { IsComplete = true, MsgId = msgId, Utf8Bytes = raw };
+                byte[] plain = raw;
+                if ((flags & NativeHid.PASTE_FLAG_DEFLATE) != 0)
+                {
+                    try
+                    {
+                        plain = NativeHid.InflateRawBounded(raw, NativeHid.MAX_PLAIN_BYTES);
+                    }
+                    catch
+                    {
+                        return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_CRC };
+                    }
+                }
+                else if (plain.Length > NativeHid.MAX_PLAIN_BYTES)
+                {
+                    return new PastePushResult { IsError = true, MsgId = msgId, ErrorStatus = NativeHid.PASTE_ACK_ERR_SEQ };
+                }
+                return new PastePushResult
+                {
+                    IsComplete = true,
+                    MsgId = msgId,
+                    Flags = flags,
+                    StartForegroundHwnd = startHwnd,
+                    Utf8Bytes = plain
+                };
             }
 
             return null;
@@ -1214,6 +1401,7 @@ namespace AirkeyClipboard
             _stopListener = false;
             _pasteThread = new Thread(PasteListenerLoop);
             _pasteThread.SetApartmentState(ApartmentState.STA);
+            _pasteThread.Priority = ThreadPriority.AboveNormal;
             _pasteThread.IsBackground = true;
             _pasteThread.Name = "AirkeyPasteListener";
             _pasteThread.Start();
@@ -1327,21 +1515,54 @@ namespace AirkeyClipboard
                             }
                             if (res.IsComplete && res.Utf8Bytes != null)
                             {
-                                string text = Encoding.UTF8.GetString(res.Utf8Bytes)
-                                    .Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+                                string text = null;
+                                try
+                                {
+                                    text = NativeHid.StrictUtf8.GetString(res.Utf8Bytes)
+                                        .Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+                                }
+                                catch
+                                {
+                                    NativeHid.SendPasteAck(handle, outLen, res.MsgId, NativeHid.PASTE_ACK_ERR_CRC, 0);
+                                    continue;
+                                }
                                 bool copied = false;
                                 if (!_stopListener)
                                 {
                                     // 监听线程为独立 STA 线程，直接写剪贴板彻底消除退出时 OnFormClosing.Join 的 UI 线程死锁
                                     copied = NativeHid.WriteClipboardTextSafe(text);
                                 }
-                                NativeHid.SendPasteAck(
-                                    handle,
-                                    outLen,
-                                    res.MsgId,
-                                    copied ? NativeHid.PASTE_ACK_OK : NativeHid.PASTE_ACK_ERR_CLIP,
-                                    copied ? (ushort)res.Utf8Bytes.Length : (ushort)0
-                                );
+                                if (!copied)
+                                {
+                                    NativeHid.SendPasteAck(handle, outLen, res.MsgId, NativeHid.PASTE_ACK_ERR_CLIP, 0);
+                                }
+                                else
+                                {
+                                    IntPtr endHwnd = NativeHid.GetForegroundWindow();
+                                    bool focusChanged = ((res.Flags & NativeHid.PASTE_FLAG_AUTO_PASTE) != 0) &&
+                                        res.StartForegroundHwnd != IntPtr.Zero &&
+                                        endHwnd != res.StartForegroundHwnd;
+                                    byte ackCode = focusChanged ? NativeHid.PASTE_ACK_OK_MANUAL : NativeHid.PASTE_ACK_OK;
+                                    NativeHid.SendPasteAck(
+                                        handle,
+                                        outLen,
+                                        res.MsgId,
+                                        ackCode,
+                                        (ushort)(res.Utf8Bytes.Length & 0xFFFF)
+                                    );
+                                    if (focusChanged)
+                                    {
+                                        int charCount = text.Length;
+                                        SafeBeginInvoke(new Action(delegate
+                                        {
+                                            ShowBalloon(
+                                                "已写入电脑剪贴板（防误贴）",
+                                                string.Format("传输途中检测到窗口已切换，已安全保存 {0} 字到剪贴板，请手动按 Ctrl+V。", charCount),
+                                                ToolTipIcon.Info
+                                            );
+                                        }));
+                                    }
+                                }
                             }
                         }
                     }
@@ -1584,11 +1805,43 @@ if ($modeArg -eq "--self-test") {
     if ($null -eq $res -or -not $res.IsComplete) {
         throw "PastePushAssembler self-test did not complete"
     }
-    $decoded = [System.Text.Encoding]::UTF8.GetString($res.Utf8Bytes)
+    $decoded = [AirkeyClipboard.NativeHid]::StrictUtf8.GetString($res.Utf8Bytes)
     if ($decoded -ne $sampleText) {
         throw "PastePushAssembler text mismatch"
     }
-    Write-Host ("[SELF-TEST OK] Windows single-file .bat compiled, CRC16(123456789)=0x{0:X4}, paste-push OK" -f $crc) -ForegroundColor Green
+    # V2 自检：Raw Deflate 压缩大文本 (>64 KiB 原文，32 位长度 + PASTE_FLAG_DEFLATE) 与防 Zip Bomb
+    $v2Text = ("  患者男性，68岁，SpO2 98%，一般情况可，生命体征平稳。`n" * 1800)
+    $v2Plain = [System.Text.Encoding]::UTF8.GetBytes($v2Text)
+    if ($v2Plain.Length -le 65536) { throw "V2 self-test sample too short" }
+    $v2Wire = [AirkeyClipboard.NativeHid]::DeflateRaw($v2Plain)
+    $v2Crc = [AirkeyClipboard.NativeHid]::Crc16Ccitt($v2Wire)
+    $asm2 = New-Object AirkeyClipboard.PastePushAssembler
+    $sf2 = New-Object byte[] 64
+    $sf2[0] = 0xCC; $sf2[1] = 0x01; $sf2[2] = 6; $sf2[3] = 3
+    $sf2[4] = [byte]($v2Wire.Length -band 0xFF); $sf2[5] = [byte](($v2Wire.Length -shr 8) -band 0xFF)
+    $sf2[6] = [byte](($v2Wire.Length -shr 16) -band 0xFF); $sf2[7] = [byte](($v2Wire.Length -shr 24) -band 0xFF)
+    [void]$asm2.Feed($sf2)
+    $seq = 0; $off = 0
+    while ($off -lt $v2Wire.Length) {
+        $chunk = [Math]::Min(58, $v2Wire.Length - $off)
+        $df2 = New-Object byte[] 64
+        $df2[0] = 0xCC; $df2[1] = 0x02; $df2[2] = 6; $df2[3] = [byte]$chunk
+        $df2[4] = [byte]($seq -band 0xFF); $df2[5] = [byte](($seq -shr 8) -band 0xFF)
+        [Array]::Copy($v2Wire, $off, $df2, 6, $chunk)
+        [void]$asm2.Feed($df2)
+        $off += $chunk; $seq++
+    }
+    $ef2 = New-Object byte[] 64
+    $ef2[0] = 0xCC; $ef2[1] = 0x03; $ef2[2] = 6; $ef2[3] = 3
+    $ef2[4] = [byte]($v2Crc -band 0xFF); $ef2[5] = [byte](($v2Crc -shr 8) -band 0xFF)
+    $res2 = $asm2.Feed($ef2)
+    if ($null -eq $res2 -or -not $res2.IsComplete) { throw "V2 PastePushAssembler did not complete" }
+    if ([AirkeyClipboard.NativeHid]::StrictUtf8.GetString($res2.Utf8Bytes) -ne $v2Text) { throw "V2 text mismatch" }
+    $bomb = [AirkeyClipboard.NativeHid]::DeflateRaw((New-Object byte[] (420 * 1024)))
+    $bombRejected = $false
+    try { [void][AirkeyClipboard.NativeHid]::InflateRawBounded($bomb, [AirkeyClipboard.NativeHid]::MAX_PLAIN_BYTES) } catch { $bombRejected = $true }
+    if (-not $bombRejected) { throw "Zip bomb was not rejected" }
+    Write-Host ("[SELF-TEST OK] Windows single-file .bat compiled, CRC16=0x{0:X4}, V1+V2 deflate({1}B->{2}B) & ZipBomb guard OK" -f $crc, $v2Plain.Length, $v2Wire.Length) -ForegroundColor Green
     exit 0
 }
 
