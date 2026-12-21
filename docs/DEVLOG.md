@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-12-21（续2）｜双向剪贴板 V2 十二倍扩容（384 KiB）、BLE MTU 517 提速与临床级防误贴护栏（Commits `8f48c60`..`6360d98` / `v4.12.0`）
+
+- **背景与目标**：
+  - 既有双向剪贴板 V1 协议三端硬上限为 32 KiB（纯中文约 10,922 字），面对全套检验单、长病程汇总与整份大病历容易触顶；同时现有 BLE `0x1237` 使用 `MTU=247` + `INDICATE` 仅约 6–8 KB/s，且 `OutputSessionController` 超 32 KiB 会静默降级为硬件逐字打字，存在长文误触与传完切窗误贴风险。
+  - 在综合评估“32 KiB 分段 2PC”与“PSRAM 扩容 + 压缩 + MTU 517”方案并核验 Android Binder 1 MB 剪贴板事务墙后，落地融合版 **V2 方案 B+**：物理线上上限 128 KiB（PSRAM 分级）+ 端到端 Raw Deflate 压缩（明文硬上限 384 KiB ≈ 13.1 万纯汉字 / 15–20 万混排）+ BLE MTU 517 + 三端精确协商 + 切窗防误贴 + 禁静默降级 + 收发进度条与懒加载渲染。
+- **核心实现变更**：
+  1. **ESP32-S3-Zero 固件（`sdkconfig.defaults` / `protocol_core.{h,c}` / `bridge_internal.h` / `raw_hid_clip.c` / `ble_gatt.c` / `bridge.c` / `test_protocol_core.c`）**：
+     - **PSRAM 分级扩容与 MTU 517**：`raw_hid_clip_init()` 优先分配 128 KiB × 2 PSRAM（无 PSRAM 自动回退 32 KiB 内部 RAM 防 OOM），所有长度状态升级为 `uint32_t`；`sdkconfig.defaults` 配置 `CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=517`，`ble_gatt.c` 调用 `ble_att_set_preferred_mtu(517)`，`clip_tx_task()` 组包缓冲扩至 516 B（单包有效载荷上限 505 B）。
+     - **零破坏 V2 帧与能力协商**：`protocol_core.{h,c}` 新增 `airkey_clip_decode_usb_len32` / `airkey_clip_encode_usb_len32` / `airkey_clip_build_ble_start` / `airkey_clip_requires_v2` 并纳入 C99 ASan/UBSan 单元测试；`0xCA/0xCC START` 用 `byte[6..7]` 扩 32 位长度，`0xC1` 用预留 `pkt[8..9]` 存 `flags + byte2`（24 位总长）；`0xCB` `flags` bit4/bit5 与尾字节 `rsp[60..63]` 统一回报固件/手机 V2 状态与实际 KB 上限；`HELLO` 租约上限放宽至 120s 并识别 `raw[6]>=2` 为 V2 助手；新增 `CLIP_CAP:2` 指令（断连/退订清零）与 `STATUS:CAPS=TEXTN,HOOK,CLIP2=%u` / `STATUS:PASTE=1,OS=*,V=2`（兼容低 MTU=23 拆分）。
+     - **防乱码与防误贴回执**：固件对未升 V2 的对端直接拦截压缩/超 32 KiB 帧（回 `OLD_APP` / `ERR:PASTE_OLD_HELPER`）；新增 `PASTE_ACK_OK_MANUAL (0x04)`，收到时跳过硬件 `Ctrl+V/Cmd+V` 并回报手机 `OK:PASTED_MANUAL`，`PASTE_ACK` 等待放宽至 3.5s。
+  2. **Android 端（`v4.12.0` / `versionCode 40067`）**：
+     - 新增零 Android 依赖模块 `ClipboardCodecV2.kt`（Raw Deflate RFC 1951 压缩、流式 384 KiB 防 Zip Bomb 解压、严格 UTF-8 解码、V1/V2 编码与缺端升级判定、24 位 `0xC1` 解析、按 MTU 动态计算 `PASTE_B64` 分片与 2 MiB 历史总字节预算淘汰）与 `ClipboardCodecV2Test.kt`（全套单测增至 11 组 75 项）；
+     - `BoardBleManager.kt` / `BoardBleProtocol.kt`：升级 `requestMtu(517)` 与 509 B 单包写分片；通过 `commandMutex` 串行执行 `CLIP_CAP:2` 握手（旧固件不发、零孤儿 OK）；`sendInstantPasteAwait` 支持压缩、动态分片、45s 动态超时、写回调实时进度与 `OK:PASTED_MANUAL`；
+     - `OutputSessionController.kt`：助手在线时超 32 KiB 若缺固件/电脑助手 V2 支持或超 384 KiB，直接拦截并精确指明升级组件，**严禁静默降级为逐字硬件打字**；
+     - `PcClipboardStore.kt` / `InboxTabScreen.kt` / `ExpressiveSheets.kt`：新增大包接收 `receiveProgress` 实时进度条、2 MiB 历史总字节预算、极简草稿迁出 `SharedPreferences` 至独立 `AtomicFile`（解除 32,000 字截断并无缝迁移旧键）、收件箱列表预览截断（240–400 字）与 `ClipboardDetailSheet` 段落 `LazyColumn` 懒加载；更新 `DevlogDigestSheet.kt` 摘要。
+  3. **PC 全端脚本、WebHID 与离线资产**：
+     - `tools/windows/Airkey_Clipboard_Win.bat` & `scripts/offline_templates/Airkey_Clipboard_Win_Lite.bat`：接入 C# 原生 `DeflateStream` 智能压缩/防炸弹解压、32 位长度、`PING` 能力探测与升级提示、严格 UTF-8、`GetForegroundWindow()` 首尾比对切窗防误贴（回 `0x04` 并弹托盘气泡）、`AboveNormal` 监听线程与 V2 自测；
+     - `tools/macos/Airkey_Clipboard_Mac.command` & `scripts/offline_templates/Airkey_Clipboard_Mac_Lite.command`：接入 Python 原生 `zlib(wbits=-15)` 压缩/防炸弹解压、32 位长度、`PING` 探测、严格 UTF-8、零权限 `ctypes/AppKit NSWorkspace.frontmostApplication.processIdentifier` 切窗防误贴（回 `0x04` 并通知）与 V2 自测；
+     - `tools/web/clipboard-debug.html` 接入浏览器原生 `CompressionStream("deflate-raw")` 与 384 KiB 计数；重生成 4 份纯 ASCII 离线引导资产（`Deploy_Airkey_Win.bat` 10.2 KB / 117 行、`Deploy_Airkey_Mac.command` 9.0 KB / 102 行），同步扩展 `verify-tools.yml` 覆盖 Win/Mac Lite V2 压缩与 Zip Bomb 拦截测试。
+- **云端 CI 验证与产物核验（三端全绿）**：
+  - `Build ESP32-S3-Zero Firmware`（Commit `7bdd4cb`，Run `50782804196`）：C99 ASan/UBSan 主机单测 + 双 Profile 一次全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（825,040 B，SHA-256 `48f49dd8a85d72ab5ee93b1d89b6e311fe991d0afeda674a69c7ce5faf42310c`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（812,672 B，SHA-256 `f5bcaeaa216c4a1b76b06e238ccbb1bc6e39eb730d82c43b34dd51dfe1ed3188`）；
+  - `Verify PC Scripts`（Commit `e2c355f`，Run `50782721079`）：`windows-latest` + `macos-latest` 完整版/极简版 V1+V2 Deflate、Zip Bomb、前台 PID 与源码同源自动落盘仿真一次全绿；
+  - `Build Airkey Android APK`（Commit `6360d98`，Run `50783163634`）：3 项 `--check` + 11 组 75 项 JVM 单测 + **`lintLite` 零错误门禁** + R8 打包全绿，产出 `Airkey-Bidirectional-v4.12.0.apk`（`versionCode 40067`，6,124,256 B / ~5.8 MB，SHA-256 `f1cf05d9f1b3ccae97548fec768052959e4e51cb26f5926ec4411644cb6be5f5`）；
+  - 三端产物均已拉回本机 `dist/` 并通过 `shasum -a 256 -c SHA256SUMS.txt` 全量校验 `OK`（注：新版 V2 固件 `7bdd4cb`、`v4.12.0` APK 与 V2 PC 脚本尚未在真机重刷与装包实测）。
+
+---
+
 ## 2026-12-21（续）｜阶段 B 工程化收口：核心大文件模块化拆解、CI Lint/同源落盘门禁与合入 `main` 发布 `v4.11.0`（Commits `dcce696`..`77fb203`）
 
 - **背景与目标**：

@@ -4,7 +4,7 @@
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
-| **双向剪贴板助手（首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | 手机→电脑 0.2s 瞬发粘贴（**彻底绕过编码**）+ 电脑→手机快捷键回传剪贴板 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
+| **双向剪贴板助手（首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）自动压缩双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键回传 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
 | **纯键盘翻译钩子（跨平台抗 UTF-8）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 监听 `F19 + Base32(UTF-8+CRC16) + F20` 无修饰键帧并直接注入 Unicode：**无视 Windows GBK/UTF-8、无需切 macOS 十六进制输入法、零快捷键误触、免受中文输入法干扰** | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
 
 ---
@@ -38,25 +38,25 @@
 
 ## 二、双向剪贴板助手（`bidirectional_hid` 固件首选）
 
-> 前提：ESP32-S3-Zero 已刷入 `bidirectional_hid` 固件，手机已安装 Airkey App 并连上蓝牙。仅走 USB Vendor Raw HID（`0x303A:0x4012`, `UsagePage 0xFF00`），无 U 盘/串口/网络。
+> 前提：ESP32-S3-Zero 已刷入 `bidirectional_hid` 固件，手机已安装 Airkey App 并连上蓝牙。仅走 USB Vendor Raw HID（`0x303A:0x4012`, `UsagePage 0xFF00`），无 U 盘/串口/网络。三端均升级至 V2 后自动启用 Raw Deflate 透明压缩与 BLE MTU=517，单条明文上限由 32 KiB 扩至 **384 KiB（约 13.1 万汉字 / 15–20 万混排）**，并 100% 向下兼容 V1 旧端；若传输途中电脑前台窗口发生切换，将自动触发**防误贴保护**（仅写入剪贴板并提示手动 `Ctrl+V` / `Cmd+V`）。
 
 ### 1. Windows 10 / 11：`tools/windows/Airkey_Clipboard_Win.bat`
 1. 直接双击 **`Airkey_Clipboard_Win.bat`**（无黑框，静默停靠在右下角系统托盘）；
-2. 手机向电脑发送文字时，自动通过 Raw HID 写入剪贴板（附带 `Win+V` 与云剪贴板隐私排除标记）并硬件触发 `Ctrl+V` 整段秒出（无视系统编码）；
-3. 在任意窗口选中文字按 **`Ctrl + Alt + C`** → 自动复制并直接发送到手机（无新选中时发送当前剪贴板）；
+2. 手机向电脑发送文字时，自动通过 Raw HID 解压校验写入剪贴板（附带 `Win+V` 与云剪贴板隐私排除标记）并硬件触发 `Ctrl+V` 整段秒出（无视系统编码；若检测到前台窗口已切换则跳过按键并弹托盘气泡提醒手动粘贴）；
+3. 在任意窗口选中文字按 **`Ctrl + Alt + C`** → 自动复制、智能压缩并发送到手机（无新选中时发送当前剪贴板；超 32 KiB 但固件/手机未升 V2 时会明确提示升级组件）；
 4. 右键托盘图标可点击「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --ping`：命令行检测板子与手机连接状态；
+- `Airkey_Clipboard_Win.bat --ping`：命令行检测板子、手机连接状态与 V2 通道容量；
 - `Airkey_Clipboard_Win.bat --once`：单次发送当前剪贴板后退出；
-- `Airkey_Clipboard_Win.bat --self-test`：离线编译与协议自检。
+- `Airkey_Clipboard_Win.bat --self-test`：离线编译、V1+V2 Deflate 与防 Zip Bomb 自检。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
-> Vendor Raw HID (`UsagePage 0xFF00`) 与 Carbon `RegisterEventHotKey` 在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
+> Vendor Raw HID (`UsagePage 0xFF00`)、Carbon `RegisterEventHotKey` 与 `NSWorkspace` 前台应用检测在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
 
 #### 开箱即用（双击即双向）
 1. 在 Finder 直接双击 **`Airkey_Clipboard_Mac.command`**，终端打印 `[ONLINE]` 即就绪（窗口保持打开或最小化均可）；
-2. **手机 → Mac**：手机点击发送，约 0.1~0.3 秒自动写入剪贴板并硬件触发 `Cmd+V` 整段秒贴；
+2. **手机 → Mac**：手机点击发送，自动解压校验写入剪贴板并硬件触发 `Cmd+V` 整段秒贴（若检测到传输途中切换了前台应用，自动转为仅写剪贴板并弹通知提醒手动 `Cmd+V`）；
 3. **Mac → 手机（内置原生全局快捷键 `Control + Option + C`）**：
    - **免权限默认模式**：在任意软件先 `Cmd + C` 复制，再按 **`Control + Option + C`** 即可秒传到手机并弹右上角通知；
    - **可选 1 步直传**：若希望选中文字免按 `Cmd + C` 直接按 `Control + Option + C` 自动复制并发送，在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次当前终端 App 后重开脚本即可；
@@ -73,7 +73,7 @@
 
 ## 四、无网 / 无 U 盘电脑离线部署（双端免手敲命令，自动存进「下载」文件夹）
 
-如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机 **Airkey App**（设置 → **「离线部署电脑脚本」**）通过 ESP32-S3-Zero 模拟键盘一键部署（两份「纯键盘翻译钩子」脚本同样支持通过**手机直连电脑蓝牙 HID** 免硬件离线部署）。全套 4 份极简纯 ASCII 自校验脚本仅 5.6–9.0 KB，部署期间 App 会自动临时切回明文 ASCII（结束后自动恢复你原本的编码模式），**Windows 与 macOS 均无需手敲任何命令、无需新建记事本改后缀、不污染桌面**，全部自动校验 SHA-256 后落盘至系统 **「下载」文件夹**并弹窗定位：
+如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机 **Airkey App**（设置 → **「离线部署电脑脚本」**）通过 ESP32-S3-Zero 模拟键盘一键部署（两份「纯键盘翻译钩子」脚本同样支持通过**手机直连电脑蓝牙 HID** 免硬件离线部署）。全套 4 份极简纯 ASCII 自校验脚本仅 5.6–10.2 KB（完整内置双向剪贴板 V2 压缩与防误贴），部署期间 App 会自动临时切回明文 ASCII（结束后自动恢复你原本的编码模式），**Windows 与 macOS 均无需手敲任何命令、无需新建记事本改后缀、不污染桌面**，全部自动校验 SHA-256 后落盘至系统 **「下载」文件夹**并弹窗定位：
 
 ### 1. Windows 10 / 11 详细部署步骤（空白 `cmd` 零手敲，防老旧电脑卡顿）
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳电脑 USB 口，把 Windows 输入法切到 **纯英文状态**（任务栏右下角显示「英」或「ENG」）；
@@ -89,4 +89,4 @@
 4. **等待自动校验落盘**：传输结束瞬间会自动校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予可执行权限 `+x`、删除临时文件并自动弹出访达高亮选中它（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
 5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
 
-> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份纯净自解压脚本（`Deploy_Airkey_Win.bat` 8.7 KB / `Deploy_Airkey_Mac.command` 7.5 KB / `Deploy_Airkey_Hook_Win.bat` 8.1 KB / `Deploy_Airkey_Hook_Mac.command` 5.5 KB）。
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份纯净自解压脚本（`Deploy_Airkey_Win.bat` 10.2 KB / `Deploy_Airkey_Mac.command` 9.0 KB / `Deploy_Airkey_Hook_Win.bat` 8.3 KB / `Deploy_Airkey_Hook_Mac.command` 5.6 KB）。
