@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-21  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：**`feat/clipboard-v2`**（基于 `main` / Tag `v4.11.0` 切出，双向剪贴板 V2 十二倍扩容开发完成待合并）  
+> 当前主干基线：**`main`（Tag `v4.12.0`，已从 `feat/clipboard-v2` fast-forward 合入收口；后续请从 `main` 切短周期 `feat/*` / `fix/*` 分支开发）**  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建全绿（**双向剪贴板 V2 `v4.12.0`**，三端新产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
 > - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2`，Commit `7bdd4cb`）：Actions Run `50782804196`（128 KiB PSRAM 分级缓冲 + BLE MTU=517 + V1/V2 能力协商与防误贴回执，`host-unit-tests` + `bidirectional_hid` + `keyboard_only` 全绿；注：前序 `dfc2200` 已完成真机烧录与 macOS 握手，新版 `7bdd4cb` 固件待重刷实机）
