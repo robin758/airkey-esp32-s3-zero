@@ -40,94 +40,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
-data class BoardLinkSnapshot(
-    val connected: Boolean = false,
-    val connecting: Boolean = false,
-    val address: String? = null,
-    val deviceName: String? = null,
-    val usbMounted: Boolean? = null,
-    val hasClipboardChar: Boolean = false,
-    val clipboardSubscribed: Boolean = false,
-    val pcPasteReady: Boolean = false,
-    val pcHelperOs: String? = null,
-    val detectedHostOs: String? = null,
-    val supportsHookMode: Boolean? = null
-)
-
-/** 纯 Kotlin BLE 急停 ACK 计数与代次状态机（脱离 BluetoothGatt，便于 JVM 单元测试覆盖） */
-internal class BleStopAckTracker {
-    var stopEpoch: Long = 0L
-        private set
-    var pendingStopAckCount: Int = 0
-        private set
-
-    fun onStopEnqueued(): Long {
-        stopEpoch++
-        pendingStopAckCount++
-        return stopEpoch
-    }
-
-    fun onQueuedStopsDropped(count: Int) {
-        if (count > 0) {
-            pendingStopAckCount = (pendingStopAckCount - count).coerceAtLeast(0)
-        }
-    }
-
-    fun onStopDispatchFailed() {
-        pendingStopAckCount = (pendingStopAckCount - 1).coerceAtLeast(0)
-    }
-
-    /** 返回 true 表示匹配软件主动发出的 STOP；false 表示物理 BOOT 键外部急停 */
-    fun onStoppedAckReceived(): Boolean {
-        return if (pendingStopAckCount > 0) {
-            pendingStopAckCount--
-            true
-        } else {
-            false
-        }
-    }
-
-    fun reset() {
-        stopEpoch++
-        pendingStopAckCount = 0
-    }
-}
-
-/** 纯 Kotlin 低 MTU=23 诊断回报重组器（兼容高 MTU/旧固件单包 DBG:... 与低 MTU 分包 DBG+:... + DBG:END） */
-internal class BleDebugAssembler {
-    private val chunks = StringBuilder()
-    private var assembling = false
-
-    fun reset() {
-        chunks.setLength(0)
-        assembling = false
-    }
-
-    fun feed(packet: String): String? {
-        if (packet.startsWith("DBG+:")) {
-            if (!assembling) {
-                chunks.setLength(0)
-                assembling = true
-            }
-            if (chunks.length < 4096) {
-                chunks.append(packet.substring(5))
-            }
-            return null
-        }
-        if (packet == "DBG:END") {
-            if (!assembling) return "DBG:"
-            val full = "DBG:" + chunks.toString()
-            reset()
-            return full
-        }
-        if (packet.startsWith("DBG:")) {
-            reset()
-            return packet
-        }
-        return packet
-    }
-}
-
 /**
  * 外接键盘板（ESP32-S3-Zero）BLE 客户端。
  *
@@ -928,25 +840,8 @@ class BoardBleManager(private val context: Context) {
     }
 
     /** 将一段文本拆为多条不超过 800 UTF-8 字节的固件命令（TEXT:... / KEY:ENTER） */
-    private fun splitTextToCommands(text: String): List<String> {
-        val maxBytes = 800
-        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
-        val lines = normalized.split('\n')
-        val commands = mutableListOf<String>()
-        for ((idx, line) in lines.withIndex()) {
-            var remaining = line
-            while (remaining.isNotEmpty()) {
-                val chunk = takeUtf8Bytes(remaining, maxBytes)
-                if (chunk.isEmpty()) break
-                commands += "TEXT:$chunk"
-                remaining = remaining.substring(chunk.length)
-            }
-            if (idx != lines.lastIndex) {
-                commands += "KEY:ENTER"
-            }
-        }
-        return commands
-    }
+    private fun splitTextToCommands(text: String): List<String> =
+        BleCommandChunker.splitTextToCommands(text, maxBytes = 800)
 
     /** 批量异步发送文本（不等待 ACK） */
     fun sendText(text: String) {
@@ -1014,18 +909,31 @@ class BoardBleManager(private val context: Context) {
         throwOnError: Boolean = false
     ) {
         if (!ready) return
-        if (speedLevel != null && syncedSpeed != speedLevel) {
-            val resp = awaitSingleCommandAck("SPEED:$speedLevel", 5_000L)
-            if (resp.startsWith("ERR")) {
-                if (throwOnError) error(resp) else return
+        val steps = BleConfigSyncPlanner.plan(
+            synced = BleSyncedConfig(
+                speed = syncedSpeed,
+                umod = syncedUmod,
+                asciiAlt = syncedAsciiAlt,
+                keyRolling = syncedKeyRolling
+            ),
+            speedLevel = speedLevel,
+            unicodeMode = unicodeMode,
+            asciiAltEnabled = asciiAltEnabled,
+            keyRollingEnabled = keyRollingEnabled,
+            supportsTextEscaped = supportsTextEscaped
+        )
+        for (step in steps) {
+            val resp = awaitSingleCommandAck(step.command, 5_000L)
+            if (step.field == BleConfigField.KEY_ROLL && resp.startsWith("ERR:INVALID_CMD")) {
+                syncedKeyRolling = false
+                continue
             }
-            syncedSpeed = speedLevel
-        }
-        if (unicodeMode != null && syncedUmod != unicodeMode) {
-            val resp = awaitSingleCommandAck("UMOD:$unicodeMode", 5_000L)
             if (resp.startsWith("ERR")) {
                 if (throwOnError) {
-                    if (unicodeMode == TypingEngine.MODE_HOOK && resp.startsWith("ERR:INVALID_MODE")) {
+                    if (step.field == BleConfigField.UMOD &&
+                        step.intValue == TypingEngine.MODE_HOOK &&
+                        resp.startsWith("ERR:INVALID_MODE")
+                    ) {
                         error("当前开发板固件暂不支持「钩子翻译」模式，请刷写最新固件或改用 Windows GBK / 双向瞬发粘贴")
                     }
                     error(resp)
@@ -1033,26 +941,11 @@ class BoardBleManager(private val context: Context) {
                     return
                 }
             }
-            syncedUmod = unicodeMode
-        }
-        if (asciiAltEnabled != null && syncedAsciiAlt != asciiAltEnabled) {
-            val resp = awaitSingleCommandAck("ASCII_ALT:${if (asciiAltEnabled) 1 else 0}", 5_000L)
-            if (resp.startsWith("ERR")) {
-                if (throwOnError) error(resp) else return
-            }
-            syncedAsciiAlt = asciiAltEnabled
-        }
-        // 新固件（supportsTextEscaped）或用户显式开启滚键时同步 KEY_ROLL；旧固件返回 INVALID_CMD 时静默降级不中断打字
-        if (keyRollingEnabled != null && syncedKeyRolling != keyRollingEnabled &&
-            (supportsTextEscaped || keyRollingEnabled)
-        ) {
-            val resp = awaitSingleCommandAck("KEY_ROLL:${if (keyRollingEnabled) 1 else 0}", 5_000L)
-            if (resp.startsWith("ERR:INVALID_CMD")) {
-                syncedKeyRolling = false
-            } else if (resp.startsWith("ERR")) {
-                if (throwOnError) error(resp) else return
-            } else {
-                syncedKeyRolling = keyRollingEnabled
+            when (step.field) {
+                BleConfigField.SPEED -> syncedSpeed = step.intValue
+                BleConfigField.UMOD -> syncedUmod = step.intValue
+                BleConfigField.ASCII_ALT -> syncedAsciiAlt = step.boolValue
+                BleConfigField.KEY_ROLL -> syncedKeyRolling = step.boolValue
             }
         }
     }
@@ -1423,20 +1316,12 @@ class BoardBleManager(private val context: Context) {
         val currentGatt = gatt ?: return null
         val characteristic = cmdCharacteristic ?: return null
         if (!ready) return null
-        val payload = (command + "\n").toByteArray(Charsets.UTF_8)
-        val chunkSize = (mtu - 3).coerceIn(20, 244)
+        val chunks = BleCommandChunker.chunkCommandForMtu(command, mtu)
         val id = cmdSeq.getAndIncrement()
-        var offset = 0
-        var packets = 0
-        while (offset < payload.size) {
-            val end = minOf(offset + chunkSize, payload.size)
-            gattOpQueue.addLast(
-                GattOp.WriteChar(currentGatt, characteristic, payload.copyOfRange(offset, end), id)
-            )
-            offset = end
-            packets++
+        for (chunk in chunks) {
+            gattOpQueue.addLast(GattOp.WriteChar(currentGatt, characteristic, chunk, id))
         }
-        return id to packets
+        return id to chunks.size
     }
 
     /** 必须在 gattLock 内调用 */
@@ -1444,31 +1329,6 @@ class BoardBleManager(private val context: Context) {
         if (enqueueSingleCommandDeferredPumpLocked(command) == null) return false
         pumpNextGattOpLocked()
         return true
-    }
-
-    /** 按完整 Unicode 码点切分 UTF-8 字节块，绝不劈断 Emoji 等代理对 */
-    private fun takeUtf8Bytes(s: String, maxBytes: Int): String {
-        var bytes = 0
-        var offset = 0
-        val len = s.length
-        while (offset < len) {
-            val cp = Character.codePointAt(s, offset)
-            val charCount = Character.charCount(cp)
-            val cpBytes = when {
-                cp <= 0x7F -> 1
-                cp <= 0x7FF -> 2
-                cp <= 0xFFFF -> 3
-                else -> 4
-            }
-            if (bytes + cpBytes > maxBytes) break
-            bytes += cpBytes
-            offset += charCount
-        }
-        return if (offset == 0 && len > 0) {
-            s.substring(0, Character.charCount(Character.codePointAt(s, 0)))
-        } else {
-            s.substring(0, offset)
-        }
     }
 
     /** 发起重连并等待真正就绪或失败（先关旧连接再挂 waiter，超时主动断开避免后台 15s 超时再弹红条） */
@@ -1852,39 +1712,34 @@ class BoardBleManager(private val context: Context) {
                 if (callbackGatt !== gatt) return@synchronized false
                 val data = debugAssembler.feed(rawData) ?: return@synchronized false
                 resolvedData = data
-                when {
-                    data.startsWith("STATUS:USB=1") -> {
-                        val changed = usbMounted != true
-                        usbMounted = true
-                        // 切勿在 STATUS:USB=1 时抢先将 supportsHookMode 置为 false，避免与随后抵达的 STATUS:CAPS 竞态锁死 macOS 自动切码
+                when (val notice = BleStatusLineParser.parse(data)) {
+                    is BleStatusNotice.UsbState -> {
+                        val changed = usbMounted != notice.mounted
+                        usbMounted = notice.mounted
+                        if (!notice.mounted) {
+                            pcPasteReady = false
+                            pcHelperOs = null
+                            detectedHostOs = null
+                        }
                         publishState()
                         if (changed) {
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
+                            logEntry = if (notice.mounted) {
+                                Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件 USB 已挂载电脑 HID (STATUS:USB=1)")
+                            } else {
+                                Triple(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
+                            }
                         }
                     }
-                    data.startsWith("STATUS:USB=0") -> {
-                        val changed = usbMounted != false
-                        usbMounted = false
-                        pcPasteReady = false
-                        pcHelperOs = null
-                        detectedHostOs = null
-                        publishState()
-                        if (changed) {
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.WARN, "硬件 USB 未连接电脑或仅供电 (STATUS:USB=0)")
-                        }
-                    }
-                    data.startsWith("STATUS:CAPS=") -> {
-                        val hasHook = data.contains("HOOK", ignoreCase = true)
-                        val hasTextN = data.contains("TEXTN", ignoreCase = true)
+                    is BleStatusNotice.Caps -> {
                         // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN 与 STATUS:CAPS=HOOK
-                        if (hasHook) {
+                        if (notice.hasHook) {
                             supportsHookMode = true
                         } else if (supportsHookMode == null) {
                             supportsHookMode = false
                         }
-                        if (hasTextN && !supportsTextEscaped) {
+                        if (notice.hasTextN && !supportsTextEscaped) {
                             supportsTextEscaped = true
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 ($data)")
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 (${notice.raw})")
                             val pendingRoll = synchronized(configLock) { desiredKeyRolling }
                             if (pendingRoll != null && syncedKeyRolling != pendingRoll) {
                                 pendingKeyRollSync = pendingRoll
@@ -1892,89 +1747,75 @@ class BoardBleManager(private val context: Context) {
                         }
                         publishState()
                     }
-                    data.startsWith("STATUS:NUMLOCK=UNKNOWN") || data.startsWith("STATUS:NUMLOCK=UNK") -> {
+                    BleStatusNotice.NumLockUnknown -> {
                         logEntry = Triple(
                             LogChannel.BOARD_PC,
                             LogLevel.WARN,
                             "电脑未回报 NumLock 状态，已跳过自动切换防误关；若出现方向跳转请手动确认电脑 NumLock 开启"
                         )
                     }
-                    data.startsWith("STATUS:OS=") -> {
-                        val nextOs = when {
-                            data.contains("OS=MAC", ignoreCase = true) -> "MAC"
-                            data.contains("OS=WIN", ignoreCase = true) -> "WIN"
-                            else -> null
-                        }
-                        val changed = detectedHostOs != nextOs
-                        detectedHostOs = nextOs
+                    is BleStatusNotice.HostOs -> {
+                        val changed = detectedHostOs != notice.os
+                        detectedHostOs = notice.os
                         publishState()
-                        if (changed && nextOs != null) {
-                            val osLabel = if (nextOs == "MAC") "macOS" else "Windows"
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel ($data)")
+                        if (changed && notice.os != null) {
+                            val osLabel = if (notice.os == "MAC") "macOS" else "Windows"
+                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件识别到宿主机系统：$osLabel (${notice.raw})")
                         }
                     }
-                    data.startsWith("STATUS:PASTE=1") -> {
-                        val nextOs = when {
-                            data.contains("OS=MAC", ignoreCase = true) -> "MAC"
-                            data.contains("OS=WIN", ignoreCase = true) -> "WIN"
-                            else -> null
-                        }
-                        val changed = !pcPasteReady || (nextOs != null && pcHelperOs != nextOs)
-                        pcPasteReady = true
-                        if (nextOs != null) {
-                            pcHelperOs = nextOs
-                            detectedHostOs = nextOs
-                        }
-                        publishState()
-                        if (changed) {
-                            val osLabel = when (pcHelperOs) {
-                                "MAC" -> "macOS"
-                                "WIN" -> "Windows"
-                                else -> "PC"
+                    is BleStatusNotice.PasteState -> {
+                        if (notice.ready) {
+                            val changed = !pcPasteReady || (notice.os != null && pcHelperOs != notice.os)
+                            pcPasteReady = true
+                            if (notice.os != null) {
+                                pcHelperOs = notice.os
+                                detectedHostOs = notice.os
                             }
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
+                            publishState()
+                            if (changed) {
+                                val osLabel = when (pcHelperOs) {
+                                    "MAC" -> "macOS"
+                                    "WIN" -> "Windows"
+                                    else -> "PC"
+                                }
+                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手在线（点击发送将秒出整段）")
+                            }
+                        } else {
+                            val changed = pcPasteReady
+                            pcPasteReady = false
+                            pcHelperOs = null
+                            publishState()
+                            if (changed) {
+                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
+                            }
                         }
                     }
-                    data.startsWith("STATUS:PASTE=0") -> {
-                        val changed = pcPasteReady
-                        pcPasteReady = false
-                        pcHelperOs = null
-                        publishState()
-                        if (changed) {
-                            logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "PC 瞬发粘贴助手已离线，自动切回极速硬件打字")
+                    is BleStatusNotice.DebugReport -> {
+                        notice.usbMounted?.let { usbMounted = it }
+                        notice.detectedHostOs?.let { detectedHostOs = it }
+                        if (notice.hasHelperUpdate) {
+                            pcPasteReady = notice.pcPasteReady
+                            pcHelperOs = notice.pcHelperOs
                         }
-                    }
-                    data.startsWith("DBG:") -> {
-                        if (data.contains("mount=1")) usbMounted = true
-                        else if (data.contains("mount=0")) usbMounted = false
-                        when {
-                            data.contains("os=MAC", ignoreCase = true) -> detectedHostOs = "MAC"
-                            data.contains("os=WIN", ignoreCase = true) -> detectedHostOs = "WIN"
-                        }
-                        when {
-                            data.contains("phelp=1/2") -> { pcPasteReady = true; pcHelperOs = "MAC"; detectedHostOs = "MAC" }
-                            data.contains("phelp=1/1") -> { pcPasteReady = true; pcHelperOs = "WIN"; detectedHostOs = "WIN" }
-                            data.contains("phelp=1/") -> { pcPasteReady = true; pcHelperOs = null }
-                            data.contains("phelp=0/") -> { pcPasteReady = false; pcHelperOs = null }
-                        }
-                        if (data.contains("caps=TEXTN", ignoreCase = true)) {
+                        if (notice.hasTextN) {
                             supportsTextEscaped = true
                         }
-                        if (data.contains("HOOK", ignoreCase = true) && data.contains("caps=", ignoreCase = true)) {
+                        if (notice.hasHook) {
                             supportsHookMode = true
-                        } else if (data.contains("caps=", ignoreCase = true) && supportsHookMode == null) {
+                        } else if (notice.hasCapsField && supportsHookMode == null) {
                             supportsHookMode = false
                         }
                         publishState()
-                        logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：$data")
+                        logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：${notice.raw}")
                     }
-                    data == "OK:STOPPED" -> {
+                    BleStatusNotice.StoppedAck -> {
                         logEntry = Triple(LogChannel.BOARD_PC, LogLevel.WARN, "硬件确认已急停并释放全部按键 (OK:STOPPED)")
                     }
-                    data.startsWith("ERR") -> {
-                        val ch = if (data.contains("HID")) LogChannel.BOARD_PC else LogChannel.PHONE_BOARD
-                        logEntry = Triple(ch, LogLevel.ERROR, "固件返回错误：$data")
+                    is BleStatusNotice.FirmwareError -> {
+                        val ch = if (notice.isHidError) LogChannel.BOARD_PC else LogChannel.PHONE_BOARD
+                        logEntry = Triple(ch, LogLevel.ERROR, "固件返回错误：${notice.raw}")
                     }
+                    is BleStatusNotice.OtherStatus, is BleStatusNotice.PlainAck -> Unit
                 }
                 if (data == "OK:STOPPED") {
                     if (stopAckTracker.onStoppedAckReceived()) {

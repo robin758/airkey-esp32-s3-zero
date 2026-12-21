@@ -1,6 +1,8 @@
 package com.hidble.phonekeyboard
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
@@ -96,7 +98,7 @@ object KeyboardRuntime {
                 when (state) {
                     BluetoothProfile.STATE_CONNECTED -> {
                         connected = true
-                        connectedDeviceName = runCatching { device?.name }.getOrNull() ?: "目标电脑"
+                        connectedDeviceName = safeBluetoothDeviceName(device) ?: "目标电脑"
                         LogStore.append("已连接电脑：$connectedDeviceName")
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
@@ -236,6 +238,10 @@ object KeyboardRuntime {
         val state = snapshot()
         stateListeners.forEach { it(state) }
     }
+
+    @SuppressLint("MissingPermission")
+    private fun safeBluetoothDeviceName(device: BluetoothDevice?): String? =
+        runCatching { device?.name }.getOrNull()
 
     private fun hasBluetoothConnectPermission(context: Context): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

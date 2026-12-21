@@ -1,6 +1,7 @@
 package com.hidble.phonekeyboard
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
@@ -385,7 +386,7 @@ class LiteConnectionActivity : AppCompatActivity() {
 
         addBondedDevices(adapter)
         flushDeviceListNow()
-        runCatching { adapter.startDiscovery() }
+        startClassicDiscoverySafe(adapter)
         boardManager.startScan(filterByService = false)
         handler.removeCallbacks(scanStopRunnable)
         handler.postDelayed(scanStopRunnable, SCAN_DURATION_MS)
@@ -395,11 +396,22 @@ class LiteConnectionActivity : AppCompatActivity() {
         handler.removeCallbacks(scanStopRunnable)
         if (!vm.scanning) return
         vm.scanning = false
-        runCatching { bluetoothAdapter()?.cancelDiscovery() }
+        cancelClassicDiscoverySafe()
         boardManager.stopScan()
         flushDeviceListNow()
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startClassicDiscoverySafe(adapter: BluetoothAdapter) {
+        runCatching { adapter.startDiscovery() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun cancelClassicDiscoverySafe() {
+        runCatching { bluetoothAdapter()?.cancelDiscovery() }
+    }
+
+    @SuppressLint("MissingPermission")
     private fun addBondedDevices(adapter: BluetoothAdapter) {
         try {
             adapter.bondedDevices.orEmpty().forEach { device ->
@@ -410,6 +422,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun addDevice(device: BluetoothDevice, discoveredName: String?, rssi: Int, hasBridgeService: Boolean) {
         val existing = vm.discoveredMap[device.address]
         val safeName = discoveredName?.takeIf { it.isNotBlank() }
@@ -487,6 +500,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun isBoardDevice(device: BluetoothDevice, name: String?, hasBridgeService: Boolean): Boolean {
         if (hasBridgeService) return true
         val visible = name?.takeIf { it.isNotBlank() }
@@ -494,6 +508,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         return listOf("ESP32", "Airkey", "CareKey", "Pico", "键盘终端").any { visible.contains(it, ignoreCase = true) }
     }
 
+    @SuppressLint("MissingPermission")
     private fun connectComputer(device: BluetoothDevice) {
         cancelPhoneConnectTimers()
         val name = runCatching { device.name }.getOrNull() ?: "电脑"

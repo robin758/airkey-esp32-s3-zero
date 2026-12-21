@@ -12,12 +12,10 @@ class BoardBleProtocolHelpersTest {
     fun stopAckTrackerAccountsDroppedQueuedStopsAndPreservesPhysicalBootStop() {
         val tracker = BleStopAckTracker()
 
-        // 模拟瞬发粘贴超时刚入队 STOP，紧接着用户又点急停清空旧队列再入队新 STOP
         val e1 = tracker.onStopEnqueued()
         assertEquals(1L, e1)
         assertEquals(1, tracker.pendingStopAckCount)
 
-        // 清空队列时移除 1 个尚未发出的 STOP
         tracker.onQueuedStopsDropped(1)
         assertEquals(0, tracker.pendingStopAckCount)
 
@@ -25,7 +23,6 @@ class BoardBleProtocolHelpersTest {
         assertEquals(2L, e2)
         assertEquals(1, tracker.pendingStopAckCount)
 
-        // 收到本次软件 STOP 对应的 OK:STOPPED -> 返回 true 并清零计数
         assertTrue(tracker.onStoppedAckReceived())
         assertEquals(0, tracker.pendingStopAckCount)
 
@@ -41,7 +38,6 @@ class BoardBleProtocolHelpersTest {
         tracker.onStopDispatchFailed()
         assertEquals(0, tracker.pendingStopAckCount)
 
-        // 冗余扣减不产生负数
         tracker.onStopDispatchFailed()
         tracker.onQueuedStopsDropped(3)
         assertEquals(0, tracker.pendingStopAckCount)
@@ -66,7 +62,6 @@ class BoardBleProtocolHelpersTest {
             "DBG:mount=1 susp=0 ready=1 hidrdy=1 umod=4 spd=8 nl=1/1 cl=1/0 aalt=1 kroll=0 " +
                 "bidir=1 csub=1/1 phelp=1/2 os=MAC hz=1000 caps=TEXTN,HOOK sn=0123456789ABCDEF"
         val body = expected.removePrefix("DBG:")
-        // 模拟 MTU=23 20B 载荷：前缀 "DBG+:" 占 5B，每片正文最多 15B（包含超长 token 被劈断场景）
         var offset = 0
         var chunkCount = 0
         while (offset < body.length) {
@@ -92,5 +87,158 @@ class BoardBleProtocolHelpersTest {
         assertNull(asm.feed("DBG+:mount=1 "))
         asm.reset()
         assertEquals("DBG:", asm.feed("DBG:END"))
+    }
+
+    @Test
+    fun commandChunkerPreservesSurrogatePairsAndSplitsByMtu() {
+        val emoji = "\uD83D\uDE00" // 4 UTF-8 bytes, 2 UTF-16 chars
+        val sample = "患者$emoji" // 6 + 4 = 10 UTF-8 bytes
+        // 8 bytes cannot fit the 4-byte emoji -> must stop cleanly after "患者" (6 bytes), never split surrogate pair
+        val head = BleCommandChunker.takeUtf8Bytes(sample, 8)
+        assertEquals("患者", head)
+        val tail = sample.substring(head.length)
+        assertEquals(emoji, tail)
+        // Even if maxBytes < 4, single code point still advances by whole surrogate pair (no infinite loop)
+        assertEquals(emoji, BleCommandChunker.takeUtf8Bytes(emoji, 2))
+
+        val cmds = BleCommandChunker.splitTextToCommands("第一行\r\n第二行\r第三行", maxBytes = 6)
+        assertEquals(
+            listOf("TEXT:第一", "TEXT:行", "KEY:ENTER", "TEXT:第二", "TEXT:行", "KEY:ENTER", "TEXT:第三", "TEXT:行"),
+            cmds
+        )
+
+        val packets = BleCommandChunker.chunkCommandForMtu("TEXT:" + "A".repeat(40), mtu = 23)
+        assertEquals(3, packets.size)
+        assertTrue(packets.all { it.size <= 20 })
+        val reassembled = packets.fold(ByteArray(0)) { acc, b -> acc + b }.toString(Charsets.UTF_8)
+        assertEquals("TEXT:" + "A".repeat(40) + "\n", reassembled)
+    }
+
+    @Test
+    fun statusLineParserHandlesAllFirmwareNotices() {
+        assertEquals(BleStatusNotice.UsbState(true), BleStatusLineParser.parse("STATUS:USB=1"))
+        assertEquals(BleStatusNotice.UsbState(false), BleStatusLineParser.parse("STATUS:USB=0"))
+        assertEquals(
+            BleStatusNotice.Caps(hasTextN = true, hasHook = true, raw = "STATUS:CAPS=TEXTN,HOOK"),
+            BleStatusLineParser.parse("STATUS:CAPS=TEXTN,HOOK")
+        )
+        assertEquals(
+            BleStatusNotice.Caps(hasTextN = false, hasHook = true, raw = "STATUS:CAPS=HOOK"),
+            BleStatusLineParser.parse("STATUS:CAPS=HOOK")
+        )
+        assertEquals(BleStatusNotice.NumLockUnknown, BleStatusLineParser.parse("STATUS:NUMLOCK=UNK"))
+        assertEquals(BleStatusNotice.NumLockUnknown, BleStatusLineParser.parse("STATUS:NUMLOCK=UNKNOWN"))
+        assertEquals(
+            BleStatusNotice.HostOs(os = "MAC", raw = "STATUS:OS=MAC"),
+            BleStatusLineParser.parse("STATUS:OS=MAC")
+        )
+        assertEquals(
+            BleStatusNotice.PasteState(ready = true, os = "WIN"),
+            BleStatusLineParser.parse("STATUS:PASTE=1,OS=WIN")
+        )
+        assertEquals(
+            BleStatusNotice.PasteState(ready = false, os = null),
+            BleStatusLineParser.parse("STATUS:PASTE=0")
+        )
+        assertEquals(BleStatusNotice.StoppedAck, BleStatusLineParser.parse("OK:STOPPED"))
+        assertEquals(
+            BleStatusNotice.FirmwareError("ERR:HID_NOT_READY", isHidError = true),
+            BleStatusLineParser.parse("ERR:HID_NOT_READY")
+        )
+        assertEquals(
+            BleStatusNotice.FirmwareError("ERR:PASTE_CRC", isHidError = false),
+            BleStatusLineParser.parse("ERR:PASTE_CRC")
+        )
+        assertEquals(
+            BleStatusNotice.PlainAck("OK:PASTED"),
+            BleStatusLineParser.parse("OK:PASTED")
+        )
+
+        val dbg = BleStatusLineParser.parse(
+            "DBG:mount=1 susp=0 ready=1 umod=4 spd=8 bidir=1 phelp=1/2 os=UNK caps=TEXTN,HOOK sn=1234"
+        ) as BleStatusNotice.DebugReport
+        assertEquals(true, dbg.usbMounted)
+        assertEquals("MAC", dbg.detectedHostOs)
+        assertTrue(dbg.hasHelperUpdate)
+        assertTrue(dbg.pcPasteReady)
+        assertEquals("MAC", dbg.pcHelperOs)
+        assertTrue(dbg.hasTextN)
+        assertTrue(dbg.hasHook)
+    }
+
+    @Test
+    fun configSyncPlannerDiffsOnlyChangedFieldsAndGuardsLegacyKeyRoll() {
+        // Legacy firmware (supportsTextEscaped=false) skips default keyRolling=false
+        val legacyPlan = BleConfigSyncPlanner.plan(
+            synced = BleSyncedConfig(),
+            speedLevel = 8,
+            unicodeMode = TypingEngine.MODE_GBK,
+            asciiAltEnabled = true,
+            keyRollingEnabled = false,
+            supportsTextEscaped = false
+        )
+        assertEquals(listOf("SPEED:8", "UMOD:2", "ASCII_ALT:1"), legacyPlan.map { it.command })
+
+        // New firmware (supportsTextEscaped=true) includes KEY_ROLL:0 when unsynced
+        val modernPlan = BleConfigSyncPlanner.plan(
+            synced = BleSyncedConfig(speed = 8, umod = 2, asciiAlt = true, keyRolling = null),
+            speedLevel = 8,
+            unicodeMode = 2,
+            asciiAltEnabled = true,
+            keyRollingEnabled = false,
+            supportsTextEscaped = true
+        )
+        assertEquals(listOf("KEY_ROLL:0"), modernPlan.map { it.command })
+
+        // Explicit keyRolling=true is synced even on legacy firmware (firmware returns ERR:INVALID_CMD and degrades cleanly)
+        val explicitRoll = BleConfigSyncPlanner.plan(
+            synced = BleSyncedConfig(speed = 8, umod = 2, asciiAlt = true, keyRolling = false),
+            speedLevel = 8,
+            unicodeMode = 2,
+            asciiAltEnabled = true,
+            keyRollingEnabled = true,
+            supportsTextEscaped = false
+        )
+        assertEquals(listOf("KEY_ROLL:1"), explicitRoll.map { it.command })
+
+        // Identical state produces zero BLE commands
+        val noOp = BleConfigSyncPlanner.plan(
+            synced = BleSyncedConfig(speed = 8, umod = 4, asciiAlt = false, keyRolling = false),
+            speedLevel = 8,
+            unicodeMode = 4,
+            asciiAltEnabled = false,
+            keyRollingEnabled = false,
+            supportsTextEscaped = true
+        )
+        assertTrue(noOp.isEmpty())
+    }
+
+    @Test
+    fun detectPhoneHidHostOsAndDefaultBannerCoverDualLinkStates() {
+        assertEquals("MAC", ClipboardIntentCoordinator.detectPhoneHidHostOs("Robin's MacBook Pro"))
+        assertEquals("MAC", ClipboardIntentCoordinator.detectPhoneHidHostOs("My Mac"))
+        assertEquals("WIN", ClipboardIntentCoordinator.detectPhoneHidHostOs("DESKTOP-8A1BC2"))
+        assertEquals("WIN", ClipboardIntentCoordinator.detectPhoneHidHostOs("ThinkPad X1"))
+        assertNull(ClipboardIntentCoordinator.detectPhoneHidHostOs("Hospital-Terminal-01"))
+        assertNull(ClipboardIntentCoordinator.detectPhoneHidHostOs("Macaroni"))
+
+        val unmounted = ClipboardIntentCoordinator.computeDefaultBanner(
+            board = BoardLinkSnapshot(connected = true, usbMounted = false),
+            phoneHidConnected = false,
+            instantPasteEnabled = true,
+            receiveEnabled = true,
+            silentReconnecting = false
+        )
+        assertEquals(com.hidble.phonekeyboard.ui.expressive.StatusTone.WARN, unmounted.tone)
+
+        val pasteMac = ClipboardIntentCoordinator.computeDefaultBanner(
+            board = BoardLinkSnapshot(connected = true, usbMounted = true, pcPasteReady = true, pcHelperOs = "MAC"),
+            phoneHidConnected = false,
+            instantPasteEnabled = true,
+            receiveEnabled = true,
+            silentReconnecting = false
+        )
+        assertEquals(com.hidble.phonekeyboard.ui.expressive.StatusTone.SUCCESS, pasteMac.tone)
+        assertTrue(pasteMac.text.contains("macOS"))
     }
 }

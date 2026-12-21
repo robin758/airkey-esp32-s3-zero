@@ -8,6 +8,7 @@ on:
       - 'scripts/offline_templates/**'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/gen_pixel_pet_sprites.py'
+      - 'scripts/extract_autodeploy_from_android.py'
       - '.github/workflows/build-android.yml'
   pull_request:
     branches: [ main, 'feat/**', 'fix/**' ]
@@ -16,6 +17,7 @@ on:
       - 'scripts/offline_templates/**'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/gen_pixel_pet_sprites.py'
+      - 'scripts/extract_autodeploy_from_android.py'
       - '.github/workflows/build-android.yml'
   workflow_dispatch:
 
@@ -51,9 +53,25 @@ jobs:
       - name: Verify pixel pet sprite sheets are in sync
         run: python3 scripts/gen_pixel_pet_sprites.py --check
 
+      - name: Verify Android auto-deploy templates parse cleanly
+        run: python3 scripts/extract_autodeploy_from_android.py --check
+
       - name: Run Android JVM unit tests
         working-directory: android
         run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint (lite variant)
+        working-directory: android
+        run: gradle lintLite --no-daemon --stacktrace
+
+      - name: Upload Android Lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: android-lint-report
+          path: android/app/build/reports/lint-results-lite.*
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Configure Release Keystore (if configured in Secrets)
         id: signing

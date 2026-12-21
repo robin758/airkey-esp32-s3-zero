@@ -46,11 +46,11 @@ object AirkeyDevlogDigests {
     val entries: List<DevlogDayDigest> = listOf(
         DevlogDayDigest(
             date = "2026-12-21",
-            headline = "全栈稳定性止血与三端一致性加固",
+            headline = "全栈稳定性加固、核心模块化拆解与 v4.11.0 基线收口",
             highlights = listOf(
-                "固件修复 BLE 断连清环防盲打、急停唤醒瞬发粘贴误报、WS2812 高频刷新风暴与低 MTU 诊断无损分片（DBG+: / DBG:END），并补齐接收态超时归零与双核锁保护。",
-                "Android 修复急停 ACK 计数泄漏、低 MTU 诊断完整重组、Keystore 瞬态故障密文防误抹与免重启重试、HTTP 取消竞态、批量 AI 编辑器同步与跨重启剪贴板通知复制，蓝牙直连同步全部 24 项临床上下标。",
-                "Windows / macOS 助手与翻译钩子同步修复退出死锁、补齐 Win+V 隐私排除标记、粘贴加速修饰键冲突无感降级逐字与 Mac 热键修饰键保护，并重生成 4 份离线引导资产。"
+                "固件修复 BLE 断连清环、急停防误报、WS2812 刷新风暴与低 MTU 诊断分片（DBG+: / DBG:END），并将 3,345 行 bridge.c 模块化拆解为 ble_gatt / usb_keyboard / raw_hid_clip / nvs_prefs 独立编译单元。",
+                "Android 修复急停计数漂移、Keystore 密文保护与免重启重试、HTTP 取消竞态及跨重启通知复制，同步 24 项临床上下标；拆分 AiPolishClient、BoardBleProtocol 与 SAF/剪贴板协调器并扩充纯 JVM 状态机单测。",
+                "Windows / macOS 助手与钩子修复退出死锁、补齐 Win+V 隐私排除标记与修饰键冲突降级逐字；CI 接入 Android lintLite 门禁与源码同源自动落盘校验，正式合入 main 并发布 v4.11.0 基线。"
             )
         ),
         DevlogDayDigest(

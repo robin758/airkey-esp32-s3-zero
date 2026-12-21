@@ -6,20 +6,24 @@ on:
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/extract_autodeploy_from_android.py'
       - 'scripts/offline_templates/**'
       - 'scripts/build_zero.sh'
       - 'scripts/flash_zero.sh'
       - 'android/app/src/main/assets/pc_scripts/**'
+      - 'android/app/src/main/java/com/hidble/phonekeyboard/OutputSessionController.kt'
       - '.github/workflows/verify-tools.yml'
   pull_request:
     branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'tools/**'
       - 'scripts/gen_android_bootstrap_assets.py'
+      - 'scripts/extract_autodeploy_from_android.py'
       - 'scripts/offline_templates/**'
       - 'scripts/build_zero.sh'
       - 'scripts/flash_zero.sh'
       - 'android/app/src/main/assets/pc_scripts/**'
+      - 'android/app/src/main/java/com/hidble/phonekeyboard/OutputSessionController.kt'
       - '.github/workflows/verify-tools.yml'
   workflow_dispatch:
 
@@ -57,10 +61,11 @@ jobs:
           fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" scripts\offline_templates\Airkey_Hook_Win_Lite.bat >nul
           echo [OK] Offline Windows lite bootstraps extracted and matched templates byte-for-byte!
 
-      - name: Simulate Windows blank cmd zero-typing auto-deploy into Downloads
+      - name: Simulate Windows blank cmd zero-typing auto-deploy into Downloads (live from OutputSessionController.kt)
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
+          python scripts/extract_autodeploy_from_android.py --check
           $fakeProfile = Join-Path $env:TEMP "ak_cmd_profile"
           if (Test-Path $fakeProfile) { Remove-Item $fakeProfile -Recurse -Force }
           New-Item -ItemType Directory -Path $fakeProfile | Out-Null
@@ -70,30 +75,16 @@ jobs:
             @{ Boot = "android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat"; Out = "Airkey_Hook_Win.bat"; Tpl = "scripts\offline_templates\Airkey_Hook_Win_Lite.bat" }
           )
           foreach ($c in $cases) {
-            $lines = (Get-Content -LiteralPath $c.Boot -Raw -Encoding Ascii) -replace "`r`n", "`n" -split "`n"
-            $hLine = $lines | Where-Object { $_ -like 'set "H=*' } | Select-Object -First 1
-            $sha = $hLine.Substring(7, $hLine.Length - 8).Trim()
-            $mIdx = [Array]::IndexOf($lines, "---AKB64---")
-            $b64 = $lines[($mIdx + 1)..($lines.Length - 1)] | Where-Object { $_.Trim().Length -gt 0 }
-
-            # Exact stage1 + stage2 lines emitted by Android OutputSessionController.buildWinCmdAutoDeployPlan()
-            $stage1 = @(
-              'set "D=%USERPROFILE%\Downloads"',
-              ('set "O=%D%\' + $c.Out + '"'),
-              ('set "H=' + $sha + '"'),
-              'set "P=try{$b='''';while(($x=[Console]::In.ReadLine()) -ne $null -and $x.Trim() -ne ''EOF_AK''){$b+=$x.Trim()};"',
-              'set "P=%P%$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String($b));"',
-              'set "P=%P%$cm=[IO.Compression.CompressionMode]0;$ds=New-Object IO.Compression.DeflateStream($ms,$cm);"',
-              'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);$r=$os.ToArray();"',
-              'set "P=%P%$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r)) -replace ''-'','''').ToLower();"',
-              'set "P=%P%if($s -ne $env:H){throw ''SHA mismatch''};if(-not (Test-Path $env:D)){md $env:D|Out-Null};"',
-              'set "P=%P%[IO.File]::WriteAllBytes($env:O,$r);Write-Host (''[OK] ''+$env:O);Start-Process explorer (''/select,''+[char]34+$env:O+[char]34)"',
-              'set "P=%P%}catch{Write-Host (''[FAIL] ''+$_.Exception.Message);exit 1}"',
-              'powershell -NoP -Ep Bypass -C "%P%"'
-            )
             $stage1Path = Join-Path $fakeProfile ("stage1_" + $c.Out + ".cmd")
-            [IO.File]::WriteAllLines($stage1Path, $stage1, [Text.Encoding]::ASCII)
-            $stage2 = $b64 + @('EOF_AK')
+            $stage2Path = Join-Path $fakeProfile ("stage2_" + $c.Out + ".txt")
+            # Extract exact stage1 + stage2 directly from Android OutputSessionController.kt (zero hardcoded copy)
+            python scripts/extract_autodeploy_from_android.py `
+              --win-boot $c.Boot `
+              --restored-name $c.Out `
+              --out-stage1 $stage1Path `
+              --out-stage2 $stage2Path
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract Windows auto-deploy plan for $($c.Out)" }
+            $stage2 = Get-Content -LiteralPath $stage2Path -Encoding Ascii
 
             $psi = New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName = "cmd.exe"
@@ -122,7 +113,7 @@ jobs:
             for ($i = 0; $i -lt $gotBytes.Length; $i++) {
               if ($gotBytes[$i] -ne $expBytes[$i]) { throw "Byte mismatch at $i for $($c.Out)" }
             }
-            Write-Host "[OK] Blank cmd auto-deploy verified byte-for-byte -> Downloads\$($c.Out) ($($gotBytes.Length)B)" -ForegroundColor Green
+            Write-Host "[OK] Blank cmd auto-deploy (live from OutputSessionController.kt) verified byte-for-byte -> Downloads\$($c.Out) ($($gotBytes.Length)B)" -ForegroundColor Green
           }
 
       - name: Compile and runtime-test extracted Windows offline lite C# scripts in PowerShell 5.1
@@ -218,24 +209,24 @@ jobs:
             shellcheck -S warning scripts/build_zero.sh scripts/flash_zero.sh tools/web/serve.sh
           fi
 
-      - name: Simulate macOS blank-terminal Heredoc auto-deploy into Downloads
+      - name: Simulate macOS blank-terminal Heredoc auto-deploy into Downloads (live from OutputSessionController.kt)
         run: |
           set -euo pipefail
+          python3 scripts/extract_autodeploy_from_android.py --check
           FAKE_HOME="$(mktemp -d)"
           trap 'rm -rf "$FAKE_HOME"' EXIT
           for pair in \
             "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
             "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do
             IFS=: read -r boot target tpl <<< "$pair"
-            {
-              printf 'd="$HOME/Downloads"; f="$d/%s"; o="$d/%s"\n' "$boot" "$target"
-              printf 'mkdir -p "$d" && cat << '\''EOF_AK'\'' >| "$f" && bash "$f" --extract-only && rm -f "$f" && test -f "$o"\n'
-              cat "android/app/src/main/assets/pc_scripts/$boot"
-              printf '\nEOF_AK\n'
-            } | HOME="$FAKE_HOME" bash -euo pipefail
+            python3 scripts/extract_autodeploy_from_android.py \
+              --mac-boot "android/app/src/main/assets/pc_scripts/$boot" \
+              --target-name "$boot" \
+              --final-name "$target" \
+              --headless | HOME="$FAKE_HOME" bash -euo pipefail
             test ! -e "$FAKE_HOME/Downloads/$boot"
             cmp -s "$FAKE_HOME/Downloads/$target" "scripts/offline_templates/$tpl"
-            echo "[OK] macOS Heredoc auto-deploy verified byte-for-byte -> Downloads/$target"
+            echo "[OK] macOS Heredoc auto-deploy (live from OutputSessionController.kt) verified byte-for-byte -> Downloads/$target"
           done
 
       - name: Run full Airkey_Clipboard_Mac.command --self-test

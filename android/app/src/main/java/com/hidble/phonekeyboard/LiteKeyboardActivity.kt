@@ -7,14 +7,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -76,13 +73,9 @@ import com.hidble.phonekeyboard.ui.pet.PetMotionMode
 import com.hidble.phonekeyboard.ui.pet.PetSignalSnapshot
 import com.hidble.phonekeyboard.ui.pet.PetSkins
 import com.hidble.phonekeyboard.ui.pet.PixelPetDockOverlay
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,141 +100,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    // Android SAF 零权限临床模板库 (.json) 导出/导入器
-    private val exportTemplatesLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        val stagedPath = vm.pendingExportTemplatesPath
-        vm.pendingExportTemplatesPath = null
-        handleStagedSafExport(
-            uri = uri,
-            stagedPath = stagedPath,
-            successMsg = "已导出临床模板库备份 (.json)",
-            failPrefix = "模板导出失败"
-        )
-    }
-
-    private val importTemplatesLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@registerForActivityResult
-        lifecycleScope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val raw = readSafTextWithLimit(uri, maxBytes = 5 * 1024 * 1024)
-                    ClinicalTemplateStore.previewImportFromJson(this@LiteKeyboardActivity, raw)
-                }
-            }.onSuccess { preview ->
-                if (preview.conflictingDeptNames.isNotEmpty()) {
-                    vm.pendingTemplateImportPreview = preview
-                } else {
-                    val count = ClinicalTemplateStore.commitImport(
-                        this@LiteKeyboardActivity,
-                        preview.departments,
-                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE
-                    )
-                    vm.sanitizePickerSelection(ClinicalTemplateStore.departments.value)
-                    showToast("已成功导入 $count 个科室模板库", true)
-                }
-            }.onFailure { err ->
-                showToast("模板导入失败：${err.message}", true)
-            }
-        }
-    }
-
-    // Android SAF 零权限 Markdown (.md) 导出器
-    private val exportMarkdownLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("text/markdown")
-    ) { uri ->
-        val stagedPath = vm.pendingExportMarkdownPath
-        vm.pendingExportMarkdownPath = null
-        handleStagedSafExport(
-            uri = uri,
-            stagedPath = stagedPath,
-            successMsg = "已导出 .md 文件，可直接导入 Obsidian",
-            failPrefix = "导出失败"
-        )
-    }
-
-    // Android SAF 零权限运行日志 (.txt) 导出器
-    private val exportLogLauncher = registerForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        val stagedPath = vm.pendingExportLogPath
-        vm.pendingExportLogPath = null
-        handleStagedSafExport(
-            uri = uri,
-            stagedPath = stagedPath,
-            successMsg = "已导出运行诊断日志 (.txt)",
-            failPrefix = "日志导出失败"
-        )
-    }
-
-    private fun stageExportPayload(prefix: String, content: String): String {
-        val dir = File(cacheDir, "saf_exports").apply { mkdirs() }
-        // 清理同前缀历史遗留临时文件
-        dir.listFiles { _, name -> name.startsWith(prefix) }?.forEach { runCatching { it.delete() } }
-        val file = File(dir, "${prefix}_${System.currentTimeMillis()}.tmp")
-        file.writeText(content, Charsets.UTF_8)
-        return file.absolutePath
-    }
-
-    private fun readSafTextWithLimit(uri: Uri, maxBytes: Int): String {
-        val input = contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
-        return input.use { stream ->
-            val buf = ByteArray(8192)
-            val out = java.io.ByteArrayOutputStream()
-            var total = 0
-            while (true) {
-                val n = stream.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) error("文件超过 ${maxBytes / (1024 * 1024)} MB 大小上限")
-                out.write(buf, 0, n)
-            }
-            out.toString(Charsets.UTF_8.name())
-        }
-    }
-
-    private fun handleStagedSafExport(
-        uri: Uri?,
-        stagedPath: String?,
-        successMsg: String,
-        failPrefix: String
-    ) {
-        if (uri == null) {
-            if (!stagedPath.isNullOrBlank()) runCatching { File(stagedPath).delete() }
-            return
-        }
-        val stagedFile = stagedPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-        if (stagedFile == null || !stagedFile.exists()) {
-            // 进程被回收导致缓存丢失时，尝试清理系统刚创建的 0 字节空文件并明确提醒重试
-            runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
-            showToast("$failPrefix：导出缓存已失效，请重新点击导出", true)
-            return
-        }
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bytes = stagedFile.readBytes()
-                    val out = contentResolver.openOutputStream(uri, "wt")
-                        ?: contentResolver.openOutputStream(uri)
-                        ?: error("无法打开目标文件写入流")
-                    out.use { stream ->
-                        stream.write(bytes)
-                        stream.flush()
-                    }
-                }.also {
-                    runCatching { stagedFile.delete() }
-                }
-            }
-            result.onSuccess {
-                showToast(successMsg, true)
-            }.onFailure { err ->
-                showToast("$failPrefix：${err.message}", true)
-            }
-        }
-    }
+    private val safCoordinator = SafStorageCoordinator(
+        activity = this,
+        vmProvider = { vm },
+        onToast = showToast
+    )
 
     // 本地持久化偏好与设备镜像状态
     private var minimalMode by mutableStateOf(true)
@@ -1671,30 +1534,14 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    private fun computeDefaultBanner(board: BoardLinkSnapshot): StatusBannerState = when {
-        board.connected && board.usbMounted == false ->
-            StatusBannerState("手机已连开发板，但开发板 USB 尚未插入电脑", StatusTone.WARN)
-        board.connected && board.pcPasteReady && instantPasteEnabled -> {
-            val osLabel = when (board.pcHelperOs) {
-                "MAC" -> "macOS"
-                "WIN" -> "Windows"
-                else -> "PC"
-            }
-            StatusBannerState("双链路正常 · $osLabel 瞬发粘贴就绪（点击即整段秒出）", StatusTone.SUCCESS)
-        }
-        board.connected && board.clipboardSubscribed ->
-            StatusBannerState("双链路正常（手机↔板子↔电脑）· 双向剪贴板就绪", StatusTone.NORMAL)
-        board.connected && board.hasClipboardChar && !receiveEnabled ->
-            StatusBannerState("双链路正常（纯单向）· 双向接收已在设置中关闭", StatusTone.NORMAL)
-        board.connected ->
-            StatusBannerState("已连接 ESP32-S3-Zero · 可随时发送文字至电脑", StatusTone.NORMAL)
-        phoneHidState.connected ->
-            StatusBannerState("已直连电脑蓝牙，可以发送文字", StatusTone.NORMAL)
-        silentReconnecting ->
-            StatusBannerState("正在后台静默重连上次记住的 ESP32-S3-Zero…", StatusTone.ACCENT)
-        else ->
-            StatusBannerState("点击左上角状态药丸扫描并连接 ESP32-S3-Zero", StatusTone.NORMAL)
-    }
+    private fun computeDefaultBanner(board: BoardLinkSnapshot): StatusBannerState =
+        ClipboardIntentCoordinator.computeDefaultBanner(
+            board = board,
+            phoneHidConnected = phoneHidState.connected,
+            instantPasteEnabled = instantPasteEnabled,
+            receiveEnabled = receiveEnabled,
+            silentReconnecting = silentReconnecting
+        )
 
     // ==================== 偏好设置与工作模式同步 ====================
 
@@ -1758,27 +1605,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         )
     }
 
-    private fun detectPhoneHidHostOs(deviceName: String?): String? {
-        val name = deviceName?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
-        return when {
-            name.contains("macbook") ||
-                name.contains("imac") ||
-                name.contains("mac mini") ||
-                name.contains("mac studio") ||
-                name.contains("mac pro") ||
-                name.contains("macos") ||
-                name.contains("mac-") ||
-                Regex("\\bmac\\b").containsMatchIn(name) -> "MAC"
-            name.contains("windows") ||
-                name.contains("desktop-") ||
-                name.contains("laptop-") ||
-                name.contains("win10") ||
-                name.contains("win11") ||
-                name.contains("surface") ||
-                name.contains("thinkpad") -> "WIN"
-            else -> null
-        }
-    }
+    private fun detectPhoneHidHostOs(deviceName: String?): String? =
+        ClipboardIntentCoordinator.detectPhoneHidHostOs(deviceName)
 
     private fun applyAutoEncodingForOs(os: String) {
         when (os) {
@@ -1910,88 +1738,29 @@ class LiteKeyboardActivity : AppCompatActivity() {
 
     // ==================== 导出与日志 ====================
 
-    private fun launchExportMarkdown(fileName: String, markdownContent: String) {
-        val stagedPath = runCatching { stageExportPayload("md", markdownContent) }.getOrElse {
-            showToast("准备导出缓存失败：${it.message}", true)
-            return
-        }
-        vm.pendingExportMarkdownPath = stagedPath
-        try {
-            exportMarkdownLauncher.launch(fileName)
-        } catch (e: Exception) {
-            vm.pendingExportMarkdownPath = null
-            runCatching { File(stagedPath).delete() }
-            showToast("无法调起系统文件选择器：${e.message}", true)
-        }
-    }
+    private fun launchExportMarkdown(fileName: String, markdownContent: String) =
+        safCoordinator.launchExportMarkdown(fileName, markdownContent)
 
-    private fun launchExportRuntimeLog(reportText: String) {
-        val stagedPath = runCatching { stageExportPayload("log", reportText) }.getOrElse {
-            showToast("准备日志缓存失败：${it.message}", true)
-            return
-        }
-        vm.pendingExportLogPath = stagedPath
-        try {
-            exportLogLauncher.launch(LogStore.suggestedLogFileName())
-        } catch (e: Exception) {
-            vm.pendingExportLogPath = null
-            runCatching { File(stagedPath).delete() }
-            showToast("无法调起系统文件选择器：${e.message}", true)
-        }
-    }
+    private fun launchExportRuntimeLog(reportText: String) =
+        safCoordinator.launchExportRuntimeLog(reportText)
 
-    private fun launchExportTemplateTree() {
-        val stagedPath = runCatching {
-            stageExportPayload("tpl", ClinicalTemplateStore.exportToJson())
-        }.getOrElse {
-            showToast("准备模板缓存失败：${it.message}", true)
-            return
-        }
-        vm.pendingExportTemplatesPath = stagedPath
-        try {
-            exportTemplatesLauncher.launch(ClinicalTemplateStore.suggestedExportFileName())
-        } catch (e: Exception) {
-            vm.pendingExportTemplatesPath = null
-            runCatching { File(stagedPath).delete() }
-            showToast("无法调起系统文件选择器：${e.message}", true)
-        }
-    }
+    private fun launchExportTemplateTree() =
+        safCoordinator.launchExportTemplateTree()
 
-    private fun launchImportTemplateTree() {
-        try {
-            importTemplatesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-        } catch (e: Exception) {
-            showToast("无法调起系统文件选择器：${e.message}", true)
-        }
-    }
+    private fun launchImportTemplateTree() =
+        safCoordinator.launchImportTemplateTree()
 
-    private fun buildRuntimeLogReport(board: BoardLinkSnapshot): String {
-        val versionName = runCatching {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "unknown"
-        }.getOrDefault("unknown")
-        val bleSummary = when {
-            board.connected -> "已连接 (${board.deviceName ?: "ESP32"} / ${board.address ?: "-"})"
-            phoneHidState.connected -> "手机直连电脑 (${phoneHidState.deviceName ?: "-"})"
-            else -> "未连接"
-        }
-        val usbSummary = when (board.usbMounted) {
-            true -> if (board.clipboardSubscribed) "已挂载电脑 (双向 0x1237 已订阅)" else "已挂载电脑 (单向)"
-            false -> "未挂载电脑 (仅供电或未插稳)"
-            null -> "未知 / 待连接"
-        }
-        val modeName = when (TypingEngine.sanitizeMode(unicodeMode)) {
-            TypingEngine.MODE_HOOK -> "通用·钩子翻译(F19/F20)"
-            else -> "Windows·GBK(十进制)"
-        }
-        val headers = listOf(
-            "应用版本" to versionName,
-            "手机机型" to "${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})",
-            "手机↔硬件" to bleSummary,
-            "硬件↔电脑" to usbSummary,
-            "输入参数" to "$modeName · ${speedLevel}档 · AUTO_OS=${if (autoSwitchEncodingEnabled) 1 else 0} · OS=${board.detectedHostOs ?: board.pcHelperOs ?: "-"} · SINGLE_LINE=${if (singleLineSafeEnabled) 1 else 0} · KEY_ROLL=${if (keyRollingEnabled) 1 else 0} · ASCII_ALT=${if (asciiAltEnabled) 1 else 0}"
+    private fun buildRuntimeLogReport(board: BoardLinkSnapshot): String =
+        safCoordinator.buildRuntimeLogReport(
+            board = board,
+            phoneHidState = phoneHidState,
+            unicodeMode = unicodeMode,
+            speedLevel = speedLevel,
+            autoSwitchEncodingEnabled = autoSwitchEncodingEnabled,
+            singleLineSafeEnabled = singleLineSafeEnabled,
+            keyRollingEnabled = keyRollingEnabled,
+            asciiAltEnabled = asciiAltEnabled
         )
-        return LogStore.formatForExport(headers)
-    }
 
     // ==================== 患者分块与剪贴板动作 ====================
 
@@ -2143,24 +1912,11 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyPlainText(text: String, label: String) {
-        if (text.isBlank()) {
-            showToast("「$label」暂无文字可复制", false)
-            return
-        }
-        val ok = PcClipboardStore.copyToSystemClipboard(this, text)
-        showToast(if (ok) "已复制「$label」（${text.length} 字）" else "写入剪贴板失败", false)
-    }
+    private fun copyPlainText(text: String, label: String) =
+        ClipboardIntentCoordinator.copyPlainText(this, text, label, showToast)
 
-    private fun readSystemClipboardText(toastIfEmpty: Boolean): String {
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clip = cm?.primaryClip
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-        if (text.isBlank() && toastIfEmpty) {
-            showToast("手机剪贴板为空", false)
-        }
-        return text
-    }
+    private fun readSystemClipboardText(toastIfEmpty: Boolean): String =
+        ClipboardIntentCoordinator.readSystemClipboardText(this, toastIfEmpty, showToast)
 
     private fun pasteFromSystemClipboard(autoSend: Boolean) {
         if (vm.outputController.isOutputActive) {
@@ -2220,21 +1976,12 @@ class LiteKeyboardActivity : AppCompatActivity() {
         vm.onManualQuickTextChange(TextFieldValue(text = merged, selection = TextRange(from + phrase.length)))
     }
 
-    private fun loadPhrases(): List<String> = runCatching {
-        val arr = JSONArray(prefs.getString(KEY_PHRASES, "[]"))
-        buildList {
-            for (i in 0 until arr.length()) {
-                val item = arr.optString(i).trim()
-                if (item.isNotEmpty()) add(item)
-            }
-        }
-    }.getOrDefault(emptyList())
+    private fun loadPhrases(): List<String> =
+        ClipboardIntentCoordinator.loadPhrases(prefs, KEY_PHRASES)
 
     private fun savePhrases(list: List<String>) {
         phrases = list
-        val arr = JSONArray()
-        list.forEach(arr::put)
-        prefs.edit().putString(KEY_PHRASES, arr.toString()).apply()
+        ClipboardIntentCoordinator.savePhrases(prefs, KEY_PHRASES, list)
     }
 
     private fun clearInput() {
@@ -2270,10 +2017,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         }
     }
 
-    private fun copyItemToClipboard(item: ReceivedClipboardItem) {
-        val ok = PcClipboardStore.copyToSystemClipboard(this, item.text)
-        showToast(if (ok) "已复制到手机剪贴板（${item.text.length} 字）" else "写入剪贴板失败", false)
-    }
+    private fun copyItemToClipboard(item: ReceivedClipboardItem) =
+        ClipboardIntentCoordinator.copyItemToClipboard(this, item, showToast)
 
     private fun fillTextToInput(text: String) {
         if (vm.outputController.isOutputActive) {
@@ -2284,40 +2029,18 @@ class LiteKeyboardActivity : AppCompatActivity() {
         showToast("已填入输入框（${text.length} 字）", false)
     }
 
-    private fun handleIncomingSharedTextIntent(intent: Intent?) {
-        if (intent == null) return
-        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
-        if (intent.action != Intent.ACTION_SEND) return
-        val mime = intent.type.orEmpty()
-        if (!mime.startsWith("text/", ignoreCase = true)) return
-        val shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
-        intent.removeExtra(Intent.EXTRA_TEXT)
-        intent.action = Intent.ACTION_MAIN
-        if (shared.isNotBlank()) {
+    private fun handleIncomingSharedTextIntent(intent: Intent?) =
+        ClipboardIntentCoordinator.handleIncomingSharedTextIntent(intent) { shared ->
             vm.receiveSharedTextFromExternalApp(shared)
         }
-    }
 
-    private fun handleIncomingClipboardIntent(intent: Intent?) {
-        if (intent == null) return
-        val clipId = intent.getLongExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_ID, -1L)
-        val nonce = intent.getStringExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
-        if (clipId > 0L) {
-            intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_ID)
-        }
-        if (nonce != null) {
-            intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
-        }
-        if (clipId <= 0L || !PcClipboardStore.isValidNotificationNonce(this, nonce)) return
-        val text = PcClipboardStore.findById(clipId)?.text
-        if (text.isNullOrEmpty()) return
-        val ok = PcClipboardStore.copyToSystemClipboard(this, text)
-        showToast(
-            if (ok) "已复制到手机剪贴板（${text.length} 字）" else "写入剪贴板失败，请在收件箱点复制",
-            false
+    private fun handleIncomingClipboardIntent(intent: Intent?) =
+        ClipboardIntentCoordinator.handleIncomingClipboardIntent(
+            context = this,
+            intent = intent,
+            onToast = showToast,
+            onSyncStore = { syncStoreState() }
         )
-        syncStoreState()
-    }
 
     private fun applyHideNotifPreviewEnabled(hidden: Boolean) {
         hideNotifPreview = hidden
