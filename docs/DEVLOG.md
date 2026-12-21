@@ -5,6 +5,34 @@
 
 ---
 
+## 2026-12-21｜全栈代码审阅与阶段 A 稳定性止血及三端一致性加固（Commit `1248179` / `v4.10.2`）
+
+- **审阅背景**：
+  - 在筹备下一阶段优化与开发前，对全栈约 5.6 万行代码（ESP32-S3-Zero 固件、Android v4.10.1、Win/Mac 完整与极简脚本、WebHID 及三条 CI 工作流）完成全量只读代码审阅，识别出 14 项 P1 级竞态/缺陷与多处三端一致性漂移，随即执行阶段 A 稳定性止血修复。
+- **核心实现变更**：
+  1. **ESP32-S3-Zero 固件（`firmware/main/{bridge.c,rgb_led.c,protocol_core.{h,c}}` + `test_protocol_core.c`）**：
+     - **BLE 断连防盲打**：`BLE_GAP_EVENT_DISCONNECT` 在 `s_rb_mtx` 内原子清空 512KB 环形缓冲、重置行首标记并中止在途打字/粘贴；`data_task` 区分 `stop_triggered` 与 `disc_triggered`，断连清场且不向随后重连的新会话误发 `OK:STOPPED`。
+     - **瞬发粘贴急停防误报**：`handle_paste_end()` 在 `xSemaphoreTake(s_paste_ack_sem)` 被急停唤醒后立即复检 `s_stop_requested` 退出，消除误报 `ERR:PASTE_PC_CLIP`。
+     - **RGB LED 消除 RMT 刷新风暴**：`rgb_led.c` 改为边沿唤醒（仅非打字→打字或息灯唤醒时通知），闪烁相位按真实 100ms 墙钟 tick 计算而非唤醒次数自增，夜间息灯态直接 `portMAX_DELAY` 零空转。
+     - **低 MTU=23 诊断无损分片**：`protocol_core.c` 新增 `airkey_debug_next_chunk()`，低 MTU 下以 `DBG+:<part>` 切片（≤20B）并以 `DBG:END` 收尾（高 MTU 保持单包 `DBG:...` 向下兼容），并在 `test_protocol_core.c` 新增低 MTU 重组与 24 项临床上下标全表断言。
+     - **其他健壮性加固**：`gatt_cmd_access()` 拒收 >520B 超长写入（`BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN`）并加锁保护 `s_rx_at_line_start`；`CLIP_STATE_RECEIVING` 补齐 5s 超时归零与重启清零；`tud_mount_cb`/`tud_hid_set_idle_cb`/`tud_hid_set_report_cb`/`usb_keepalive_task` 统一用 `s_state_spinlock` 保护 USB 挂载与 OS 状态；`key_from_name` 用 `airkey_parse_uint_strict` 严校 `F1..F24`；`send_hook_utf8_chunk` 在发 `F19` 前复检急停避免孤立 `F20`；增加 `PC_HELPER_OS_* == HOST_OS_*` 编译期 `_Static_assert`。
+  2. **Android 客户端（`v4.10.2` / `versionCode 40065`）**：
+     - **BLE 急停计数与低 MTU 诊断**：抽离纯 Kotlin `BleStopAckTracker`（随队列清理、派发失败、写超时、写错误精确扣减未发 `STOP`，`streamCommandsPipelined` 补发 `STOP` 统一走 `enqueueStopLocked()`），彻底根治后续板载物理 `BOOT` 急停失效风险；新增 `BleDebugAssembler` 完整拼装低 MTU `DBG+:`/`DBG:END` 回报；修正默认与回退 `mtu` 为 `23`。
+     - **AI 密钥库保护与 HTTP 取消竞态**：`AiPolishStore` 跟踪 `hasPreservedEncryptedKey`，在 Keystore 瞬态异常时保存其他 AI 设置不再覆盖抹除原有加密 API Key，并在 `AiSettingsScreen` 警告条提供免重启「重试读取密钥」与恢复自动回填；`AiPolishClient.runCancellableHttp()` 改为 `registerConn` 双重检查消除连接前取消 TOCTOU。
+     - **输出、编辑器与持久化一致性**：`OutputSessionController.sendGbkProbeSample()` 手机直连分支保存 `sendJob` 补齐取消链路；`LiteWorkspaceViewModel` 入院拆块/首程生成 API 回填补增 `blockExternalSyncVersion++` 防止已打开编辑器退回覆盖 AI 结果；`PcClipboardStore` 改为安装级持久化通知 nonce（杀后台冷启动点击通知仍可一键复制）并切换非守护 IO + `flushSync()`；`ExternalAiRelayPersistence` 迁至 `androidx.core.util.AtomicFile` + 非守护单线程 IO + `flushSync()`（在 `onPause`/`onDestroy` 刷盘）；`TypingEngine.gbkClinicalFallback()` 对齐固件补全全部 24 项临床上下标；`ClinicalTemplateStore` 损坏备份兼容 `.bak`；`ExpressiveTheme` 将 `enableEdgeToEdge` 改入 `DisposableEffect(view, lightBars)`；更新 `DevlogDigestSheet.kt` 2026-12-21 摘要，新增 `BoardBleProtocolHelpersTest.kt` 等回归单测（共 10 组），按修订号递增至 `v4.10.2`（`versionCode 40065`）。
+  3. **PC 工具与离线资产（Win/Mac 完整 + 极简）**：
+     - `Airkey_Clipboard_Win.bat` / `_Lite.bat`：将监听线程与热键复制线程均改为独立 STA 线程（显式 `new ThreadStart(...)`）直接读写剪贴板，彻底消除退出时 `OnFormClosing.Join` 的 WinForms UI 线程死锁；写入 0.2s 秒贴时附带 Windows `ExcludeClipboardContentFromMonitorProcessing`、`CanIncludeInClipboardHistory`、`CanUploadToCloudClipboard` 隐私排除标记，避免病历污染 `Win+V` 与云剪贴板。
+     - `Airkey_Hook_Win.bat` / `_Lite.bat`：`SendCtrlV` / `Cv` 明确区分成功 (`1`)、物理修饰键冲突 (`0`) 与 `SendInput`/UIPI 失败 (`-1`)，遇修饰键占用时无感降级为平滑逐字输入不再丢块，并消除 Lite 版 UIPI 误报。
+     - `Airkey_Clipboard_Mac.command` / `_Lite.command`：`post_clean_cmd_c` 等待 0.35s 后若物理 Control/Option 仍按住则跳过注入，并改用 `kCGEventSourceStatePrivate` 创建键盘事件源。
+     - 重生成 4 份纯 ASCII 离线资产（`Deploy_Airkey_Win.bat` 9.0 KB / 105 行、`Deploy_Airkey_Hook_Win.bat` 8.3 KB / 97 行、`Deploy_Airkey_Mac.command` 7.7 KB / 89 行、`Deploy_Airkey_Hook_Mac.command` 5.6 KB / 68 行）。
+- **云端 CI 验证与产物核验（Commit `1248179`，三端一次全绿）**：
+  - `Build ESP32-S3-Zero Firmware`（Run `50753585188`）：C99 ASan/UBSan 主机单测 + 双 Profile 全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（822,976 B，SHA-256 `0bab931f088acd0523157604893e9716b561e500665de58ecacb16e53f32f798`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（812,592 B，SHA-256 `f328f2088f93615147e582c821f3e4d0f099a2f175c2be9c745c3b68b402ebf0`）；
+  - `Build Airkey Android APK`（Run `50753585257`，5m15s）：资产/精灵图双 `--check` + 10 组 JVM 单测 + R8 打包全绿，产出 `Airkey-Bidirectional-v4.10.2.apk`（`versionCode 40065`，6,106,000 B / ~5.8 MB，SHA-256 `e723bb1919a8a5605a3293a642376b722a33945c17e1fa1e95484e876af5f3c6`）；
+  - `Verify PC Scripts`（Run `50753585300`）：`windows-latest` + `macos-latest` 全套自检、离线解压编译与自动落盘仿真一次全绿；
+  - 上述三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c SHA256SUMS.txt` 全量校验 `OK`（注：新版 `1248179` 固件与 `v4.10.2` APK 尚未刷入/装入真机实测）。
+
+---
+
 ## 2026-12-18｜临床模板补全：入院现病史「一般情况」与首次病程「病例特点」2–3 行查体概括模板及 AI 联动（Commit `1b4e174` / `v4.10.1`）
 
 - **临床实际使用反馈与根因定位**：

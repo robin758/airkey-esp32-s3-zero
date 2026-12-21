@@ -1,13 +1,13 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-18  
+> 更新日期：2026-12-21  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `1b4e174` / Android `v4.10.1`，暂不合并到 `main`；`main` 保持 `ea0e120` 稳定不动）  
+> 当前开发分支：`feat/airkey-encoding-icon`（云端最新全绿基线 `1248179` / Android `v4.10.2`，暂不合并到 `main`；`main` 保持 `ea0e120` 稳定不动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建全绿（产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-> - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2`，Commit `dfc2200`）：Actions Run `47873596786`（`host-unit-tests` 强门禁阻塞构建 + `bidirectional_hid` + `keyboard_only` 全绿；`bidirectional_hid` 已通过 `scripts/flash_zero.sh` 刷入真机 ESP32-S3-Zero 并完成 `verify OK`，已在 macOS 实测枚举 `Airkey Dual HID` `0x303A:0x4012` 与 `Airkey_Clipboard_Mac.command --ping` 握手正常）
-> - Airkey 双向临床版 APK + 9 组 JVM 单元测试（`com.airkey.app` **v4.10.1 / versionCode 40064**，应用名 `Airkey`，Commit `1b4e174`）：Actions Run `50308080386`（4m38s，含离线资产与像素精灵图 `--check` 双校验）
-> - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `1883942`）：Actions Run `47872763448`（`windows-latest` + `macos-latest` 全绿）
+> 最近一次云端构建全绿（Commit `1248179`，三端新产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
+> - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2`，Commit `1248179`）：Actions Run `50753585188`（`host-unit-tests` 含低 MTU `DBG+:` 无损分片与 24 项上下标测试 + `bidirectional_hid` + `keyboard_only` 一次全绿；注：前序 `dfc2200` 已完成真机烧录与 macOS 握手，新版 `1248179` 固件待重刷实机）
+> - Airkey 双向临床版 APK + 10 组 JVM 单元测试（`com.airkey.app` **v4.10.2 / versionCode 40065**，应用名 `Airkey`，Commit `1248179`）：Actions Run `50753585257`（5m15s，含离线资产与像素精灵图 `--check` 双校验）
+> - PC 完整脚本 + 4 份极简离线引导脚本解压编译、Win 空白 `cmd` + Mac 空白终端 Heredoc 自动落盘与 `--check` 校验（Commit `1248179`）：Actions Run `50753585300`（`windows-latest` + `macos-latest` 一次全绿）
 
 ---
 
@@ -114,30 +114,34 @@
       - 编辑器「模板参考提示」快捷插入升级（`ClinicalTemplateCatalog.extractInsertableTemplateAction` + `BlockEditorScreen.kt`）：现病史直显「填入一般情况」、病例特点直显「填入查体模板」、既往/个人/婚育/家族史与体格检查直显「填入模板」，一键在光标处纯净插入可入病历正文而不混入教学提纲；
       - 修复 `AiPolishClient.compactTemplateHintForAdmissionSplit()` 对现病史模板的 160 字截断问题（完整透传一般情况常规模板），并在 `LiteWorkspaceViewModel.kt` 为空 `templateHint` 的首程病例特点补齐默认查体模板兜底；升级 `AiPolishStore.kt` 中②单块润色、③入院拆块、④首程生成默认规则（支持 API 直连与手机 AI 接力共用）并新增 v3 无损迁移（不覆盖用户手改提示词）；
       - 老用户无损升级：`ClinicalTemplateStore.kt` 升至 `schemaVersion = 4` 自动升级未手改的旧默认现病史/病例特点模板，`PatientNotesStore.kt` 加载已有患者时同步刷新完全匹配旧默认的 `templateHint`；补充 7 项 JVM 回归测试（`ClinicalTemplateSchemaTest` + `AiPolishClientTest`）与 `DevlogDigestSheet.kt` 2026-12-18 摘要，按修订号递增至 `v4.10.1`（`versionCode 40064`）。
+    - **全栈代码审阅与阶段 A 稳定性止血及三端一致性加固（Commit `1248179` / `v4.10.2`）**：
+      - **ESP32-S3-Zero 固件**：BLE 断连在 `s_rb_mtx` 内原子清空 512KB 环形缓冲并中止当前打字/粘贴且不向新连接误发 `OK:STOPPED`；修复 `handle_paste_end()` 被急停唤醒后误报 `ERR:PASTE_PC_CLIP`；修复 `rgb_led.c` 高速打字 100–450Hz RMT 刷新风暴（改为墙钟相位 + 边沿唤醒，息灯态 `portMAX_DELAY` 零空转）；`protocol_core.c` 新增 `airkey_debug_next_chunk` 落地低 MTU=23 无损 `DBG+:` / `DBG:END` 分片；`gatt_cmd_access()` 拒绝 >520B 超长写入（`BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN`）并加锁保护 `s_rx_at_line_start`；补充 `CLIP_STATE_RECEIVING` 超时归零与重启清零、`s_state_spinlock` 保护 USB 挂载/OS 状态、严格 `F1..F24` 解析、钩子防孤立 `F20` 与 OS 枚举 `_Static_assert`；
+      - **Android 端（`v4.10.2` / `versionCode 40065`）**：抽离纯 Kotlin `BleStopAckTracker`（跟踪未发/失败 `STOP` 扣减，防止计数泄漏破坏板载物理 `BOOT` 急停）与 `BleDebugAssembler`（完整重组低 MTU `DBG+:`/`DBG:END`），默认 `mtu` 修正为 `23`；修复 `AiPolishStore` Keystore 瞬态异常时保存其他设置误抹原密文并新增设置页免重启「重试读取密钥」；修复 `AiPolishClient.runCancellableHttp()` 取消 TOCTOU 竞态；`OutputSessionController.sendGbkProbeSample()` 手机蓝牙直连分支保存 `sendJob` 补齐取消控制；批量 API 拆块/首程生成回填补齐 `blockExternalSyncVersion++`；`PcClipboardStore` 持久化安装级通知 nonce（杀进程冷启动点通知仍可一键复制）并切换非守护 IO + `flushSync()`；`ExternalAiRelayPersistence` 迁至 `androidx.core.util.AtomicFile` + 非守护后台线程 + `flushSync()`；`TypingEngine.gbkClinicalFallback()` 同步对齐固件全部 24 项临床上下标；`ClinicalTemplateStore` 损坏备份兼容 `.bak`；`ExpressiveTheme` 将 `enableEdgeToEdge` 改用 `DisposableEffect` 减少根部重复调用；补充 `BoardBleProtocolHelpersTest` 等 3 组 JVM 回归测试（共 10 组）与 `2026-12-21` 开发摘要；
+      - **Windows / macOS PC 脚本与离线资产**：`Airkey_Clipboard_Win`（完整与 Lite）将监听与热键剪贴板读写全部切至 STA 线程彻底消除退出时 `OnFormClosing.Join` UI 线程死锁，并补齐 Windows `Win+V`/云剪贴板隐私排除标记；`Airkey_Hook_Win`（完整与 Lite）在粘贴加速遇物理修饰键占用时自动无感降级平滑逐字输入（不再丢块，Lite 消除 UIPI 误报）；`Airkey_Clipboard_Mac`（完整与 Lite）在热键修饰键未松开时中止注入并改用 `kCGEventSourceStatePrivate`；重生成 4 份纯 ASCII 离线资产（`5.6–9.0 KB` / `68–105 行`）。
 
 ---
 
 ## 3. 当前验证状态（严禁虚报）
 
 - **已在本机与云端 CI 验证**：
-  - GitHub Actions 最近一次全绿（`feat/airkey-encoding-icon`，产物已同步至本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-    - **Build Airkey Android APK**（Commit `1b4e174`，Run `50308080386`，4m38s）：离线脚本与像素精灵图双 `--check` + 9 组 JVM 单元测试（新增 7 项现病史一般情况模板、首程查体概括模板、v3→v4 迁移、快捷插入提取、拆块无截断透传与 v2→v3 提示词迁移回归用例）全过，产出 `Airkey-Bidirectional-v4.10.1.apk`（`versionCode 40064`，5.8 MB / 6,089,416 B，SHA-256 `ea50c43f85c44dca5b59a18f7d90b556dcb07846581da7f43a803e70d1abc340`，已核验包内 `shinchan/sheet.png`、`orange_cat/sheet.png` 与 4 份新版离线脚本完整）；
-    - **Build ESP32-S3-Zero Firmware**（Commit `dfc2200`，Run `47873596786`）：`host-unit-tests`（GCC C99 + ASan/UBSan 门禁，覆盖行首 STOP/严格 Base64/控制空白/临床上下标/环形缓冲批量读写）与双 Profile 构建全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（802 KB / 821,744 B，SHA-256 `c9b0e4392d5ae26222cf42d9dbced38d2de97ae72016d05ca5556de1326094b6`，**已刷入真机 ESP32-S3-Zero 完成 `-- verify OK`，并已在 macOS 实测枚举 `Airkey Dual HID` 与 `--ping` Raw HID 握手正常**）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（793 KB / 811,648 B，SHA-256 `de70128924b12f86ed8e711a1574cf8959e0deb0a0dd071a0f93c4d4c540c07b`）；
-    - **Verify PC Scripts**（Commit `1883942`，Run `47872763448`）：`windows-latest` 与 `macos-latest` 全绿，覆盖完整版自检、4 份离线精简版解压编译实测、Win 空白 `cmd` 与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、`shellcheck`、ASCII/CRLF 约束与 WebHID CRC-16。
+  - GitHub Actions 最近一次三端同步全绿（`feat/airkey-encoding-icon`，Commit `1248179`，产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）：
+    - **Build Airkey Android APK**（Commit `1248179`，Run `50753585257`，5m15s）：离线脚本与像素精灵图双 `--check` + 10 组 JVM 单元测试（含新增 `BoardBleProtocolHelpersTest`、24 项临床上下标对齐与 Keystore 密文保护用例）全过，产出 `Airkey-Bidirectional-v4.10.2.apk`（`versionCode 40065`，5.8 MB / 6,106,000 B，SHA-256 `e723bb1919a8a5605a3293a642376b722a33945c17e1fa1e95484e876af5f3c6`）；
+    - **Build ESP32-S3-Zero Firmware**（Commit `1248179`，Run `50753585188`）：`host-unit-tests`（GCC C99 + ASan/UBSan 门禁，新增低 MTU `DBG+:` 无损分片与 24 项上下标全表断言）与双 Profile 构建全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（804 KB / 822,976 B，SHA-256 `0bab931f088acd0523157604893e9716b561e500665de58ecacb16e53f32f798`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（794 KB / 812,592 B，SHA-256 `f328f2088f93615147e582c821f3e4d0f099a2f175c2be9c745c3b68b402ebf0`）；
+    - **Verify PC Scripts**（Commit `1248179`，Run `50753585300`）：`windows-latest` 与 `macos-latest` 一次全绿，覆盖完整版自检、4 份离线精简版 PowerShell 5.1/Python 解压编译与运行测试、Win 空白 `cmd`（16,887B / 14,584B）与 Mac 空白终端 Heredoc 落盘仿真、`--check` 同步校验、ASCII/CRLF 约束与 WebHID CRC-16。
 - **实测问题排查与已知环境限制**：
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子（开启右键「粘贴加速」或 6–7 档平滑逐字）**。
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认开启 `ASCII_ALT` 防中文输入法截胡）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持纯 ASCII 离线键入部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法直接上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
-  - 新版双向固件（`dfc2200`）已完成真机烧录回读校验与 macOS USB Dual HID / Raw HID `--ping` 握手验证；但 **Android `v4.10.1`（`1b4e174`）尚未装包、手机 BLE 联调与 Windows/macOS 完整收发尚未在真机实测**：① 新增现病史「一般情况常规模板」与首次病程「病例特点」2–3 行查体概括模板在老用户升级后的自动无损生效、编辑器「填入一般情况 / 填入查体模板」纯净插入、以及入院 AI 拆块与首程 AI 生成（含 API 直连与手机 AI 接力）实际输出质量；② 新版底部 Material 3 AI 分裂按钮（极简首页、沉浸/单块编辑页、入院拆块与病程/评估/沟通横幅）在接力/API 双模式与常规/大字号下的防截断观感、长按/点 `▾` 切换体验，以及设置页角落开发摘要抽屉展示；③ 新固件在连上手机后的低 MTU 拆分通知、急停后立刻切码恢复、钩子中途急停补发 `F20`、KVM 快速拔插重置与 GPIO0 物理急停；④ 手机 AI App 接力（含切后台杀进程持久化恢复、Android 12–15 弹窗不再误触发剪贴板读取提示、JSON 卡片展开全文、与 DeepSeek API 共存切换）；⑤ 默认像素蜡笔小新在浅色/纯黑 OLED 主题下的观感与落脚贴合度、拖拽过程中切换页面/息屏后的复位表现与双皮肤切换；⑥ 新版 Windows 钩子（粘贴加速对图片/文件剪贴板保护、`Win+V` 不污染、医院 HIS 1000 字长文与 `OK/丢帧` 实时计数）与新版 macOS 钩子合盖休眠唤醒自恢复；⑦ 全套新特性端到端验收（向导 GBK 试打、双向剪贴板超时降级、输入法防跳光标、AI 冲突弹窗、通知预览隐私开关、Mac 原生全局 `Control+Option+C` 与 Win 空白 `cmd` / Mac Heredoc 自动落盘）。
+  - 前序双向固件 `dfc2200` 已完成真机烧录与 macOS 握手；但 **最新阶段 A 三端产物（固件 `1248179`、Android `v4.10.2`、新版 Win/Mac 脚本）尚未重刷真机与装包联调**：重点待实测 ① 新固件 `1248179` 刷机后验证 BLE 中途断连即时停打、高速打字 5Hz 稳定绿闪与 2 分钟真休眠息灯、瞬发粘贴中途急停不再误报 `ERR:PASTE_PC_CLIP` 及低 MTU 完整硬件诊断；② Android `v4.10.2` 覆盖安装验证物理 `BOOT` 急停在多次软件停/粘贴超时后仍稳定生效、后台剪贴板通知冷启动一键复制、批量 AI 回填与打开编辑器的防覆盖同步、以及 `v4.10.0`/`v4.10.1` 临床模板/分裂按钮/手机 AI 接力/像素蜡笔小新全链路体验；③ 新版 Windows 剪贴板助手（退出秒关无卡顿、秒贴不进 `Win+V` 历史）、Windows 钩子粘贴加速按住 Shift 时自动降级逐字不丢字与新版 macOS 脚本实机收发。
 
 ---
 
 ## 4. 下一步真机联调验收清单
 
-1. **装包与临床模板/蓝牙/AI/宠物端到端验收（`v4.10.1`，新版双向固件 `dfc2200` 已就位）**：
-   - 安装本机 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.10.1.apk`（`com.airkey.app` / `versionCode 40064`），连接已刷入 `dfc2200` 的 ESP32-S3-Zero，验证 USB 拔插快速识别、物理 BOOT 急停与急停后参数恢复；
-   - 重点实测：① 覆盖安装后验证老模板与已有患者的「现病史」和首次病程「病例特点」自动补齐一般情况与 2–3 行查体概括模板、编辑页点「填入一般情况 / 填入查体模板」纯净插句、入院统一采集 AI 拆块现病史末尾自动规范收尾（且不与前文阳性症状冲突）及首次病程一键生成「病例特点」保留 2–3 行查体概括；② 新版底部 AI 分裂按钮（左主区文字不截断 + 右 `▾` 尾翼切源、长按换 AI、编辑页无重复手机 AI 芯片）与设置页右下角/版本号胶囊打开的按日期开发摘要抽屉；③ 手机 AI 接力（含接力等待期间操作弹窗不再频繁触发系统剪贴板读取提醒、冷重启保留挂起接力、JSON 预览卡点击展开全文及「分享 → 回填到 Airkey 病历」）；④ 默认像素蜡笔小新（单点轮播 5 句台词、拖拽中途锁屏/切后台无残留悬空、双行气泡不裁切、设置→外观与主题即时切换小新/小橘猫）；⑤ 默认极简模式、默认 8 档速度、默认开启 `ASCII_ALT`、向导 GBK 一键试打与设置页二级导航；
-   - 在 Mac/Win 上运行新版双向剪贴板助手，实测瞬发粘贴（含拔线/超时降级极速打字，不重复粘贴+打字）与 `Control + Option + C` / `Ctrl + Alt + C` 秒传回手机。
+1. **装包与刷机全链路验收（`v4.10.2` + 固件 `1248179`）**：
+   - 使用 `./scripts/flash_zero.sh dist/esp32-s3-zero-zero_4mb-bidirectional_hid-firmware/ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 重刷 ESP32-S3-Zero，并安装 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.10.2.apk`（`com.airkey.app` / `versionCode 40065`）；
+   - 重点实测阶段 A 修复项：BLE 断连即时清环停打、8–10 档高速打字绿灯平滑 5Hz 闪烁、瞬发粘贴中途急停不误报、硬件诊断全字段完整展示、多次急停后物理 `BOOT` 键仍生效、杀后台后点剪贴板通知一键复制、以及 `v4.10.1` 现病史一般情况与首程查体概括模板 / AI 分裂按钮 / 手机 AI 接力 / 像素蜡笔小新体验；
+   - 在 Win/Mac 上运行新版双向剪贴板助手与翻译钩子，实测 Windows 退出零卡顿、秒贴不污染 `Win+V` 历史、粘贴加速遇 Shift/Alt 自动降级逐字不丢块，以及 `Control + Option + C` / `Ctrl + Alt + C` 秒传回手机。
 2. **新版 Windows / macOS 纯键盘翻译钩子 & GBK 双路径验证（手机 → 电脑）**：
    - **Windows 医院 HIS / Beta UTF-8**：重新部署或运行新版 `Airkey_Hook_Win.bat`，手机选 `通用 · 钩子翻译`（长文推荐 6–7 档），分别测试 **「平滑逐字」** 与 **「粘贴加速 (`Ctrl+V`)」** 输入 1000 字长文，核验含图片剪贴板不被破坏、`Win+V` 历史不污染、HIS 不卡死与托盘实时 `OK / 丢帧`；
    - **Windows 默认 GBK 裸机**：选 `Windows · GBK（十进制）`，测试记事本 / Word 中英混排与 `SpO₂`/`kg/m²`/`₅..₉`/`⁺`/`⁻` 降级；

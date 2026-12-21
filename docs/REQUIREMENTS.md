@@ -1,7 +1,7 @@
 # 需求说明书
 
-> 更新日期：2026-12-18  
-> 适用项目：`airkey-esp32-s3-zero`（当前版本：Android **Airkey v4.10.1** + ESP32-S3-Zero 双 Profile 固件 `dfc2200`）
+> 更新日期：2026-12-21  
+> 适用项目：`airkey-esp32-s3-zero`（当前版本：Android **Airkey v4.10.2** + ESP32-S3-Zero 双 Profile 固件 `1248179`）
 
 ## 1. 使用背景与痛点
 
@@ -26,7 +26,7 @@
    - **优先级 2 · `Windows · GBK（十进制）`（`UMOD:2`，默认中文 Win / 老 HIS 零脚本裸机）**：`Alt + 小键盘十进制 GBK 机内码`；仅在主机明确回报 `NumLock=OFF` 时单次开启（未知状态绝不盲按防误关），默认开启 `ASCII_ALT` 防中文输入法截胡；
    - **优先级 3 · `通用 · 钩子翻译`（`UMOD:4`，Win Beta UTF-8 / HIS 屏蔽 Alt 码 / macOS 免切输入法 / 纯键盘零误触）**：已全面淘汰易误触应用内 `Alt+D/E/F` 快捷键的 Windows/macOS 十六进制模式，改用统一纯键盘帧协议 `F19 + Base32(UTF-8 + CRC16-BE) + F20`（全程零修饰键），配合免安装单文件钩子（Win `Airkey_Hook_Win.bat` 免管理员且托盘支持「平滑逐字 / 粘贴加速 (`Ctrl+V`)」二选一、非文本剪贴板保护、`Win+V` 排除标记与 `OK/丢帧` 实时提示；Mac `Airkey_Hook_Mac.command` 一次性辅助功能授权且支持合盖休眠唤醒自恢复）直接注入 Unicode 上屏，同时兼容 `keyboard_only` 固件、`bidirectional_hid` 固件与手机蓝牙直连 HID。
 3. **无网 / 禁 U 盘电脑纯键盘离线部署**：
-   - 内置 4 份极致精简（5.5–8.7 KB / 68–103 行）、100% 纯 ASCII 且自带 SHA-256 完整性校验的离线自解压引导脚本（覆盖 Win/Mac 双向剪贴板助手与翻译钩子；纯键盘翻译钩子亦支持手机蓝牙直连免硬件部署，全路径兼容含 `!` 目录）；
+   - 内置 4 份极致精简（5.6–9.0 KB / 68–105 行）、100% 纯 ASCII 且自带 SHA-256 完整性校验的离线自解压引导脚本（覆盖 Win/Mac 双向剪贴板助手与翻译钩子；纯键盘翻译钩子亦支持手机蓝牙直连免硬件部署，全路径兼容含 `!` 目录）；
    - Windows 采用空白 `cmd` 两阶段免手敲落盘（3.2s PowerShell 启动缓冲）、macOS 采用空白终端单引号 Heredoc 免手敲落盘，全程 0 手敲命令自动校验还原至系统「下载」文件夹并弹窗定位；部署期间自动临时切回明文 ASCII（`UMOD:2` + `ASCII_ALT:0`）并在结束后恢复原模式。
 4. **可控、高速与安全阀机制**：
    - 1000Hz USB 帧完成同步 + 1–10 档精确调速 + `TEXTN:` BLE 2-in-Flight 流水线 + 可选实验性滚键（默认关闭）+ 单行防回车跳转开关；
@@ -42,6 +42,6 @@
 - [ ] **Windows 默认 GBK 裸机**：在简体中文 Windows 记事本 / Word / 传统输入框中，选 `Windows · GBK（十进制）` 连续输入 500 字中英数+标点+上下标+换行病历，**零丢字、零丢空格、零乱码**，且 `NumLock` 关闭时能自动开启；
 - [ ] **Windows Beta UTF-8 / 医院 HIS 翻译钩子**：运行新版 `Airkey_Hook_Win.bat` 并将手机切为 `通用 · 钩子翻译`（长文建议 6–7 档），分别验证托盘默认「平滑逐字」与「粘贴加速 (`Ctrl+V`)」在 1000 字长文下 HIS 不卡死、图片/文件非文本剪贴板不被覆盖、`Win+V` 历史不污染、自动还原原剪贴板文本及实时 `OK/丢帧` 计数，按 `Esc` 或手机急停立即释放不锁键；
 - [ ] **macOS 翻译钩子**：运行新版 `Airkey_Hook_Mac.command`（授予终端辅助功能权限）并保持默认简体拼音输入法，验证无需切换「Unicode 十六进制输入法」即可完整输入中英文、换行、Tab 与 Emoji，且合盖睡眠唤醒后自动恢复监听；
-- [ ] **离线纯 ASCII 免手敲部署**：在 Windows 空白 `cmd`（3.2s PowerShell 启动缓冲）与 macOS 空白终端（Heredoc）中实测 4 份离线脚本（`Deploy_Airkey_Win.bat` 8.7 KB / `Deploy_Airkey_Hook_Win.bat` 8.1 KB / `Deploy_Airkey_Mac.command` 7.5 KB / `Deploy_Airkey_Hook_Mac.command` 5.5 KB），验证全程 0 手敲自动校验 SHA-256 落盘「下载」并弹窗定位（含路径包含 `!` 字符的目录兼容）；
+- [ ] **离线纯 ASCII 免手敲部署**：在 Windows 空白 `cmd`（3.2s PowerShell 启动缓冲）与 macOS 空白终端（Heredoc）中实测 4 份离线脚本（`Deploy_Airkey_Win.bat` 9.0 KB / `Deploy_Airkey_Hook_Win.bat` 8.3 KB / `Deploy_Airkey_Mac.command` 7.7 KB / `Deploy_Airkey_Hook_Mac.command` 5.6 KB），验证全程 0 手敲自动校验 SHA-256 落盘「下载」并弹窗定位（含路径包含 `!` 字符的目录兼容）；
 - [ ] **双向剪贴板与瞬发粘贴**：在 Windows（`Airkey_Clipboard_Win.bat` / `Ctrl+Alt+C`）与 macOS（`Airkey_Clipboard_Mac.command` / 原生全局 `Control+Option+C`）上实测双向传字，验证手机→电脑自动绕过编码瞬发秒贴（含超时取消发 `STOP` 自动降级极速打字，不双写）、电脑→手机长文本/Emoji 零乱码回传，以及关闭设置中 `0x1237` 开关后电脑端即时感知；
 - [ ] **Android `v4.10.1` 临床模板补全、AI 分裂按钮、手机 AI 接力、像素陪伴宠物与开发摘要**：实测现病史「发病以来一般情况」常规模板与首程「病例特点」2–3 行查体概括模板的老用户无损升级、编辑页「填入一般情况 / 填入查体模板」纯净插入及入院拆块/首程 AI 联动效果；实测底部及临床卡片全新 Material 3 AI 分裂按钮（左主区短名不截断 + 右 `▾` 尾翼/长按切换手机 AI 或 API 直连，编辑页无重复手机 AI 胶囊），验证单块润色与入院/首程 JSON 拆块（含冷重启持久化恢复、剪贴板元数据去重防 Android 12–15 弹窗误读、JSON 预览卡点击展开全文及「分享 → 回填到 Airkey 病历」闭环与撤销）；实测设置页右下角与版本胶囊打开的按日期开发摘要抽屉；并实测默认像素蜡笔小新在浅色/纯黑 OLED 下的锐利度与药丸落脚贴合度、单次轻点 5 句顺序轮播与双行防截断气泡、拖拽中途锁屏/切后台无残留复位、以及「设置 → 外观与主题」实时切换像素小橘猫、开关与漫步/安静模式。
