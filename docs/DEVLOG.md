@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-21（续）｜阶段 B 工程化收口：核心大文件模块化拆解、CI Lint/同源落盘门禁与合入 `main` 发布 `v4.11.0`（Commits `dcce696`..`77fb203`）
+
+- **背景与目标**：
+  - 经过多轮快速特性迭代后，`feat/airkey-encoding-icon` 领先 `main` 达 91 个提交未合入，且 Top 4 核心文件体量过大（`bridge.c` 3,345 行、`LiteKeyboardActivity.kt` 2,360 行、`BoardBleManager.kt` 2,167 行、`AiPolishClient.kt` 1,767 行），同时 CI 缺少 Android Lint 门禁且 `verify-tools.yml` 存在硬编码拷贝 `OutputSessionController.kt` 自动落盘指令的脱钩盲区。
+- **核心架构与工程改动**：
+  1. **ESP32-S3-Zero 固件 5 模块拆解（`firmware/main/` + `CMakeLists.txt`）**：
+     - 将 3,345 行单体 `bridge.c` 按职责拆分为：`bridge_internal.h`（共享常量、类型、外部状态与 `_Static_assert`）、`ble_gatt.c`（428 行：NimBLE GATT/GAP、PSRAM 环形缓冲锁封装与低 MTU 分片通知）、`usb_keyboard.c`（929 行：TinyUSB 描述符/回调、10 档卡帧节奏、GBK Alt 码与 UMOD:4 钩子编码）、`raw_hid_clip.c`（914 行：`ENABLE_BIDIRECTIONAL_HID` 下的 Vendor Raw HID 64B 剪贴板回传与瞬发粘贴，单向 Profile 零告警空桩）、`nvs_prefs.c`（80 行：1.5s 防抖断电记忆）；主控 `bridge.c` 瘦身至 **748 行**，聚焦状态定义、急停、保活看门狗、命令分发与 `app_main`。
+  2. **Android Top 3 核心文件拆解与纯 JVM 单测扩充（`v4.11.0` / `versionCode 40066`）**：
+     - **临床 AI 引擎拆分**：将 1,767 行 `AiPolishClient.kt` 拆分为 `clinical/AiHttpTransport.kt`（强制 HTTPS / 取消即时断 Socket / 400 降级）、`clinical/AiPromptBuilder.kt`（9 场景路由与 Prompt 组装）与 `clinical/AiResultParser.kt`（`<think>` 剥离与多候选 JSON 平衡解析），`AiPolishClient.kt` 收敛为 278 行对外兼容门面；
+     - **BLE 协议层与状态机脱离 Android SDK**：从 `BoardBleManager.kt` 抽离零 Android 依赖的 `BoardBleProtocol.kt`（含 `BoardLinkSnapshot`、`BleStopAckTracker`、`BleDebugAssembler`、`BleCommandChunker`、`BleStatusLineParser`、`BleConfigSyncPlanner`），在 `BoardBleProtocolHelpersTest.kt` 补齐代理对切分、低 MTU 分包、全量 `0x1236` 状态行解析、差量同步规划与 OS 推断/状态条回归单测；
+     - **主 Activity 协调器抽离**：从 `LiteKeyboardActivity.kt`（2,360 → 2,083 行）抽离 `SafStorageCoordinator.kt`（SAF 4 类导出/导入与运行日志报告）与 `ClipboardIntentCoordinator.kt`（系统剪贴板、通知/分享 Intent、短语持久化、直连 OS 推断与默认状态条）；
+     - 同步更新 `DevlogDigestSheet.kt` `2026-12-21` 摘要，并修复 `lintLite` 检出的 3 项历史 Error（`LiteConnectionActivity.kt` / `KeyboardRuntime.kt` 已受权限保护的蓝牙调用补 `@SuppressLint("MissingPermission")`，`values/themes.xml` 与 `values-night/themes.xml` 的 `android:forceDarkAllowed` 补 `tools:targetApi="q"`）。
+  3. **CI 质量门禁闭环（`.github/workflows/{build-android.yml,verify-tools.yml}` + `scripts/extract_autodeploy_from_android.py`）**：
+     - `android/app/build.gradle` 新增 `lint { abortOnError true }` 配置，`build-android.yml` 正式接入 **`gradle lintLite --no-daemon --stacktrace`** 强门禁（失败自动上传 `android-lint-report`）；
+     - 新增 `scripts/extract_autodeploy_from_android.py` 直接从 `OutputSessionController.kt` 源码解析提取 Windows `stage1` 与 macOS Heredoc 落盘模板，`verify-tools.yml` 彻底删除硬编码拷贝并改为直接执行源码实时提取出的指令（同时监听 `OutputSessionController.kt` 变更触发），彻底消除测试与 App 源码脱钩盲区。
+  4. **收口合入 `main` 并打基线 Tag `v4.11.0`**：
+     - 结束 `feat/airkey-encoding-icon` 长期游离，fast-forward 合入 `main` 并在 `main` 发布附注标签 **`v4.11.0`**，后续按 `feat/*`、`fix/*` 短周期分支开发。
+- **云端 CI 验证与产物核验（三端全绿）**：
+  - `Build ESP32-S3-Zero Firmware`（Commit `dcce696`，Run `50757178505`）：C99 ASan/UBSan 主机单测 + 5 模块化双 Profile 一次全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（822,960 B，SHA-256 `25a2793629b6fcdec4042e10166efffa768188c1b96deb9a8f2e6b654d0625bd`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（812,560 B，SHA-256 `705b3ffc8443be097b605450f9ab65a4f1b04dcdcf347fe81c3b7963e1a9f496`）；
+  - `Verify PC Scripts`（Commit `dcce696`，Run `50757178512`）：`windows-latest` + `macos-latest` 源码实时提取自动落盘仿真与全套脚本校验一次全绿；
+  - `Build Airkey Android APK`（Commit `77fb203`，Run `50758626847`）：资产/精灵图/落盘模板 3 项 `--check` + 10 组扩充 JVM 单测 + **`lintLite` 零 Error 门禁** + R8 打包全绿，产出 `Airkey-Bidirectional-v4.11.0.apk`（`versionCode 40066`，6,106,000 B / ~5.8 MB，SHA-256 `1197320de671eee14903cac573b98a42d6e9c8ded6c5145cbf431b9f7514dd50`）；
+  - 三端产物均已拉回本机 `dist/` 并通过 `shasum -a 256 -c SHA256SUMS.txt` 全量校验 `OK`（注：新版 `dcce696` 固件与 `v4.11.0` APK 尚未在真机重刷与装包实测）。
+
+---
+
 ## 2026-12-21｜全栈代码审阅与阶段 A 稳定性止血及三端一致性加固（Commit `1248179` / `v4.10.2`）
 
 - **审阅背景**：
