@@ -102,11 +102,11 @@ void notify_status_paced(const char *msg)
 void notify_caps_paced(void)
 {
 #if ENABLE_BIDIRECTIONAL_HID
-    unsigned cap_kb = (unsigned)(raw_hid_clip_max_wire_bytes() / 1024u);
-    char full_caps[48];
+    unsigned cap_kb = (unsigned)((raw_hid_clip_max_wire_bytes() / 1024u) & 0xFFFFu);
+    char full_caps[56];
     snprintf(full_caps, sizeof(full_caps), "STATUS:CAPS=TEXTN,HOOK,CLIP2=%u", cap_kb);
     if (cur_notify_max_payload() < strlen(full_caps)) {
-        char clip_cap[24];
+        char clip_cap[36];
         snprintf(clip_cap, sizeof(clip_cap), "STATUS:CAPS=CLIP2=%u", cap_kb);
         notify_status_paced("STATUS:CAPS=TEXTN");
         notify_status_paced("STATUS:CAPS=HOOK");
