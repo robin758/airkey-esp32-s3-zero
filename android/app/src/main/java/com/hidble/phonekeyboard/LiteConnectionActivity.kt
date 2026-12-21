@@ -334,7 +334,7 @@ class LiteConnectionActivity : AppCompatActivity() {
         boardManager.onScanStateChanged = { bleScanning ->
             runOnUiThread {
                 if (!bleScanning && vm.scanning) {
-                    val classicActive = runCatching { bluetoothAdapter()?.isDiscovering == true }.getOrDefault(false)
+                    val classicActive = isClassicDiscoveringSafe()
                     if (!classicActive) {
                         vm.scanning = false
                         flushDeviceListNow()
@@ -400,6 +400,10 @@ class LiteConnectionActivity : AppCompatActivity() {
         boardManager.stopScan()
         flushDeviceListNow()
     }
+
+    @SuppressLint("MissingPermission")
+    private fun isClassicDiscoveringSafe(): Boolean =
+        runCatching { bluetoothAdapter()?.isDiscovering == true }.getOrDefault(false)
 
     @SuppressLint("MissingPermission")
     private fun startClassicDiscoverySafe(adapter: BluetoothAdapter) {
