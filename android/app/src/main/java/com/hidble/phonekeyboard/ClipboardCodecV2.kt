@@ -175,7 +175,7 @@ object ClipboardCodecV2 {
             }
             return PasteEncodePlan.UpgradeRequired(
                 component = missing,
-                reason = "文本超过 32 KiB（当前 ${utf8.size / 1024} KiB），请升级$missing至 V2 版本以启用 384 KiB 瞬发同步"
+                reason = "文本超过 32 KiB（当前 ${utf8.size / 1024} KiB），请升级${missing}至 V2 版本以启用 384 KiB 瞬发同步"
             )
         }
 

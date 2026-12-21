@@ -1882,7 +1882,7 @@ class BoardBleManager(private val context: Context) {
                                     else -> "PC"
                                 }
                                 val verTag = if (pcHelperClipV2) " V2（最高 384 KiB）" else ""
-                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手$verTag在线（点击发送将秒出整段）")
+                                logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "检测到 $osLabel 瞬发粘贴助手${verTag}在线（点击发送将秒出整段）")
                             }
                         } else {
                             val changed = pcPasteReady
