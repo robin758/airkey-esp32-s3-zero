@@ -172,7 +172,7 @@ object AiPolishClient {
 
     /** 支持协程取消即时在 IO 线程断开底层 Socket 的 HTTP 执行封装（避免主线程 disconnect 抛 NetworkOnMainThreadException） */
     private suspend fun <T> runCancellableHttp(
-        block: (AtomicReference<HttpURLConnection?>) -> T
+        block: ((HttpURLConnection) -> Unit) -> T
     ): T = withContext(Dispatchers.IO) {
         val connRef = AtomicReference<HttpURLConnection?>(null)
         val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -188,8 +188,23 @@ object AiPolishClient {
                     }
                 }
             }
+            val registerConn: (HttpURLConnection) -> Unit = { conn ->
+                if (cancelled.get()) {
+                    runCatching { conn.disconnect() }
+                    throw CancellationException("AI HTTP request cancelled before connect")
+                }
+                connRef.set(conn)
+                // 双重检查消除 connRef.set 与 invokeOnCancellation 之间的 TOCTOU 窗口
+                if (cancelled.get()) {
+                    runCatching { connRef.getAndSet(null)?.disconnect() }
+                    throw CancellationException("AI HTTP request cancelled")
+                }
+            }
             try {
-                val result = block(connRef)
+                if (cancelled.get()) {
+                    throw CancellationException("AI HTTP request cancelled")
+                }
+                val result = block(registerConn)
                 if (cancelled.get()) {
                     runCatching { connRef.getAndSet(null)?.disconnect() }
                 } else if (cont.isActive) {
@@ -210,7 +225,7 @@ object AiPolishClient {
         }
         return try {
             val cleanKey = validateApiKeyHeader(apiKey)
-            val models = runCancellableHttp { connRef ->
+            val models = runCancellableHttp { registerConn ->
                 val endpoint = resolveModelsUrl(baseUrl)
                 val conn = openValidatedHttpConnection(endpoint).apply {
                     requestMethod = "GET"
@@ -220,7 +235,7 @@ object AiPolishClient {
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("Authorization", "Bearer $cleanKey")
                 }
-                connRef.set(conn)
+                registerConn(conn)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     throw IllegalStateException("接口返回重定向 (HTTP $code)，请填写最终 https:// 接口地址")
@@ -1619,7 +1634,7 @@ object AiPolishClient {
     ): Result<String> {
         return try {
             val cleanKey = validateApiKeyHeader(config.apiKey)
-            val content = runCancellableHttp { connRef ->
+            val content = runCancellableHttp { registerConn ->
                 val endpoint = resolveCompletionsUrl(config.baseUrl)
                 val isReasonerModel = isReasonerModelName(config.model)
                 val isDeepSeekHost = hostMatchesSuffix(endpoint, "deepseek.com")
@@ -1669,7 +1684,7 @@ object AiPolishClient {
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("Authorization", "Bearer $cleanKey")
                 }
-                connRef.set(conn)
+                registerConn(conn)
                 conn.outputStream.use { os ->
                     os.write(body.toString().toByteArray(Charsets.UTF_8))
                     os.flush()

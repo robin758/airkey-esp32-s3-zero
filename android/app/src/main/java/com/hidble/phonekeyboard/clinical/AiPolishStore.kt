@@ -309,9 +309,53 @@ object AiPolishStore {
     val config: StateFlow<AiPolishConfig> = _config.asStateFlow()
     private val _keyStoreWarning = MutableStateFlow<String?>(null)
     val keyStoreWarning: StateFlow<String?> = _keyStoreWarning.asStateFlow()
+    private val _hasPreservedEncryptedKey = MutableStateFlow(false)
+    val hasPreservedEncryptedKey: StateFlow<Boolean> = _hasPreservedEncryptedKey.asStateFlow()
+
+    internal enum class ApiKeySaveAction {
+        WRITE_NEW,
+        CLEAR,
+        PRESERVE_EXISTING,
+        REJECT_ENCRYPT_FAILURE
+    }
+
+    internal fun resolveApiKeySaveAction(
+        newApiKey: String,
+        hasPreservedCiphertext: Boolean,
+        explicitClearApiKey: Boolean,
+        encryptSucceeded: Boolean
+    ): ApiKeySaveAction = when {
+        newApiKey.isEmpty() && hasPreservedCiphertext && !explicitClearApiKey -> ApiKeySaveAction.PRESERVE_EXISTING
+        newApiKey.isEmpty() -> ApiKeySaveAction.CLEAR
+        encryptSucceeded -> ApiKeySaveAction.WRITE_NEW
+        else -> ApiKeySaveAction.REJECT_ENCRYPT_FAILURE
+    }
 
     fun clearKeyStoreWarning() {
         _keyStoreWarning.value = null
+    }
+
+    /** 密钥库曾短暂繁忙导致已存密文暂未解密时，允许用户在设置页免重启重试解密 */
+    fun retryKeystoreDecrypt(context: Context): Boolean {
+        val app = context.applicationContext
+        initialize(app)
+        synchronized(lock) {
+            val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val rawSavedKey = prefs.getString(KEY_API_KEY, "").orEmpty()
+            if (rawSavedKey.isEmpty() || !rawSavedKey.startsWith(ENC_PREFIX)) {
+                _hasPreservedEncryptedKey.value = false
+                _keyStoreWarning.value = null
+                return true
+            }
+            val decoded = decryptApiKey(rawSavedKey, prefs)
+            if (decoded.isNotEmpty()) {
+                _keyStoreWarning.value = null
+                _hasPreservedEncryptedKey.value = false
+                _config.value = _config.value.copy(apiKey = decoded)
+                return true
+            }
+            return false
+        }
     }
 
     fun initialize(context: Context) {
@@ -412,7 +456,7 @@ object AiPolishStore {
     }
 
     /** 保存 AI 配置；若系统 Keystore 加密失败则拒绝明文落盘 API Key 并返回 false（错误详情写入 keyStoreWarning） */
-    fun save(context: Context, next: AiPolishConfig): Boolean {
+    fun save(context: Context, next: AiPolishConfig, explicitClearApiKey: Boolean = false): Boolean {
         val app = context.applicationContext
         initialize(app)
         val clean = next.copy(
@@ -433,11 +477,18 @@ object AiPolishStore {
             cachedModels = next.cachedModels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         )
         synchronized(lock) {
+            val hasPreserved = _hasPreservedEncryptedKey.value
             val encryptedKey: String? = if (clean.apiKey.isEmpty()) {
-                ""
+                null
             } else {
                 encryptApiKey(clean.apiKey)
             }
+            val action = resolveApiKeySaveAction(
+                newApiKey = clean.apiKey,
+                hasPreservedCiphertext = hasPreserved,
+                explicitClearApiKey = explicitClearApiKey,
+                encryptSucceeded = encryptedKey != null
+            )
             val arr = JSONArray()
             clean.cachedModels.forEach(arr::put)
             val editor = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -463,18 +514,36 @@ object AiPolishStore {
                 .putBoolean(KEY_PROMPT_EMPTY_MIGRATED, true)
                 .putBoolean(KEY_PROMPT_CONCISE_MIGRATED_V2, true)
                 .putBoolean(KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3, true)
-            if (encryptedKey != null) {
-                editor.putString(KEY_API_KEY, encryptedKey)
-                _keyStoreWarning.value = null
-                editor.apply()
-                _config.value = clean
-                return true
-            } else {
-                // 加密失败时保留原有已保存的 API Key，绝不向内存写入未落盘的明文造成状态分裂
-                _keyStoreWarning.value = "系统安全密钥库异常，API Key 未能加密保存（已拒绝明文落盘），请重试保存"
-                editor.apply()
-                _config.value = clean.copy(apiKey = _config.value.apiKey)
-                return false
+            return when (action) {
+                ApiKeySaveAction.PRESERVE_EXISTING -> {
+                    // 保留 SharedPreferences 中暂不可解密的合法密文，避免改提示词/接力模式误删原 API Key
+                    editor.apply()
+                    _config.value = clean
+                    true
+                }
+                ApiKeySaveAction.CLEAR -> {
+                    editor.putString(KEY_API_KEY, "")
+                    _keyStoreWarning.value = null
+                    _hasPreservedEncryptedKey.value = false
+                    editor.apply()
+                    _config.value = clean
+                    true
+                }
+                ApiKeySaveAction.WRITE_NEW -> {
+                    editor.putString(KEY_API_KEY, encryptedKey)
+                    _keyStoreWarning.value = null
+                    _hasPreservedEncryptedKey.value = false
+                    editor.apply()
+                    _config.value = clean
+                    true
+                }
+                ApiKeySaveAction.REJECT_ENCRYPT_FAILURE -> {
+                    // 加密失败时保留原有已保存的 API Key，绝不向内存写入未落盘的明文造成状态分裂
+                    _keyStoreWarning.value = "系统安全密钥库异常，API Key 未能加密保存（已拒绝明文落盘），请重试保存"
+                    editor.apply()
+                    _config.value = clean.copy(apiKey = _config.value.apiKey)
+                    false
+                }
             }
         }
     }
@@ -574,18 +643,26 @@ object AiPolishStore {
     }
 
     private fun decryptApiKey(stored: String, prefs: SharedPreferences? = null): String {
-        if (stored.isEmpty()) return ""
-        if (!stored.startsWith(ENC_PREFIX)) return stored
+        if (stored.isEmpty()) {
+            _hasPreservedEncryptedKey.value = false
+            return ""
+        }
+        if (!stored.startsWith(ENC_PREFIX)) {
+            _hasPreservedEncryptedKey.value = false
+            return stored
+        }
         val body = stored.removePrefix(ENC_PREFIX)
         val sep = body.indexOf(':')
         if (sep <= 0) {
             prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _hasPreservedEncryptedKey.value = false
             _keyStoreWarning.value = "已保存的 API Key 密文格式损坏，已清理，请重新输入并保存"
             return ""
         }
         val key = getOrCreateKeystoreSecret()
         if (key == null) {
-            _keyStoreWarning.value = "系统安全密钥库暂时不可用，无法解密已保存的 API Key，请重新输入"
+            _hasPreservedEncryptedKey.value = true
+            _keyStoreWarning.value = "系统安全密钥库暂时不可用，原 API Key 密文已保留，可点下方重试读取或重新输入"
             return ""
         }
         return try {
@@ -593,26 +670,31 @@ object AiPolishStore {
             val ct = Base64.decode(body.substring(sep + 1), Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            _hasPreservedEncryptedKey.value = false
             String(cipher.doFinal(ct), Charsets.UTF_8)
         } catch (e: javax.crypto.AEADBadTagException) {
             Log.w(TAG, "Decrypt API key AEAD mismatch, clearing invalid ciphertext", e)
             prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _hasPreservedEncryptedKey.value = false
             _keyStoreWarning.value = "已保存的 API Key 密文已失效（可能是系统安全存储重置），已清理，请重新输入并保存"
             ""
         } catch (e: KeyPermanentlyInvalidatedException) {
             Log.w(TAG, "Decrypt API key permanently invalidated, clearing ciphertext", e)
             prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _hasPreservedEncryptedKey.value = false
             _keyStoreWarning.value = "系统安全密钥已失效，已清理旧 API Key 密文，请重新输入并保存"
             ""
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Decrypt API key malformed base64/iv, clearing ciphertext", e)
             prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+            _hasPreservedEncryptedKey.value = false
             _keyStoreWarning.value = "已保存的 API Key 密文格式损坏，已清理，请重新输入并保存"
             ""
         } catch (e: Exception) {
-            // 瞬时 Keymaster / 息屏异常不删除合法密文，仅提示重试
+            // 瞬时 Keymaster / 息屏异常不删除合法密文，保留密文并允许设置页重试读取
             Log.w(TAG, "Transient keystore error while decrypting API key (ciphertext preserved)", e)
-            _keyStoreWarning.value = "系统安全密钥库暂时繁忙，请重试或重新打开 AI 配置"
+            _hasPreservedEncryptedKey.value = true
+            _keyStoreWarning.value = "系统安全密钥库暂时繁忙，原 API Key 密文已保留，请点击重试读取"
             ""
         }
     }

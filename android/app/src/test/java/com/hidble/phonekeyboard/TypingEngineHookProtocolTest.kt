@@ -127,4 +127,41 @@ class TypingEngineHookProtocolTest {
         assertEquals(HidKeys.KEY_F19, keyDowns.first())
         assertEquals(HidKeys.KEY_F20, keyDowns.last())
     }
+
+    @Test
+    fun gbkClinicalFallbackCoversAll24ClinicalSymbolsMatchingFirmware() {
+        val engine = TypingEngine(send = { true })
+        val expected = mapOf(
+            0x2080 to '0'.code,
+            0x2081 to '1'.code,
+            0x2082 to '2'.code,
+            0x2083 to '3'.code,
+            0x2084 to '4'.code,
+            0x2085 to '5'.code,
+            0x2086 to '6'.code,
+            0x2087 to '7'.code,
+            0x2088 to '8'.code,
+            0x2089 to '9'.code,
+            0x2070 to '0'.code,
+            0x00B9 to '1'.code,
+            0x00B2 to '2'.code,
+            0x00B3 to '3'.code,
+            0x2074 to '4'.code,
+            0x2075 to '5'.code,
+            0x2076 to '6'.code,
+            0x2077 to '7'.code,
+            0x2078 to '8'.code,
+            0x2079 to '9'.code,
+            0x207A to '+'.code,
+            0x207B to '-'.code,
+            0x2022 to 0x00B7,
+            0x00A0 to ' '.code
+        )
+        assertEquals(24, expected.size)
+        expected.forEach { (cp, mapped) ->
+            assertEquals("Mismatch for U+${cp.toString(16)}", mapped, engine.gbkClinicalFallback(cp))
+        }
+        assertEquals(null, engine.gbkClinicalFallback('A'.code))
+        assertEquals(null, engine.gbkClinicalFallback('中'.code))
+    }
 }

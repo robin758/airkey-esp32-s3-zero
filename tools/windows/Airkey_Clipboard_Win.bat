@@ -254,12 +254,26 @@ namespace AirkeyClipboard
             }
             try
             {
-                Clipboard.SetDataObject(text, true, 12, 40);
+                // 附带 Windows 剪贴板隐私标记，避免秒贴病历污染 Win+V 历史与云剪贴板同步
+                DataObject data = new DataObject();
+                data.SetText(text, TextDataFormat.UnicodeText);
+                data.SetData("ExcludeClipboardContentFromMonitorProcessing", new System.IO.MemoryStream(new byte[] { 1 }));
+                data.SetData("CanIncludeInClipboardHistory", new System.IO.MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                data.SetData("CanUploadToCloudClipboard", new System.IO.MemoryStream(new byte[] { 0, 0, 0, 0 }));
+                Clipboard.SetDataObject(data, true, 12, 40);
                 return true;
             }
             catch
             {
-                return false;
+                try
+                {
+                    Clipboard.SetDataObject(text, true, 12, 40);
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
             }
         }
 
@@ -1199,6 +1213,7 @@ namespace AirkeyClipboard
             bool ok = RegisterHotKey(this.Handle, HOTKEY_COPY_AND_SEND, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.C);
             _stopListener = false;
             _pasteThread = new Thread(PasteListenerLoop);
+            _pasteThread.SetApartmentState(ApartmentState.STA);
             _pasteThread.IsBackground = true;
             _pasteThread.Name = "AirkeyPasteListener";
             _pasteThread.Start();
@@ -1315,19 +1330,10 @@ namespace AirkeyClipboard
                                 string text = Encoding.UTF8.GetString(res.Utf8Bytes)
                                     .Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
                                 bool copied = false;
-                                if (!_stopListener && !this.IsDisposed && this.IsHandleCreated)
+                                if (!_stopListener)
                                 {
-                                    try
-                                    {
-                                        this.Invoke(new Action(delegate
-                                        {
-                                            copied = NativeHid.WriteClipboardTextSafe(text);
-                                        }));
-                                    }
-                                    catch
-                                    {
-                                        copied = false;
-                                    }
+                                    // 监听线程为独立 STA 线程，直接写剪贴板彻底消除退出时 OnFormClosing.Join 的 UI 线程死锁
+                                    copied = NativeHid.WriteClipboardTextSafe(text);
                                 }
                                 NativeHid.SendPasteAck(
                                     handle,
@@ -1383,7 +1389,7 @@ namespace AirkeyClipboard
                 return;
             }
 
-            ThreadPool.QueueUserWorkItem(delegate
+            Thread sendWorker = new Thread(new ThreadStart(delegate
             {
                 try
                 {
@@ -1426,11 +1432,7 @@ namespace AirkeyClipboard
                     }
                     Thread.Sleep(20);
 
-                    string text = "";
-                    if (!this.IsDisposed && this.IsHandleCreated)
-                    {
-                        this.Invoke(new Action(delegate { text = NativeHid.ReadClipboardTextSafe(); }));
-                    }
+                    string text = NativeHid.ReadClipboardTextSafe();
 
                     SendResult res = NativeHid.SendText(text, _vid, _pid, _pasteEnabled);
                     SafeBeginInvoke(new Action(delegate
@@ -1450,7 +1452,10 @@ namespace AirkeyClipboard
                 {
                     Interlocked.Exchange(ref _sendingFlag, 0);
                 }
-            });
+            }));
+            sendWorker.SetApartmentState(ApartmentState.STA);
+            sendWorker.IsBackground = true;
+            sendWorker.Start();
         }
 
         private void SendCurrentClipboard(string source)

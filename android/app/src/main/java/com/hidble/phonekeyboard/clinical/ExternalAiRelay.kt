@@ -4,13 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.util.AtomicFile
+import androidx.core.util.AtomicFile
 import com.hidble.phonekeyboard.PcClipboardStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** AI 运行方式：应用内 API 直连 vs 手机外部 AI App 接力 */
 enum class AiExecutionMode(
@@ -412,32 +414,52 @@ object ExternalAiRelayHelper {
  */
 object ExternalAiRelayPersistence {
     private const val FILE_NAME = "airkey_pending_relay_v1.json"
+    private val lock = Any()
+    private var writeGeneration = 0L
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "airkey-relay-io").apply { isDaemon = false }
+    }
 
     fun save(context: Context, relay: PendingExternalAiRelay) {
-        runCatching {
-            val json = serialize(relay)
-            val atomic = AtomicFile(File(context.applicationContext.filesDir, FILE_NAME))
-            val out = atomic.startWrite()
-            try {
-                out.write(json.toByteArray(Charsets.UTF_8))
-                atomic.finishWrite(out)
-            } catch (e: Exception) {
-                atomic.failWrite(out)
-                throw e
+        val app = context.applicationContext
+        val json = runCatching { serialize(relay) }.getOrNull() ?: return
+        val gen = synchronized(lock) { ++writeGeneration }
+        ioExecutor.execute {
+            if (synchronized(lock) { gen < writeGeneration }) return@execute
+            runCatching {
+                val atomic = AtomicFile(File(app.filesDir, FILE_NAME))
+                val out = atomic.startWrite()
+                try {
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    atomic.finishWrite(out)
+                } catch (e: Exception) {
+                    atomic.failWrite(out)
+                    throw e
+                }
             }
         }
     }
 
     fun clear(context: Context) {
+        val app = context.applicationContext
+        val gen = synchronized(lock) { ++writeGeneration }
+        ioExecutor.execute {
+            if (synchronized(lock) { gen < writeGeneration }) return@execute
+            runCatching {
+                AtomicFile(File(app.filesDir, FILE_NAME)).delete()
+            }
+        }
+    }
+
+    /** 退后台/退出前等待单线程落盘队列刷完，保证切往外部 AI App 前接力上下文已安全落盘 */
+    fun flushSync(timeoutMs: Long = 1000L) {
         runCatching {
-            val f = File(context.applicationContext.filesDir, FILE_NAME)
-            if (f.exists()) f.delete()
-            val bak = File(context.applicationContext.filesDir, "$FILE_NAME.bak")
-            if (bak.exists()) bak.delete()
+            ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
     }
 
     fun loadValid(context: Context, nowMs: Long = System.currentTimeMillis()): PendingExternalAiRelay? {
+        flushSync()
         val file = File(context.applicationContext.filesDir, FILE_NAME)
         val raw = runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
             ?: return null

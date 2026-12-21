@@ -53,17 +53,17 @@ public static int Sz(){return Marshal.SizeOf(typeof(INP));}
 static INP Vk(ushort v,ushort sc,bool u){INP i=new INP();i.t=1;i.u.k.v=v;i.u.k.s=sc;i.u.k.f=u?2u:0u;i.u.k.e=M;return i;}
 static INP Uc(char c,bool u){INP i=new INP();i.t=1;i.u.k.s=c;i.u.k.f=u?6u:4u;i.u.k.e=M;return i;}
 public static string Nc(string raw){return string.IsNullOrEmpty(raw)?"":raw.Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");}
-public static bool Cv(){
+public static int Cv(){
 for(int w=0;w<240&&ModBusy();w+=15)Thread.Sleep(15);
-if(ModBusy())return false;
+if(ModBusy())return 0;
 int cb=Sz();
-if(SendInput(1,new INP[]{Vk(0xA2,0x1D,false)},cb)<1)return false;
+if(SendInput(1,new INP[]{Vk(0xA2,0x1D,false)},cb)<1)return -1;
 Thread.Sleep(5);
-if(SendInput(1,new INP[]{Vk(0x56,0x2F,false)},cb)<1){SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb);return false;}
+if(SendInput(1,new INP[]{Vk(0x56,0x2F,false)},cb)<1){SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb);return -1;}
 Thread.Sleep(15);bool vu=SendInput(1,new INP[]{Vk(0x56,0x2F,true)},cb)>=1;
 Thread.Sleep(5);bool cu=SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb)>=1;
 if(!cu){Thread.Sleep(10);cu=SendInput(1,new INP[]{Vk(0xA2,0x1D,true)},cb)>=1;}
-return vu&&cu;
+return(vu&&cu)?1:-1;
 }
 public static bool Go(string raw){return Go(raw,null);}
 public static bool Go(string raw,Func<bool> ab){
@@ -202,7 +202,7 @@ if(hb&&GetClipboardSequenceNumber()!=lq){hb=false;ht=false;bt=null;}
 bool sp=hb;
 if(!hb){bool so;sp=Bk(out bt,out ht,out so)&&so;}
 uint sq=0;if(sp&&Sc(I.Nc(ck),8,out sq)){
-hb=true;lq=sq;try{bool r=I.Cv();lp=swc.ElapsedMilliseconds;if(r){Interlocked.Add(ref ok,fc);Up(false);Thread.Sleep(110);}else{Interlocked.Add(ref dr,fc);Up(true);Uipi();}}catch{Interlocked.Add(ref dr,fc);Up(true);}
+hb=true;lq=sq;try{int r=I.Cv();lp=swc.ElapsedMilliseconds;if(r>0){Interlocked.Add(ref ok,fc);Up(false);Thread.Sleep(110);}else if(r==0){Inj(ck,fc);}else{Interlocked.Add(ref dr,fc);Up(true);Uipi();}}catch{Interlocked.Add(ref dr,fc);Up(true);}
 }else{if(!hb){bt=null;ht=false;}Inj(ck,fc);}
 }else{if(hb)Rs(ref hb,ref ht,ref bt,lq,6);Inj(t,1);}
 }

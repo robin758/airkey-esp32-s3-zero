@@ -33,7 +33,7 @@ static int seq;
 [DllImport("kernel32.dll")]static extern uint WaitForSingleObject(IntPtr h,uint ms);
 static readonly object olk=new object();
 public static string GetClip(){for(int i=0;i<6;i++){try{return Clipboard.ContainsText()?Clipboard.GetText():"";}catch{Thread.Sleep(25);}}return "";}
-public static bool SetClip(string t){if(string.IsNullOrEmpty(t)){try{Clipboard.Clear();return true;}catch{return false;}}try{Clipboard.SetDataObject(t,true,12,40);return true;}catch{return false;}}
+public static bool SetClip(string t){if(string.IsNullOrEmpty(t)){try{Clipboard.Clear();return true;}catch{return false;}}try{DataObject d=new DataObject();d.SetText(t,TextDataFormat.UnicodeText);d.SetData("ExcludeClipboardContentFromMonitorProcessing",new System.IO.MemoryStream(new byte[]{1}));d.SetData("CanIncludeInClipboardHistory",new System.IO.MemoryStream(new byte[]{0,0,0,0}));d.SetData("CanUploadToCloudClipboard",new System.IO.MemoryStream(new byte[]{0,0,0,0}));Clipboard.SetDataObject(d,true,12,40);return true;}catch{try{Clipboard.SetDataObject(t,true,12,40);return true;}catch{return false;}}}
 static string Err(byte s){switch(s){case 2:return"NoPhone";case 3:return"TooBig";case 4:return"CRC";case 5:return"Seq";case 6:return"Busy";case 7:return"BLEFail";default:return"Err "+s;}}
 public static ushort Crc(byte[] d){ushort c=0xFFFF;for(int i=0;i<d.Length;i++){c^=(ushort)(d[i]<<8);for(int b=0;b<8;b++)c=(ushort)((c&0x8000)!=0?(c<<1)^0x1021:c<<1);}return c;}
 static byte Mid(){int n=Interlocked.Increment(ref seq);byte id=(byte)(n&255);return id==0?(byte)1:id;}
@@ -176,7 +176,7 @@ tr=new NotifyIcon{Icon=SystemIcons.Application,Text="Airkey Sync (Ctrl+Alt+C)",C
 }
 protected override void OnHandleCreated(EventArgs e){
 base.OnHandleCreated(e);bool hk=RegisterHotKey(Handle,1,0x4003u,0x43u);
-th=new Thread(Loop){IsBackground=true};th.Start();
+th=new Thread(Loop){IsBackground=true};th.SetApartmentState(ApartmentState.STA);th.Start();
 if(!hk)Tip("Airkey Sync","Ctrl+Alt+C busy; use tray menu",ToolTipIcon.Warning);
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
@@ -201,8 +201,7 @@ byte[] rf;int r=rd.Read(250,out rf);if(r<0)break;if(r==0||rf==null||rf[0]!=0xCC|
 byte id;byte[] raw;int st=asm.Feed(rf,out id,out raw);
 if(st==1||st==2){H.Ack(h,ol,id,(byte)st,0);continue;}
 if(st==10&&raw!=null){
-string tx=Encoding.UTF8.GetString(raw).Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");bool cp=false;
-if(!stop&&!IsDisposed&&IsHandleCreated){try{Invoke(new Action(delegate{cp=H.SetClip(tx);}));}catch{}}
+string tx=Encoding.UTF8.GetString(raw).Replace("\r\n","\n").Replace("\r","\n").Replace("\n","\r\n");bool cp=!stop&&H.SetClip(tx);
 H.Ack(h,ol,id,cp?(byte)0:(byte)3,cp?(ushort)raw.Length:(ushort)0);
 }
 }
@@ -215,7 +214,7 @@ protected override void WndProc(ref Message m){if(m.Msg==0x0312&&m.WParam.ToInt3
 void Tip(string t,string s,ToolTipIcon i){if(stop||IsDisposed)return;try{if(IsHandleCreated)BeginInvoke(new Action(delegate{if(stop||IsDisposed)return;tr.BalloonTipTitle=t;tr.BalloonTipText=string.IsNullOrEmpty(s)?" ":s;tr.BalloonTipIcon=i;tr.ShowBalloonTip(1500);}));}catch{}}
 void CopySend(){
 if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
-ThreadPool.QueueUserWorkItem(delegate{
+Thread wk=new Thread(new ThreadStart(delegate{
 try{
 for(int w=0;w<400&&(((GetAsyncKeyState(0x12)&0x8000)!=0)||((GetAsyncKeyState(0x11)&0x8000)!=0));w+=20)Thread.Sleep(20);
 int cb=Marshal.SizeOf(typeof(INP));
@@ -225,10 +224,10 @@ uint d1=SendInput(2,new INP[]{Ki(0x11,false),Ki(0x43,false)},cb);Thread.Sleep(25
 uint d2=SendInput(2,new INP[]{Ki(0x43,true),Ki(0x11,true)},cb);
 if(d1<2||d2<2){Tip("UIPI Blocked","Admin window: copy manually then tray Send.",ToolTipIcon.Warning);return;}
 for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);
-string tx="";if(!IsDisposed&&IsHandleCreated)Invoke(new Action(delegate{tx=H.GetClip();}));
+string tx=H.GetClip();
 string msg;bool ok=H.Send(tx,pen,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
 }catch{}finally{Interlocked.Exchange(ref busy,0);}
-});
+})){IsBackground=true};wk.SetApartmentState(ApartmentState.STA);wk.Start();
 }
 void SendNow(){
 if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;

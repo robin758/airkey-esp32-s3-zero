@@ -656,9 +656,13 @@ def post_clean_cmd_c() -> bool:
             if (cg.CGEventSourceFlagsState(0) & 0x000C0000) == 0:
                 break
             time.sleep(0.015)
+        if (cg.CGEventSourceFlagsState(0) & 0x000C0000) != 0:
+            return False
 
         prev_clip = read_clipboard()
-        src = cg.CGEventSourceCreate(1)  # kCGEventSourceStateHIDSystemState
+        src = cg.CGEventSourceCreate(-1)  # kCGEventSourceStatePrivate（避免继承残留物理修饰键）
+        if not src:
+            src = cg.CGEventSourceCreate(1)  # kCGEventSourceStateHIDSystemState
         try:
             for down in (True, False):
                 ev = cg.CGEventCreateKeyboardEvent(src, 8, down)  # kVK_ANSI_C = 8

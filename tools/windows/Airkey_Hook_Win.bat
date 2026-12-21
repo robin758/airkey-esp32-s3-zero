@@ -407,7 +407,8 @@ namespace AirkeyHook
             return rawText.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
         }
 
-        public static bool SendCtrlV(out int win32Err)
+        /// <summary>返回 1=成功，0=物理修饰键占用（调用方应无感降级逐字输入），-1=SendInput/UIPI 失败</summary>
+        public static int SendCtrlV(out int win32Err)
         {
             win32Err = 0;
             // 等待用户松开物理 Shift/Alt/Win，避免 Ctrl+V 被串扰成 Ctrl+Shift+V / Ctrl+Alt+V
@@ -419,14 +420,14 @@ namespace AirkeyHook
             }
             if (HasConflictingPhysicalModifiers())
             {
-                return false;
+                return 0;
             }
             int cbSize = Marshal.SizeOf(typeof(INPUT));
             INPUT[] ctrlDown = new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, false) };
             if (SendInput(1, ctrlDown, cbSize) < 1)
             {
                 win32Err = Marshal.GetLastWin32Error();
-                return false;
+                return -1;
             }
             Thread.Sleep(5);
             INPUT[] vDown = new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, false) };
@@ -434,7 +435,7 @@ namespace AirkeyHook
             {
                 win32Err = Marshal.GetLastWin32Error();
                 SendInput(1, new INPUT[] { MakeVirtualKey(VK_LCONTROL, SCAN_CONTROL, true) }, cbSize);
-                return false;
+                return -1;
             }
             Thread.Sleep(15);
             bool upOk = SendInput(1, new INPUT[] { MakeVirtualKey(VK_V, SCAN_V, true) }, cbSize) >= 1;
@@ -448,9 +449,9 @@ namespace AirkeyHook
             if (!upOk || !ctrlUpOk)
             {
                 win32Err = Marshal.GetLastWin32Error();
-                return false;
+                return -1;
             }
-            return true;
+            return 1;
         }
 
         public static bool InjectText(string rawText, out int win32Err)
@@ -1107,20 +1108,25 @@ namespace AirkeyHook
                         try
                         {
                             int win32Err;
-                            bool ok = UnicodeInjector.SendCtrlV(out win32Err);
+                            int cvRes = UnicodeInjector.SendCtrlV(out win32Err);
                             lastPasteTick = _clock.ElapsedMilliseconds;
-                            if (ok)
+                            if (cvRes > 0)
                             {
                                 Interlocked.Add(ref _okCount, frameCount);
                                 ScheduleStatusRefresh(false);
                                 // 留出 HIS 响应 Ctrl+V 读取剪贴板的时间，防止下一批过快覆盖
                                 Thread.Sleep(110);
                             }
+                            else if (cvRes == 0)
+                            {
+                                // 物理修饰键占用导致暂缓 Ctrl+V：立即无感降级为平滑逐字输入，绝不丢弃整块文本
+                                InjectPacedWithAccounting(chunk, frameCount);
+                            }
                             else
                             {
                                 Interlocked.Add(ref _errCount, frameCount);
                                 ScheduleStatusRefresh(true);
-                                if (win32Err != 0) WarnUipiIfNeeded();
+                                WarnUipiIfNeeded();
                             }
                         }
                         catch

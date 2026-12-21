@@ -1352,6 +1352,7 @@ class LiteWorkspaceViewModel(
                             overwriteExisting = overwriteExisting
                         )
                         batchUndoPatch = patch
+                        blockExternalSyncVersion++
                         onToast("已自动拆解填入 $updated 个入院分块，请逐块核对后发送", true)
                     }.onFailure { err ->
                         if (err !is CancellationException) {
@@ -1509,6 +1510,7 @@ class LiteWorkspaceViewModel(
                             overwriteExisting = overwriteExisting
                         )
                         batchUndoPatch = patch
+                        blockExternalSyncVersion++
                         val syncTip = if (fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
                         onToast("已依据入院记录生成 $updated 项首程核心块$syncTip", true)
                     }.onFailure { err ->

@@ -182,6 +182,52 @@ static void test_stop_and_trim(void)
     assert(strcmp(buf, "KEY:ENTER") == 0);
 }
 
+static void test_debug_chunking_lossless(void)
+{
+    const char *full =
+        "mount=1 susp=0 ready=1 hidrdy=1 umod=4 spd=8 nl=1/1 cl=1/0 aalt=1 kroll=0 "
+        "bidir=1 csub=1/1 phelp=1/2 os=MAC hz=1000 caps=TEXTN,HOOK sn=0123456789ABCDEF";
+    char rebuilt[512];
+    rebuilt[0] = '\0';
+    size_t offset = 0u;
+    size_t chunks = 0u;
+    char part[32];
+    /* Simulate MTU=23 (20B ATT payload - 5B "DBG+:" prefix = 15B body cap) */
+    while (1) {
+        size_t take = airkey_debug_next_chunk(full, offset, 15u, part, sizeof(part));
+        if (take == 0u) break;
+        assert(take <= 15u);
+        assert(strlen(part) == take);
+        assert(strlen(rebuilt) + take < sizeof(rebuilt));
+        strcat(rebuilt, part);
+        offset += take;
+        chunks++;
+    }
+    assert(chunks >= 10u);
+    assert(strcmp(rebuilt, full) == 0);
+
+    /* Ensure single-chunk path fits without splitting when cap >= len */
+    char one[256];
+    assert(airkey_debug_next_chunk(full, 0u, 239u, one, sizeof(one)) == strlen(full));
+    assert(strcmp(one, full) == 0);
+    assert(airkey_debug_next_chunk(full, strlen(full), 15u, part, sizeof(part)) == 0u);
+}
+
+static void test_all_24_clinical_fallbacks(void)
+{
+    const struct { uint32_t cp; uint32_t expected; } table[] = {
+        {0x2080u, '0'}, {0x2081u, '1'}, {0x2082u, '2'}, {0x2083u, '3'}, {0x2084u, '4'},
+        {0x2085u, '5'}, {0x2086u, '6'}, {0x2087u, '7'}, {0x2088u, '8'}, {0x2089u, '9'},
+        {0x2070u, '0'}, {0x00B9u, '1'}, {0x00B2u, '2'}, {0x00B3u, '3'}, {0x2074u, '4'},
+        {0x2075u, '5'}, {0x2076u, '6'}, {0x2077u, '7'}, {0x2078u, '8'}, {0x2079u, '9'},
+        {0x207Au, '+'}, {0x207Bu, '-'}, {0x2022u, 0x00B7u}, {0x00A0u, ' '}
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(table[0]); i++) {
+        assert(airkey_gbk_clinical_fallback_cp(table[i].cp) == table[i].expected);
+    }
+    assert(airkey_gbk_clinical_fallback_cp('A') == 0u);
+}
+
 int main(void)
 {
     test_crc16();
@@ -190,6 +236,8 @@ int main(void)
     test_ring_buffer_atomic();
     test_base32_and_base64();
     test_stop_and_trim();
+    test_debug_chunking_lossless();
+    test_all_24_clinical_fallbacks();
     printf("[OK] firmware protocol_core host unit tests passed!\n");
     return 0;
 }

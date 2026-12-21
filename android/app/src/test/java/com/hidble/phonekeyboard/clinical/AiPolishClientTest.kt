@@ -184,4 +184,53 @@ class AiPolishClientTest {
             AiPolishStore.LEGACY_V2_TO_V3_PROMPTS["first_course_prompt"]?.second
         )
     }
+
+    @Test
+    fun apiKeySaveActionPreservesExistingCiphertextOnKeystoreTransientError() {
+        assertEquals(
+            AiPolishStore.ApiKeySaveAction.PRESERVE_EXISTING,
+            AiPolishStore.resolveApiKeySaveAction(
+                newApiKey = "",
+                hasPreservedCiphertext = true,
+                explicitClearApiKey = false,
+                encryptSucceeded = false
+            )
+        )
+        assertEquals(
+            AiPolishStore.ApiKeySaveAction.CLEAR,
+            AiPolishStore.resolveApiKeySaveAction(
+                newApiKey = "",
+                hasPreservedCiphertext = true,
+                explicitClearApiKey = true,
+                encryptSucceeded = false
+            )
+        )
+        assertEquals(
+            AiPolishStore.ApiKeySaveAction.CLEAR,
+            AiPolishStore.resolveApiKeySaveAction(
+                newApiKey = "",
+                hasPreservedCiphertext = false,
+                explicitClearApiKey = false,
+                encryptSucceeded = false
+            )
+        )
+        assertEquals(
+            AiPolishStore.ApiKeySaveAction.WRITE_NEW,
+            AiPolishStore.resolveApiKeySaveAction(
+                newApiKey = "sk-new-key",
+                hasPreservedCiphertext = true,
+                explicitClearApiKey = false,
+                encryptSucceeded = true
+            )
+        )
+        assertEquals(
+            AiPolishStore.ApiKeySaveAction.REJECT_ENCRYPT_FAILURE,
+            AiPolishStore.resolveApiKeySaveAction(
+                newApiKey = "sk-new-key",
+                hasPreservedCiphertext = false,
+                explicitClearApiKey = false,
+                encryptSucceeded = false
+            )
+        )
+    }
 }

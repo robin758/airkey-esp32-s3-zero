@@ -257,6 +257,7 @@ static void pc_helper_clear_lease(void);
 static void raw_rsp_queue_reset(void);
 static void paste_wakeup_ack_on_stop(void);
 static void clip_clear_rx_on_usb_reset(void);
+static void clip_check_rx_timeout(void);
 static const char *paste_state_msg(void);
 static void notify_paste_state(void);
 static void notify_paste_state_paced(void);
@@ -291,6 +292,12 @@ static volatile bool s_last_was_alt_combo = false;
 #define HOST_OS_WIN               1u
 #define HOST_OS_MAC               2u
 #define HOST_OS_DETECT_SETTLE_MS  1800u
+#if ENABLE_BIDIRECTIONAL_HID
+_Static_assert(PC_HELPER_OS_UNKNOWN == HOST_OS_UNKNOWN &&
+               PC_HELPER_OS_WIN == HOST_OS_WIN &&
+               PC_HELPER_OS_MAC == HOST_OS_MAC,
+               "PC_HELPER_OS_* must match HOST_OS_* values");
+#endif
 
 static volatile uint8_t s_detected_host_os = HOST_OS_UNKNOWN;
 static volatile bool s_host_os_from_helper = false;
@@ -420,6 +427,26 @@ static size_t rb_pop_bulk(uint8_t *out, size_t max_len)
     return got;
 }
 
+static bool rb_is_at_line_start(void)
+{
+    if (!s_rb_mtx) return s_rx_at_line_start;
+    xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
+    bool v = s_rx_at_line_start;
+    xSemaphoreGive(s_rb_mtx);
+    return v;
+}
+
+static void rb_set_line_start(bool v)
+{
+    if (!s_rb_mtx) {
+        s_rx_at_line_start = v;
+        return;
+    }
+    xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
+    s_rx_at_line_start = v;
+    xSemaphoreGive(s_rb_mtx);
+}
+
 /* ---------- 通知手机（含低 MTU=23 20B 载荷防截断适配） ---------- */
 static uint16_t cur_notify_max_payload(void)
 {
@@ -487,27 +514,20 @@ static void notify_debug_chunked(const char *dbuf)
         notify_status(dbuf);
         return;
     }
-    /* 低 MTU（如 ATT MTU=23 -> 20B 载荷）按空格切分为多条 DBG: 通知，确保诊断字段不截断 */
-    const char *p = (strncmp(dbuf, "DBG:", 4) == 0) ? (dbuf + 4) : dbuf;
-    size_t body_cap = (max_payload > 4u) ? (size_t)(max_payload - 4u) : 16u;
+    /* 低 MTU（如 ATT MTU=23 -> 20B 载荷）以 DBG+: 无损分片并在末尾发 DBG:END，供 Android 完整重组 */
+    const char *body = (strncmp(dbuf, "DBG:", 4) == 0) ? (dbuf + 4) : dbuf;
+    size_t body_cap = (max_payload > 5u) ? (size_t)(max_payload - 5u) : 15u;
     if (body_cap > 200u) body_cap = 200u;
     char chunk[212];
-    while (*p) {
-        while (*p == ' ') p++;
-        if (!*p) break;
-        size_t rem = strlen(p);
-        size_t take = (rem <= body_cap) ? rem : body_cap;
-        if (take < rem) {
-            size_t cut = take;
-            while (cut > 0u && p[cut] != ' ') cut--;
-            if (cut > 0u) take = cut;
-        }
-        memcpy(chunk, "DBG:", 4u);
-        memcpy(chunk + 4u, p, take);
-        chunk[4u + take] = '\0';
+    size_t offset = 0u;
+    while (1) {
+        memcpy(chunk, "DBG+:", 5u);
+        size_t take = airkey_debug_next_chunk(body, offset, body_cap, chunk + 5u, sizeof(chunk) - 5u);
+        if (take == 0u) break;
         notify_status_paced(chunk);
-        p += take;
+        offset += take;
     }
+    notify_status_paced("DBG:END");
 }
 
 static const char *host_os_label(uint8_t os)
@@ -519,6 +539,7 @@ static const char *host_os_label(uint8_t os)
 
 static void reset_host_os_detection(void)
 {
+    portENTER_CRITICAL(&s_state_spinlock);
     s_detected_host_os = HOST_OS_UNKNOWN;
     s_host_os_from_helper = false;
     s_host_os_settle_logged = false;
@@ -527,6 +548,7 @@ static void reset_host_os_detection(void)
     s_hid_set_idle_rate = 0;
     s_usb_mount_valid = false;
     s_usb_mount_tick = 0;
+    portEXIT_CRITICAL(&s_state_spinlock);
 }
 
 static void notify_usb_state(void)
@@ -860,10 +882,12 @@ static void usb_keepalive_task(void *arg)
                 if (saw_umount) {
                     prev_host_os = HOST_OS_UNKNOWN;
                 }
+                portENTER_CRITICAL(&s_state_spinlock);
                 if (!s_usb_mount_valid) {
                     s_usb_mount_tick = xTaskGetTickCount();
                     s_usb_mount_valid = true;
                 }
+                portEXIT_CRITICAL(&s_state_spinlock);
             }
             if (!now_mounted || saw_umount) {
 #if ENABLE_BIDIRECTIONAL_HID
@@ -882,9 +906,16 @@ static void usb_keepalive_task(void *arg)
         }
 
         if (now_mounted) {
+            bool log_stay_unk = false;
+            bool idle_seen_snap = false;
+            uint8_t idle_rate_snap = 0;
+            uint8_t cur_host_os = HOST_OS_UNKNOWN;
+            bool from_helper_snap = false;
+            TickType_t now_tick = xTaskGetTickCount();
+            portENTER_CRITICAL(&s_state_spinlock);
             if (!s_host_os_settle_logged &&
                 s_usb_mount_valid &&
-                (int32_t)(xTaskGetTickCount() - s_usb_mount_tick) >= (int32_t)pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS)) {
+                (int32_t)(now_tick - s_usb_mount_tick) >= (int32_t)pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS)) {
                 /*
                  * 1.8s 窗口到期后一律锁存 s_host_os_settle_logged = true，
                  * 既避免 24.85 天 tick 回绕后重新开启 early_init_led 窗口，也不盲目强切 Mac。
@@ -893,23 +924,31 @@ static void usb_keepalive_task(void *arg)
                 if (!s_host_os_from_helper &&
                     s_detected_host_os == HOST_OS_UNKNOWN &&
                     s_hid_led_report_count == 0) {
-                    ESP_LOGI(TAG, "USB HID host OS stays UNK (no initial LED report in %ums, idle=%d/%u; avoiding false Mac switch)",
-                             (unsigned)HOST_OS_DETECT_SETTLE_MS,
-                             (int)s_hid_set_idle_seen, (unsigned)s_hid_set_idle_rate);
+                    log_stay_unk = true;
+                    idle_seen_snap = s_hid_set_idle_seen;
+                    idle_rate_snap = s_hid_set_idle_rate;
                 }
             }
-            uint8_t cur_host_os = s_detected_host_os;
+            cur_host_os = s_detected_host_os;
+            from_helper_snap = s_host_os_from_helper;
+            portEXIT_CRITICAL(&s_state_spinlock);
+            if (log_stay_unk) {
+                ESP_LOGI(TAG, "USB HID host OS stays UNK (no initial LED report in %ums, idle=%d/%u; avoiding false Mac switch)",
+                         (unsigned)HOST_OS_DETECT_SETTLE_MS,
+                         (int)idle_seen_snap, (unsigned)idle_rate_snap);
+            }
             if (cur_host_os != prev_host_os) {
                 prev_host_os = cur_host_os;
                 if (cur_host_os != HOST_OS_UNKNOWN) {
                     ESP_LOGI(TAG, "Detected host OS changed -> %s (helper=%d)",
-                             host_os_label(cur_host_os), (int)s_host_os_from_helper);
+                             host_os_label(cur_host_os), (int)from_helper_snap);
                     notify_host_os_state();
                 }
             }
         }
 
 #if ENABLE_BIDIRECTIONAL_HID
+        clip_check_rx_timeout();
         bool now_paste_online = false;
         uint8_t now_paste_os = PC_HELPER_OS_UNKNOWN;
         pc_helper_snapshot(&now_paste_online, &now_paste_os);
@@ -1048,9 +1087,11 @@ static uint8_t key_from_name(const char *name)
     if (!strcasecmp(name, "LEFTBRACKET")) return 0x2F;
     if (!strcasecmp(name, "RIGHTBRACKET")) return 0x30;
     if ((name[0] == 'F' || name[0] == 'f') && name[1] >= '1' && name[1] <= '9') {
-        int n = atoi(name + 1);
-        if (n >= 1 && n <= 12) return (uint8_t)(0x3A + (n - 1));
-        if (n >= 13 && n <= 24) return (uint8_t)(0x68 + (n - 13));
+        uint32_t n = 0;
+        if (airkey_parse_uint_strict(name + 1, 10, &n)) {
+            if (n >= 1u && n <= 12u) return (uint8_t)(0x3A + (n - 1u));
+            if (n >= 13u && n <= 24u) return (uint8_t)(0x68 + (n - 13u));
+        }
     }
     if (!strncasecmp(name, "KP_", 3)) {
         const char *k = name + 3;
@@ -1291,6 +1332,7 @@ static void send_hook_utf8_chunk(const uint8_t *utf8, size_t len)
     if (sym_count == 0u) return;
 
     wait_after_alt_before_plain();
+    if (s_stop_requested || s_hid_failed) return;
     s_prev_ascii_usage = 0;
     hid_press_ascii(0, KEY_F19);
     if (s_hid_failed) return;
@@ -1723,21 +1765,43 @@ static void data_task(void *arg)
     uint32_t seen_disconnect_seq = s_disconnect_seq;
     ESP_LOGI(TAG, "data task started, ring buffer %u bytes", (unsigned)s_rb_cap);
     while (1) {
-        if (s_stop_seq != seen_stop_seq || s_stop_requested) {
+        bool stop_triggered = false;
+        bool disc_triggered = false;
+        if (s_stop_seq != seen_stop_seq || s_disconnect_seq != seen_disconnect_seq || s_stop_requested) {
             /*
-             * 急停的原子清旧缓冲已由 trigger_emergency_stop() 在 s_rb_mtx 内完成，
-             * 此处仅消费停止序号并清空本地半行与局部批量缓存，绝不再做二次 rb_clear()，
-             * 避免吞掉急停后 App 立即下发的配置恢复指令（如 SPEED/UMOD/ASCII_ALT）。
+             * 急停与 BLE 断连的原子清旧缓冲均已在 s_rb_mtx 内完成，
+             * 此处仅消费序号并清空本地半行与局部批量缓存，绝不再做二次 rb_clear()，
+             * 避免吞掉急停/重连后 App 立即下发的配置恢复指令。
              */
             if (s_rb_mtx) {
                 xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
-                seen_stop_seq = s_stop_seq;
-                s_stop_requested = false;
+                if (s_stop_seq != seen_stop_seq) {
+                    seen_stop_seq = s_stop_seq;
+                    seen_disconnect_seq = s_disconnect_seq;
+                    s_stop_requested = false;
+                    stop_triggered = true;
+                } else if (s_disconnect_seq != seen_disconnect_seq) {
+                    seen_disconnect_seq = s_disconnect_seq;
+                    s_stop_requested = false;
+                    disc_triggered = true;
+                } else if (s_stop_requested) {
+                    s_stop_requested = false;
+                    stop_triggered = true;
+                }
                 xSemaphoreGive(s_rb_mtx);
             } else {
-                seen_stop_seq = s_stop_seq;
-                s_stop_requested = false;
+                if (s_stop_seq != seen_stop_seq || s_stop_requested) {
+                    seen_stop_seq = s_stop_seq;
+                    seen_disconnect_seq = s_disconnect_seq;
+                    s_stop_requested = false;
+                    stop_triggered = true;
+                } else if (s_disconnect_seq != seen_disconnect_seq) {
+                    seen_disconnect_seq = s_disconnect_seq;
+                    disc_triggered = true;
+                }
             }
+        }
+        if (stop_triggered) {
             len = 0;
             bulk_len = 0;
             bulk_pos = 0;
@@ -1748,16 +1812,12 @@ static void data_task(void *arg)
             s_typing_active = false;
             s_last_was_alt_combo = false;
             s_prev_ascii_usage = 0;
-            seen_disconnect_seq = s_disconnect_seq;
             hid_send_report_ex(0, NULL, 250u);
             notify_status("OK:STOPPED");
             ESP_LOGI(TAG, "STOP consumed: output interrupted & local line cleared");
             continue;
         }
-        /* 用单调递增断开序号感知 BLE 断连，避免快速重连覆盖布尔标志导致残包与 PASTE 状态未清理 */
-        uint32_t cur_disc = s_disconnect_seq;
-        if (cur_disc != seen_disconnect_seq) {
-            seen_disconnect_seq = cur_disc;
+        if (disc_triggered) {
             bulk_len = 0;
             bulk_pos = 0;
             if (len > 0 || discard_until_eol) {
@@ -1769,6 +1829,9 @@ static void data_task(void *arg)
 #if ENABLE_BIDIRECTIONAL_HID
             paste_reset_rx();
 #endif
+            s_typing_active = false;
+            s_last_was_alt_combo = false;
+            s_prev_ascii_usage = 0;
             bool key_stuck = false;
             if (s_hid_mtx) {
                 xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
@@ -1778,7 +1841,7 @@ static void data_task(void *arg)
             if (key_stuck) {
                 hid_send_report_ex(0, NULL, 250u);
             }
-            s_last_was_alt_combo = false;
+            continue;
         }
         if (bulk_pos >= bulk_len) {
             bulk_pos = 0;
@@ -1829,14 +1892,18 @@ static int gatt_cmd_access(uint16_t conn_handle, uint16_t attr_handle,
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
     if (len == 0) return 0;
-    uint16_t to_copy = len > sizeof(s_gatt_rx_tmp) ? sizeof(s_gatt_rx_tmp) : len;
+    if (len > sizeof(s_gatt_rx_tmp)) {
+        ESP_LOGW(TAG, "GATT write too large (%u > %u), rejecting",
+                 (unsigned)len, (unsigned)sizeof(s_gatt_rx_tmp));
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
     uint16_t copied = 0;
-    int rc = ble_hs_mbuf_to_flat(ctxt->om, s_gatt_rx_tmp, to_copy, &copied);
-    if (rc != 0) return BLE_ATT_ERR_UNLIKELY;
+    int rc = ble_hs_mbuf_to_flat(ctxt->om, s_gatt_rx_tmp, len, &copied);
+    if (rc != 0 || copied != len) return BLE_ATT_ERR_UNLIKELY;
     s_conn_handle = conn_handle;
     mark_activity();
-    bool at_line_start = s_rx_at_line_start;
-    if (len == copied && airkey_is_ble_stop_packet(s_gatt_rx_tmp, copied, at_line_start)) {
+    bool at_line_start = rb_is_at_line_start();
+    if (airkey_is_ble_stop_packet(s_gatt_rx_tmp, copied, at_line_start)) {
         trigger_emergency_stop("BLE STOP");
         return 0;
     }
@@ -1951,6 +2018,22 @@ static void clip_clear_rx_on_usb_reset(void)
         if (s_clip_buf && s_clip_received_len > 0) {
             memset(s_clip_buf, 0, s_clip_received_len);
         }
+        s_clip_state = CLIP_STATE_IDLE;
+        s_clip_received_len = 0;
+    }
+    xSemaphoreGive(s_clip_mtx);
+}
+
+static void clip_check_rx_timeout(void)
+{
+    if (!s_clip_mtx) return;
+    if (xSemaphoreTake(s_clip_mtx, 0) != pdTRUE) return;
+    if (s_clip_state == CLIP_STATE_RECEIVING &&
+        (int32_t)(xTaskGetTickCount() - s_clip_last_rx_tick) >= (int32_t)pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
+        if (s_clip_buf && s_clip_received_len > 0) {
+            memset(s_clip_buf, 0, s_clip_received_len);
+        }
+        ESP_LOGW(TAG, "Clipboard RX timed out (%uB partial zeroed)", (unsigned)s_clip_received_len);
         s_clip_state = CLIP_STATE_IDLE;
         s_clip_received_len = 0;
     }
@@ -2123,7 +2206,6 @@ static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             s_pc_helper_os = os_code;
             s_pc_helper_expire_tick = exp;
             s_pc_helper_has_lease = true;
-            portEXIT_CRITICAL(&s_state_spinlock);
             if (os_code == PC_HELPER_OS_MAC) {
                 s_detected_host_os = HOST_OS_MAC;
                 s_host_os_from_helper = true;
@@ -2131,6 +2213,7 @@ static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
                 s_detected_host_os = HOST_OS_WIN;
                 s_host_os_from_helper = true;
             }
+            portEXIT_CRITICAL(&s_state_spinlock);
         }
         uint16_t conn = s_conn_handle;
         uint16_t mtu = (conn != BLE_HS_CONN_HANDLE_NONE) ? ble_att_mtu(conn) : 0u;
@@ -2184,11 +2267,15 @@ static void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             clip_usb_send_rsp(CLIP_RSP_ERR_BUSY, msg_id, 0, "BLE_BUSY", 0);
             return;
         }
-        if (s_clip_state == CLIP_STATE_RECEIVING &&
-            (now - s_clip_last_rx_tick) < pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
-            /* 允许 PC 发起新的 START 覆写未完成接收，避免 PC 重试被自己阻塞 */
-            ESP_LOGW(TAG, "Clipboard RX restarted by new START (old msg=%u -> new msg=%u)",
-                     (unsigned)s_clip_msg_id, (unsigned)msg_id);
+        if (s_clip_state == CLIP_STATE_RECEIVING) {
+            if (s_clip_buf && s_clip_received_len > 0) {
+                memset(s_clip_buf, 0, s_clip_received_len);
+            }
+            if ((int32_t)(now - s_clip_last_rx_tick) < (int32_t)pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
+                /* 允许 PC 发起新的 START 覆写未完成接收，避免 PC 重试被自己阻塞 */
+                ESP_LOGW(TAG, "Clipboard RX restarted by new START (old msg=%u -> new msg=%u)",
+                         (unsigned)s_clip_msg_id, (unsigned)msg_id);
+            }
         }
         s_clip_state = CLIP_STATE_RECEIVING;
         s_clip_msg_id = msg_id;
@@ -2454,9 +2541,17 @@ static void handle_paste_end(void)
         }
         if (!tud_mounted()) break;
         if (s_paste_ack_sem && xSemaphoreTake(s_paste_ack_sem, pdMS_TO_TICKS(50)) == pdTRUE) {
+            if (s_stop_requested) {
+                s_paste_active_msg_id = 0;
+                return;
+            }
             got_ack = true;
             break;
         }
+    }
+    if (s_stop_requested) {
+        s_paste_active_msg_id = 0;
+        return;
     }
     uint8_t ack_st = s_paste_ack_status;
     s_paste_active_msg_id = 0;
@@ -2740,7 +2835,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 #endif
             s_conn_handle = event->connect.conn_handle;
             portEXIT_CRITICAL(&s_state_spinlock);
-            s_rx_at_line_start = true;
+            rb_set_line_start(true);
             s_num_lock_unknown_warned = false;
         } else {
             start_advertising();
@@ -2760,12 +2855,25 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         s_ind_status = BLE_HS_ENOTCONN;
 #endif
         portEXIT_CRITICAL(&s_state_spinlock);
-        s_rx_at_line_start = true;
+        /* 断连立即原子清空未发环形缓冲并中止当前打字/粘贴，防止手机断开后板子盲打或半截命令串包 */
+        if (s_rb_mtx) {
+            xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
+            airkey_rb_clear(&s_rb_core);
+            s_rx_at_line_start = true;
+            s_disconnect_seq++;
+            s_stop_requested = true;
+            xSemaphoreGive(s_rb_mtx);
+        } else {
+            s_rx_at_line_start = true;
+            s_disconnect_seq++;
+            s_stop_requested = true;
+        }
 #if ENABLE_BIDIRECTIONAL_HID
         if (s_ind_sem) xSemaphoreGive(s_ind_sem);
+        paste_wakeup_ack_on_stop();
 #endif
-        s_disconnect_seq++;
         if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+        if (s_hid_tx_done_sem) xSemaphoreGive(s_hid_tx_done_sem);
         mark_activity();
         ESP_LOGI(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         start_advertising();
@@ -2895,8 +3003,11 @@ uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_t
 
 void tud_mount_cb(void)
 {
-    s_usb_mount_tick = xTaskGetTickCount();
+    TickType_t now = xTaskGetTickCount();
+    portENTER_CRITICAL(&s_state_spinlock);
+    s_usb_mount_tick = now;
     s_usb_mount_valid = true;
+    portEXIT_CRITICAL(&s_state_spinlock);
     mark_activity();
     if (s_keepalive_task) {
         xTaskNotifyGive(s_keepalive_task);
@@ -2926,12 +3037,15 @@ void tud_umount_cb(void)
 bool tud_hid_set_idle_cb(uint8_t instance, uint8_t idle_rate)
 {
     if (instance == 0) {
+        TickType_t now = xTaskGetTickCount();
+        portENTER_CRITICAL(&s_state_spinlock);
         if (!s_usb_mount_valid) {
-            s_usb_mount_tick = xTaskGetTickCount();
+            s_usb_mount_tick = now;
             s_usb_mount_valid = true;
         }
         s_hid_set_idle_seen = true;
         s_hid_set_idle_rate = idle_rate;
+        portEXIT_CRITICAL(&s_state_spinlock);
     }
     return true;
 }
@@ -2981,15 +3095,22 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
         (report_id == 0 || report_id == REPORT_ID_KEYBOARD) &&
         report_type == HID_REPORT_TYPE_OUTPUT &&
         buffer && bufsize > 0) {
+        TickType_t now = xTaskGetTickCount();
+        bool num_on = (buffer[0] & 0x01u) != 0;
+        bool caps_on = (buffer[0] & 0x02u) != 0;
+        uint32_t led_cnt = 0;
+        uint8_t os_snap = HOST_OS_UNKNOWN;
+        s_num_lock_on = num_on;
+        s_num_lock_known = true;
+        s_caps_lock_on = caps_on;
+        s_caps_lock_known = true;
+        portENTER_CRITICAL(&s_state_spinlock);
         if (!s_usb_mount_valid) {
-            s_usb_mount_tick = xTaskGetTickCount();
+            s_usb_mount_tick = now;
             s_usb_mount_valid = true;
         }
-        s_num_lock_on = (buffer[0] & 0x01u) != 0;
-        s_num_lock_known = true;
-        s_caps_lock_on = (buffer[0] & 0x02u) != 0;
-        s_caps_lock_known = true;
         s_hid_led_report_count++;
+        led_cnt = s_hid_led_report_count;
         if (!s_host_os_from_helper) {
             /*
              * 仅高置信度识别 Windows：
@@ -2998,15 +3119,17 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
              */
             bool early_init_led = s_usb_mount_valid &&
                                   !s_host_os_settle_logged &&
-                                  ((int32_t)(xTaskGetTickCount() - s_usb_mount_tick) <= (int32_t)pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS));
-            if (s_num_lock_on || (early_init_led && s_detected_host_os == HOST_OS_UNKNOWN)) {
+                                  ((int32_t)(now - s_usb_mount_tick) <= (int32_t)pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS));
+            if (num_on || (early_init_led && s_detected_host_os == HOST_OS_UNKNOWN)) {
                 s_detected_host_os = HOST_OS_WIN;
             }
         }
+        os_snap = s_detected_host_os;
+        portEXIT_CRITICAL(&s_state_spinlock);
         ESP_LOGI(TAG, "Host LED report #%lu: NumLock=%d CapsLock=%d (os=%s)",
-                 (unsigned long)s_hid_led_report_count,
-                 s_num_lock_on ? 1 : 0, s_caps_lock_on ? 1 : 0,
-                 host_os_label(s_detected_host_os));
+                 (unsigned long)led_cnt,
+                 num_on ? 1 : 0, caps_on ? 1 : 0,
+                 host_os_label(os_snap));
     }
 }
 

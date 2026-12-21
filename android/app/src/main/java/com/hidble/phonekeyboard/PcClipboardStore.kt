@@ -28,6 +28,7 @@ import java.io.FileNotFoundException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 data class ReceivedClipboardItem(
     val id: Long,
@@ -87,14 +88,33 @@ object PcClipboardStore {
     private const val NOTIFICATION_ID = 4201
     const val EXTRA_COPY_CLIPBOARD_ID = "extra_copy_clipboard_id"
     const val EXTRA_COPY_CLIPBOARD_NONCE = "extra_copy_clipboard_nonce"
-    private val processNotifNonce: String = UUID.randomUUID().toString()
+    private const val KEY_NOTIF_NONCE = "pc_clip_notif_nonce"
+    @Volatile private var cachedNotifNonce: String? = null
 
-    fun isValidNotificationNonce(nonce: String?): Boolean =
-        !nonce.isNullOrEmpty() && nonce == processNotifNonce
+    private fun getOrCreateNotifNonce(context: Context): String {
+        cachedNotifNonce?.let { return it }
+        synchronized(lock) {
+            cachedNotifNonce?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = prefs.getString(KEY_NOTIF_NONCE, null)?.takeIf { it.length >= 16 }
+            if (existing != null) {
+                cachedNotifNonce = existing
+                return existing
+            }
+            val created = UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_NOTIF_NONCE, created).apply()
+            cachedNotifNonce = created
+            return created
+        }
+    }
+
+    /** 校验通知携带的安装级私有 nonce，防止外部应用伪造复制 Intent，且进程被杀冷启动后仍有效 */
+    fun isValidNotificationNonce(context: Context, nonce: String?): Boolean =
+        !nonce.isNullOrEmpty() && nonce == getOrCreateNotifNonce(context)
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "airkey-clip-io").apply { isDaemon = true }
+        Thread(r, "airkey-clip-io").apply { isDaemon = false }
     }
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val lock = Any()
@@ -604,11 +624,11 @@ object PcClipboardStore {
 
         ensureNotificationChannel(context)
 
-        // 仅传 item.id + 进程内随机 nonce，避免跨进程暴露剪贴板正文或外部应用伪造 Intent 触发复制
+        // 仅传 item.id + 安装级私有随机 nonce，避免跨进程暴露剪贴板正文或外部应用伪造 Intent 触发复制
         val copyIntent = Intent(context, LiteKeyboardActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_COPY_CLIPBOARD_ID, item.id)
-            putExtra(EXTRA_COPY_CLIPBOARD_NONCE, processNotifNonce)
+            putExtra(EXTRA_COPY_CLIPBOARD_NONCE, getOrCreateNotifNonce(context))
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pendingIntent = PendingIntent.getActivity(context, NOTIFICATION_ID, copyIntent, pendingFlags)
@@ -757,6 +777,13 @@ object PcClipboardStore {
             }.onFailure {
                 Log.e(TAG, "Failed to persist clipboard history", it)
             }
+        }
+    }
+
+    /** 等待后台剪贴板历史异步写盘任务刷完，防止进程退出截断 AtomicFile */
+    fun flushSync(timeoutMs: Long = 1500L) {
+        runCatching {
+            ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
         }
     }
 

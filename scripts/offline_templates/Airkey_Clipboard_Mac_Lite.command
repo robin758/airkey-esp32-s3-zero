@@ -176,8 +176,9 @@ def cmdc():
   g.CGEventSetFlags.argtypes=[ctypes.c_void_p,ctypes.c_uint64];g.CGEventPost.argtypes=[ctypes.c_uint32,ctypes.c_void_p];f.CFRelease.argtypes=[ctypes.c_void_p]
   dl=time.monotonic()+0.35
   while time.monotonic()<dl and (g.CGEventSourceFlagsState(0)&0xC0000):time.sleep(0.015)
+  if g.CGEventSourceFlagsState(0)&0xC0000:return
   pv=rclip()
-  sr=g.CGEventSourceCreate(1)
+  sr=g.CGEventSourceCreate(-1) or g.CGEventSourceCreate(1)
   try:
    for dn in(True,False):
     ev=g.CGEventCreateKeyboardEvent(sr,8,dn)

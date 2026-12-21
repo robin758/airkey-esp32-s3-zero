@@ -352,16 +352,30 @@ class TypingEngine(
         }
     }
 
-    /** 医院 GBK 码表缺失的高频临床上下标与项目符号安全降级，与固件保持一致 */
-    private fun gbkClinicalFallback(cp: Int): Int? = when (cp) {
+    /** 医院 GBK 码表缺失的高频临床上下标与项目符号安全降级，与固件 protocol_core.c 24 项严格对齐 */
+    internal fun gbkClinicalFallback(cp: Int): Int? = when (cp) {
         0x2080 -> '0'.code
         0x2081 -> '1'.code
         0x2082 -> '2'.code // ₂ (SpO₂ / CO₂)
-        0x2083 -> '3'.code
+        0x2083 -> '3'.code // ₃ (HCO₃⁻)
         0x2084 -> '4'.code
+        0x2085 -> '5'.code
+        0x2086 -> '6'.code
+        0x2087 -> '7'.code
+        0x2088 -> '8'.code
+        0x2089 -> '9'.code
+        0x2070 -> '0'.code // ⁰
         0x00B9 -> '1'.code
         0x00B2 -> '2'.code // ² (kg/m²)
         0x00B3 -> '3'.code // ³ (cm³)
+        0x2074 -> '4'.code
+        0x2075 -> '5'.code
+        0x2076 -> '6'.code
+        0x2077 -> '7'.code
+        0x2078 -> '8'.code
+        0x2079 -> '9'.code
+        0x207A -> '+'.code // ⁺ (K⁺ / Na⁺)
+        0x207B -> '-'.code // ⁻ (Cl⁻ / HCO₃⁻)
         0x2022 -> 0x00B7   // • -> ·
         0x00A0 -> ' '.code
         else -> null

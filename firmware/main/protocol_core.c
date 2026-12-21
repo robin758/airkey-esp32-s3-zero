@@ -361,3 +361,27 @@ void airkey_trim_trailing_spaces(char *s)
         s[--len] = '\0';
     }
 }
+
+size_t airkey_debug_next_chunk(const char *body, size_t offset, size_t max_body_len,
+                               char *out, size_t out_cap)
+{
+    if (!body || !out || max_body_len == 0u || out_cap <= 1u) return 0u;
+    size_t total = strlen(body);
+    if (offset >= total) return 0u;
+    size_t cap = max_body_len;
+    if (cap >= out_cap) cap = out_cap - 1u;
+    size_t rem = total - offset;
+    size_t take = (rem <= cap) ? rem : cap;
+    if (take < rem) {
+        size_t cut = take;
+        while (cut > 0u && body[offset + cut - 1u] != ' ') {
+            cut--;
+        }
+        if (cut > 0u) {
+            take = cut;
+        }
+    }
+    memcpy(out, body + offset, take);
+    out[take] = '\0';
+    return take;
+}

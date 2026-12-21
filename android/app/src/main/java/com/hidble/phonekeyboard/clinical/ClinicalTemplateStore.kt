@@ -955,9 +955,19 @@ object ClinicalTemplateStore {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load template tree, backing up corrupt file", e)
             val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
-            runCatching { file.copyTo(backup, overwrite = true) }
+            val bakFile = File(context.filesDir, "$FILE_NAME.bak")
+            val source = when {
+                file.exists() -> file
+                bakFile.exists() -> bakFile
+                else -> null
+            }
+            val backedUp = source != null && runCatching { source.copyTo(backup, overwrite = true); true }.getOrDefault(false)
             pruneOldCorruptBackups(context.filesDir)
-            _loadError.value = "模板库文件读取异常，已自动备份原文件至 ${backup.name}"
+            _loadError.value = if (backedUp) {
+                "模板库文件读取异常，已自动备份原文件至 ${backup.name}"
+            } else {
+                "模板库文件读取异常（原始文件备份失败）"
+            }
             null
         }
     }

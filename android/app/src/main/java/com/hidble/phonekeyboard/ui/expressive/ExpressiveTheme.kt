@@ -14,7 +14,7 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -116,8 +116,8 @@ fun AirkeyExpressiveTheme(
     val view = LocalView.current
     val lightBars = colors.isLightSurface
     if (!view.isInEditMode) {
-        SideEffect {
-            val activity = view.context.findActivity() ?: return@SideEffect
+        DisposableEffect(view, lightBars) {
+            val activity = view.context.findActivity()
             if (activity is ComponentActivity) {
                 val style = if (lightBars) {
                     SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
@@ -128,13 +128,16 @@ fun AirkeyExpressiveTheme(
                     statusBarStyle = style,
                     navigationBarStyle = style
                 )
-            } else {
-                val window = activity.window ?: return@SideEffect
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = lightBars
-                controller.isAppearanceLightNavigationBars = lightBars
+            } else if (activity != null) {
+                val window = activity.window
+                if (window != null) {
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = lightBars
+                    controller.isAppearanceLightNavigationBars = lightBars
+                }
             }
+            onDispose { }
         }
     }
 

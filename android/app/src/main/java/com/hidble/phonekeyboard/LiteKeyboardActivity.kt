@@ -50,6 +50,7 @@ import androidx.lifecycle.lifecycleScope
 import com.hidble.phonekeyboard.clinical.AiPolishStore
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
+import com.hidble.phonekeyboard.clinical.ExternalAiRelayPersistence
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
@@ -367,6 +368,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
             val templateLoadError by ClinicalTemplateStore.loadError.collectAsStateWithLifecycle()
             val aiConfig by AiPolishStore.config.collectAsStateWithLifecycle()
             val aiKeyStoreWarning by AiPolishStore.keyStoreWarning.collectAsStateWithLifecycle()
+            val aiHasPreservedKey by AiPolishStore.hasPreservedEncryptedKey.collectAsStateWithLifecycle()
 
             LaunchedEffect(vm) {
                 vm.uiEvents.collect { event ->
@@ -1390,6 +1392,16 @@ class LiteKeyboardActivity : AppCompatActivity() {
                             AiSettingsScreen(
                                 config = aiConfig,
                                 keyStoreWarning = aiKeyStoreWarning,
+                                hasPreservedEncryptedKey = aiHasPreservedKey,
+                                onRetryKeyStoreDecrypt = {
+                                    val ok = AiPolishStore.retryKeystoreDecrypt(this@LiteKeyboardActivity)
+                                    val msg = if (ok) {
+                                        "已重新解密并恢复原 API Key"
+                                    } else {
+                                        AiPolishStore.keyStoreWarning.value ?: "密钥库仍暂时不可用，请稍后重试"
+                                    }
+                                    showToast(msg, !ok)
+                                },
                                 availableModels = vm.aiFetchedModels.ifEmpty { aiConfig.cachedModels },
                                 fetchingModels = vm.aiFetchingModels,
                                 modelsFetchStatus = vm.aiModelsFetchStatus,
@@ -1570,6 +1582,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         super.onPause()
         leftForegroundSinceCheck = true
         PatientNotesStore.flushSync(this)
+        ExternalAiRelayPersistence.flushSync()
         KeyboardRuntime.removeStateListener(phoneStateListener)
         PcClipboardStore.removeListener(pcClipboardListener)
     }
@@ -1585,6 +1598,8 @@ class LiteKeyboardActivity : AppCompatActivity() {
         if (isFinishing) {
             PatientNotesStore.flushSync(this)
             ClinicalTemplateStore.flushSync()
+            PcClipboardStore.flushSync()
+            ExternalAiRelayPersistence.flushSync()
         }
         super.onDestroy()
     }
@@ -2293,7 +2308,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
         if (nonce != null) {
             intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
         }
-        if (clipId <= 0L || !PcClipboardStore.isValidNotificationNonce(nonce)) return
+        if (clipId <= 0L || !PcClipboardStore.isValidNotificationNonce(this, nonce)) return
         val text = PcClipboardStore.findById(clipId)?.text
         if (text.isNullOrEmpty()) return
         val ok = PcClipboardStore.copyToSystemClipboard(this, text)

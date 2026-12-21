@@ -87,6 +87,8 @@ import com.hidble.phonekeyboard.clinical.ThinkingEffort
 fun AiSettingsScreen(
     config: AiPolishConfig,
     keyStoreWarning: String? = null,
+    hasPreservedEncryptedKey: Boolean = false,
+    onRetryKeyStoreDecrypt: (() -> Unit)? = null,
     availableModels: List<String>,
     fetchingModels: Boolean,
     modelsFetchStatus: Pair<Boolean, String>?,
@@ -129,6 +131,13 @@ fun AiSettingsScreen(
     var modelSearch by remember { mutableStateOf("") }
     var showAllModels by remember { mutableStateOf(false) }
     var showUnsavedConfirm by remember { mutableStateOf(false) }
+
+    // 重试 Keystore 解密成功后，若草稿中 API Key 仍为空则自动回填已恢复的密钥
+    LaunchedEffect(config.apiKey) {
+        if (apiKey.isBlank() && config.apiKey.isNotBlank()) {
+            apiKey = config.apiKey
+        }
+    }
 
     val sceneRequesters = remember {
         mapOf(
@@ -274,12 +283,37 @@ fun AiSettingsScreen(
                         shape = RoundedCornerShape(16.dp),
                         color = cs.errorContainer
                     ) {
-                        Text(
-                            text = keyStoreWarning,
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = cs.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp)
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = keyStoreWarning,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onErrorContainer
+                            )
+                            if (hasPreservedEncryptedKey && onRetryKeyStoreDecrypt != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "未填新 Key 时保存其他配置会保留原加密密钥",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onErrorContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = onRetryKeyStoreDecrypt) {
+                                        Text(
+                                            text = "重试读取密钥",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = cs.onErrorContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

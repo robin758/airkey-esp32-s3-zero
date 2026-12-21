@@ -413,7 +413,7 @@ class OutputSessionController(
         val probeSpeed = speedLevel.coerceIn(1, 6)
 
         if (terminal.id == TerminalRegistry.PHONE_HID) {
-            KeyboardRuntime.typeTextControlled(
+            sendJob = KeyboardRuntime.typeTextControlled(
                 text = sampleText,
                 speed = probeSpeed,
                 control = control,
@@ -424,6 +424,7 @@ class OutputSessionController(
                     KeyboardRuntime.hidProtocol()?.setSpeed(speedLevel.coerceIn(1, 10))
                     if (generation == outputGeneration) {
                         outputControl = null
+                        sendJob = null
                         gbkProbeActive = false
                     }
                     onResult(

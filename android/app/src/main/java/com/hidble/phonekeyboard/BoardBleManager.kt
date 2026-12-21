@@ -54,6 +54,80 @@ data class BoardLinkSnapshot(
     val supportsHookMode: Boolean? = null
 )
 
+/** 纯 Kotlin BLE 急停 ACK 计数与代次状态机（脱离 BluetoothGatt，便于 JVM 单元测试覆盖） */
+internal class BleStopAckTracker {
+    var stopEpoch: Long = 0L
+        private set
+    var pendingStopAckCount: Int = 0
+        private set
+
+    fun onStopEnqueued(): Long {
+        stopEpoch++
+        pendingStopAckCount++
+        return stopEpoch
+    }
+
+    fun onQueuedStopsDropped(count: Int) {
+        if (count > 0) {
+            pendingStopAckCount = (pendingStopAckCount - count).coerceAtLeast(0)
+        }
+    }
+
+    fun onStopDispatchFailed() {
+        pendingStopAckCount = (pendingStopAckCount - 1).coerceAtLeast(0)
+    }
+
+    /** 返回 true 表示匹配软件主动发出的 STOP；false 表示物理 BOOT 键外部急停 */
+    fun onStoppedAckReceived(): Boolean {
+        return if (pendingStopAckCount > 0) {
+            pendingStopAckCount--
+            true
+        } else {
+            false
+        }
+    }
+
+    fun reset() {
+        stopEpoch++
+        pendingStopAckCount = 0
+    }
+}
+
+/** 纯 Kotlin 低 MTU=23 诊断回报重组器（兼容高 MTU/旧固件单包 DBG:... 与低 MTU 分包 DBG+:... + DBG:END） */
+internal class BleDebugAssembler {
+    private val chunks = StringBuilder()
+    private var assembling = false
+
+    fun reset() {
+        chunks.setLength(0)
+        assembling = false
+    }
+
+    fun feed(packet: String): String? {
+        if (packet.startsWith("DBG+:")) {
+            if (!assembling) {
+                chunks.setLength(0)
+                assembling = true
+            }
+            if (chunks.length < 4096) {
+                chunks.append(packet.substring(5))
+            }
+            return null
+        }
+        if (packet == "DBG:END") {
+            if (!assembling) return "DBG:"
+            val full = "DBG:" + chunks.toString()
+            reset()
+            return full
+        }
+        if (packet.startsWith("DBG:")) {
+            reset()
+            return packet
+        }
+        return packet
+    }
+}
+
 /**
  * 外接键盘板（ESP32-S3-Zero）BLE 客户端。
  *
@@ -102,7 +176,8 @@ class BoardBleManager(private val context: Context) {
             val targetGatt: BluetoothGatt,
             val characteristic: BluetoothGattCharacteristic,
             val payload: ByteArray,
-            val cmdId: Long
+            val cmdId: Long,
+            val isStopCommand: Boolean = false
         ) : GattOp()
 
         class WriteDesc(
@@ -160,7 +235,7 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var connectedAddress: String? = null
     @Volatile private var connectedDeviceName: String? = null
     @Volatile private var pendingAddress: String? = null
-    @Volatile private var mtu = 20
+    @Volatile private var mtu = 23
 
     private class PendingAck(
         val deferred: CompletableDeferred<String>,
@@ -174,8 +249,8 @@ class BoardBleManager(private val context: Context) {
     private var activeOp: GattOp? = null
     private var activeOpToken = 0L
     private var activeOpTimeoutRunnable: Runnable? = null
-    private var stopEpoch = 0L
-    private var pendingStopAckCount = 0
+    private val stopAckTracker = BleStopAckTracker()
+    private val debugAssembler = BleDebugAssembler()
     private var servicesDiscoveryStarted = false
     private val gattOpQueue = ArrayDeque<GattOp>()
     private val pendingCommandAcks = ArrayDeque<PendingAck>()
@@ -304,6 +379,9 @@ class BoardBleManager(private val context: Context) {
             when (op) {
                 is GattOp.WriteChar -> {
                     timedOutWriteChar = true
+                    if (op.isStopCommand) {
+                        stopAckTracker.onStopDispatchFailed()
+                    }
                     dropRemainingChunksOfCommandLocked(op.cmdId)
                     failAllPendingAcksLocked(IllegalStateException("BLE 写入回调超时 (${GATT_OP_TIMEOUT_MS}ms)"))
                 }
@@ -395,7 +473,7 @@ class BoardBleManager(private val context: Context) {
         synchronized(gattLock) {
             ready = false
             connecting = true
-            mtu = 20
+            mtu = 23
             pendingAddress = device.address
             if (waiter != null) {
                 pendingConnectResult?.complete(false)
@@ -548,19 +626,48 @@ class BoardBleManager(private val context: Context) {
                 return false
             }
             cancelAllPendingAcksLocked("Board output stopped")
-            stopEpoch++
-            pendingStopAckCount++
-            // 只移除排队中的字符写入，保留可能存在的 CCCD 切换操作
-            val retainedDescs = gattOpQueue.filterIsInstance<GattOp.WriteDesc>()
-            gattOpQueue.clear()
-            val payload = "\nSTOP\n".toByteArray(Charsets.UTF_8)
-            val id = cmdSeq.getAndIncrement()
-            gattOpQueue.addLast(GattOp.WriteChar(currentGatt, characteristic, payload, id))
-            retainedDescs.forEach { gattOpQueue.addLast(it) }
+            // 只移除排队中的字符写入（同步扣减被移除的未发 STOP 计数），保留可能存在的 CCCD 切换操作
+            removeQueuedWritesLocked { true }
+            enqueueStopLocked(currentGatt, characteristic)
             pumpNextGattOpLocked()
         }
         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.WARN, "已向开发板下发急停指令 (STOP)")
         return true
+    }
+
+    /** 必须在 gattLock 内调用：统一将 STOP 入队并同步递增 epoch 与待确认计数 */
+    private fun enqueueStopLocked(
+        targetGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic
+    ) {
+        stopAckTracker.onStopEnqueued()
+        val id = cmdSeq.getAndIncrement()
+        gattOpQueue.addLast(
+            GattOp.WriteChar(
+                targetGatt = targetGatt,
+                characteristic = characteristic,
+                payload = "\nSTOP\n".toByteArray(Charsets.UTF_8),
+                cmdId = id,
+                isStopCommand = true
+            )
+        )
+    }
+
+    /** 必须在 gattLock 内调用：移除满足条件的待写特征分片，并扣减其中未发 STOP 的待确认计数 */
+    private fun removeQueuedWritesLocked(predicate: (GattOp.WriteChar) -> Boolean) {
+        if (gattOpQueue.isEmpty()) return
+        var droppedStops = 0
+        val kept = ArrayList<GattOp>(gattOpQueue.size)
+        for (op in gattOpQueue) {
+            if (op is GattOp.WriteChar && predicate(op)) {
+                if (op.isStopCommand) droppedStops++
+            } else {
+                kept.add(op)
+            }
+        }
+        gattOpQueue.clear()
+        kept.forEach { gattOpQueue.addLast(it) }
+        stopAckTracker.onQueuedStopsDropped(droppedStops)
     }
 
     /** 必须在 gattLock 内调用 */
@@ -575,13 +682,21 @@ class BoardBleManager(private val context: Context) {
             val op = gattOpQueue.removeFirst()
             when (op) {
                 is GattOp.WriteChar -> {
-                    if (op.targetGatt !== gatt || !ready) continue
+                    if (op.targetGatt !== gatt || !ready) {
+                        if (op.isStopCommand) {
+                            stopAckTracker.onStopDispatchFailed()
+                        }
+                        continue
+                    }
                     gattOpBusy = true
                     activeOp = op
                     val dispatched = writeCharacteristicCompat(op.targetGatt, op.characteristic, op.payload)
                     if (!dispatched) {
                         gattOpBusy = false
                         activeOp = null
+                        if (op.isStopCommand) {
+                            stopAckTracker.onStopDispatchFailed()
+                        }
                         dropRemainingChunksOfCommandLocked(op.cmdId)
                         failAllPendingAcksLocked(IllegalStateException("BLE 写入命令失败"))
                         handler.post {
@@ -616,10 +731,7 @@ class BoardBleManager(private val context: Context) {
 
     /** 写失败时移除同一条命令的后续分片，避免残缺半截帧污染协议 */
     private fun dropRemainingChunksOfCommandLocked(cmdId: Long) {
-        if (gattOpQueue.isEmpty()) return
-        val kept = gattOpQueue.filterNot { it is GattOp.WriteChar && it.cmdId == cmdId }
-        gattOpQueue.clear()
-        kept.forEach { gattOpQueue.addLast(it) }
+        removeQueuedWritesLocked { it.cmdId == cmdId }
     }
 
     private fun handleDescriptorDispatchFailureLocked(targetGatt: BluetoothGatt, step: Int) {
@@ -764,8 +876,8 @@ class BoardBleManager(private val context: Context) {
     private fun resetConnectionFieldsLocked(cancelReason: String) {
         handler.removeCallbacks(mtuFallbackRunnable)
         cancelActiveOpTimeoutLocked()
-        stopEpoch++
-        pendingStopAckCount = 0
+        stopAckTracker.reset()
+        debugAssembler.reset()
         gatt = null
         cmdCharacteristic = null
         notifyCharacteristic = null
@@ -1090,7 +1202,7 @@ class BoardBleManager(private val context: Context) {
                 if (!ready || cmdCharacteristic == null || gatt == null) {
                     error("外接键盘板未连接")
                 }
-                entry = PendingAck(CompletableDeferred(), ackFilter, epoch = stopEpoch)
+                entry = PendingAck(CompletableDeferred(), ackFilter, epoch = stopAckTracker.stopEpoch)
                 pendingCommandAcks.addLast(entry)
                 val pair = enqueueSingleCommandDeferredPumpLocked(cmd)
                 if (pair == null) {
@@ -1150,19 +1262,14 @@ class BoardBleManager(private val context: Context) {
                         item.entry.deferred.cancel(CancellationException("Pipeline aborted"))
                     }
                     val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
-                    val kept = gattOpQueue.filterNot { op ->
-                        op is GattOp.WriteChar && op.cmdId in abortedCmdIds && op.cmdId != activeCmdId
+                    removeQueuedWritesLocked { op ->
+                        op.cmdId in abortedCmdIds && op.cmdId != activeCmdId
                     }
-                    gattOpQueue.clear()
-                    kept.forEach { gattOpQueue.addLast(it) }
-                    // 若非主动 stopOutput 触发（如超时或错误），向板子补发 STOP 清空残留缓冲防下次 ACK 错位
+                    // 若非主动 stopOutput 触发（如超时或错误），向板子补发 STOP 并同步计入 stopEpoch/pendingStopAckCount
                     val currentGatt = gatt
                     val characteristic = cmdCharacteristic
                     if (ready && !isCancelled() && currentGatt != null && characteristic != null) {
-                        val stopId = cmdSeq.getAndIncrement()
-                        gattOpQueue.addLast(
-                            GattOp.WriteChar(currentGatt, characteristic, "\nSTOP\n".toByteArray(Charsets.UTF_8), stopId)
-                        )
+                        enqueueStopLocked(currentGatt, characteristic)
                         pumpNextGattOpLocked()
                     }
                 }
@@ -1210,7 +1317,7 @@ class BoardBleManager(private val context: Context) {
             entry = PendingAck(
                 deferred = CompletableDeferred(),
                 filter = { resp -> resp == "OK:PASTED" || resp.startsWith("ERR") },
-                epoch = stopEpoch
+                epoch = stopAckTracker.stopEpoch
             )
             pendingCommandAcks.addLast(entry)
 
@@ -1263,27 +1370,15 @@ class BoardBleManager(private val context: Context) {
                 if (!completedNormally) {
                     if (enqueuedCmdIds.isNotEmpty()) {
                         val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
-                        val kept = gattOpQueue.filterNot { op ->
-                            op is GattOp.WriteChar && op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
+                        removeQueuedWritesLocked { op ->
+                            op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
                         }
-                        gattOpQueue.clear()
-                        kept.forEach { gattOpQueue.addLast(it) }
                     }
                     // 瞬发粘贴超时/取消时向固件下发 \nSTOP\n 同步中止在途 PASTE_END，杜绝降级打字时触发“粘贴+打字”双倍上屏或滞后 ERR 串包
                     val currentGatt = gatt
                     val characteristic = cmdCharacteristic
                     if (ready && currentGatt != null && characteristic != null) {
-                        stopEpoch++
-                        pendingStopAckCount++
-                        val stopId = cmdSeq.getAndIncrement()
-                        gattOpQueue.addLast(
-                            GattOp.WriteChar(
-                                currentGatt,
-                                characteristic,
-                                "\nSTOP\n".toByteArray(Charsets.UTF_8),
-                                stopId
-                            )
-                        )
+                        enqueueStopLocked(currentGatt, characteristic)
                         pumpNextGattOpLocked()
                     }
                 }
@@ -1303,7 +1398,7 @@ class BoardBleManager(private val context: Context) {
                 error("外接键盘板未连接")
             }
             cancelAllPendingAcksLocked("Superseded")
-            entry = PendingAck(CompletableDeferred(), accept, epoch = stopEpoch)
+            entry = PendingAck(CompletableDeferred(), accept, epoch = stopAckTracker.stopEpoch)
             pendingCommandAcks.addLast(entry)
             dispatched = enqueueSingleCommandLocked(command)
             if (!dispatched) {
@@ -1552,7 +1647,7 @@ class BoardBleManager(private val context: Context) {
             handler.removeCallbacks(mtuFallbackRunnable)
             val shouldDiscover = synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
-                this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 20
+                this@BoardBleManager.mtu = if (status == BluetoothGatt.GATT_SUCCESS) mtu else 23
                 if (servicesDiscoveryStarted) {
                     false
                 } else {
@@ -1659,6 +1754,9 @@ class BoardBleManager(private val context: Context) {
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     writeErr = true
                     if (finished != null) {
+                        if (finished.isStopCommand) {
+                            stopAckTracker.onStopDispatchFailed()
+                        }
                         dropRemainingChunksOfCommandLocked(finished.cmdId)
                     }
                     failAllPendingAcksLocked(IllegalStateException("特征值写入失败 (GATT status=$status)"))
@@ -1745,12 +1843,15 @@ class BoardBleManager(private val context: Context) {
 
     private fun handleCharacteristicChanged(callbackGatt: BluetoothGatt, uuid: UUID, raw: ByteArray) {
         if (uuid == NOTIFY_CHAR_UUID) {
-            val data = raw.toString(Charsets.UTF_8)
-            if (data.isEmpty()) return
+            val rawData = raw.toString(Charsets.UTF_8)
+            if (rawData.isEmpty()) return
             var pendingKeyRollSync: Boolean? = null
             var logEntry: Triple<LogChannel, LogLevel, String>? = null
+            var resolvedData: String? = null
             val validConn = synchronized(gattLock) {
                 if (callbackGatt !== gatt) return@synchronized false
+                val data = debugAssembler.feed(rawData) ?: return@synchronized false
+                resolvedData = data
                 when {
                     data.startsWith("STATUS:USB=1") -> {
                         val changed = usbMounted != true
@@ -1876,13 +1977,13 @@ class BoardBleManager(private val context: Context) {
                     }
                 }
                 if (data == "OK:STOPPED") {
-                    if (pendingStopAckCount > 0) {
-                        pendingStopAckCount--
+                    if (stopAckTracker.onStoppedAckReceived()) {
+                        val curStopEpoch = stopAckTracker.stopEpoch
                         // 仅取消本次 STOP 之前入队的旧 ACK，保留急停后立即下发的配置恢复指令 ACK
                         val it = pendingCommandAcks.iterator()
                         while (it.hasNext()) {
                             val entry = it.next()
-                            if (entry.epoch < stopEpoch) {
+                            if (entry.epoch < curStopEpoch) {
                                 it.remove()
                                 entry.deferred.cancel(CancellationException("Board output stopped"))
                             }
@@ -1905,9 +2006,10 @@ class BoardBleManager(private val context: Context) {
                 true
             }
             if (!validConn) return
+            val finalData = resolvedData ?: return
             logEntry?.let { (ch, lv, msg) -> LogStore.append(ch, lv, msg) }
             pendingKeyRollSync?.let { scheduleConfigSync(keyRollingEnabled = it) }
-            dispatchData(data)
+            dispatchData(finalData)
         } else if (uuid == CLIPBOARD_CHAR_UUID) {
             val active = synchronized(gattLock) { callbackGatt === gatt }
             if (active && raw.isNotEmpty()) {

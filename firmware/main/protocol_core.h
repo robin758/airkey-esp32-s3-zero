@@ -56,6 +56,9 @@ bool airkey_contains_stop_command(const uint8_t *data, size_t len);
 /** 判定 BLE 单个写包是否应触发快速急停：显式以 \n/\r 开头或当前处于行首时才匹配 STOP，杜绝长文/Base64 分包误触 */
 bool airkey_is_ble_stop_packet(const uint8_t *data, size_t len, bool at_line_start);
 void airkey_trim_trailing_spaces(char *s);
+/** 将 DBG: 正文按不超 max_body_len 字节无损切片（尽量在空格后截断，拼接后字节级还原原文），返回本次消耗字节数（0 表示结束） */
+size_t airkey_debug_next_chunk(const char *body, size_t offset, size_t max_body_len,
+                               char *out, size_t out_cap);
 
 #ifdef __cplusplus
 }

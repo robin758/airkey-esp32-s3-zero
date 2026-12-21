@@ -56,23 +56,35 @@ static inline void led_wake_task(void)
 void airkey_rgb_led_mark_activity(void)
 {
     TickType_t now = xTaskGetTickCount();
+    bool need_wake = false;
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    if (s_idle_sleeping || !s_typing_led_active) {
+        need_wake = true;
+    }
     s_idle_sleeping = false;
     portEXIT_CRITICAL(&s_led_spinlock);
-    led_wake_task();
+    if (need_wake) {
+        led_wake_task();
+    }
 }
 
 void airkey_rgb_led_mark_typing(uint32_t duration_ms)
 {
     TickType_t now = xTaskGetTickCount();
+    bool need_wake = false;
     portENTER_CRITICAL(&s_led_spinlock);
     s_last_activity_tick = now;
+    if (s_idle_sleeping || !s_typing_led_active) {
+        need_wake = true;
+    }
     s_idle_sleeping = false;
     s_typing_led_until = now + pdMS_TO_TICKS(duration_ms);
     s_typing_led_active = true;
     portEXIT_CRITICAL(&s_led_spinlock);
-    led_wake_task();
+    if (need_wake) {
+        led_wake_task();
+    }
 }
 
 void airkey_rgb_led_mark_stop(uint32_t duration_ms)
@@ -150,7 +162,6 @@ static void led_status_task(void *arg)
 {
     (void)arg;
     uint8_t last_r = 255, last_g = 255, last_b = 255;
-    uint32_t phase = 0;
 
     while (1) {
         if (s_led_strip) {
@@ -165,6 +176,10 @@ static void led_status_task(void *arg)
             bool idle_sleeping = false;
             TickType_t last_act = 0;
             TickType_t now = xTaskGetTickCount();
+            /* 按真实 100ms 墙钟节奏计算闪烁相位，彻底避免高频事件唤醒造成 RMT 刷新风暴 */
+            TickType_t phase_ticks = pdMS_TO_TICKS(100u);
+            if (phase_ticks == 0u) phase_ticks = 1u;
+            uint32_t phase = (uint32_t)(now / phase_ticks);
 
             portENTER_CRITICAL(&s_led_spinlock);
             last_act = s_last_activity_tick;
@@ -199,7 +214,7 @@ static void led_status_task(void *arg)
             }
             portEXIT_CRITICAL(&s_led_spinlock);
 
-            uint32_t next_delay_ms = 100u;
+            TickType_t wait_ticks = pdMS_TO_TICKS(100u);
             if (stop_flash) {
                 if ((phase & 1u) == 0) r = hi;
             } else if (err_flash) {
@@ -223,11 +238,11 @@ static void led_status_task(void *arg)
                     if ((phase & 1u) == 0) g = hi;
                 } else if (idle_sleeping) {
                     r = 0; g = 0; b = 0;
-                    next_delay_ms = 500u;
+                    wait_ticks = portMAX_DELAY;
                 } else if (s_hooks.is_ble_connected && s_hooks.is_ble_connected()) {
                     g = mid / 2u;
                     b = hi;
-                    next_delay_ms = 500u;
+                    wait_ticks = pdMS_TO_TICKS(500u);
                 } else if (s_hooks.is_usb_mounted && s_hooks.is_usb_mounted()) {
                     if ((phase % 12u) < 4u) { r = hi; g = mid; }
                 } else {
@@ -242,11 +257,9 @@ static void led_status_task(void *arg)
                 last_g = g;
                 last_b = b;
             }
-            phase++;
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(next_delay_ms));
+            ulTaskNotifyTake(pdTRUE, wait_ticks);
             continue;
         }
-        phase++;
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
     }
 }
