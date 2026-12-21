@@ -225,8 +225,7 @@ internal object BleStatusLineParser {
         )
         data.startsWith("STATUS:PASTE=0") -> BleStatusNotice.PasteState(
             ready = false,
-            os = null,
-            helperV2 = false
+            os = null
         )
         data.startsWith("DBG:") -> parseDebugLine(data)
         data == "OK:STOPPED" -> BleStatusNotice.StoppedAck
