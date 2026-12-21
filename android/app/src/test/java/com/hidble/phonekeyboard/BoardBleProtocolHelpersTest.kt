@@ -239,6 +239,6 @@ class BoardBleProtocolHelpersTest {
             silentReconnecting = false
         )
         assertEquals(com.hidble.phonekeyboard.ui.expressive.StatusTone.SUCCESS, pasteMac.tone)
-        assertTrue(pasteMac.text.contains("macOS"))
+        assertTrue(pasteMac.message.contains("macOS"))
     }
 }
