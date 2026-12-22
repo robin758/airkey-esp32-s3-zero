@@ -30,22 +30,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.FileUpload
-import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -181,7 +165,7 @@ fun TemplateLibraryScreen(
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -210,7 +194,7 @@ fun TemplateLibraryScreen(
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Rounded.FileUpload, contentDescription = "导入 JSON", modifier = Modifier.size(18.dp))
+                    Icon(AirkeyIcons.FileUpload, contentDescription = "导入 JSON", modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(6.dp))
                 FilledTonalIconButton(
@@ -218,7 +202,7 @@ fun TemplateLibraryScreen(
                     shapes = IconButtonDefaults.shapes(),
                     modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Rounded.FileDownload, contentDescription = "导出 JSON", modifier = Modifier.size(18.dp))
+                    Icon(AirkeyIcons.FileDownload, contentDescription = "导出 JSON", modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -463,7 +447,7 @@ fun TemplateLibraryScreen(
                                 }
                                 SmallPillAction(
                                     label = "模板块",
-                                    icon = Icons.Rounded.Add,
+                                    icon = AirkeyIcons.Add,
                                     onClick = { onRequestAddBlockTemplate(currentDept, currentDisease, currentCategory) }
                                 )
                             }
@@ -514,14 +498,14 @@ fun TemplateLibraryScreen(
                             ) {
                                 OrionActionButton(
                                     text = "导入 JSON",
-                                    icon = Icons.Rounded.FileUpload,
+                                    icon = AirkeyIcons.FileUpload,
                                     tonal = true,
                                     onClick = onImportTemplatesJson,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OrionActionButton(
                                     text = "导出 JSON",
-                                    icon = Icons.Rounded.FileDownload,
+                                    icon = AirkeyIcons.FileDownload,
                                     tonal = true,
                                     onClick = onExportTemplatesJson,
                                     modifier = Modifier.weight(1f)
@@ -545,7 +529,7 @@ fun TemplateLibraryScreen(
                         ) {
                             OrionActionButton(
                                 text = if (chosenBlocks.size <= 1) "套用并开始录入" else "套用选中的 ${chosenBlocks.size} 个模块",
-                                icon = Icons.Rounded.AutoAwesome,
+                                icon = AirkeyIcons.AutoAwesome,
                                 enabled = chosenBlocks.isNotEmpty(),
                                 onClick = { onApplyTemplates(currentCategory.title, chosenBlocks) },
                                 modifier = Modifier.fillMaxWidth()
@@ -621,7 +605,7 @@ fun TemplateLibraryScreen(
                     Spacer(Modifier.weight(1f, fill = false))
                     OrionActionButton(
                         text = "创建空白块并录入",
-                        icon = Icons.Rounded.Add,
+                        icon = AirkeyIcons.Add,
                         enabled = blankTitle.trim().isNotEmpty(),
                         onClick = { onCreateBlankBlock(blankTitle.trim(), blankStage) },
                         modifier = Modifier.fillMaxWidth()
@@ -693,7 +677,7 @@ private fun TemplateBlockItemCard(
     ) {
         if (!managementOnly) {
             Icon(
-                imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                imageVector = if (checked) AirkeyIcons.CheckBox else AirkeyIcons.CheckBoxOutlineBlank,
                 contentDescription = null,
                 tint = if (checked) cs.primary else cs.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -769,7 +753,7 @@ private fun TemplateBlockItemCard(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Edit,
+                imageVector = AirkeyIcons.Edit,
                 contentDescription = "编辑模板内容",
                 tint = cs.primary,
                 modifier = Modifier.size(16.dp)
@@ -811,7 +795,7 @@ private fun SectionActionHeader(
                     .clickable(onClick = onRename),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                Icon(AirkeyIcons.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
             }
         }
         if (canDelete) {
@@ -823,10 +807,10 @@ private fun SectionActionHeader(
                     .clickable(onClick = onDelete),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+                Icon(AirkeyIcons.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
             }
         }
-        SmallPillAction(label = addLabel, icon = Icons.Rounded.Add, onClick = onAdd)
+        SmallPillAction(label = addLabel, icon = AirkeyIcons.Add, onClick = onAdd)
     }
 }
 
@@ -891,7 +875,7 @@ fun DepartmentEditSheet(
                 } else {
                     "修改当前科室显示名称，不影响其下已存模板"
                 },
-                icon = Icons.Rounded.Description,
+                icon = AirkeyIcons.Description,
                 accent = cs.primary
             )
             Column(
@@ -943,7 +927,7 @@ fun DepartmentEditSheet(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.ContentCopy, null, tint = if (active) cs.onPrimaryContainer else cs.primary, modifier = Modifier.size(13.dp))
+                                    Icon(AirkeyIcons.ContentCopy, null, tint = if (active) cs.onPrimaryContainer else cs.primary, modifier = Modifier.size(13.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = "复制「${src.name}」模板",
@@ -959,7 +943,7 @@ fun DepartmentEditSheet(
                 }
                 OrionActionButton(
                     text = if (editingDept == null) "创建科室" else "保存名称",
-                    icon = Icons.Rounded.Save,
+                    icon = AirkeyIcons.Save,
                     enabled = name.trim().isNotEmpty(),
                     onClick = {
                         if (editingDept == null) onConfirmCreate(name.trim(), cloneSourceId)
@@ -1015,7 +999,7 @@ fun DiseaseEditSheet(
                 } else {
                     "修改疾病谱显示名称"
                 },
-                icon = Icons.Rounded.AutoAwesome,
+                icon = AirkeyIcons.AutoAwesome,
                 accent = ExpressiveAccents.Teal
             )
             Column(
@@ -1105,7 +1089,7 @@ fun DiseaseEditSheet(
                 }
                 OrionActionButton(
                     text = if (editingDisease == null) "创建疾病谱模板" else "保存名称",
-                    icon = Icons.Rounded.Save,
+                    icon = AirkeyIcons.Save,
                     enabled = name.trim().isNotEmpty(),
                     onClick = {
                         if (editingDisease == null) {
@@ -1154,7 +1138,7 @@ fun CreateDocCategorySheet(
             OrionSheetHeader(
                 title = if (editingCategory == null) "新增病历文书分类" else "重命名病历文书分类",
                 subtitle = "$deptName · $diseaseName",
-                icon = Icons.Rounded.EditNote,
+                icon = AirkeyIcons.EditNote,
                 accent = cs.primary
             )
             Column(
@@ -1209,7 +1193,7 @@ fun CreateDocCategorySheet(
                 }
                 OrionActionButton(
                     text = if (editingCategory == null) "创建文书分类" else "保存修改",
-                    icon = if (editingCategory == null) Icons.Rounded.Add else Icons.Rounded.Save,
+                    icon = if (editingCategory == null) AirkeyIcons.Add else AirkeyIcons.Save,
                     enabled = title.trim().isNotEmpty(),
                     onClick = { onConfirm(title.trim(), deadlineHint.trim(), stage) },
                     modifier = Modifier.fillMaxWidth()
@@ -1273,7 +1257,7 @@ fun EditBlockTemplateSheet(
             OrionSheetHeader(
                 title = if (editingBlock == null) "新增模板块" else "编辑模板块",
                 subtitle = "所属文书分类：$categoryTitle",
-                icon = Icons.Rounded.EditNote,
+                icon = AirkeyIcons.EditNote,
                 accent = cs.primary
             )
             Column(
@@ -1379,7 +1363,7 @@ fun EditBlockTemplateSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = AirkeyIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = if (hasCustomAiBinding) cs.primary else cs.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
@@ -1398,7 +1382,7 @@ fun EditBlockTemplateSheet(
                                 )
                             }
                             Icon(
-                                imageVector = if (aiBindingExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                imageVector = if (aiBindingExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                 contentDescription = if (aiBindingExpanded) "收起" else "展开",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -1460,7 +1444,7 @@ fun EditBlockTemplateSheet(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Icon(
-                                                    imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                                    imageVector = if (checked) AirkeyIcons.CheckBox else AirkeyIcons.CheckBoxOutlineBlank,
                                                     contentDescription = null,
                                                     tint = if (checked) cs.primary else cs.onSurfaceVariant,
                                                     modifier = Modifier.size(15.dp)
@@ -1507,7 +1491,7 @@ fun EditBlockTemplateSheet(
                     if (onDelete != null) {
                         OrionActionButton(
                             text = "删除",
-                            icon = Icons.Rounded.DeleteOutline,
+                            icon = AirkeyIcons.DeleteOutline,
                             onClick = onDelete,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = cs.errorContainer,
@@ -1518,7 +1502,7 @@ fun EditBlockTemplateSheet(
                     }
                     OrionActionButton(
                         text = if (editingBlock == null) "添加到模板库" else "保存修改",
-                        icon = Icons.Rounded.Save,
+                        icon = AirkeyIcons.Save,
                         enabled = title.trim().isNotEmpty(),
                         onClick = {
                             onSave(

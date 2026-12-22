@@ -1,0 +1,136 @@
+$ErrorActionPreference = "Stop"
+
+# Unified Windows verification suite for single-source ultra-slim scripts in tools/windows/
+# plus Deploy-V3 Base44/Deflate bootstrap extraction & live blank-cmd simulation.
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$verJson = Get-Content -LiteralPath (Join-Path $root "version.json") -Raw | ConvertFrom-Json
+$wantVer = [string]$verJson.version
+
+# 1. Verify --version CLI output on both Windows scripts
+$clipVer = (& cmd /c "`"$root\tools\windows\Airkey_Clipboard_Win.bat`" --version").Trim()
+if ($clipVer -notlike "*v$wantVer*Clip-V*") { throw "Unexpected Clip --version: $clipVer" }
+$hookVer = (& cmd /c "`"$root\tools\windows\Airkey_Hook_Win.bat`" --version").Trim()
+if ($hookVer -notlike "*v$wantVer*Hook-V*") { throw "Unexpected Hook --version: $hookVer" }
+Write-Host "[OK] Windows --version: $clipVer | $hookVer"
+
+# 2. Extract Deploy-V3 Base44 bootstraps and verify byte-for-byte against tools/windows/
+$tmpDir = Join-Path $env:TEMP ("ak_test_" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $tmpDir | Out-Null
+try {
+  foreach ($pair in @(
+    @("Deploy_Airkey_Win.bat", "Airkey_Clipboard_Win.bat"),
+    @("Deploy_Airkey_Hook_Win.bat", "Airkey_Hook_Win.bat")
+  )) {
+    $bootDst = Join-Path $tmpDir $pair[0]
+    Copy-Item (Join-Path $root "android\app\src\main\assets\pc_scripts\$($pair[0])") $bootDst
+    & cmd /c "call `"$bootDst`" --extract-only"
+    if ($LASTEXITCODE -ne 0) { throw "Bootstrap extract failed: $($pair[0])" }
+    $got = [IO.File]::ReadAllBytes((Join-Path $tmpDir $pair[1]))
+    $exp = [IO.File]::ReadAllBytes((Join-Path $root "tools\windows\$($pair[1])"))
+    if ($got.Length -ne $exp.Length) { throw "Length mismatch for $($pair[1])" }
+    for ($i = 0; $i -lt $got.Length; $i++) { if ($got[$i] -ne $exp[$i]) { throw "Byte mismatch at $i for $($pair[1])" } }
+  }
+  Write-Host "[OK] Deploy-V3 Base44 Windows extract-only matched tools/windows/ byte-for-byte!"
+
+  # 3. Live blank-cmd auto-deploy simulation extracted directly from OutputSessionController.kt
+  $fakeHome = Join-Path $tmpDir "fakehome"
+  New-Item -ItemType Directory -Path $fakeHome | Out-Null
+  foreach ($pair in @(
+    @("Deploy_Airkey_Win.bat", "Airkey_Clipboard_Win.bat"),
+    @("Deploy_Airkey_Hook_Win.bat", "Airkey_Hook_Win.bat")
+  )) {
+    $s1 = Join-Path $tmpDir "s1.cmd"
+    $s2 = Join-Path $tmpDir "s2.txt"
+    & python (Join-Path $root "scripts\extract_autodeploy_from_android.py") `
+      --win-boot (Join-Path $root "android\app\src\main\assets\pc_scripts\$($pair[0])") `
+      --restored-name $pair[1] --out-stage1 $s1 --out-stage2 $s2
+    if ($LASTEXITCODE -ne 0) { throw "extract_autodeploy failed for $($pair[0])" }
+    $s1Text = (Get-Content -LiteralPath $s1 -Raw) -replace "Start-Process explorer \('/select,'\+\[char\]34\+\`$env:O\+\[char\]34\)", "Write-Host 'NO_EXPLORER'"
+    [IO.File]::WriteAllText($s1, $s1Text, [System.Text.Encoding]::ASCII)
+    $oldHome = $env:USERPROFILE
+    $env:USERPROFILE = $fakeHome
+    try {
+      & cmd /c "call `"$s1`" < `"$s2`""
+      if ($LASTEXITCODE -ne 0) { throw "Live blank-cmd failed for $($pair[1])" }
+    } finally { $env:USERPROFILE = $oldHome }
+    $got = [IO.File]::ReadAllBytes((Join-Path $fakeHome "Downloads\$($pair[1])"))
+    $exp = [IO.File]::ReadAllBytes((Join-Path $root "tools\windows\$($pair[1])"))
+    if ($got.Length -ne $exp.Length) { throw "Live cmd length mismatch for $($pair[1])" }
+    for ($i = 0; $i -lt $got.Length; $i++) { if ($got[$i] -ne $exp[$i]) { throw "Live cmd byte mismatch at $i for $($pair[1])" } }
+  }
+  Write-Host "[OK] Live blank-cmd Base44 auto-deploy verified byte-for-byte!"
+
+  # 4. Compile & runtime-test Airkey_Clipboard_Win.bat C# core
+  $clipRaw = Get-Content -LiteralPath (Join-Path $root "tools\windows\Airkey_Clipboard_Win.bat") -Raw -Encoding UTF8
+  $clipPs = ($clipRaw -split ('###A' + 'KC###'), 2)[1]
+  $clipCs = [regex]::Match($clipPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
+  Add-Type -TypeDefinition $clipCs -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
+  if ([AKC.H]::VER -ne $wantVer) { throw "AKC.H.VER mismatch" }
+  if ([AKC.H]::Crc([Text.Encoding]::ASCII.GetBytes("123456789")) -ne 0x29B1) { throw "AKC CRC mismatch" }
+  $v2plain = [Text.Encoding]::UTF8.GetBytes(("Patient BP 120/80 SpO2 98% `n" * 3000))
+  $v2wire = [AKC.H]::Def($v2plain)
+  $v2crc = [AKC.H]::Crc($v2wire)
+  $asm = New-Object AKC.A
+  [byte]$oid = 0; [byte]$oflg = 0; [IntPtr]$ohw = [IntPtr]::Zero; [byte[]]$oraw = $null
+  $sf = New-Object byte[] 64; $sf[0] = 0xCC; $sf[1] = 1; $sf[2] = 7; $sf[3] = 3
+  $sf[4] = [byte]($v2wire.Length -band 255); $sf[5] = [byte](($v2wire.Length -shr 8) -band 255); $sf[6] = [byte](($v2wire.Length -shr 16) -band 255); $sf[7] = [byte](($v2wire.Length -shr 24) -band 255)
+  if ($asm.Feed($sf, [ref]$oid, [ref]$oflg, [ref]$ohw, [ref]$oraw) -ne 0) { throw "V2 start failed" }
+  [uint16]$sq = 0
+  for ($off = 0; $off -lt $v2wire.Length; $off += 58) {
+    $n = [Math]::Min(58, $v2wire.Length - $off)
+    $df = New-Object byte[] 64; $df[0] = 0xCC; $df[1] = 2; $df[2] = 7; $df[3] = [byte]$n; $df[4] = [byte]($sq -band 255); $df[5] = [byte](($sq -shr 8) -band 255)
+    [Array]::Copy($v2wire, $off, $df, 6, $n)
+    if ($asm.Feed($df, [ref]$oid, [ref]$oflg, [ref]$ohw, [ref]$oraw) -ne 0) { throw "V2 data failed" }
+    $sq++
+  }
+  $ef = New-Object byte[] 64; $ef[0] = 0xCC; $ef[1] = 3; $ef[2] = 7; $ef[3] = 3; $ef[4] = [byte]($v2crc -band 255); $ef[5] = [byte](($v2crc -shr 8) -band 255)
+  if ($asm.Feed($ef, [ref]$oid, [ref]$oflg, [ref]$ohw, [ref]$oraw) -ne 10 -or $null -eq $oraw -or $oraw.Length -ne $v2plain.Length) { throw "V2 end failed" }
+  $bomb = [AKC.H]::Def((New-Object byte[] (420 * 1024)))
+  $blocked = $false; try { [void][AKC.H]::Inf($bomb, [AKC.H]::MP) } catch { $blocked = $true }
+  if (-not $blocked) { throw "AKC ZipBomb not rejected" }
+  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb!"
+
+  # 5. Compile & runtime-test Airkey_Hook_Win.bat C# core
+  $hookRaw = Get-Content -LiteralPath (Join-Path $root "tools\windows\Airkey_Hook_Win.bat") -Raw -Encoding UTF8
+  $hookPs = ($hookRaw -split ('###A' + 'KH###'), 2)[1]
+  $hookCs = [regex]::Match($hookPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
+  Add-Type -TypeDefinition $hookCs -ReferencedAssemblies @("System.Windows.Forms", "System.Drawing")
+  if ([AKH.C]::VER -ne $wantVer) { throw "AKH.C.VER mismatch" }
+  $expSz = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
+  if ([AKH.I]::Sz() -ne $expSz) { throw "AKH INPUT size mismatch" }
+  if ([AKH.C]::Crc([Text.Encoding]::ASCII.GetBytes("123456789"), 0, 9) -ne 0x29B1) { throw "AKH CRC mismatch" }
+  $txtPlain = ([char]0x60A3) + ([char]0x8005) + "62; SpO" + ([char]0x2082) + " 98%, kg/m" + ([char]0x00B2) + "`nLine1`tTab`nEmoji" + [char]::ConvertFromUtf32(0x1F600) + "!"
+  $txtComp = ($txtPlain + " CRP 18.6mg/L`n") * 25
+  foreach ($tc in @(@{ T = $txtPlain; C = $false }, @{ T = $txtComp; C = $true })) {
+    $tu8 = [Text.Encoding]::UTF8.GetBytes($tc.T)
+    if ($tc.C) { $df = [AKH.C]::Def($tu8); $body = New-Object byte[] (1 + $df.Length); $body[0] = 0xFE; [Array]::Copy($df, 0, $body, 1, $df.Length) } else { $body = $tu8 }
+    $tcrc = [AKH.C]::Crc($body, 0, $body.Length)
+    $full = New-Object byte[] ($body.Length + 2); [Array]::Copy($body, 0, $full, 0, $body.Length); $full[$body.Length] = [byte](($tcrc -shr 8) -band 255); $full[$body.Length + 1] = [byte]($tcrc -band 255)
+    $fsm = New-Object AKH.F; [byte[]]$comp = $null
+    if (-not $fsm.K(0x82, 100, [ref]$comp)) { throw "F19 not swallowed" }
+    $t = 101
+    for ($i = 0; $i -lt $full.Length; $i++) {
+      $bv = [int]$full[$i]; $hi = ($bv -shr 4) -band 15; $lo = $bv -band 15
+      $vkHi = [uint32](0x41 + $hi); $vkLo = if ($lo -lt 10) { [uint32](0x51 + $lo) } else { [uint32](0x32 + ($lo - 10)) }
+      $pair = if (($i % 2) -eq 0) { @($vkHi, $vkLo) } else { @($vkLo, $vkHi) }
+      foreach ($vk in $pair) { if (-not $fsm.K($vk, $t, [ref]$comp)) { throw "chord key not swallowed" }; $t += 1 }
+    }
+    if (-not $fsm.K(0x83, $t, [ref]$comp) -or $null -eq $comp -or $comp.Length -ne $full.Length) { throw "F20 failed" }
+    $dec = $null; if (-not [AKH.C]::Dec($comp, [ref]$dec) -or $dec -ne $tc.T) { throw "AKH V3 decode mismatch" }
+  }
+  $bDef = [AKH.C]::Def((New-Object byte[] (70 * 1024)))
+  $bBody = New-Object byte[] (1 + $bDef.Length); $bBody[0] = 0xFE; [Array]::Copy($bDef, 0, $bBody, 1, $bDef.Length)
+  $bCrc = [AKH.C]::Crc($bBody, 0, $bBody.Length)
+  $bFrm = New-Object byte[] ($bBody.Length + 2); [Array]::Copy($bBody, 0, $bFrm, 0, $bBody.Length); $bFrm[$bBody.Length] = [byte](($bCrc -shr 8) -band 255); $bFrm[$bBody.Length + 1] = [byte]($bCrc -band 255)
+  $decBomb = $null; if ([AKH.C]::Dec($bFrm, [ref]$decBomb)) { throw "AKH ZipBomb not rejected" }
+  $fsm2 = New-Object AKH.F; [byte[]]$comp2 = $null
+  [void]$fsm2.K(0x82, 500, [ref]$comp2); [void]$fsm2.K(0x41, 501, [ref]$comp2); [void]$fsm2.K(0x42, 502, [ref]$comp2)
+  if (-not $fsm2.K(0x83, 503, [ref]$comp2) -or $null -eq $comp2 -or $comp2.Length -ne 0) { throw "Fault frame isolation failed" }
+  [void]$fsm2.K(0x82, 1000, [ref]$comp2); if ($fsm2.K(0x1B, 1010, [ref]$comp2) -or $fsm2.Rx) { throw "ESC failed" }
+  [void]$fsm2.K(0x82, 2000, [ref]$comp2); if ($fsm2.K(0x41, 4000, [ref]$comp2) -or $fsm2.Rx) { throw "Timeout failed" }
+  if ([AKH.I]::Nc("a`nb`r`nc`rd") -ne "a`r`nb`r`nc`r`nd") { throw "AKH Nc mismatch" }
+  Write-Host "[OK] Airkey_Hook_Win.bat compiled & passed INPUT=${expSz}B, V3 2-Key chord, Deflate, ZipBomb & safety valves!"
+} finally {
+  Remove-Item -LiteralPath $tmpDir -Recurse -Force -EA SilentlyContinue
+}

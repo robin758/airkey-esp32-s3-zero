@@ -29,6 +29,7 @@
 #include "host/ble_gatt.h"
 #include "os/os_mbuf.h"
 
+#include "airkey_version.h"
 #include "protocol_core.h"
 #include "rgb_led.h"
 

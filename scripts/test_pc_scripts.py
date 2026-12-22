@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""
+Unified verification suite for Airkey PC scripts (single ultra-slim source in tools/),
+Deploy-V3 Base44 offline assets, live Heredoc simulation, and optional macOS ctypes smoke.
+
+Run cross-platform checks on Linux/macOS:
+  python3 scripts/test_pc_scripts.py
+Run with macOS CoreGraphics/IOKit/Carbon ctypes smoke (on macOS):
+  python3 scripts/test_pc_scripts.py --macos-native
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import zlib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def deflate_raw(data: bytes) -> bytes:
+    c = zlib.compressobj(6, zlib.DEFLATED, -15)
+    return c.compress(data) + c.flush()
+
+
+def encode_hook_v3_frame(text: str, crc16_fn, compress: bool) -> bytes:
+    raw = text.encode("utf-8")
+    body = (bytes([0xFE]) + deflate_raw(raw)) if compress else raw
+    crc = crc16_fn(body)
+    return body + bytes([(crc >> 8) & 0xFF, crc & 0xFF])
+
+
+def test_mac_clipboard_logic(native: bool) -> None:
+    p = ROOT / "tools" / "macos" / "Airkey_Clipboard_Mac.command"
+    src = p.read_text("utf-8").split("\n###AKCM###\n", 1)[1]
+    ns = {"__name__": "test"}
+    exec(compile(src, str(p), "exec"), ns)
+
+    assert ns["crc16"](b"123456789") == 0x29B1
+    sample = ("患者男，BP 120/80 mmHg，SpO₂ 98%。\n" * 6).encode("utf-8")
+    crc = ns["crc16"](sample)
+    asm = ns["PA"]()
+    sf = bytearray(64)
+    sf[0], sf[1], sf[2], sf[3], sf[4], sf[5] = 0xCC, 1, 9, 1, len(sample) & 255, len(sample) >> 8
+    assert asm.feed(bytes(sf)) is None
+    for sq, off in enumerate(range(0, len(sample), 58)):
+        ch = sample[off : off + 58]
+        df = bytearray(64)
+        df[0], df[1], df[2], df[3], df[4], df[5] = 0xCC, 2, 9, len(ch), sq & 255, sq >> 8
+        df[6 : 6 + len(ch)] = ch
+        assert asm.feed(bytes(df)) is None
+    ef = bytearray(64)
+    ef[0], ef[1], ef[2], ef[3], ef[4], ef[5] = 0xCC, 3, 9, 1, crc & 255, crc >> 8
+    ev = asm.feed(bytes(ef))
+    assert ev is not None and ev[0] == "OK" and ev[1] == 9 and ev[2][0] == sample
+
+    # V2 Deflate (>64 KiB plain) + 384 KiB ZipBomb guard
+    v2p = ("患者男，BP 120/80 mmHg，SpO₂ 98%。\n" * 2000).encode("utf-8")
+    v2w = ns["dfz"](v2p)
+    v2c = ns["crc16"](v2w)
+    sf2 = bytearray(64)
+    sf2[0], sf2[1], sf2[2], sf2[3] = 0xCC, 1, 10, 3
+    sf2[4], sf2[5], sf2[6], sf2[7] = (
+        len(v2w) & 255,
+        (len(v2w) >> 8) & 255,
+        (len(v2w) >> 16) & 255,
+        (len(v2w) >> 24) & 255,
+    )
+    assert asm.feed(bytes(sf2)) is None
+    for sq, off in enumerate(range(0, len(v2w), 58)):
+        ch = v2w[off : off + 58]
+        df = bytearray(64)
+        df[0], df[1], df[2], df[3], df[4], df[5] = 0xCC, 2, 10, len(ch), sq & 255, sq >> 8
+        df[6 : 6 + len(ch)] = ch
+        assert asm.feed(bytes(df)) is None
+    ef2 = bytearray(64)
+    ef2[0], ef2[1], ef2[2], ef2[3], ef2[4], ef2[5] = 0xCC, 3, 10, 3, v2c & 255, v2c >> 8
+    ev2 = asm.feed(bytes(ef2))
+    assert ev2 is not None and ev2[0] == "OK" and ev2[1] == 10 and ev2[2][0] == v2p
+
+    bomb = ns["dfz"](b"0" * (420 * 1024))
+    try:
+        ns["ifz"](bomb)
+        raise AssertionError("Clip V2 ZipBomb not rejected")
+    except ValueError:
+        pass
+
+    if native:
+        out = subprocess.check_output([str(p), "--version"], text=True).strip()
+        assert ns["VER"] in out and ns["PT"] in out, f"Unexpected --version: {out}"
+        assert ns["fpid"]() >= 0
+        assert ns["IO"]().i.IOHIDManagerCreate is not None
+        hk = ns["HK"]()
+        if hk.open():
+            assert hk.poll() is False
+            hk.close()
+            assert hk.on is False
+    print(f"[OK] Airkey_Clipboard_Mac.command logic tests passed (native={native})")
+
+
+def test_mac_hook_logic(native: bool) -> None:
+    p = ROOT / "tools" / "macos" / "Airkey_Hook_Mac.command"
+    src = p.read_text("utf-8").split("\n###AKHM###\n", 1)[1]
+    hns = {"__name__": "test"}
+    exec(compile(src, str(p), "exec"), hns)
+
+    assert hns["crc16"](b"123456789") == 0x29B1
+    assert len(hns["KM"]) == 32 and set(hns["KM"].values()) == set(range(32))
+
+    txt_plain = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。\n第一行\tTab对齐\nEmoji😀测试!"
+    txt_comp = (txt_plain + " CRP 18.6mg/L\n") * 25
+    inv = {v: k for k, v in hns["KM"].items()}
+
+    for txt, use_comp in ((txt_plain, False), (txt_comp, True)):
+        raw_frame = encode_hook_v3_frame(txt, hns["crc16"], compress=use_comp)
+        fsm = hns["FSM"]()
+        t = 10.0
+        sw, comp = fsm.key(0x50, t)
+        assert sw and comp is None
+        for idx, b in enumerate(raw_frame):
+            hi_kc, lo_kc = inv[(b >> 4) & 0x0F], inv[16 + (b & 0x0F)]
+            for kc in ((hi_kc, lo_kc) if idx % 2 == 0 else (lo_kc, hi_kc)):
+                t += 0.001
+                sw, comp = fsm.key(kc, t)
+                assert sw and comp is None
+        sw, comp = fsm.key(0x5A, t + 0.001)
+        assert sw and comp == raw_frame
+        assert hns["dec"](comp) == txt
+
+    # 64 KiB ZipBomb rejection
+    bomb_body = bytes([0xFE]) + deflate_raw(b"A" * 70000)
+    bcrc = hns["crc16"](bomb_body)
+    assert hns["dec"](bomb_body + bytes([(bcrc >> 8) & 0xFF, bcrc & 0xFF])) is None
+
+    # Fault frame isolation (two hi keys in a row -> swallow until F20 -> emit empty drop marker)
+    fsm = hns["FSM"]()
+    sw, _ = fsm.key(0x50, 50.0); assert sw
+    sw, _ = fsm.key(inv[0], 50.001); assert sw
+    sw, _ = fsm.key(inv[1], 50.002); assert sw
+    sw, comp = fsm.key(0x5A, 50.003); assert sw and comp == b""
+
+    # Esc & 1.5s timeout safety valves
+    sw, _ = fsm.key(0x50, 100.0); assert sw and fsm.rx
+    sw, _ = fsm.key(0x35, 100.1); assert not sw and not fsm.rx
+    sw, _ = fsm.key(0x50, 200.0); assert sw and fsm.rx
+    sw, _ = fsm.key(0x00, 202.0); assert not sw and not fsm.rx
+
+    # UTF-16 surrogate-safe chunking (<=20 units)
+    eh = "中" * 19 + "😀" + "文" * 10
+    cks = hns["u16_chunks"](eh)
+    assert len(cks[0]) == 19 and len(cks[1]) == 12
+
+    if native:
+        out = subprocess.check_output([str(p), "--version"], text=True).strip()
+        assert hns["VER"] in out and hns["PT"] in out, f"Unexpected --version: {out}"
+        nt = hns["Native"]()
+        sr = nt.src()
+        if sr:
+            nt.c.CFRelease(sr)
+    print(f"[OK] Airkey_Hook_Mac.command V3 tests passed (native={native})")
+
+
+def test_assets_and_heredoc() -> None:
+    win_boots = [
+        ROOT / "android/app/src/main/assets/pc_scripts/Deploy_Airkey_Win.bat",
+        ROOT / "android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat",
+    ]
+    mac_boots = [
+        ROOT / "android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command",
+        ROOT / "android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Mac.command",
+    ]
+    for p in win_boots:
+        raw = p.read_bytes()
+        assert raw.isascii(), f"{p} not ASCII"
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must be CRLF"
+    for p in mac_boots:
+        assert p.read_bytes().isascii(), f"{p} not ASCII"
+    for p in (
+        ROOT / "tools/windows/Airkey_Clipboard_Win.bat",
+        ROOT / "tools/windows/Airkey_Hook_Win.bat",
+    ):
+        raw = p.read_bytes()
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must be CRLF"
+
+    # Extract-only + live bash Heredoc from OutputSessionController.kt
+    with tempfile.TemporaryDirectory() as td:
+        tdp = pathlib.Path(td)
+        for boot, target in (
+            ("Deploy_Airkey_Mac.command", "Airkey_Clipboard_Mac.command"),
+            ("Deploy_Airkey_Hook_Mac.command", "Airkey_Hook_Mac.command"),
+        ):
+            src_boot = ROOT / "android/app/src/main/assets/pc_scripts" / boot
+            dst_boot = tdp / boot
+            dst_boot.write_bytes(src_boot.read_bytes())
+            os.chmod(dst_boot, 0o755)
+            subprocess.run([str(dst_boot), "--extract-only"], check=True)
+            assert (tdp / target).read_bytes() == (ROOT / "tools/macos" / target).read_bytes()
+
+            fake_home = tdp / ("home_" + target)
+            fake_home.mkdir()
+            heredoc = subprocess.check_output(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/extract_autodeploy_from_android.py"),
+                    "--mac-boot",
+                    str(src_boot),
+                    "--target-name",
+                    boot,
+                    "--final-name",
+                    target,
+                    "--headless",
+                ],
+                text=True,
+            )
+            env = dict(os.environ, HOME=str(fake_home))
+            subprocess.run(["bash", "-euo", "pipefail"], input=heredoc, text=True, env=env, check=True)
+            assert (fake_home / "Downloads" / target).read_bytes() == (ROOT / "tools/macos" / target).read_bytes()
+            assert not (fake_home / "Downloads" / boot).exists()
+    print("[OK] Deploy-V3 Base44/LZMA extract-only, live Heredoc & ASCII/CRLF invariants passed!")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--macos-native", action="store_true", help="Also verify macOS ctypes bindings")
+    args = ap.parse_args()
+    test_mac_clipboard_logic(args.macos_native)
+    test_mac_hook_logic(args.macos_native)
+    test_assets_and_heredoc()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

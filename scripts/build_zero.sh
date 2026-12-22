@@ -115,7 +115,8 @@ idf.py -C "$FIRMWARE_DIR" -B "$BUILD_PROFILE_DIR" \
   "-DENABLE_BIDIRECTIONAL_HID=$BIDIR_HID" \
   build
 
-OUT_NAME="ESP32-S3-Zero-${BIN_SUFFIX}-${PROFILE_NAME}-merged.bin"
+FW_VERSION="$(python3 -c "import json;print(json.load(open('$PROJECT_ROOT/version.json'))['version'])" 2>/dev/null || echo "dev")"
+OUT_NAME="Airkey-FW-v${FW_VERSION}-${BIN_SUFFIX}-${PROFILE_NAME}-merged.bin"
 OUT_BIN="$OUT_DIR/$OUT_NAME"
 echo "==> 合并完整烧录镜像到 $OUT_BIN"
 (

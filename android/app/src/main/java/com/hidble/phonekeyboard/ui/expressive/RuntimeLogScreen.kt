@@ -24,12 +24,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -120,7 +114,7 @@ fun RuntimeLogScreen(
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -143,7 +137,7 @@ fun RuntimeLogScreen(
                         },
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空日志")
+                        Icon(AirkeyIcons.DeleteSweep, contentDescription = "清空日志")
                     }
                 }
             }
@@ -188,7 +182,7 @@ fun RuntimeLogScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     OrionEmptyState(
-                        icon = Icons.Rounded.Article,
+                        icon = AirkeyIcons.Article,
                         title = if (entries.isEmpty()) "本次尚无连接日志" else "当前筛选下暂无记录",
                         body = if (entries.isEmpty()) {
                             "发起蓝牙连接、插拔 USB 或发送文字后，双链路事件与报错会自动记录在这里"
@@ -283,14 +277,14 @@ fun RuntimeLogScreen(
                 ) {
                     OrionActionButton(
                         text = "复制日志",
-                        icon = Icons.Rounded.ContentCopy,
+                        icon = AirkeyIcons.ContentCopy,
                         tonal = true,
                         onClick = onCopyLog,
                         modifier = Modifier.weight(1f)
                     )
                     OrionActionButton(
                         text = "导出 .txt",
-                        icon = Icons.Rounded.FileDownload,
+                        icon = AirkeyIcons.FileDownload,
                         onClick = onExportLog,
                         modifier = Modifier.weight(1.1f)
                     )

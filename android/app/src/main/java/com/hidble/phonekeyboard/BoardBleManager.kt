@@ -144,6 +144,7 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var supportsHookMode: Boolean? = null
     @Volatile private var supportsHookBinary = false
     @Volatile private var boardClipV2MaxWireBytes = 0
+    @Volatile private var firmwareVersion: String? = null
     @Volatile private var clipCapHandshakeSent = false
     @Volatile private var syncedSpeed: Int? = null
     @Volatile private var syncedUmod: Int? = null
@@ -242,7 +243,8 @@ class BoardBleManager(private val context: Context) {
             detectedHostOs = if (ready) detectedHostOs else null,
             supportsHookMode = if (ready) supportsHookMode else null,
             boardClipV2MaxWireBytes = if (ready) boardClipV2MaxWireBytes else 0,
-            pcHelperClipV2 = ready && pcPasteReady && pcHelperClipV2
+            pcHelperClipV2 = ready && pcPasteReady && pcHelperClipV2,
+            firmwareVersion = if (ready) firmwareVersion else null
         )
     }
 
@@ -849,6 +851,7 @@ class BoardBleManager(private val context: Context) {
         supportsHookMode = null
         supportsHookBinary = false
         boardClipV2MaxWireBytes = 0
+        firmwareVersion = null
         clipCapHandshakeSent = false
         syncedSpeed = null
         syncedUmod = null
@@ -1818,6 +1821,14 @@ class BoardBleManager(private val context: Context) {
                             }
                         }
                     }
+                    is BleStatusNotice.FirmwareVersion -> {
+                        val ver = notice.version.takeIf { it.isNotBlank() }
+                        if (ver != null && firmwareVersion != ver) {
+                            firmwareVersion = ver
+                            publishState()
+                            logEntry = Triple(LogChannel.PHONE_BOARD, LogLevel.OK, "硬件固件版本：v$ver")
+                        }
+                    }
                     is BleStatusNotice.Caps -> {
                         // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN / HOOK3 / HOOKB / CLIP2=128
                         if (notice.hasHook) {
@@ -1929,6 +1940,7 @@ class BoardBleManager(private val context: Context) {
                         if (notice.hasHookBinary) {
                             supportsHookBinary = true
                         }
+                        notice.firmwareVersion?.let { firmwareVersion = it }
                         publishState()
                         logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：${notice.raw}")
                     }

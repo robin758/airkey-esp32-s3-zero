@@ -530,7 +530,7 @@ static void handle_command(char *line)
         notify_status("ERR:PASTE_UNSUPPORTED");
 #endif
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[340];
+        char dbuf[384];
         const char *os_str = host_os_label(s_detected_host_os);
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = false;
@@ -539,7 +539,7 @@ static void handle_command(char *line)
         pc_helper_snapshot_ex(&p_on, &p_os, &p_v2);
         unsigned clip2_kb = (unsigned)((raw_hid_clip_max_wire_bytes() / 1024u) & 0xFFFFu);
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK3,HOOKB,CLIP2=%u pv2=%d hv2=%d sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK3,HOOKB,CLIP2=%u pv2=%d hv2=%d fw=%s sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
@@ -548,16 +548,16 @@ static void handle_command(char *line)
                  (int)s_clip_notify_en, (int)s_clip_indicate_en,
                  (int)p_on, (unsigned)(p_on ? p_os : 0u),
                  os_str, (unsigned)configTICK_RATE_HZ,
-                 clip2_kb, (int)s_phone_clip_v2, (int)p_v2, s_serial_str);
+                 clip2_kb, (int)s_phone_clip_v2, (int)p_v2, AIRKEY_FW_VERSION, s_serial_str);
 #else
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK3,HOOKB sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK3,HOOKB fw=%s sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
                  (int)s_caps_lock_known, (int)s_caps_lock_on,
                  (int)s_ascii_alt_in_gbk, (int)s_key_rolling,
-                 os_str, (unsigned)configTICK_RATE_HZ, s_serial_str);
+                 os_str, (unsigned)configTICK_RATE_HZ, AIRKEY_FW_VERSION, s_serial_str);
 #endif
         notify_debug_chunked(dbuf);
     } else if (!strcasecmp(cmd, "STOP")) {

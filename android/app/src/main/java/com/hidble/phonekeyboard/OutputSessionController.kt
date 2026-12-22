@@ -60,9 +60,9 @@ class OutputSessionController(
         }
 
         /**
-         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift 小写 Base32 载荷，生成空白 cmd 两阶段极速落盘指令：
-         * - stage1：13 行短 cmd set + PowerShell Base32/Deflate/SHA-256 ReadLine() 接收器（8 档无滚键稳发）；
-         * - stage2：纯小写零 Shift Base32 行 + eof99（10 档 1ms 滚键极速流式发完，免疫 CapsLock，直接落盘「下载」并弹窗定位）。
+         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift Base44 载荷，生成空白 cmd 两阶段极速落盘指令：
+         * - stage1：14 行短 cmd set + PowerShell Base44/Deflate/SHA-256 ReadLine() 接收器（8 档无滚键稳发）；
+         * - stage2：纯零 Shift Base44 行 + eof99（10 档 1ms 滚键极速流式发完，免疫 CapsLock，直接落盘「下载」并弹窗定位）。
          */
         internal fun buildWinCmdAutoDeployPlan(
             scriptLines: List<String>,
@@ -72,39 +72,39 @@ class OutputSessionController(
             val hashLine = scriptLines.firstOrNull { it.startsWith("set \"H=") && it.endsWith("\"") } ?: return null
             val sha256 = hashLine.removePrefix("set \"H=").removeSuffix("\"").trim()
             if (sha256.length != 64 || !sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
-            val markerIdx = scriptLines.indexOf("---AKB32---")
+            val markerIdx = scriptLines.indexOf("---AKB44---")
             if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
-            val b32Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
-            if (b32Lines.isEmpty()) return null
-            if (b32Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
+            val b44Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+            if (b44Lines.isEmpty()) return null
+            if (b44Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
 
             val stage1 = listOf(
                 "set \"D=%USERPROFILE%\\Downloads\"",
                 "set \"O=%D%\\$restoredFileName\"",
                 "set \"H=$sha256\"",
                 "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){\$b+=\$x.Trim().ToLower()};\"",
-                "set \"P=%P%\$m=New-Object System.Collections.Generic.List[byte];\$f=0;\$c=0;foreach(\$k in \$b.ToCharArray()){\$v=[int]\$k;\"",
-                "set \"P=%P%if(\$v -ge 97 -and \$v -le 122){\$v-=97}elseif(\$v -ge 50 -and \$v -le 55){\$v-=24}else{throw 'bad b32'};\"",
-                "set \"P=%P%\$f=((\$f -shl 5) -bor \$v);\$c+=5;if(\$c -ge 8){\$c-=8;\$m.Add([byte]((\$f -shr \$c) -band 255));\$f=\$f -band 255}};\"",
-                "set \"P=%P%\$ms=New-Object IO.MemoryStream(,\$m.ToArray());\$ds=New-Object IO.Compression.DeflateStream(\$ms,[IO.Compression.CompressionMode]0);\"",
-                "set \"P=%P%\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
+                "set \"P=%P%\$a='0123456789abcdefghijklmnopqrstuvwxyz-=[];,./';\$m=New-Object System.Collections.Generic.List[byte];\"",
+                "set \"P=%P%for(\$i=0;\$i -lt \$b.Length;){if(\$i+1 -ge \$b.Length){throw 'b44'};\$x=\$a.IndexOf(\$b[\$i++]);\$y=\$a.IndexOf(\$b[\$i++]);\"",
+                "set \"P=%P%if(\$x -lt 0 -or \$y -lt 0){throw 'b44'};if(\$i -lt \$b.Length){\$z=\$a.IndexOf(\$b[\$i++]);if(\$z -lt 0){throw 'b44'};\"",
+                "set \"P=%P%\$v=\$x+\$y*44+\$z*1936;if(\$v -gt 65535){throw 'b44'};\$m.Add([byte](\$v -shr 8));\$m.Add([byte](\$v -band 255))\"",
+                "set \"P=%P%}else{\$v=\$x+\$y*44;if(\$v -gt 255){throw 'b44'};\$m.Add([byte]\$v)}};\"",
+                "set \"P=%P%\$ms=New-Object IO.MemoryStream(,\$m.ToArray());\$ds=New-Object IO.Compression.DeflateStream(\$ms,[IO.Compression.CompressionMode]0);\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
                 "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
                 "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
-                "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)\"",
-                "set \"P=%P%}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
+                "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
                 "powershell -NoP -Ep Bypass -C \"%P%\""
             )
-            val stage2 = buildList(b32Lines.size + 1) {
-                addAll(b32Lines)
+            val stage2 = buildList(b44Lines.size + 1) {
+                addAll(b44Lines)
                 add("eof99")
             }
             return stage1 to stage2
         }
 
         /**
-         * 从内置 Deploy_Airkey*_Mac.command 提取 SHA-256 与零 Shift 小写 Base32 载荷，生成空白终端两阶段极速落盘指令：
-         * - stage1：2 行精简内联 python3 Base32/Deflate/SHA-256 Heredoc 接收器（8 档无滚键稳发，直到 eof99 才触盘防权限弹窗中断）；
-         * - stage2：纯小写零 Shift Base32 行 + eof99（10 档 1ms 滚键极速发完，免临时文件，自动赋 +x 并弹出访达定位）。
+         * 从内置 Deploy_Airkey*_Mac.command 提取 SHA-256 与零 Shift Base44/LZMA 载荷，生成空白终端两阶段极速落盘指令：
+         * - stage1：2 行精简内联 python3 Base44/LZMA/SHA-256 Heredoc 接收器（8 档无滚键稳发，直到 eof99 才触盘防权限弹窗中断）；
+         * - stage2：纯零 Shift Base44 行 + eof99（10 档 1ms 滚键极速发完，免临时文件，自动赋 +x 并弹出访达定位）。
          */
         internal fun buildMacHeredocAutoDeployPlan(
             scriptLines: List<String>,
@@ -114,18 +114,18 @@ class OutputSessionController(
             val hashLine = scriptLines.firstOrNull { it.startsWith("H=\"") && it.endsWith("\"") } ?: return null
             val sha256 = hashLine.removePrefix("H=\"").removeSuffix("\"").trim()
             if (sha256.length != 64 || !sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
-            val markerIdx = scriptLines.indexOf("---AKB32---")
+            val markerIdx = scriptLines.indexOf("---AKB44---")
             if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
-            val b32Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
-            if (b32Lines.isEmpty()) return null
-            if (b32Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
+            val b44Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+            if (b44Lines.isEmpty()) return null
+            if (b44Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
 
             val stage1 = listOf(
                 "d=\"\$HOME/Downloads\"; o=\"\$d/$finalName\"; h=\"$sha256\"",
-                "mkdir -p \"\$d\" && python3 -c 'import base64,hashlib,os,sys,zlib; s=\"\".join(sys.stdin.read().split()).upper(); r=zlib.decompress(base64.b32decode(s+\"=\"*(-len(s)%8)),-15); assert hashlib.sha256(r).hexdigest()==sys.argv[2],\"SHA mismatch\"; open(sys.argv[1],\"wb\").write(r); os.chmod(sys.argv[1],0o755); print(\"[OK]\",sys.argv[1])' \"\$o\" \"\$h\" << 'eof99' && open -R \"\$o\""
+                "mkdir -p \"\$d\" && python3 -c 'import hashlib,lzma,os,sys; a=\"0123456789abcdefghijklmnopqrstuvwxyz-=[];,./\"; s=\"\".join(sys.stdin.read().split()).lower(); assert len(s)%3!=1; m=bytearray(); [m.extend((a.index(s[i])+a.index(s[i+1])*44+(a.index(s[i+2])*1936 if i+2<len(s) else 0)).to_bytes(2 if i+2<len(s) else 1,\"big\")) for i in range(0,len(s),3)]; r=lzma.decompress(m); assert hashlib.sha256(r).hexdigest()==sys.argv[2],\"SHA mismatch\"; open(sys.argv[1],\"wb\").write(r); os.chmod(sys.argv[1],0o755); print(\"[OK]\",sys.argv[1])' \"\$o\" \"\$h\" << 'eof99' && open -R \"\$o\""
             )
-            val stage2 = buildList(b32Lines.size + 1) {
-                addAll(b32Lines)
+            val stage2 = buildList(b44Lines.size + 1) {
+                addAll(b44Lines)
                 add("eof99")
             }
             return stage1 to stage2

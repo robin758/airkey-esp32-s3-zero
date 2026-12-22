@@ -129,19 +129,19 @@ def build_win_plan(boot_path: pathlib.Path, restored_name: str, src: str) -> tup
     if len(sha256) != 64:
         raise RuntimeError(f"Invalid SHA-256 length in {boot_path}: {sha256}")
     try:
-        m_idx = raw_lines.index("---AKB32---")
+        m_idx = raw_lines.index("---AKB44---")
     except ValueError as exc:
-        raise RuntimeError(f"Missing ---AKB32--- marker in {boot_path}") from exc
-    b32_lines = [ln for ln in raw_lines[m_idx + 1 :] if ln.strip()]
-    if not b32_lines:
-        raise RuntimeError(f"Empty Base32 payload in {boot_path}")
+        raise RuntimeError(f"Missing ---AKB44--- marker in {boot_path}") from exc
+    b44_lines = [ln for ln in raw_lines[m_idx + 1 :] if ln.strip()]
+    if not b44_lines:
+        raise RuntimeError(f"Empty Base44 payload in {boot_path}")
 
     tpl_lines, sentinel = extract_win_stage1_template(src)
     stage1 = [
         ln.replace("$restoredFileName", restored_name).replace("$sha256", sha256)
         for ln in tpl_lines
     ]
-    stage2 = b32_lines + [sentinel]
+    stage2 = b44_lines + [sentinel]
     return stage1, stage2
 
 
@@ -161,12 +161,12 @@ def build_mac_heredoc(
     if len(sha256) != 64:
         raise RuntimeError(f"Invalid SHA-256 length in {boot_path}: {sha256}")
     try:
-        m_idx = raw_lines.index("---AKB32---")
+        m_idx = raw_lines.index("---AKB44---")
     except ValueError as exc:
-        raise RuntimeError(f"Missing ---AKB32--- marker in {boot_path}") from exc
-    b32_lines = [ln for ln in raw_lines[m_idx + 1 :] if ln.strip()]
-    if not b32_lines:
-        raise RuntimeError(f"Empty Base32 payload in {boot_path}")
+        raise RuntimeError(f"Missing ---AKB44--- marker in {boot_path}") from exc
+    b44_lines = [ln for ln in raw_lines[m_idx + 1 :] if ln.strip()]
+    if not b44_lines:
+        raise RuntimeError(f"Empty Base44 payload in {boot_path}")
 
     headers, sentinel = extract_mac_heredoc_template(src)
     rendered = [
@@ -179,7 +179,7 @@ def build_mac_heredoc(
             raise RuntimeError(f"Expected macOS Heredoc line 2 to end with {finder_suffix!r}, got: {rendered[1]!r}")
         rendered[1] = rendered[1][: -len(finder_suffix)] + ' && test -f "$o"'
 
-    all_lines = rendered + b32_lines + [sentinel]
+    all_lines = rendered + b44_lines + [sentinel]
     return "\n".join(all_lines) + "\n"
 
 
@@ -196,6 +196,7 @@ def run_check(src: str) -> None:
     assert mac_hdr[1].endswith(' && open -R "$o"')
     assert mac_eof == "eof99", f"Unexpected macOS EOF sentinel: {mac_eof}"
 
+    b44_chars = set("0123456789abcdefghijklmnopqrstuvwxyz-=[];,./")
     for boot_name, restored in (
         ("Deploy_Airkey_Win.bat", "Airkey_Clipboard_Win.bat"),
         ("Deploy_Airkey_Hook_Win.bat", "Airkey_Hook_Win.bat"),
@@ -203,7 +204,7 @@ def run_check(src: str) -> None:
         s1, s2 = build_win_plan(ASSETS_DIR / boot_name, restored, src)
         assert all(ln.isascii() for ln in s1), f"Non-ASCII in Windows stage1 for {boot_name}"
         assert s2[-1] == win_eof and len(s2) > 5
-        assert all(all(c in "abcdefghijklmnopqrstuvwxyz234567" for c in ln) for ln in s2[:-1]), f"Non-zero-shift B32 in {boot_name}"
+        assert all(all(c in b44_chars for c in ln) for ln in s2[:-1]), f"Non-zero-shift B44 in {boot_name}"
 
     for boot_name, final_name in (
         ("Deploy_Airkey_Mac.command", "Airkey_Clipboard_Mac.command"),
@@ -213,7 +214,7 @@ def run_check(src: str) -> None:
         assert heredoc.isascii(), f"Non-ASCII in macOS Heredoc for {boot_name}"
         assert ' && test -f "$o"\n' in heredoc
 
-    print("[OK] OutputSessionController.kt zero-shift B32 auto-deploy templates parsed and verified against all 4 assets!")
+    print("[OK] OutputSessionController.kt zero-shift B44 auto-deploy templates parsed and verified against all 4 assets!")
 
 
 def main() -> int:

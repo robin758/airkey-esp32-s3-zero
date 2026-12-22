@@ -294,4 +294,17 @@ class BoardBleProtocolHelpersTest {
         assertEquals(com.hidble.phonekeyboard.ui.expressive.StatusTone.SUCCESS, pasteMac.tone)
         assertTrue(pasteMac.message.contains("macOS"))
     }
+
+    @Test
+    fun statusLineParserParsesFirmwareVersionFromStatusAndDebug() {
+        val fw = BleStatusLineParser.parse("STATUS:FW=4.14.0") as BleStatusNotice.FirmwareVersion
+        assertEquals("4.14.0", fw.version)
+
+        val dbg = BleStatusLineParser.parse(
+            "DBG:mount=1 susp=0 ready=1 hidrdy=1 umod=2 spd=10 bidir=1 phelp=1/1 os=WIN hz=1000 caps=TEXTN,HOOK3,HOOKB,CLIP2=128 pv2=1 hv2=1 fw=4.14.0 sn=B154"
+        ) as BleStatusNotice.DebugReport
+        assertEquals("4.14.0", dbg.firmwareVersion)
+        assertEquals(128 * 1024, dbg.clipV2MaxWireBytes)
+        assertTrue(dbg.hasHookBinary)
+    }
 }

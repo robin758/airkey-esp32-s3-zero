@@ -27,14 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -256,7 +248,7 @@ fun AiSettingsScreen(
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -328,7 +320,7 @@ fun AiSettingsScreen(
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shield,
+                            imageVector = AirkeyIcons.Shield,
                             contentDescription = null,
                             tint = cs.primary,
                             modifier = Modifier.size(18.dp)
@@ -405,7 +397,7 @@ fun AiSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.PhoneAndroid, null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.PhoneAndroid, null, tint = cs.primary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "手机 AI 接力默认目标 App",
@@ -580,7 +572,7 @@ fun AiSettingsScreen(
                                 Spacer(Modifier.width(5.dp))
                                 Text("获取中…", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
                             } else {
-                                Icon(Icons.Rounded.AutoAwesome, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                                Icon(AirkeyIcons.AutoAwesome, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("获取可用模型", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
                             }
@@ -975,7 +967,7 @@ fun AiSettingsScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("测试中…", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
                                 } else {
-                                    Icon(Icons.Rounded.AutoAwesome, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                                    Icon(AirkeyIcons.AutoAwesome, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
                                     Text("测试连接", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
                                 }
@@ -983,7 +975,7 @@ fun AiSettingsScreen(
                         }
                         OrionActionButton(
                             text = "保存配置",
-                            icon = Icons.Rounded.Save,
+                            icon = AirkeyIcons.Save,
                             enabled = canSaveOrTest,
                             onClick = { onSave(currentDraftConfig()) },
                             modifier = Modifier.weight(1.1f)
@@ -1094,7 +1086,7 @@ private fun ScenePromptAccordionCard(
                 }
                 Spacer(Modifier.width(4.dp))
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = if (expanded) "收起" else "展开",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(20.dp)

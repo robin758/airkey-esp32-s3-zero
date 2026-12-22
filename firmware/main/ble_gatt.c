@@ -101,6 +101,7 @@ void notify_status_paced(const char *msg)
 
 void notify_caps_paced(void)
 {
+    notify_status_paced("STATUS:FW=" AIRKEY_FW_VERSION);
 #if ENABLE_BIDIRECTIONAL_HID
     unsigned cap_kb = (unsigned)((raw_hid_clip_max_wire_bytes() / 1024u) & 0xFFFFu);
     char full_caps[64];

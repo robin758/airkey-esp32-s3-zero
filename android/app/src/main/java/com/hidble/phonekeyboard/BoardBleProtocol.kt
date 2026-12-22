@@ -22,7 +22,8 @@ data class BoardLinkSnapshot(
     val detectedHostOs: String? = null,
     val supportsHookMode: Boolean? = null,
     val boardClipV2MaxWireBytes: Int = 0,
-    val pcHelperClipV2: Boolean = false
+    val pcHelperClipV2: Boolean = false,
+    val firmwareVersion: String? = null
 )
 
 /** 纯 Kotlin BLE 急停 ACK 计数与代次状态机（脱离 BluetoothGatt，便于 JVM 单元测试覆盖） */
@@ -163,6 +164,7 @@ internal object BleCommandChunker {
 /** 0x1236 通知行结构化事件 */
 internal sealed class BleStatusNotice {
     data class UsbState(val mounted: Boolean) : BleStatusNotice()
+    data class FirmwareVersion(val version: String) : BleStatusNotice()
     data class Caps(
         val hasTextN: Boolean,
         val hasHook: Boolean,
@@ -190,7 +192,8 @@ internal sealed class BleStatusNotice {
         val hasCapsField: Boolean,
         val clipV2MaxWireBytes: Int? = null,
         val pcHelperClipV2: Boolean? = null,
-        val hasHookBinary: Boolean = false
+        val hasHookBinary: Boolean = false,
+        val firmwareVersion: String? = null
     ) : BleStatusNotice()
     data object StoppedAck : BleStatusNotice()
     data class FirmwareError(val raw: String, val isHidError: Boolean) : BleStatusNotice()
@@ -201,10 +204,14 @@ internal sealed class BleStatusNotice {
 internal object BleStatusLineParser {
 
     private val CLIP2_REGEX = Regex("""CLIP2=(\d+)""", RegexOption.IGNORE_CASE)
+    private val FW_REGEX = Regex("""(?:^|\s)fw=([A-Za-z0-9._-]+)""", RegexOption.IGNORE_CASE)
 
     fun parse(data: String): BleStatusNotice = when {
         data.startsWith("STATUS:USB=1") -> BleStatusNotice.UsbState(mounted = true)
         data.startsWith("STATUS:USB=0") -> BleStatusNotice.UsbState(mounted = false)
+        data.startsWith("STATUS:FW=") -> BleStatusNotice.FirmwareVersion(
+            version = data.substringAfter("STATUS:FW=").trim()
+        )
         data.startsWith("STATUS:CAPS=") -> BleStatusNotice.Caps(
             hasTextN = data.contains("TEXTN", ignoreCase = true),
             hasHook = data.contains("HOOK", ignoreCase = true),
@@ -318,7 +325,8 @@ internal object BleStatusLineParser {
             hasCapsField = hasCapsField,
             clipV2MaxWireBytes = clip2Bytes,
             pcHelperClipV2 = hv2,
-            hasHookBinary = hasHookBinary
+            hasHookBinary = hasHookBinary,
+            firmwareVersion = FW_REGEX.find(data)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }
         )
     }
 }

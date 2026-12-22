@@ -16,8 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -157,7 +155,7 @@ fun DevlogDigestSheet(
             OrionSheetHeader(
                 title = "开发摘要",
                 subtitle = "Airkey $appVersionLabel · 共 ${AirkeyDevlogDigests.entries.size} 个开发日记录",
-                icon = Icons.Rounded.Article,
+                icon = AirkeyIcons.Article,
                 accent = ExpressiveAccents.Ocean
             )
 

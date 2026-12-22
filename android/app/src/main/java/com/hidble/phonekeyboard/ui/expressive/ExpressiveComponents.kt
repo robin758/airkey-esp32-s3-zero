@@ -40,19 +40,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -452,7 +439,7 @@ fun OrionToggleRow(
             onCheckedChange = null,
             thumbContent = {
                 Icon(
-                    imageVector = if (checked) Icons.Rounded.Check else Icons.Rounded.Close,
+                    imageVector = if (checked) AirkeyIcons.Check else AirkeyIcons.Close,
                     contentDescription = null,
                     modifier = Modifier.size(SwitchDefaults.IconSize)
                 )
@@ -518,7 +505,7 @@ fun OrionSelectableCard(
                 )
                 if (selected) {
                     Icon(
-                        imageVector = Icons.Rounded.Check,
+                        imageVector = AirkeyIcons.Check,
                         contentDescription = null,
                         tint = cs.primary,
                         modifier = Modifier.size(16.dp)
@@ -709,7 +696,7 @@ fun OrionAiSplitActionButton(
                     )
                 } else {
                     Icon(
-                        imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                        imageVector = if (isExternalRelay) AirkeyIcons.PhoneAndroid else AirkeyIcons.AutoAwesome,
                         contentDescription = null,
                         tint = mainFg,
                         modifier = Modifier.size(18.dp)
@@ -743,7 +730,7 @@ fun OrionAiSplitActionButton(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = AirkeyIcons.KeyboardArrowDown,
                         contentDescription = "切换 AI 或选择手机 AI App",
                         tint = wingFg,
                         modifier = Modifier.size(20.dp)
@@ -827,7 +814,7 @@ fun OrionCompactAiSplitButton(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                    imageVector = if (isExternalRelay) AirkeyIcons.PhoneAndroid else AirkeyIcons.AutoAwesome,
                     contentDescription = null,
                     tint = mainFg,
                     modifier = Modifier.size(14.dp)
@@ -860,7 +847,7 @@ fun OrionCompactAiSplitButton(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        imageVector = AirkeyIcons.KeyboardArrowDown,
                         contentDescription = "切换 AI 或选择手机 AI App",
                         tint = wingFg,
                         modifier = Modifier.size(16.dp)
@@ -1166,16 +1153,16 @@ fun OrionFloatingPillDock(
     val items = remember(minimalMode) {
         if (minimalMode) {
             listOf(
-                Triple(LiteTabs.INPUT, "输入", Icons.Rounded.Keyboard),
-                Triple(LiteTabs.INBOX, "收件箱", Icons.Rounded.Inbox),
-                Triple(LiteTabs.SETTINGS, "设置", Icons.Rounded.Settings)
+                Triple(LiteTabs.INPUT, "输入", AirkeyIcons.Keyboard),
+                Triple(LiteTabs.INBOX, "收件箱", AirkeyIcons.Inbox),
+                Triple(LiteTabs.SETTINGS, "设置", AirkeyIcons.Settings)
             )
         } else {
             listOf(
-                Triple(LiteTabs.INPUT, "输入", Icons.Rounded.Keyboard),
-                Triple(LiteTabs.PATIENTS, "患者", Icons.Rounded.FolderShared),
-                Triple(LiteTabs.INBOX, "收件箱", Icons.Rounded.Inbox),
-                Triple(LiteTabs.SETTINGS, "设置", Icons.Rounded.Settings)
+                Triple(LiteTabs.INPUT, "输入", AirkeyIcons.Keyboard),
+                Triple(LiteTabs.PATIENTS, "患者", AirkeyIcons.FolderShared),
+                Triple(LiteTabs.INBOX, "收件箱", AirkeyIcons.Inbox),
+                Triple(LiteTabs.SETTINGS, "设置", AirkeyIcons.Settings)
             )
         }
     }
@@ -1323,7 +1310,7 @@ fun TopDualLinkBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Tune,
+                    imageVector = AirkeyIcons.Tune,
                     contentDescription = "快速切换模式与速度",
                     tint = cs.onPrimaryContainer,
                     modifier = Modifier.size(16.dp)
@@ -1379,7 +1366,7 @@ fun SharedClipboardMiniCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OrionTonalIcon(
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = AirkeyIcons.ContentCopy,
                     accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
                     shape = ExpressiveShapes.Cookie6Sided,
                     size = 36.dp,
@@ -1445,7 +1432,7 @@ fun SharedClipboardMiniCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
+                            Icon(AirkeyIcons.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
                             Text("复制", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
                         }
@@ -1461,7 +1448,7 @@ fun SharedClipboardMiniCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = secondaryActionLabel,

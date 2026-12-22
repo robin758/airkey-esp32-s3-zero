@@ -1,41 +1,37 @@
 #!/usr/bin/env python3
 """
-将 scripts/offline_templates/ 中的极致精简 Windows / macOS 离线脚本，打包为 100% 纯 ASCII、
-自带 SHA-256 完整性校验的自解压引导脚本，输出至 Android assets/pc_scripts/。
+将 tools/ 中统一的 4 份极简 Windows / macOS PC 脚本，打包为 100% 纯 ASCII、
+Deploy-V3（零 Shift Base44 + Win Deflate9 / Mac LZMA9 + SHA-256 校验）自解压引导脚本，
+输出至 Android assets/pc_scripts/。
 
-生成清单（共 4 个极致精简纯 ASCII 资产）：
-  - Deploy_Airkey_Win.bat          -> 还原极简离线版 Airkey_Clipboard_Win.bat
-  - Deploy_Airkey_Mac.command      -> 还原极简离线版 Airkey_Clipboard_Mac.command
-  - Deploy_Airkey_Hook_Win.bat     -> 还原极简离线版 Airkey_Hook_Win.bat
-  - Deploy_Airkey_Hook_Mac.command -> 还原极简离线版 Airkey_Hook_Mac.command
-
-说明：
-  - tools/ 下的完整版脚本保留全部注释、精美手绘托盘图标与 --self-test，供直接拷贝使用；
-  - 离线引导包专用 scripts/offline_templates/*_Lite.*，在保留全部核心稳定加固（Overlapped I/O
-    缓冲钉住、CRC-16、IOKit CFRetain/CFRelease、WH_KEYBOARD_LL/CGEventTap 防回环与 Esc/1.5s
-    安全阀）的前提下，将键盘传输字符数压缩至原来的 ~35%–50%，显著减轻老旧电脑记事本输入负担。
+单一真源：tools/windows/ 与 tools/macos/ 直接作为唯一 PC 脚本来源，不再维护重复的完整版与精简版。
 """
+from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
+import json
+import lzma
 import sys
 import textwrap
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TPL_DIR = ROOT / "scripts" / "offline_templates"
 OUT_DIR = ROOT / "android" / "app" / "src" / "main" / "assets" / "pc_scripts"
+VERSION_FILE = ROOT / "version.json"
+
+B44_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz-=[];,./"
+assert len(B44_ALPHABET) == 44
 
 WIN_TARGETS = [
     (
-        TPL_DIR / "Airkey_Clipboard_Win_Lite.bat",
+        ROOT / "tools" / "windows" / "Airkey_Clipboard_Win.bat",
         "Airkey_Clipboard_Win.bat",
         "Deploy_Airkey_Win.bat",
     ),
     (
-        TPL_DIR / "Airkey_Hook_Win_Lite.bat",
+        ROOT / "tools" / "windows" / "Airkey_Hook_Win.bat",
         "Airkey_Hook_Win.bat",
         "Deploy_Airkey_Hook_Win.bat",
     ),
@@ -43,32 +39,73 @@ WIN_TARGETS = [
 
 MAC_TARGETS = [
     (
-        TPL_DIR / "Airkey_Clipboard_Mac_Lite.command",
+        ROOT / "tools" / "macos" / "Airkey_Clipboard_Mac.command",
         "Airkey_Clipboard_Mac.command",
         "Deploy_Airkey_Mac.command",
     ),
     (
-        TPL_DIR / "Airkey_Hook_Mac_Lite.command",
+        ROOT / "tools" / "macos" / "Airkey_Hook_Mac.command",
         "Airkey_Hook_Mac.command",
         "Deploy_Airkey_Hook_Mac.command",
     ),
 ]
 
 
-def encode_deflate_b32(raw: bytes) -> tuple[str, str]:
-    """Deflate level 9 + 零 Shift 纯小写 Base32（a-z, 2-7，无 '=' 填充，免疫 CapsLock 与 Shift 抖动）。"""
+def load_release_tag() -> str:
+    data = json.loads(VERSION_FILE.read_text(encoding="utf-8"))
+    p = data["protocols"]
+    return f"v{data['version']} (Deploy-V{int(p['deploy'])})"
+
+
+def encode_b44(data: bytes) -> str:
+    """Zero-Shift Base44 (2 bytes -> 3 chars, 1 trailing byte -> 2 chars, CapsLock-immune via .lower())."""
+    out: list[str] = []
+    n = len(data)
+    i = 0
+    while i < n:
+        if i + 1 < n:
+            v = (data[i] << 8) | data[i + 1]
+            c0 = v % 44
+            v //= 44
+            c1 = v % 44
+            c2 = v // 44
+            out.append(B44_ALPHABET[c0] + B44_ALPHABET[c1] + B44_ALPHABET[c2])
+            i += 2
+        else:
+            v = data[i]
+            out.append(B44_ALPHABET[v % 44] + B44_ALPHABET[v // 44])
+            i += 1
+    return "".join(out)
+
+
+def decode_b44(text: str) -> bytes:
+    s = "".join(text.split()).lower()
+    if len(s) % 3 == 1:
+        raise ValueError("Invalid Base44 length")
+    out = bytearray()
+    for i in range(0, len(s), 3):
+        c0 = B44_ALPHABET.index(s[i])
+        c1 = B44_ALPHABET.index(s[i + 1])
+        if i + 2 < len(s):
+            c2 = B44_ALPHABET.index(s[i + 2])
+            v = c0 + c1 * 44 + c2 * 1936
+            out.extend(v.to_bytes(2, "big"))
+        else:
+            v = c0 + c1 * 44
+            out.extend(v.to_bytes(1, "big"))
+    return bytes(out)
+
+
+def build_win_bootstrap(raw: bytes, output_filename: str, tag: str) -> str:
     sha256 = hashlib.sha256(raw).hexdigest().lower()
     comp = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-15)
     deflated = comp.compress(raw) + comp.flush()
-    b32 = base64.b32encode(deflated).decode("ascii").lower().rstrip("=")
-    wrapped = "\n".join(textwrap.wrap(b32, 96))
-    return sha256, wrapped
-
-
-def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
-    sha256, wrapped = encode_deflate_b32(raw)
+    b44 = encode_b44(deflated)
+    assert decode_b44(b44) == deflated
+    wrapped = "\n".join(textwrap.wrap(b44, 200))
     lines = [
         "@echo off",
+        f"rem Airkey {tag}",
         "setlocal",
         'set "F=%~f0"',
         'set "A1=%~1"',
@@ -76,20 +113,20 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
         f'set "H={sha256}"',
         'set "P=$ErrorActionPreference=\'Stop\';try{"',
         'set "P=%P%$t=Get-Content -LiteralPath $env:F -Raw;"',
-        'set "P=%P%$b=(($t -split (\'---AK\'+\'B32---\'),2)[1] -replace \'\\s\',\'\').ToLower();"',
-        'set "P=%P%$m=New-Object System.Collections.Generic.List[byte];$f=0;$c=0;foreach($k in $b.ToCharArray()){$v=[int]$k;if($v -ge 97 -and $v -le 122){$v-=97}elseif($v -ge 50 -and $v -le 55){$v-=24}else{throw \'bad b32\'};$f=(($f -shl 5) -bor $v);$c+=5;if($c -ge 8){$c-=8;$m.Add([byte](($f -shr $c) -band 255));$f=$f -band 255}};"',
+        'set "P=%P%$b=(($t -split (\'---AK\'+\'B44---\'),2)[1] -replace \'\\s\',\'\').ToLower();"',
+        f'set "P=%P%$a=\'{B44_ALPHABET}\';$m=New-Object System.Collections.Generic.List[byte];"',
+        'set "P=%P%for($i=0;$i -lt $b.Length;){if($i+1 -ge $b.Length){throw \'b44\'};$x=$a.IndexOf($b[$i++]);$y=$a.IndexOf($b[$i++]);if($x -lt 0 -or $y -lt 0){throw \'b44\'};if($i -lt $b.Length){$z=$a.IndexOf($b[$i++]);if($z -lt 0){throw \'b44\'};$v=$x+$y*44+$z*1936;if($v -gt 65535){throw \'b44\'};$m.Add([byte]($v -shr 8));$m.Add([byte]($v -band 255))}else{$v=$x+$y*44;if($v -gt 255){throw \'b44\'};$m.Add([byte]$v)}};"',
         'set "P=%P%$ms=New-Object IO.MemoryStream(,$m.ToArray());$ds=New-Object IO.Compression.DeflateStream($ms,[IO.Compression.CompressionMode]0);"',
         'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);$r=$os.ToArray();"',
-        'set "P=%P%$s=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r));"',
-        'set "P=%P%if(($s -replace \'-\',\'\').ToLower() -ne $env:H){throw \'SHA mismatch\'};"',
-        'set "P=%P%[IO.File]::WriteAllBytes($env:O,$r);Write-Host (\'[OK] \'+$env:O);"',
+        'set "P=%P%$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r)) -replace \'-\',\'\').ToLower();"',
+        'set "P=%P%if($s -ne $env:H){throw \'SHA mismatch\'};[IO.File]::WriteAllBytes($env:O,$r);Write-Host (\'[OK] \'+$env:O);"',
         'set "P=%P%}catch{Write-Host (\'[FAIL] \'+$_.Exception.Message);exit 1}"',
         'powershell -NoP -Ep Bypass -C "%P%"',
         "if errorlevel 1 (pause & exit /b 1)",
         'if /i "%A1%"=="--extract-only" exit /b 0',
         'call "%O%"',
         "exit /b 0",
-        "---AKB32---",
+        "---AKB44---",
         wrapped,
         "",
     ]
@@ -98,10 +135,16 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
     return out
 
 
-def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
-    sha256, wrapped = encode_deflate_b32(raw)
+def build_mac_bootstrap(raw: bytes, output_filename: str, tag: str) -> str:
+    sha256 = hashlib.sha256(raw).hexdigest().lower()
+    compressed = lzma.compress(raw, format=lzma.FORMAT_ALONE, preset=9)
+    assert lzma.decompress(compressed) == raw
+    b44 = encode_b44(compressed)
+    assert decode_b44(b44) == compressed
+    wrapped = "\n".join(textwrap.wrap(b44, 200))
     lines = [
         "#!/usr/bin/env bash",
+        f"# Airkey {tag}",
         "set -euo pipefail",
         'D="$(cd "$(dirname "$0")" && pwd)"',
         f'O="$D/{output_filename}"',
@@ -111,10 +154,10 @@ def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
         '  [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break',
         "done",
         '[ -n "$P" ]||{ echo "[FAIL] No python3" >&2; exit 1; }',
-        '"$P" -c \'import base64,hashlib,os,sys,zlib; t=open(sys.argv[1],"r",encoding="ascii").read(); s="".join(t.split("---AK"+"B32---",1)[1].split()).upper(); r=zlib.decompress(base64.b32decode(s+"="*(-len(s)%8)),-15); assert hashlib.sha256(r).hexdigest()==sys.argv[3],"SHA mismatch"; open(sys.argv[2],"wb").write(r); os.chmod(sys.argv[2],0o755); print("[OK]",sys.argv[2])\' "$0" "$O" "$H"',
+        f'"$P" -c \'import hashlib,lzma,os,sys; a="{B44_ALPHABET}"; t=open(sys.argv[1],"r",encoding="ascii").read(); s="".join(t.split("---AK"+"B44---",1)[1].split()).lower(); assert len(s)%3!=1; m=bytearray(); [m.extend((a.index(s[i])+a.index(s[i+1])*44+(a.index(s[i+2])*1936 if i+2<len(s) else 0)).to_bytes(2 if i+2<len(s) else 1,"big")) for i in range(0,len(s),3)]; r=lzma.decompress(m); assert hashlib.sha256(r).hexdigest()==sys.argv[3],"SHA mismatch"; open(sys.argv[2],"wb").write(r); os.chmod(sys.argv[2],0o755); print("[OK]",sys.argv[2])\' "$0" "$O" "$H"',
         '[ "${1:-}" = "--extract-only" ] && exit 0',
         'exec "$O" "$@"',
-        "---AKB32---",
+        "---AKB44---",
         wrapped,
         "",
     ]
@@ -123,27 +166,25 @@ def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
     return out
 
 
-def normalize_win_crlf(src: Path, write_back: bool = False) -> bytes:
+def normalize_win_crlf(src: Path) -> bytes:
     orig = src.read_bytes()
-    raw = orig.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
-    if write_back and raw != orig:
-        src.write_bytes(raw)
-    return raw
+    return orig.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="生成或校验 Android 离线 PC 引导脚本资产")
-    parser.add_argument("--check", action="store_true", help="只读校验现有资产是否与模板及生成器完全一致")
+    parser = argparse.ArgumentParser(description="生成或校验 Android 离线 PC 引导脚本资产（Deploy-V3 Base44）")
+    parser.add_argument("--check", action="store_true", help="只读校验现有资产是否与 tools/ 源码及生成器完全一致")
     args = parser.parse_args()
 
+    tag = load_release_tag()
     if not args.check:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     drift: list[str] = []
 
     for src, target_name, out_name in WIN_TARGETS:
-        raw = normalize_win_crlf(src, write_back=False)
-        txt = build_win_bootstrap(raw, target_name)
+        raw = normalize_win_crlf(src)
+        txt = build_win_bootstrap(raw, target_name, tag)
         expected_bytes = txt.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii")
         out_path = OUT_DIR / out_name
         if args.check:
@@ -156,7 +197,7 @@ def main() -> int:
 
     for src, target_name, out_name in MAC_TARGETS:
         raw = src.read_bytes().replace(b"\r\n", b"\n")
-        txt = build_mac_bootstrap(raw, target_name)
+        txt = build_mac_bootstrap(raw, target_name, tag)
         expected_bytes = txt.replace("\r\n", "\n").encode("ascii")
         out_path = OUT_DIR / out_name
         if args.check:
@@ -171,7 +212,7 @@ def main() -> int:
         if drift:
             print(f"[CHECK FAIL] Out-of-sync assets: {', '.join(drift)}. Run: python3 scripts/gen_android_bootstrap_assets.py", file=sys.stderr)
             return 1
-        print("[CHECK OK] All 4 Android offline bootstrap assets match templates and generator byte-for-byte.")
+        print(f"[CHECK OK] All 4 Android offline bootstrap assets match tools/ sources byte-for-byte ({tag}).")
     return 0
 
 

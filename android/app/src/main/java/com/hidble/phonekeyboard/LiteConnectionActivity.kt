@@ -1,5 +1,6 @@
 package com.hidble.phonekeyboard
 
+import com.hidble.phonekeyboard.ui.expressive.AirkeyIcons
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -19,7 +20,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -46,18 +47,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.BluetoothConnected
-import androidx.compose.material.icons.rounded.BluetoothSearching
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SignalCellularAlt
-import androidx.compose.material.icons.rounded.SignalCellularAlt1Bar
-import androidx.compose.material.icons.rounded.SignalCellularAlt2Bar
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -112,7 +101,7 @@ class LiteConnectionViewModel : ViewModel() {
     var pendingComputerAddress: String? = null
 }
 
-class LiteConnectionActivity : AppCompatActivity() {
+class LiteConnectionActivity : ComponentActivity() {
 
     companion object {
         private const val SCAN_DURATION_MS = 15_000L
@@ -705,9 +694,9 @@ class LiteConnectionActivity : AppCompatActivity() {
             else -> cs.surfaceContainerHighest
         }
         val heroIcon = when {
-            isConnected -> Icons.Rounded.BluetoothConnected
-            scanning || connectingHint != null -> Icons.Rounded.BluetoothSearching
-            else -> Icons.Rounded.Bluetooth
+            isConnected -> AirkeyIcons.BluetoothConnected
+            scanning || connectingHint != null -> AirkeyIcons.BluetoothSearching
+            else -> AirkeyIcons.Bluetooth
         }
         val heroTint = when {
             isConnected -> ExpressiveAccents.Safe
@@ -740,7 +729,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                             },
                             shapes = IconButtonDefaults.shapes()
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                            Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                         }
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
@@ -754,7 +743,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                             },
                             shapes = IconButtonDefaults.shapes()
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "扫描")
+                            Icon(AirkeyIcons.Refresh, contentDescription = "扫描")
                         }
                     }
                 }
@@ -854,7 +843,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 if (isConnected || connectingHint != null) {
                                     OrionActionButton(
                                         text = if (isConnected) "断开连接" else "取消连接",
-                                        icon = Icons.Rounded.LinkOff,
+                                        icon = AirkeyIcons.LinkOff,
                                         tonal = true,
                                         colors = ButtonDefaults.filledTonalButtonColors(
                                             containerColor = cs.errorContainer,
@@ -866,7 +855,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 } else if (remembered != null) {
                                     OrionActionButton(
                                         text = "重连上次",
-                                        icon = Icons.Rounded.BluetoothConnected,
+                                        icon = AirkeyIcons.BluetoothConnected,
                                         tonal = true,
                                         onClick = onReconnectRemembered,
                                         modifier = Modifier.weight(1f)
@@ -874,7 +863,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 }
                                 OrionActionButton(
                                     text = if (scanning) "停止扫描" else "扫描附近设备",
-                                    icon = if (scanning) null else Icons.Rounded.BluetoothSearching,
+                                    icon = if (scanning) null else AirkeyIcons.BluetoothSearching,
                                     loading = scanning,
                                     onClick = onToggleScan,
                                     modifier = Modifier.weight(1.2f)
@@ -920,7 +909,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                 if (devices.isEmpty()) {
                     item {
                         OrionEmptyState(
-                            icon = Icons.Rounded.BluetoothSearching,
+                            icon = AirkeyIcons.BluetoothSearching,
                             title = if (scanning) "正在搜寻附近设备…" else "还没有扫描到目标设备",
                             body = if (!showAllBluetooth && totalDiscoveredCount > 0) {
                                 "已过滤 $totalDiscoveredCount 个非电脑/非开发板蓝牙设备；若找不到您的电脑，可点右上角切换「显示全部」"
@@ -960,7 +949,7 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OrionTonalIcon(
-                                    icon = if (entry.isBoard) Icons.Rounded.Memory else Icons.Rounded.Computer,
+                                    icon = if (entry.isBoard) AirkeyIcons.Memory else AirkeyIcons.Computer,
                                     accent = if (entry.isBoard) ExpressiveAccents.Safe else ExpressiveAccents.Ocean,
                                     shape = if (entry.isBoard) ExpressiveShapes.Cookie6Sided else CircleShape,
                                     size = 42.dp,
@@ -993,9 +982,9 @@ class LiteConnectionActivity : AppCompatActivity() {
                                 if (entry.rssi != 0) {
                                     Spacer(Modifier.width(8.dp))
                                     val sigIcon = when {
-                                        entry.rssi >= -65 -> Icons.Rounded.SignalCellularAlt
-                                        entry.rssi >= -80 -> Icons.Rounded.SignalCellularAlt2Bar
-                                        else -> Icons.Rounded.SignalCellularAlt1Bar
+                                        entry.rssi >= -65 -> AirkeyIcons.SignalCellularAlt
+                                        entry.rssi >= -80 -> AirkeyIcons.SignalCellularAlt2Bar
+                                        else -> AirkeyIcons.SignalCellularAlt1Bar
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Icon(sigIcon, contentDescription = "信号强度", tint = cs.primary, modifier = Modifier.size(18.dp))

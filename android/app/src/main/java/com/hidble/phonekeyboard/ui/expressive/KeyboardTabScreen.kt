@@ -29,18 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -229,7 +217,7 @@ fun KeyboardTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenInFull,
+                            imageVector = AirkeyIcons.OpenInFull,
                             contentDescription = "沉浸放大输入",
                             tint = cs.onPrimaryContainer,
                             modifier = Modifier.size(14.dp)
@@ -262,7 +250,7 @@ fun KeyboardTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ContentPaste,
+                            imageVector = AirkeyIcons.ContentPaste,
                             contentDescription = "粘贴",
                             tint = cs.onSecondaryContainer,
                             modifier = Modifier.size(15.dp)
@@ -288,7 +276,7 @@ fun KeyboardTabScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Clear,
+                                imageVector = AirkeyIcons.Clear,
                                 contentDescription = "清空",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -353,7 +341,7 @@ fun KeyboardTabScreen(
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
+                            Icon(AirkeyIcons.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("AI 已润色，可核对后发送到电脑", style = MaterialTheme.typography.labelSmall, color = safeFg, modifier = Modifier.weight(1f))
                             Text(
@@ -403,25 +391,25 @@ fun KeyboardTabScreen(
                 ) {
                     QuickKeyChip(
                         label = "回车",
-                        icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
+                        icon = AirkeyIcons.KeyboardReturn,
                         enabled = !inputLocked
                     ) { onSendQuickKey("ENTER", "回车") }
 
                     QuickKeyChip(
                         label = "退格",
-                        icon = Icons.AutoMirrored.Rounded.Backspace,
+                        icon = AirkeyIcons.Backspace,
                         enabled = !inputLocked
                     ) { onSendQuickKey("BACKSPACE", "退格") }
 
                     QuickKeyChip(
                         label = "Tab",
-                        icon = Icons.AutoMirrored.Rounded.KeyboardTab,
+                        icon = AirkeyIcons.KeyboardTab,
                         enabled = !inputLocked
                     ) { onSendQuickKey("TAB", "Tab") }
 
                     QuickKeyChip(
                         label = if (isMacShortcut) "⌘Z 撤销" else "撤销",
-                        icon = Icons.AutoMirrored.Rounded.Undo,
+                        icon = AirkeyIcons.Undo,
                         enabled = !inputLocked
                     ) {
                         onSendQuickMod(
@@ -432,7 +420,7 @@ fun KeyboardTabScreen(
 
                     QuickKeyChip(
                         label = if (isMacShortcut) "⌘A 全选" else "全选",
-                        icon = Icons.Rounded.SelectAll,
+                        icon = AirkeyIcons.SelectAll,
                         enabled = !inputLocked
                     ) {
                         onSendQuickMod(
@@ -488,7 +476,7 @@ fun KeyboardTabScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Add,
+                            imageVector = AirkeyIcons.Add,
                             contentDescription = "新增常用语",
                             tint = cs.onPrimaryContainer,
                             modifier = Modifier.size(14.dp)
@@ -531,7 +519,7 @@ fun KeyboardTabScreen(
                     )
                     OrionActionButton(
                         text = "发送到电脑",
-                        icon = Icons.AutoMirrored.Rounded.Send,
+                        icon = AirkeyIcons.Send,
                         enabled = !aiPolishing,
                         onClick = onSendPrimary,
                         contentPadding = PaddingValues(horizontal = 16.dp),

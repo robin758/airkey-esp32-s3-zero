@@ -20,17 +20,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,7 +115,7 @@ fun QuickModeSpeedSheet(
             OrionSheetHeader(
                 title = "快速切换输入参数",
                 subtitle = "即时同步至 ESP32-S3-Zero 并写入 NVS 记忆",
-                icon = Icons.Rounded.Tune,
+                icon = AirkeyIcons.Tune,
                 accent = cs.primary
             )
             Column(
@@ -254,7 +243,7 @@ fun QuickModeSpeedSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
-                            icon = Icons.Rounded.LaptopMac,
+                            icon = AirkeyIcons.LaptopMac,
                             accent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
                             shape = ExpressiveShapes.Pill,
                             size = 36.dp,
@@ -305,7 +294,7 @@ fun QuickModeSpeedSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
-                            icon = Icons.Rounded.Bolt,
+                            icon = AirkeyIcons.Bolt,
                             accent = if (pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
                             shape = ExpressiveShapes.SoftBurst,
                             size = 36.dp,
@@ -361,7 +350,7 @@ fun QuickModeSpeedSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionTonalIcon(
-                            icon = Icons.Rounded.EditNote,
+                            icon = AirkeyIcons.EditNote,
                             accent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
                             shape = ExpressiveShapes.Pill,
                             size = 36.dp,
@@ -422,7 +411,7 @@ fun DebugDiagnosticsSheet(
             OrionSheetHeader(
                 title = "ESP32-S3-Zero 硬件诊断",
                 subtitle = "来自固件实时 DEBUG 寄存器回报",
-                icon = Icons.Rounded.BugReport,
+                icon = AirkeyIcons.BugReport,
                 accent = ExpressiveAccents.Orange
             )
 
@@ -464,7 +453,7 @@ fun DebugDiagnosticsSheet(
 
                 OrionActionButton(
                     text = "复制完整诊断报告",
-                    icon = Icons.Rounded.ContentCopy,
+                    icon = AirkeyIcons.ContentCopy,
                     onClick = onCopyReport,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -501,7 +490,7 @@ fun ClipboardDetailSheet(
             OrionSheetHeader(
                 title = "来自电脑剪贴板",
                 subtitle = "${item.text.length} 字 · ${item.byteCount} 字节",
-                icon = Icons.Rounded.ContentCopy,
+                icon = AirkeyIcons.ContentCopy,
                 accent = ExpressiveAccents.Teal
             )
 
@@ -573,13 +562,13 @@ fun ClipboardDetailSheet(
                 ) {
                     OrionActionButton(
                         text = "复制",
-                        icon = Icons.Rounded.ContentCopy,
+                        icon = AirkeyIcons.ContentCopy,
                         onClick = onCopy,
                         modifier = Modifier.weight(1f)
                     )
                     OrionActionButton(
                         text = fillLabel,
-                        icon = Icons.Rounded.EditNote,
+                        icon = AirkeyIcons.EditNote,
                         tonal = true,
                         onClick = onFill,
                         modifier = Modifier.weight(1f)
@@ -587,7 +576,7 @@ fun ClipboardDetailSheet(
                 }
                 OrionActionButton(
                     text = "删除这条记录",
-                    icon = Icons.Rounded.DeleteOutline,
+                    icon = AirkeyIcons.DeleteOutline,
                     tonal = true,
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = cs.errorContainer.copy(alpha = 0.7f),
@@ -631,7 +620,7 @@ fun PhraseEditorSheet(
             OrionSheetHeader(
                 title = if (editingIndex >= 0) "编辑常用语" else "新增常用语",
                 subtitle = "单击胶囊快捷插入输入框，长按随时修改或删除",
-                icon = Icons.Rounded.EditNote,
+                icon = AirkeyIcons.EditNote,
                 accent = cs.primary
             )
 
@@ -657,7 +646,7 @@ fun PhraseEditorSheet(
                     if (onDelete != null) {
                         OrionActionButton(
                             text = "删除",
-                            icon = Icons.Rounded.DeleteOutline,
+                            icon = AirkeyIcons.DeleteOutline,
                             tonal = true,
                             colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = cs.errorContainer,
@@ -669,7 +658,7 @@ fun PhraseEditorSheet(
                     }
                     OrionActionButton(
                         text = "保存常用语",
-                        icon = Icons.Rounded.Save,
+                        icon = AirkeyIcons.Save,
                         enabled = value.trim().isNotEmpty(),
                         onClick = { onSave(value.trim()) },
                         modifier = Modifier.weight(1.3f)

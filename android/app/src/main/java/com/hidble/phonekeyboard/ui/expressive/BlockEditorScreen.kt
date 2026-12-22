@@ -31,28 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
-import androidx.compose.material.icons.automirrored.rounded.KeyboardTab
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.ContentPasteGo
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.SelectAll
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -560,7 +538,7 @@ private fun ImmersiveTextEditorCore(
                     },
                     shapes = IconButtonDefaults.shapes()
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                 }
                 Spacer(Modifier.width(8.dp))
                 Column(
@@ -582,7 +560,7 @@ private fun ImmersiveTextEditorCore(
                         if (onRenameTitle != null) {
                             Spacer(Modifier.width(4.dp))
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = AirkeyIcons.Edit,
                                 contentDescription = "修改标题",
                                 tint = cs.primary,
                                 modifier = Modifier.size(14.dp)
@@ -615,7 +593,7 @@ private fun ImmersiveTextEditorCore(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                imageVector = AirkeyIcons.Send,
                                 contentDescription = "发送到电脑",
                                 tint = if (textValue.text.isNotBlank() && !aiPolishing) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.5f),
                                 modifier = Modifier.size(14.dp)
@@ -674,7 +652,7 @@ private fun ImmersiveTextEditorCore(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Shield,
+                                    imageVector = AirkeyIcons.Shield,
                                     contentDescription = null,
                                     tint = stripAccent,
                                     modifier = Modifier.size(14.dp)
@@ -692,7 +670,7 @@ private fun ImmersiveTextEditorCore(
                                     color = cs.onSurfaceVariant
                                 )
                                 Icon(
-                                    imageVector = if (qcExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    imageVector = if (qcExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                     contentDescription = null,
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
@@ -740,7 +718,7 @@ private fun ImmersiveTextEditorCore(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Description,
+                                    imageVector = AirkeyIcons.Description,
                                     contentDescription = null,
                                     tint = cs.primary,
                                     modifier = Modifier.size(14.dp)
@@ -764,7 +742,7 @@ private fun ImmersiveTextEditorCore(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ContentPasteGo,
+                                        imageVector = AirkeyIcons.ContentPasteGo,
                                         contentDescription = insertActionLabel,
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(13.dp)
@@ -778,7 +756,7 @@ private fun ImmersiveTextEditorCore(
                                 }
                                 Spacer(Modifier.width(5.dp))
                                 Icon(
-                                    imageVector = if (hintExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    imageVector = if (hintExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                     contentDescription = if (hintExpanded) "收起提示" else "展开提示",
                                     tint = cs.onSurfaceVariant,
                                     modifier = Modifier.size(17.dp)
@@ -831,7 +809,7 @@ private fun ImmersiveTextEditorCore(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.ContentPasteGo,
+                                imageVector = AirkeyIcons.ContentPasteGo,
                                 contentDescription = quickImportLabel,
                                 tint = if (hasSource) ExpressiveAccents.Teal else cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -878,7 +856,7 @@ private fun ImmersiveTextEditorCore(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = AirkeyIcons.AutoAwesome,
                                 contentDescription = "当前 AI 规则",
                                 tint = ExpressiveAccents.Indigo,
                                 modifier = Modifier.size(14.dp)
@@ -981,7 +959,7 @@ private fun ImmersiveTextEditorCore(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = AirkeyIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = safeFg,
                                 modifier = Modifier.size(14.dp)
@@ -1086,11 +1064,11 @@ private fun ImmersiveTextEditorCore(
                         }
                     )
                     if (textValue.text.isNotBlank() && !aiPolishing) {
-                        CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
+                        CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCopyText(textValue.text)
                         }
-                        CompactIconTextPill(Icons.Rounded.Clear, "清空") {
+                        CompactIconTextPill(AirkeyIcons.Clear, "清空") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             requestClearText()
                         }
@@ -1098,26 +1076,26 @@ private fun ImmersiveTextEditorCore(
                     if (onAiExternalRelay != null && !aiPolishing) {
                         val isRelayDefault = !externalAiRelayTag.isNullOrBlank()
                         CompactIconTextPill(
-                            icon = if (isRelayDefault) Icons.Rounded.SyncAlt else Icons.Rounded.PhoneAndroid,
+                            icon = if (isRelayDefault) AirkeyIcons.SyncAlt else AirkeyIcons.PhoneAndroid,
                             label = if (isRelayDefault) "换AI" else "手机AI"
                         ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onAiExternalRelay(textValue.text, qcChecklist?.items.orEmpty())
                         }
                     }
-                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
+                    EditorMicroKey("回车", AirkeyIcons.KeyboardReturn, !editorLocked) {
                         onSendQuickKey("ENTER", "回车")
                     }
-                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, !editorLocked) {
+                    EditorMicroKey("退格", AirkeyIcons.Backspace, !editorLocked) {
                         onSendQuickKey("BACKSPACE", "退格")
                     }
-                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, !editorLocked) {
+                    EditorMicroKey("Tab", AirkeyIcons.KeyboardTab, !editorLocked) {
                         onSendQuickKey("TAB", "Tab")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘Z" else "撤销", Icons.AutoMirrored.Rounded.Undo, !editorLocked) {
+                    EditorMicroKey(if (isMacShortcut) "⌘Z" else "撤销", AirkeyIcons.Undo, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘A" else "全选", Icons.Rounded.SelectAll, !editorLocked) {
+                    EditorMicroKey(if (isMacShortcut) "⌘A" else "全选", AirkeyIcons.SelectAll, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
                     }
                     phrases.forEachIndexed { idx, phrase ->
@@ -1156,7 +1134,7 @@ private fun ImmersiveTextEditorCore(
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                        Icon(AirkeyIcons.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
                         Spacer(Modifier.width(2.dp))
                         Text("常用语", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
                     }
@@ -1183,34 +1161,34 @@ private fun ImmersiveTextEditorCore(
                         }
                     )
                     if (textValue.text.isNotBlank() && !aiPolishing) {
-                        CompactIconTextPill(Icons.Rounded.ContentCopy, "复制") {
+                        CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onCopyText(textValue.text)
                         }
-                        CompactIconTextPill(Icons.Rounded.Clear, "清空") {
+                        CompactIconTextPill(AirkeyIcons.Clear, "清空") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             requestClearText()
                         }
                     }
                     if (onAiPolish != null) {
-                        CompactIconTextPill(Icons.Rounded.Settings, "AI配置") {
+                        CompactIconTextPill(AirkeyIcons.Settings, "AI配置") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenAiSettings(aiRuleSceneId)
                         }
                     }
-                    EditorMicroKey("回车", Icons.AutoMirrored.Rounded.KeyboardReturn, !editorLocked) {
+                    EditorMicroKey("回车", AirkeyIcons.KeyboardReturn, !editorLocked) {
                         onSendQuickKey("ENTER", "回车")
                     }
-                    EditorMicroKey("退格", Icons.AutoMirrored.Rounded.Backspace, !editorLocked) {
+                    EditorMicroKey("退格", AirkeyIcons.Backspace, !editorLocked) {
                         onSendQuickKey("BACKSPACE", "退格")
                     }
-                    EditorMicroKey("Tab", Icons.AutoMirrored.Rounded.KeyboardTab, !editorLocked) {
+                    EditorMicroKey("Tab", AirkeyIcons.KeyboardTab, !editorLocked) {
                         onSendQuickKey("TAB", "Tab")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘Z 撤销" else "撤销", Icons.AutoMirrored.Rounded.Undo, !editorLocked) {
+                    EditorMicroKey(if (isMacShortcut) "⌘Z 撤销" else "撤销", AirkeyIcons.Undo, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+z" else "CTRL+z", if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销")
                     }
-                    EditorMicroKey(if (isMacShortcut) "⌘A 全选" else "全选", Icons.Rounded.SelectAll, !editorLocked) {
+                    EditorMicroKey(if (isMacShortcut) "⌘A 全选" else "全选", AirkeyIcons.SelectAll, !editorLocked) {
                         onSendQuickMod(if (isMacShortcut) "GUI+a" else "CTRL+a", if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选")
                     }
                 }
@@ -1258,7 +1236,7 @@ private fun ImmersiveTextEditorCore(
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(14.dp))
+                        Icon(AirkeyIcons.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(3.dp))
                         Text("常用语", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
                     }
@@ -1288,7 +1266,7 @@ private fun ImmersiveTextEditorCore(
                         )
                         OrionActionButton(
                             text = "发送到电脑",
-                            icon = Icons.AutoMirrored.Rounded.Send,
+                            icon = AirkeyIcons.Send,
                             enabled = textValue.text.isNotBlank() && !aiPolishing,
                             onClick = { onSendText(textValue.text) },
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -1298,7 +1276,7 @@ private fun ImmersiveTextEditorCore(
                 } else {
                     OrionActionButton(
                         text = sendButtonLabel,
-                        icon = Icons.AutoMirrored.Rounded.Send,
+                        icon = AirkeyIcons.Send,
                         enabled = textValue.text.isNotBlank(),
                         onClick = { onSendText(textValue.text) },
                         modifier = Modifier.fillMaxWidth()
@@ -1442,7 +1420,7 @@ private fun AiPolishCompactPill(
             )
         } else {
             Icon(
-                imageVector = if (isExternalRelay) Icons.Rounded.PhoneAndroid else Icons.Rounded.AutoAwesome,
+                imageVector = if (isExternalRelay) AirkeyIcons.PhoneAndroid else AirkeyIcons.AutoAwesome,
                 contentDescription = label,
                 tint = ExpressiveAccents.Indigo,
                 modifier = Modifier.size(14.dp)
@@ -1481,7 +1459,7 @@ private fun CompactPastePill(
             .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.ContentPaste, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
+        Icon(AirkeyIcons.ContentPaste, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(4.dp))
         Text(
             text = "粘贴",

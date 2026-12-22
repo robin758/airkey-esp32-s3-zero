@@ -4,10 +4,13 @@ on:
   push:
     branches: [ main, 'feat/**', 'fix/**' ]
     paths:
+      - 'version.json'
       - 'tools/**'
+      - 'scripts/bump_version.py'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/extract_autodeploy_from_android.py'
-      - 'scripts/offline_templates/**'
+      - 'scripts/test_pc_scripts.py'
+      - 'scripts/test_pc_scripts.ps1'
       - 'scripts/build_zero.sh'
       - 'scripts/flash_zero.sh'
       - 'android/app/src/main/assets/pc_scripts/**'
@@ -16,10 +19,13 @@ on:
   pull_request:
     branches: [ main, 'feat/**', 'fix/**' ]
     paths:
+      - 'version.json'
       - 'tools/**'
+      - 'scripts/bump_version.py'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/extract_autodeploy_from_android.py'
-      - 'scripts/offline_templates/**'
+      - 'scripts/test_pc_scripts.py'
+      - 'scripts/test_pc_scripts.ps1'
       - 'scripts/build_zero.sh'
       - 'scripts/flash_zero.sh'
       - 'android/app/src/main/assets/pc_scripts/**'
@@ -35,381 +41,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify-windows-bat:
-    runs-on: windows-latest
+  verify-cross-platform:
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: Run full Airkey_Clipboard_Win.bat --self-test in native cmd + PowerShell 5.1
-        shell: cmd
-        run: tools\windows\Airkey_Clipboard_Win.bat --self-test
-
-      - name: Run full Airkey_Hook_Win.bat --self-test in native cmd + PowerShell 5.1
-        shell: cmd
-        run: tools\windows\Airkey_Hook_Win.bat --self-test
-
-      - name: Extract Windows offline lite bootstraps and verify byte-for-byte against templates
-        shell: cmd
-        run: |
-          mkdir "%TEMP%\ak_test"
-          copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Win.bat"
-          call "%TEMP%\ak_test\Deploy_Airkey_Win.bat" --extract-only
-          fc /b "%TEMP%\ak_test\Airkey_Clipboard_Win.bat" scripts\offline_templates\Airkey_Clipboard_Win_Lite.bat >nul
-          copy android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat"
-          call "%TEMP%\ak_test\Deploy_Airkey_Hook_Win.bat" --extract-only
-          fc /b "%TEMP%\ak_test\Airkey_Hook_Win.bat" scripts\offline_templates\Airkey_Hook_Win_Lite.bat >nul
-          echo [OK] Offline Windows lite bootstraps extracted and matched templates byte-for-byte!
-
-      - name: Simulate Windows blank cmd zero-typing auto-deploy into Downloads (live from OutputSessionController.kt)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-          python scripts/extract_autodeploy_from_android.py --check
-          $fakeProfile = Join-Path $env:TEMP "ak_cmd_profile"
-          if (Test-Path $fakeProfile) { Remove-Item $fakeProfile -Recurse -Force }
-          New-Item -ItemType Directory -Path $fakeProfile | Out-Null
-
-          $cases = @(
-            @{ Boot = "android\app\src\main\assets\pc_scripts\Deploy_Airkey_Win.bat"; Out = "Airkey_Clipboard_Win.bat"; Tpl = "scripts\offline_templates\Airkey_Clipboard_Win_Lite.bat" },
-            @{ Boot = "android\app\src\main\assets\pc_scripts\Deploy_Airkey_Hook_Win.bat"; Out = "Airkey_Hook_Win.bat"; Tpl = "scripts\offline_templates\Airkey_Hook_Win_Lite.bat" }
-          )
-          foreach ($c in $cases) {
-            $stage1Path = Join-Path $fakeProfile ("stage1_" + $c.Out + ".cmd")
-            $stage2Path = Join-Path $fakeProfile ("stage2_" + $c.Out + ".txt")
-            # Extract exact stage1 + stage2 directly from Android OutputSessionController.kt (zero hardcoded copy)
-            python scripts/extract_autodeploy_from_android.py `
-              --win-boot $c.Boot `
-              --restored-name $c.Out `
-              --out-stage1 $stage1Path `
-              --out-stage2 $stage2Path
-            if ($LASTEXITCODE -ne 0) { throw "Failed to extract Windows auto-deploy plan for $($c.Out)" }
-            $stage2 = Get-Content -LiteralPath $stage2Path -Encoding Ascii
-
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = "cmd.exe"
-            $psi.Arguments = '/Q /C "' + $stage1Path + '"'
-            $psi.UseShellExecute = $false
-            $psi.RedirectStandardInput = $true
-            $psi.RedirectStandardOutput = $true
-            $psi.RedirectStandardError = $true
-            $psi.EnvironmentVariables["USERPROFILE"] = $fakeProfile
-            $proc = [System.Diagnostics.Process]::Start($psi)
-            $outTask = $proc.StandardOutput.ReadToEndAsync()
-            $errTask = $proc.StandardError.ReadToEndAsync()
-            foreach ($ln in $stage2) { $proc.StandardInput.WriteLine($ln) }
-            $proc.StandardInput.Close()
-            $proc.WaitForExit()
-            $stdout = $outTask.Result
-            $stderr = $errTask.Result
-            if ($proc.ExitCode -ne 0) {
-              throw "cmd auto-deploy failed for $($c.Out): rc=$($proc.ExitCode) out=$stdout err=$stderr"
-            }
-            $outPath = Join-Path (Join-Path $fakeProfile "Downloads") $c.Out
-            if (-not (Test-Path $outPath)) { throw "Missing output file: $outPath (out=$stdout)" }
-            $gotBytes = [IO.File]::ReadAllBytes($outPath)
-            $expBytes = [IO.File]::ReadAllBytes((Resolve-Path $c.Tpl).Path)
-            if ($gotBytes.Length -ne $expBytes.Length) { throw "Size mismatch for $($c.Out)" }
-            for ($i = 0; $i -lt $gotBytes.Length; $i++) {
-              if ($gotBytes[$i] -ne $expBytes[$i]) { throw "Byte mismatch at $i for $($c.Out)" }
-            }
-            Write-Host "[OK] Blank cmd auto-deploy (live from OutputSessionController.kt) verified byte-for-byte -> Downloads\$($c.Out) ($($gotBytes.Length)B)" -ForegroundColor Green
-          }
-
-      - name: Compile and runtime-test extracted Windows offline lite C# scripts in PowerShell 5.1
-        shell: powershell
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          # 1. Compile and test extracted Airkey_Clipboard_Win.bat (lite)
-          $clipRaw = Get-Content -LiteralPath "$env:TEMP\ak_test\Airkey_Clipboard_Win.bat" -Raw -Encoding UTF8
-          $clipPs = ($clipRaw -split ('###A'+'KC###'), 2)[1]
-          $clipCs = [regex]::Match($clipPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
-          Add-Type -TypeDefinition $clipCs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")
-          $crc = [AKC.H]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"))
-          if ($crc -ne 0x29B1) { throw "AKC CRC mismatch: $crc" }
-          $sample = (([char]0x60A3) + ([char]0x8005) + " BP 120/80 SpO2 98%" + ([char]0x3002) + "`n") * 6
-          $u8 = [System.Text.Encoding]::UTF8.GetBytes($sample)
-          $scrc = [AKC.H]::Crc($u8)
-          $asm = New-Object AKC.A
-          $id = [byte]0; $flg = [byte]0; $shw = [IntPtr]::Zero; $outBytes = $null
-          $sf = New-Object byte[] 64; $sf[0]=0xCC; $sf[1]=1; $sf[2]=7; $sf[3]=1; $sf[4]=[byte]($u8.Length -band 255); $sf[5]=[byte](($u8.Length -shr 8) -band 255)
-          if ($asm.Feed($sf, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes) -ne 0) { throw "AKC start failed" }
-          $sq = 0; $off = 0
-          while ($off -lt $u8.Length) {
-            $n = [Math]::Min(58, $u8.Length - $off)
-            $df = New-Object byte[] 64; $df[0]=0xCC; $df[1]=2; $df[2]=7; $df[3]=[byte]$n; $df[4]=[byte]($sq -band 255); $df[5]=[byte](($sq -shr 8) -band 255)
-            [Array]::Copy($u8, $off, $df, 6, $n)
-            if ($asm.Feed($df, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes) -ne 0) { throw "AKC data failed" }
-            $off += $n; $sq++
-          }
-          $ef = New-Object byte[] 64; $ef[0]=0xCC; $ef[1]=3; $ef[2]=7; $ef[3]=1; $ef[4]=[byte]($scrc -band 255); $ef[5]=[byte](($scrc -shr 8) -band 255)
-          $st = $asm.Feed($ef, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes)
-          if ($st -ne 10 -or [AKC.H]::U8.GetString($outBytes) -ne $sample) { throw "AKC V1 reassembly failed: st=$st" }
-          # V2 Deflate (>64 KiB plain) + ZipBomb guard
-          $v2s = (([char]0x60A3) + ([char]0x8005) + " BP 120/80 SpO2 98%" + ([char]0x3002) + "`n") * 2500
-          $v2p = [System.Text.Encoding]::UTF8.GetBytes($v2s)
-          $v2w = [AKC.H]::Def($v2p)
-          $v2c = [AKC.H]::Crc($v2w)
-          $sf2 = New-Object byte[] 64; $sf2[0]=0xCC; $sf2[1]=1; $sf2[2]=8; $sf2[3]=3
-          $sf2[4]=[byte]($v2w.Length -band 255); $sf2[5]=[byte](($v2w.Length -shr 8) -band 255); $sf2[6]=[byte](($v2w.Length -shr 16) -band 255); $sf2[7]=[byte](($v2w.Length -shr 24) -band 255)
-          if ($asm.Feed($sf2, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes) -ne 0) { throw "AKC V2 start failed" }
-          $sq = 0; $off = 0
-          while ($off -lt $v2w.Length) {
-            $n = [Math]::Min(58, $v2w.Length - $off)
-            $df = New-Object byte[] 64; $df[0]=0xCC; $df[1]=2; $df[2]=8; $df[3]=[byte]$n; $df[4]=[byte]($sq -band 255); $df[5]=[byte](($sq -shr 8) -band 255)
-            [Array]::Copy($v2w, $off, $df, 6, $n)
-            if ($asm.Feed($df, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes) -ne 0) { throw "AKC V2 data failed" }
-            $off += $n; $sq++
-          }
-          $ef2 = New-Object byte[] 64; $ef2[0]=0xCC; $ef2[1]=3; $ef2[2]=8; $ef2[3]=3; $ef2[4]=[byte]($v2c -band 255); $ef2[5]=[byte](($v2c -shr 8) -band 255)
-          $st2 = $asm.Feed($ef2, [ref]$id, [ref]$flg, [ref]$shw, [ref]$outBytes)
-          if ($st2 -ne 10 -or [AKC.H]::U8.GetString($outBytes) -ne $v2s) { throw "AKC V2 reassembly failed: st=$st2" }
-          $bomb = [AKC.H]::Def((New-Object byte[] (420 * 1024)))
-          $blocked = $false
-          try { [void][AKC.H]::Inf($bomb, [AKC.H]::MP) } catch { $blocked = $true }
-          if (-not $blocked) { throw "AKC Lite ZipBomb not rejected" }
-          Write-Host "[OK] Extracted Windows Clipboard Lite compiled & passed V1+V2 PastePushAssembler, Deflate, ZipBomb & CRC16!" -ForegroundColor Green
-
-          # 2. Compile and test extracted Airkey_Hook_Win.bat (lite V3: 2-Key 16x16 chord + Deflate + ZipBomb)
-          $hookRaw = Get-Content -LiteralPath "$env:TEMP\ak_test\Airkey_Hook_Win.bat" -Raw -Encoding UTF8
-          $hookPs = ($hookRaw -split ('###A'+'KH###'), 2)[1]
-          $hookCs = [regex]::Match($hookPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
-          Add-Type -TypeDefinition $hookCs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")
-          $expSz = if ([IntPtr]::Size -eq 8) { 40 } else { 28 }
-          if ([AKH.I]::Sz() -ne $expSz) { throw "AKH INPUT size mismatch" }
-          $hcrc = [AKH.C]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"), 0, 9)
-          if ($hcrc -ne 0x29B1) { throw "AKH CRC mismatch" }
-          $txtPlain = ([char]0x60A3) + ([char]0x8005) + "62; SpO" + ([char]0x2082) + " 98%, kg/m" + ([char]0x00B2) + "`nLine1`tTab`nEmoji" + [char]::ConvertFromUtf32(0x1F600) + "!"
-          $txtComp = ($txtPlain + " CRP 18.6mg/L`n") * 25
-          foreach ($tc in @(@{ T = $txtPlain; C = $false }, @{ T = $txtComp; C = $true })) {
-            $tu8 = [System.Text.Encoding]::UTF8.GetBytes($tc.T)
-            if ($tc.C) {
-              $df = [AKH.C]::Def($tu8)
-              $body = New-Object byte[] (1 + $df.Length)
-              $body[0] = 0xFE
-              [Array]::Copy($df, 0, $body, 1, $df.Length)
-            } else {
-              $body = $tu8
-            }
-            $tcrc = [AKH.C]::Crc($body, 0, $body.Length)
-            $full = New-Object byte[] ($body.Length + 2)
-            [Array]::Copy($body, 0, $full, 0, $body.Length)
-            $full[$body.Length] = [byte](($tcrc -shr 8) -band 255)
-            $full[$body.Length + 1] = [byte]($tcrc -band 255)
-            $fsm = New-Object AKH.F
-            [byte[]]$comp = $null
-            if (-not $fsm.K(0x82, 100, [ref]$comp)) { throw "F19 not swallowed" }
-            $t = 101
-            for ($i = 0; $i -lt $full.Length; $i++) {
-              $bv = [int]$full[$i]
-              $hi = ($bv -shr 4) -band 15; $lo = $bv -band 15
-              $vkHi = [uint32](0x41 + $hi)
-              $vkLo = if ($lo -lt 10) { [uint32](0x51 + $lo) } else { [uint32](0x32 + ($lo - 10)) }
-              $pair = if (($i % 2) -eq 0) { @($vkHi, $vkLo) } else { @($vkLo, $vkHi) }
-              foreach ($vk in $pair) {
-                if (-not $fsm.K($vk, $t, [ref]$comp)) { throw "chord key not swallowed" }
-                $t += 1
-              }
-            }
-            if (-not $fsm.K(0x83, $t, [ref]$comp) -or $null -eq $comp -or $comp.Length -ne $full.Length) { throw "F20 failed" }
-            $dec = $null
-            if (-not [AKH.C]::Dec($comp, [ref]$dec) -or $dec -ne $tc.T) { throw "AKH V3 decode mismatch" }
-          }
-          $bDef = [AKH.C]::Def((New-Object byte[] (70 * 1024)))
-          $bBody = New-Object byte[] (1 + $bDef.Length); $bBody[0] = 0xFE; [Array]::Copy($bDef, 0, $bBody, 1, $bDef.Length)
-          $bCrc = [AKH.C]::Crc($bBody, 0, $bBody.Length)
-          $bFrm = New-Object byte[] ($bBody.Length + 2); [Array]::Copy($bBody, 0, $bFrm, 0, $bBody.Length); $bFrm[$bBody.Length] = [byte](($bCrc -shr 8) -band 255); $bFrm[$bBody.Length + 1] = [byte]($bCrc -band 255)
-          $decBomb = $null
-          if ([AKH.C]::Dec($bFrm, [ref]$decBomb)) { throw "AKH Lite ZipBomb not rejected" }
-          $fsm2 = New-Object AKH.F; [byte[]]$comp2 = $null
-          [void]$fsm2.K(0x82, 500, [ref]$comp2); [void]$fsm2.K(0x41, 501, [ref]$comp2); [void]$fsm2.K(0x42, 502, [ref]$comp2)
-          if (-not $fsm2.K(0x83, 503, [ref]$comp2) -or $null -eq $comp2 -or $comp2.Length -ne 0) { throw "Fault frame isolation failed" }
-          [void]$fsm2.K(0x82, 1000, [ref]$comp2)
-          if ($fsm2.K(0x1B, 1010, [ref]$comp2) -or $fsm2.Rx) { throw "ESC failed" }
-          [void]$fsm2.K(0x82, 2000, [ref]$comp2)
-          if ($fsm2.K(0x41, 4000, [ref]$comp2) -or $fsm2.Rx) { throw "Timeout failed" }
-          if ([AKH.I]::Nc("a`nb`r`nc`rd") -ne "a`r`nb`r`nc`r`nd") { throw "AKH Nc mismatch" }
-          Write-Host "[OK] Extracted Windows Hook V3 Lite compiled & passed INPUT=40B, 2-Key 16x16 chord, Deflate, ZipBomb & safety valves!" -ForegroundColor Green
-
-  verify-macos-and-web:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-
-      - name: Verify offline bootstrap generator sync & shell scripts
+      - name: Verify version sync, assets, shell scripts, Mac logic, Heredoc & WebHID
         run: |
           set -euo pipefail
+          python3 scripts/bump_version.py --check
           python3 scripts/gen_android_bootstrap_assets.py --check
+          python3 scripts/extract_autodeploy_from_android.py --check
           bash -n scripts/build_zero.sh scripts/flash_zero.sh tools/web/serve.sh
           if command -v shellcheck >/dev/null 2>&1; then
             shellcheck -S warning scripts/build_zero.sh scripts/flash_zero.sh tools/web/serve.sh
           fi
-
-      - name: Simulate macOS blank-terminal Heredoc auto-deploy into Downloads (live from OutputSessionController.kt)
-        run: |
-          set -euo pipefail
-          python3 scripts/extract_autodeploy_from_android.py --check
-          FAKE_HOME="$(mktemp -d)"
-          trap 'rm -rf "$FAKE_HOME"' EXIT
-          for pair in \
-            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
-            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do
-            IFS=: read -r boot target tpl <<< "$pair"
-            python3 scripts/extract_autodeploy_from_android.py \
-              --mac-boot "android/app/src/main/assets/pc_scripts/$boot" \
-              --target-name "$boot" \
-              --final-name "$target" \
-              --headless | HOME="$FAKE_HOME" bash -euo pipefail
-            test ! -e "$FAKE_HOME/Downloads/$boot"
-            cmp -s "$FAKE_HOME/Downloads/$target" "scripts/offline_templates/$tpl"
-            echo "[OK] macOS Heredoc auto-deploy (live from OutputSessionController.kt) verified byte-for-byte -> Downloads/$target"
-          done
-
-      - name: Run full Airkey_Clipboard_Mac.command --self-test
-        run: ./tools/macos/Airkey_Clipboard_Mac.command --self-test
-
-      - name: Run full Airkey_Hook_Mac.command --self-test
-        run: ./tools/macos/Airkey_Hook_Mac.command --self-test
-
-      - name: Verify macOS offline lite bootstraps, runtime tests and pure-ASCII/CRLF checks
-        run: |
-          set -euo pipefail
-          TMPD="$(mktemp -d)"
-          trap 'rm -rf "$TMPD"' EXIT
-          for pair in \
-            "Deploy_Airkey_Mac.command:Airkey_Clipboard_Mac.command:Airkey_Clipboard_Mac_Lite.command" \
-            "Deploy_Airkey_Hook_Mac.command:Airkey_Hook_Mac.command:Airkey_Hook_Mac_Lite.command"; do
-            IFS=: read -r boot target tpl <<< "$pair"
-            cp "android/app/src/main/assets/pc_scripts/$boot" "$TMPD/$boot"
-            chmod +x "$TMPD/$boot"
-            "$TMPD/$boot" --extract-only
-            cmp -s "$TMPD/$target" "scripts/offline_templates/$tpl"
-          done
-          python3 - "$TMPD" <<'PY'
-          import pathlib, sys
-          tdp = pathlib.Path(sys.argv[1])
-
-          # 1. Runtime test extracted macOS Clipboard Lite
-          clip_p = tdp / "Airkey_Clipboard_Mac.command"
-          clip_src = clip_p.read_text("utf-8").split("\n###AKCM###\n", 1)[1]
-          ns = {"__name__": "test"}
-          exec(compile(clip_src, str(clip_p), "exec"), ns)
-          assert ns["crc16"](b"123456789") == 0x29B1
-          sample = ("患者男，BP 120/80 mmHg，SpO₂ 98%。\n" * 6).encode("utf-8")
-          crc = ns["crc16"](sample)
-          asm = ns["PA"]()
-          sf = bytearray(64); sf[0]=0xCC; sf[1]=1; sf[2]=9; sf[3]=1; sf[4]=len(sample)&255; sf[5]=len(sample)>>8
-          assert asm.feed(bytes(sf)) is None
-          for sq, off in enumerate(range(0, len(sample), 58)):
-              ch = sample[off:off+58]
-              df = bytearray(64); df[0]=0xCC; df[1]=2; df[2]=9; df[3]=len(ch); df[4]=sq&255; df[5]=sq>>8; df[6:6+len(ch)]=ch
-              assert asm.feed(bytes(df)) is None
-          ef = bytearray(64); ef[0]=0xCC; ef[1]=3; ef[2]=9; ef[3]=1; ef[4]=crc&255; ef[5]=crc>>8
-          ev = asm.feed(bytes(ef))
-          assert ev is not None and ev[0] == "OK" and ev[1] == 9 and ev[2][0] == sample
-          # V2 Deflate (>64 KiB plain) + ZipBomb guard + frontmost PID
-          v2p = ("患者男，BP 120/80 mmHg，SpO₂ 98%。\n" * 2000).encode("utf-8")
-          v2w = ns["dfz"](v2p)
-          v2c = ns["crc16"](v2w)
-          sf2 = bytearray(64); sf2[0]=0xCC; sf2[1]=1; sf2[2]=10; sf2[3]=3
-          sf2[4]=len(v2w)&255; sf2[5]=(len(v2w)>>8)&255; sf2[6]=(len(v2w)>>16)&255; sf2[7]=(len(v2w)>>24)&255
-          assert asm.feed(bytes(sf2)) is None
-          for sq, off in enumerate(range(0, len(v2w), 58)):
-              ch = v2w[off:off+58]
-              df = bytearray(64); df[0]=0xCC; df[1]=2; df[2]=10; df[3]=len(ch); df[4]=sq&255; df[5]=sq>>8; df[6:6+len(ch)]=ch
-              assert asm.feed(bytes(df)) is None
-          ef2 = bytearray(64); ef2[0]=0xCC; ef2[1]=3; ef2[2]=10; ef2[3]=3; ef2[4]=v2c&255; ef2[5]=v2c>>8
-          ev2 = asm.feed(bytes(ef2))
-          assert ev2 is not None and ev2[0] == "OK" and ev2[1] == 10 and ev2[2][0] == v2p
-          bomb = ns["dfz"](b"0" * (420 * 1024))
-          blocked = False
-          try:
-              ns["ifz"](bomb)
-          except ValueError:
-              blocked = True
-          assert blocked
-          assert ns["fpid"]() >= 0
-          assert ns["IO"]().i.IOHIDManagerCreate is not None
-          hk = ns["HK"]()
-          if hk.open():
-              assert hk.poll() is False
-              hk.close()
-              assert hk.on is False
-
-          # 2. Runtime test extracted macOS Hook V3 Lite (2-Key 16x16 chord + Deflate + ZipBomb)
-          hook_p = tdp / "Airkey_Hook_Mac.command"
-          hook_src = hook_p.read_text("utf-8").split("\n###AKHM###\n", 1)[1]
-          hns = {"__name__": "test"}
-          exec(compile(hook_src, str(hook_p), "exec"), hns)
-          assert hns["crc16"](b"123456789") == 0x29B1
-          assert len(hns["KM"]) == 32 and set(hns["KM"].values()) == set(range(32))
-          full_src = pathlib.Path("tools/macos/Airkey_Hook_Mac.command").read_text("utf-8").split("\n###__AIRKEY_HOOK_PY_START__###\n", 1)[1]
-          fns = {"__name__": "test"}
-          exec(compile(full_src, "full", "exec"), fns)
-          txt_plain = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。\n第一行\tTab对齐\nEmoji😀测试!"
-          txt_comp = (txt_plain + " CRP 18.6mg/L\n") * 25
-          inv = {v: k for k, v in hns["KM"].items()}
-          for txt, use_comp in ((txt_plain, False), (txt_comp, True)):
-              raw_frame = fns["encode_frame_bytes"](txt, compress=use_comp)
-              fsm = hns["FSM"]()
-              t = 10.0
-              sw, comp = fsm.key(0x50, t); assert sw and comp is None
-              for idx, b in enumerate(raw_frame):
-                  hi_kc, lo_kc = inv[(b >> 4) & 0x0F], inv[16 + (b & 0x0F)]
-                  for kc in ((hi_kc, lo_kc) if idx % 2 == 0 else (lo_kc, hi_kc)):
-                      t += 0.001
-                      sw, comp = fsm.key(kc, t); assert sw and comp is None
-              sw, comp = fsm.key(0x5A, t + 0.001); assert sw and comp == raw_frame
-              assert hns["dec"](comp) == txt
-          bomb_body = bytes([0xFE]) + fns["deflate_raw"](b"A" * 70000)
-          bcrc = hns["crc16"](bomb_body)
-          assert hns["dec"](bomb_body + bytes([(bcrc >> 8) & 0xFF, bcrc & 0xFF])) is None
-          fsm = hns["FSM"]()
-          sw, _ = fsm.key(0x50, 50.0); assert sw
-          sw, _ = fsm.key(inv[0], 50.001); assert sw
-          sw, _ = fsm.key(inv[1], 50.002); assert sw
-          sw, comp = fsm.key(0x5A, 50.003); assert sw and comp == b""
-          sw, _ = fsm.key(0x50, 100.0); assert sw and fsm.rx
-          sw, _ = fsm.key(0x35, 100.1); assert not sw and not fsm.rx
-          sw, _ = fsm.key(0x50, 200.0); assert sw and fsm.rx
-          sw, _ = fsm.key(0x00, 202.0); assert not sw and not fsm.rx
-          eh = "中" * 19 + "😀" + "文" * 10
-          cks = hns["u16_chunks"](eh)
-          assert len(cks[0]) == 19 and len(cks[1]) == 12
-          nt = hns["Native"]()
-          sr = nt.src()
-          if sr: nt.c.CFRelease(sr)
-
-          # 3. Verify pure ASCII and CRLF invariants across all 4 assets and Windows sources
-          win_boots = [
-              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Win.bat"),
-              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Win.bat"),
-          ]
-          mac_boots = [
-              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Mac.command"),
-              pathlib.Path("android/app/src/main/assets/pc_scripts/Deploy_Airkey_Hook_Mac.command"),
-          ]
-          for p in win_boots:
-              raw = p.read_bytes()
-              assert raw.isascii(), f"{p} is not pure ASCII"
-              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF"
-          for p in mac_boots:
-              assert p.read_bytes().isascii(), f"{p} is not pure ASCII"
-          for p in (
-              pathlib.Path("tools/windows/Airkey_Clipboard_Win.bat"),
-              pathlib.Path("tools/windows/Airkey_Hook_Win.bat"),
-              pathlib.Path("scripts/offline_templates/Airkey_Clipboard_Win_Lite.bat"),
-              pathlib.Path("scripts/offline_templates/Airkey_Hook_Win_Lite.bat"),
-          ):
-              raw = p.read_bytes()
-              assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must use CRLF"
-          print("[OK] All 4 ultra-slim offline bootstraps, runtime tests & ASCII/CRLF checks passed!")
-          PY
-
-      - name: Verify WebHID HTML CRC16 implementation
-        run: |
+          python3 scripts/test_pc_scripts.py
           node -e '
             const fs = require("fs");
             const html = fs.readFileSync("tools/web/clipboard-debug.html", "utf8");
@@ -420,3 +68,22 @@ jobs:
             if (got !== 0x29B1) throw new Error("CRC mismatch: " + got.toString(16));
             console.log("[OK] WebHID CRC16(123456789)=0x" + got.toString(16).toUpperCase());
           '
+
+  verify-windows-bat:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Run Windows unified script, Base44 auto-deploy & C# runtime verification in PowerShell 5.1
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\test_pc_scripts.ps1
+
+  verify-macos-native:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Verify macOS native ctypes bindings, --version & Heredoc
+        run: python3 scripts/test_pc_scripts.py --macos-native

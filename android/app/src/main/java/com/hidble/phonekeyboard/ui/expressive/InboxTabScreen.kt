@@ -19,15 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.LinkOff
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -121,7 +112,7 @@ fun InboxTabScreen(
                         },
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空历史")
+                        Icon(AirkeyIcons.DeleteSweep, contentDescription = "清空历史")
                     }
                 }
             }
@@ -131,25 +122,25 @@ fun InboxTabScreen(
         item {
             val (bannerIcon, bannerAccent, bannerTitle, bannerSub) = when {
                 boardState.clipboardSubscribed -> QuadInboxBanner(
-                    Icons.Rounded.SyncAlt,
+                    AirkeyIcons.SyncAlt,
                     ExpressiveAccents.Safe,
                     if (autoCopyEnabled) "双向通道就绪 · 自动写入手机剪贴板" else "双向通道就绪 · 仅存入收件箱",
                     "Windows 按 Ctrl+Alt+C · macOS 按 Control+Option+C 即刻传至手机"
                 )
                 !receiveEnabled -> QuadInboxBanner(
-                    Icons.Rounded.LinkOff,
+                    AirkeyIcons.LinkOff,
                     ExpressiveAccents.Caution,
                     "双向接收已关闭（BLE 0x1237 已退订）",
                     "当前处于纯单向键盘模式，可前往设置随时重新开启"
                 )
                 boardState.connected -> QuadInboxBanner(
-                    Icons.Rounded.LinkOff,
+                    AirkeyIcons.LinkOff,
                     cs.secondary,
                     "当前固件未提供双向剪贴板通道",
                     "已连接纯单向固件，刷入 bidirectional_hid 固件即可开启电脑回传"
                 )
                 else -> QuadInboxBanner(
-                    Icons.Rounded.SyncAlt,
+                    AirkeyIcons.SyncAlt,
                     cs.primary,
                     "等待连接双向 ESP32-S3-Zero",
                     "连接开发板后即可接收电脑端发送的剪贴板内容"
@@ -195,7 +186,7 @@ fun InboxTabScreen(
                             onClick = onOpenSettings,
                             shapes = IconButtonDefaults.shapes()
                         ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "前往设置")
+                            Icon(AirkeyIcons.Settings, contentDescription = "前往设置")
                         }
                     }
                 }
@@ -250,7 +241,7 @@ fun InboxTabScreen(
         if (items.isEmpty()) {
             item {
                 OrionEmptyState(
-                    icon = Icons.Rounded.Inbox,
+                    icon = AirkeyIcons.Inbox,
                     title = "还没有收到电脑剪贴板",
                     body = "在电脑运行单文件脚本，选中文字按 Ctrl+Alt+C（Mac 按 Control+Option+C）即可同步到这里"
                 )
@@ -320,13 +311,13 @@ fun InboxTabScreen(
                         ) {
                             OrionActionButton(
                                 text = "复制",
-                                icon = Icons.Rounded.ContentCopy,
+                                icon = AirkeyIcons.ContentCopy,
                                 onClick = { onCopyItem(latest) },
                                 modifier = Modifier.weight(1f)
                             )
                             OrionActionButton(
                                 text = if (minimalMode) "填入输入" else "存为新块",
-                                icon = Icons.Rounded.EditNote,
+                                icon = AirkeyIcons.EditNote,
                                 tonal = true,
                                 onClick = { onFillItem(latest) },
                                 modifier = Modifier.weight(1f)
@@ -376,9 +367,9 @@ fun InboxTabScreen(
                                     color = cs.onSurfaceVariant
                                 )
                                 Spacer(Modifier.weight(1f))
-                                CompactPillAction("复制", Icons.Rounded.ContentCopy) { onCopyItem(item) }
+                                CompactPillAction("复制", AirkeyIcons.ContentCopy) { onCopyItem(item) }
                                 Spacer(Modifier.width(6.dp))
-                                CompactPillAction(if (minimalMode) "填入" else "存新块", Icons.Rounded.EditNote) { onFillItem(item) }
+                                CompactPillAction(if (minimalMode) "填入" else "存新块", AirkeyIcons.EditNote) { onFillItem(item) }
                                 Spacer(Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier
@@ -391,7 +382,7 @@ fun InboxTabScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        imageVector = AirkeyIcons.DeleteOutline,
                                         contentDescription = "删除",
                                         tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
                                         modifier = Modifier.size(20.dp)

@@ -33,26 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -261,7 +241,7 @@ fun PatientsTabScreen(
                         },
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.Rounded.FileDownload, contentDescription = "导出全部 .md")
+                        Icon(AirkeyIcons.FileDownload, contentDescription = "导出全部 .md")
                     }
                     Spacer(Modifier.width(6.dp))
                     FilledTonalIconButton(
@@ -271,7 +251,7 @@ fun PatientsTabScreen(
                         },
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.Rounded.DeleteSweep, contentDescription = "清空全部患者")
+                        Icon(AirkeyIcons.DeleteSweep, contentDescription = "清空全部患者")
                     }
                     Spacer(Modifier.width(6.dp))
                 }
@@ -286,7 +266,7 @@ fun PatientsTabScreen(
                         contentColor = cs.onPrimary
                     )
                 ) {
-                    Icon(Icons.Rounded.PersonAdd, contentDescription = "新建患者")
+                    Icon(AirkeyIcons.PersonAdd, contentDescription = "新建患者")
                 }
             }
         }
@@ -306,7 +286,7 @@ fun PatientsTabScreen(
                             .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        Icon(AirkeyIcons.Search, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(19.dp))
                         Spacer(Modifier.width(8.dp))
                         Box(Modifier.weight(1f)) {
                             if (query.isEmpty()) {
@@ -327,7 +307,7 @@ fun PatientsTabScreen(
                         }
                         if (query.isNotEmpty()) {
                             Icon(
-                                imageVector = Icons.Rounded.Clear,
+                                imageVector = AirkeyIcons.Clear,
                                 contentDescription = "清除搜索",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier
@@ -397,7 +377,7 @@ fun PatientsTabScreen(
             item(key = "patients_empty") {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OrionEmptyState(
-                        icon = Icons.Rounded.FolderShared,
+                        icon = AirkeyIcons.FolderShared,
                         title = if (patients.isEmpty()) {
                             "还没有患者档案"
                         } else {
@@ -412,7 +392,7 @@ fun PatientsTabScreen(
                     if (patients.isEmpty()) {
                         OrionActionButton(
                             text = "新建患者档案",
-                            icon = Icons.Rounded.PersonAdd,
+                            icon = AirkeyIcons.PersonAdd,
                             onClick = onCreatePatient,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -501,7 +481,7 @@ fun PatientsTabScreen(
                                 }
                             }
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = AirkeyIcons.Edit,
                                 contentDescription = "修改患者信息",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier
@@ -511,7 +491,7 @@ fun PatientsTabScreen(
                                     .padding(7.dp)
                             )
                             Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
+                                imageVector = AirkeyIcons.DeleteOutline,
                                 contentDescription = "删除患者",
                                 tint = cs.error.copy(alpha = 0.78f),
                                 modifier = Modifier
@@ -578,13 +558,13 @@ fun PatientsTabScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PatientCardPill("查看", Icons.Rounded.Description, highlighted = false, modifier = Modifier.weight(1f)) {
+                            PatientCardPill("查看", AirkeyIcons.Description, highlighted = false, modifier = Modifier.weight(1f)) {
                                 onOpenPatientDetail(patient)
                             }
-                            PatientCardPill("导出 .md", Icons.Rounded.FileDownload, highlighted = false, modifier = Modifier.weight(1f)) {
+                            PatientCardPill("导出 .md", AirkeyIcons.FileDownload, highlighted = false, modifier = Modifier.weight(1f)) {
                                 onExportSingleMarkdown(patient)
                             }
-                            PatientCardPill("去录入", Icons.Rounded.EditNote, highlighted = true, modifier = Modifier.weight(1f)) {
+                            PatientCardPill("去录入", AirkeyIcons.EditNote, highlighted = true, modifier = Modifier.weight(1f)) {
                                 onSelectAndOpenWorkspace(patient)
                             }
                         }
@@ -744,7 +724,7 @@ fun PatientDetailScreen(
                         },
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(AirkeyIcons.ArrowBack, contentDescription = "返回")
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -760,7 +740,7 @@ fun PatientDetailScreen(
                         onClick = onEditMeta,
                         shapes = IconButtonDefaults.shapes()
                     ) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "编辑患者信息")
+                        Icon(AirkeyIcons.Edit, contentDescription = "编辑患者信息")
                     }
                 }
             }
@@ -774,13 +754,13 @@ fun PatientDetailScreen(
                     ) {
                         OrionActionButton(
                             text = "导出标准 .md",
-                            icon = Icons.Rounded.FileDownload,
+                            icon = AirkeyIcons.FileDownload,
                             onClick = onExportMarkdown,
                             modifier = Modifier.weight(1.25f)
                         )
                         OrionActionButton(
                             text = "复制 MD",
-                            icon = Icons.Rounded.ContentCopy,
+                            icon = AirkeyIcons.ContentCopy,
                             tonal = true,
                             onClick = onCopyMarkdown,
                             modifier = Modifier.weight(0.85f)
@@ -788,7 +768,7 @@ fun PatientDetailScreen(
                     }
                     OrionActionButton(
                         text = "切回首页继续录入",
-                        icon = Icons.Rounded.EditNote,
+                        icon = AirkeyIcons.EditNote,
                         tonal = true,
                         onClick = onOpenInWorkspace,
                         modifier = Modifier.fillMaxWidth()
@@ -842,7 +822,7 @@ fun PatientDetailScreen(
                 if (activeDatedGroups.isEmpty()) {
                     item {
                         OrionEmptyState(
-                            icon = Icons.Rounded.Description,
+                            icon = AirkeyIcons.Description,
                             title = "「${curStage.label}」暂无按日期记录",
                             body = "点上方「切回首页继续录入」即可多次添加按日期排序的${noun}记录"
                         )
@@ -950,7 +930,7 @@ fun PatientDetailScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                                    imageVector = AirkeyIcons.Send,
                                                     contentDescription = "发送整次病程",
                                                     tint = cs.onPrimaryContainer,
                                                     modifier = Modifier.size(13.dp)
@@ -966,7 +946,7 @@ fun PatientDetailScreen(
                                         Spacer(Modifier.width(4.dp))
                                     }
                                     Icon(
-                                        imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        imageVector = if (isExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                         contentDescription = if (isExpanded) "收起" else "展开",
                                         tint = cs.onSurfaceVariant,
                                         modifier = Modifier.size(22.dp)
@@ -1014,13 +994,13 @@ fun PatientDetailScreen(
                                                         modifier = Modifier.fillMaxWidth(),
                                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                     ) {
-                                                        PatientCardPill("放大编辑", Icons.Rounded.OpenInFull, highlighted = false, modifier = Modifier.weight(1f)) {
+                                                        PatientCardPill("放大编辑", AirkeyIcons.OpenInFull, highlighted = false, modifier = Modifier.weight(1f)) {
                                                             onExpandBlock(block)
                                                         }
-                                                        PatientCardPill("复制", Icons.Rounded.ContentCopy, highlighted = false, modifier = Modifier.weight(0.9f)) {
+                                                        PatientCardPill("复制", AirkeyIcons.ContentCopy, highlighted = false, modifier = Modifier.weight(0.9f)) {
                                                             onCopyBlock(block)
                                                         }
-                                                        PatientCardPill("发电脑", Icons.AutoMirrored.Rounded.Send, highlighted = true, modifier = Modifier.weight(1f)) {
+                                                        PatientCardPill("发电脑", AirkeyIcons.Send, highlighted = true, modifier = Modifier.weight(1f)) {
                                                             onSendBlock(block)
                                                         }
                                                     }
@@ -1037,7 +1017,7 @@ fun PatientDetailScreen(
                 item {
                     val stageTitle = selectedStage?.label ?: "这位患者"
                     OrionEmptyState(
-                        icon = Icons.Rounded.Description,
+                        icon = AirkeyIcons.Description,
                         title = "「$stageTitle」暂无病历分块",
                         body = "点上方「切回首页继续录入」即可套用临床模板或自由建块"
                     )
@@ -1098,13 +1078,13 @@ fun PatientDetailScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                PatientCardPill("放大编辑", Icons.Rounded.OpenInFull, highlighted = false, modifier = Modifier.weight(1f)) {
+                                PatientCardPill("放大编辑", AirkeyIcons.OpenInFull, highlighted = false, modifier = Modifier.weight(1f)) {
                                     onExpandBlock(block)
                                 }
-                                PatientCardPill("复制", Icons.Rounded.ContentCopy, highlighted = false, modifier = Modifier.weight(0.9f)) {
+                                PatientCardPill("复制", AirkeyIcons.ContentCopy, highlighted = false, modifier = Modifier.weight(0.9f)) {
                                     onCopyBlock(block)
                                 }
-                                PatientCardPill("发电脑", Icons.AutoMirrored.Rounded.Send, highlighted = true, modifier = Modifier.weight(1f)) {
+                                PatientCardPill("发电脑", AirkeyIcons.Send, highlighted = true, modifier = Modifier.weight(1f)) {
                                     onSendBlock(block)
                                 }
                             }
@@ -1118,7 +1098,7 @@ fun PatientDetailScreen(
                     Spacer(Modifier.height(4.dp))
                     OrionActionButton(
                         text = "发送全部 ${patient.nonEmptyBlockCount} 块到电脑（带标题）",
-                        icon = Icons.AutoMirrored.Rounded.Send,
+                        icon = AirkeyIcons.Send,
                         onClick = onSendAllBlocks,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1179,7 +1159,7 @@ fun BlockTitleSheet(
                 } else {
                     "可自由输入任意标题并调整归属阶段"
                 },
-                icon = Icons.Rounded.EditNote,
+                icon = AirkeyIcons.EditNote,
                 accent = cs.primary
             )
             Column(
@@ -1258,7 +1238,7 @@ fun BlockTitleSheet(
                 }
                 OrionActionButton(
                     text = if (isRename) "保存修改" else "创建并开始录入",
-                    icon = if (isRename) Icons.Rounded.Save else Icons.Rounded.Add,
+                    icon = if (isRename) AirkeyIcons.Save else AirkeyIcons.Add,
                     enabled = title.trim().isNotEmpty(),
                     onClick = { onConfirm(title.trim(), if (isCourseAdd) initialStage else stage) },
                     modifier = Modifier.fillMaxWidth()
@@ -1323,7 +1303,7 @@ fun PatientMetaSheet(
             OrionSheetHeader(
                 title = if (editingPatient == null) "新建患者档案" else "编辑患者信息",
                 subtitle = "默认自动生成床号与代号，均可自由修改；为护隐私请勿填写真实姓名",
-                icon = Icons.Rounded.PersonAdd,
+                icon = AirkeyIcons.PersonAdd,
                 accent = ExpressiveAccents.Teal
             )
             Column(
@@ -1431,7 +1411,7 @@ fun PatientMetaSheet(
                 )
                 OrionActionButton(
                     text = if (editingPatient == null) "新建并切换为当前患者" else "保存修改",
-                    icon = Icons.Rounded.Save,
+                    icon = AirkeyIcons.Save,
                     enabled = editingPatient == null || code.trim().isNotEmpty(),
                     onClick = {
                         val finalDeptId = currentDept?.id.orEmpty()
@@ -1476,7 +1456,7 @@ fun QuickPatientSwitcherSheet(
             OrionSheetHeader(
                 title = "切换当前患者",
                 subtitle = "每位患者独立保存各病历分块，点击右侧图标可编辑床号、科室与疾病谱",
-                icon = Icons.Rounded.FolderShared,
+                icon = AirkeyIcons.FolderShared,
                 accent = cs.primary
             )
             Column(
@@ -1532,7 +1512,7 @@ fun QuickPatientSwitcherSheet(
                                 )
                             }
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = AirkeyIcons.Edit,
                                 contentDescription = "编辑患者信息",
                                 tint = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier
@@ -1543,14 +1523,14 @@ fun QuickPatientSwitcherSheet(
                             )
                             if (active) {
                                 Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Rounded.Check, contentDescription = "当前", tint = cs.primary)
+                                Icon(AirkeyIcons.Check, contentDescription = "当前", tint = cs.primary)
                             }
                         }
                     }
                 }
                 OrionActionButton(
                     text = "新建患者（自动生成床号与代号）",
-                    icon = Icons.Rounded.PersonAdd,
+                    icon = AirkeyIcons.PersonAdd,
                     onClick = onCreateNew,
                     modifier = Modifier.fillMaxWidth()
                 )

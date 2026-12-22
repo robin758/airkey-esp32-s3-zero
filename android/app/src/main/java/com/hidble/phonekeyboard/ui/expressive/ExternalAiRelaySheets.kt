@@ -22,19 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ContentPasteGo
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.SyncAlt
-import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -109,7 +96,7 @@ fun ExternalAiAppPickerSheet(
                     "选择手机 AI App 接力"
                 },
                 subtitle = "${request.sceneLabel} · 已拼好上下文（${request.promptText.length} 字）",
-                icon = Icons.Rounded.PhoneAndroid,
+                icon = AirkeyIcons.PhoneAndroid,
                 accent = ExpressiveAccents.Indigo
             )
 
@@ -213,7 +200,7 @@ fun ExternalAiAppPickerSheet(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Share, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.Share, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "系统分享其他 AI",
@@ -237,7 +224,7 @@ fun ExternalAiAppPickerSheet(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.ContentCopy, null, tint = cs.onSurface, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.ContentCopy, null, tint = cs.onSurface, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = "仅复制提示词",
@@ -267,7 +254,7 @@ fun ExternalAiAppPickerSheet(
                                 .padding(horizontal = 13.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(17.dp))
+                            Icon(AirkeyIcons.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -298,7 +285,7 @@ fun ExternalAiAppPickerSheet(
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Shield,
+                            imageVector = AirkeyIcons.Shield,
                             contentDescription = null,
                             tint = cs.primary,
                             modifier = Modifier.size(15.dp)
@@ -324,7 +311,7 @@ fun ExternalAiAppPickerSheet(
                         onDismiss()
                         onOpenAiSettings()
                     }) {
-                        Icon(Icons.Rounded.Settings, null, modifier = Modifier.size(15.dp))
+                        Icon(AirkeyIcons.Settings, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("去 AI 配置设默认模式")
                     }
@@ -378,7 +365,7 @@ fun PendingExternalAiRelayBanner(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SyncAlt,
+                            imageVector = AirkeyIcons.SyncAlt,
                             contentDescription = null,
                             tint = cs.primary,
                             modifier = Modifier.size(16.dp)
@@ -401,7 +388,7 @@ fun PendingExternalAiRelayBanner(
                             )
                         }
                         Icon(
-                            imageVector = Icons.Rounded.Close,
+                            imageVector = AirkeyIcons.Close,
                             contentDescription = "关闭接力",
                             tint = cs.onPrimaryContainer.copy(alpha = 0.8f),
                             modifier = Modifier
@@ -434,7 +421,7 @@ fun PendingExternalAiRelayBanner(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.ContentPasteGo, null, tint = cs.onPrimary, modifier = Modifier.size(14.dp))
+                                Icon(AirkeyIcons.ContentPasteGo, null, tint = cs.onPrimary, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = "从剪贴板回填",
@@ -455,7 +442,7 @@ fun PendingExternalAiRelayBanner(
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.Refresh, null, tint = cs.onSurface, modifier = Modifier.size(14.dp))
+                                Icon(AirkeyIcons.Refresh, null, tint = cs.onSurface, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "重发",
@@ -518,7 +505,7 @@ fun ExternalAiRelayReturnSheet(
             OrionSheetHeader(
                 title = "检测到 ${preview.relay.targetAppLabel} 回复",
                 subtitle = "${preview.relay.sceneLabel} · 来自${preview.sourceLabel}",
-                icon = Icons.Rounded.AutoAwesome,
+                icon = AirkeyIcons.AutoAwesome,
                 accent = if (preview.relay.expectJsonBlocks && preview.parsedBlockMap.isEmpty()) {
                     ExpressiveAccents.Caution
                 } else {
@@ -543,7 +530,7 @@ fun ExternalAiRelayReturnSheet(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.CheckCircle, null, tint = safeFg, modifier = Modifier.size(16.dp))
+                                Icon(AirkeyIcons.CheckCircle, null, tint = safeFg, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(7.dp))
                                 Text(
                                     text = "已自动解析出 ${preview.parsedBlockMap.size} 个病历分块（支持整批撤销）",
@@ -647,7 +634,7 @@ fun ExternalAiRelayReturnSheet(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Icon(Icons.Rounded.Warning, null, tint = cs.error, modifier = Modifier.size(18.dp))
+                                Icon(AirkeyIcons.Warning, null, tint = cs.error, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = "未能从当前文本中识别出 JSON 分块格式。请确认外部 AI 完整输出了 JSON 代码块并点击「复制」，然后点下方「重读剪贴板」。",
@@ -712,7 +699,7 @@ fun ExternalAiRelayReturnSheet(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Refresh, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.Refresh, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "重读剪贴板",
@@ -728,7 +715,7 @@ fun ExternalAiRelayReturnSheet(
                         } else {
                             "一键回填"
                         },
-                        icon = Icons.Rounded.ContentPasteGo,
+                        icon = AirkeyIcons.ContentPasteGo,
                         enabled = canApply,
                         onClick = {
                             onConfirmApply(
@@ -793,7 +780,7 @@ fun IncomingSharedTextSheet(
             OrionSheetHeader(
                 title = "收到外部 AI 分享内容",
                 subtitle = "已自动清理 Markdown 符号（${cleaned.length} 字），请选择回填去向",
-                icon = Icons.Rounded.Share,
+                icon = AirkeyIcons.Share,
                 accent = ExpressiveAccents.Teal
             )
 
@@ -820,7 +807,7 @@ fun IncomingSharedTextSheet(
                     ) {
                         OrionActionButton(
                             text = "替换「${editingBlockTitle.take(6)}」",
-                            icon = Icons.Rounded.ContentPasteGo,
+                            icon = AirkeyIcons.ContentPasteGo,
                             enabled = valid,
                             onClick = { onApplyToEditingBlock(cleaned.trim(), false) },
                             modifier = Modifier.weight(1f)
@@ -838,7 +825,7 @@ fun IncomingSharedTextSheet(
                 if (!minimalMode && !activePatientTitle.isNullOrBlank()) {
                     OrionActionButton(
                         text = "存为「${activePatientTitle.take(8)}」新信息块",
-                        icon = Icons.Rounded.ContentPasteGo,
+                        icon = AirkeyIcons.ContentPasteGo,
                         tonal = !editingBlockTitle.isNullOrBlank(),
                         enabled = valid,
                         onClick = { onSaveAsNewPatientBlock(cleaned.trim()) },
@@ -848,7 +835,7 @@ fun IncomingSharedTextSheet(
 
                 OrionActionButton(
                     text = if (minimalMode) "填入快速输入框" else "切到极简模式并填入",
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = AirkeyIcons.AutoAwesome,
                     tonal = !editingBlockTitle.isNullOrBlank() || (!minimalMode && !activePatientTitle.isNullOrBlank()),
                     enabled = valid,
                     onClick = { onFillToQuickInput(cleaned.trim()) },

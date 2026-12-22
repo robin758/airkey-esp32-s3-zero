@@ -31,30 +31,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentPasteGo
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Pets
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SyncAlt
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -309,7 +285,8 @@ private fun SettingsHomeOverview(
                 false -> "USB 未插"
                 null -> "USB 未知"
             }
-            "${shortenBoardLabel(boardState.deviceName)} · $usb · ${if (boardState.clipboardSubscribed) "双向就绪" else "单向"}"
+            val fwTag = boardState.firmwareVersion?.let { " · FW v$it" }.orEmpty()
+            "${shortenBoardLabel(boardState.deviceName)}$fwTag · $usb · ${if (boardState.clipboardSubscribed) "双向就绪" else "单向"}"
         }
         phoneHidState.connected -> "直连电脑：${phoneHidState.deviceName ?: "已连接"}"
         else -> "未连接设备 · 点击连接、诊断或查日志"
@@ -427,7 +404,7 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = "电脑适配向导与脚本部署",
                 subtitle = pcGuideSubtitle,
-                icon = Icons.Rounded.LaptopMac,
+                icon = AirkeyIcons.LaptopMac,
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Pink,
                 iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenOfflineScriptDeploy
@@ -453,7 +430,7 @@ private fun SettingsHomeOverview(
                     Spacer(Modifier.width(4.dp))
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -465,13 +442,13 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = "临床模板库管理",
                 subtitle = "$templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持编辑与 JSON 备份",
-                icon = Icons.Rounded.Description,
+                icon = AirkeyIcons.Description,
                 iconAccent = ExpressiveAccents.Teal,
                 iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenTemplateManager
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -488,7 +465,7 @@ private fun SettingsHomeOverview(
                     else ->
                         "配置 DeepSeek API，或切换为手机 AI（GPT / Gemini / 豆包）接力"
                 },
-                icon = Icons.Rounded.AutoAwesome,
+                icon = AirkeyIcons.AutoAwesome,
                 iconAccent = ExpressiveAccents.Indigo,
                 iconShape = ExpressiveShapes.SoftBurst,
                 onClick = onOpenAiSettings
@@ -514,7 +491,7 @@ private fun SettingsHomeOverview(
                 }
                 Spacer(Modifier.width(4.dp))
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -524,7 +501,7 @@ private fun SettingsHomeOverview(
                 subtitle = "隐藏患者档案与分块，仅保留单输入框、收件箱与设置",
                 checked = minimalMode,
                 onCheckedChange = onToggleMinimalMode,
-                icon = Icons.Rounded.Bolt,
+                icon = AirkeyIcons.Bolt,
                 iconAccent = ExpressiveAccents.Ocean,
                 iconShape = ExpressiveShapes.SoftBurst
             )
@@ -535,7 +512,7 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = SettingsSubPage.CONNECTION.title,
                 subtitle = connSummary,
-                icon = Icons.Rounded.Bluetooth,
+                icon = AirkeyIcons.Bluetooth,
                 iconAccent = ExpressiveAccents.Ocean,
                 iconShape = ExpressiveShapes.Cookie9Sided,
                 onClick = { onOpenSubPage(SettingsSubPage.CONNECTION) }
@@ -552,7 +529,7 @@ private fun SettingsHomeOverview(
                     Spacer(Modifier.width(4.dp))
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -561,13 +538,13 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = SettingsSubPage.TYPING.title,
                 subtitle = typingSummary,
-                icon = Icons.Rounded.Keyboard,
+                icon = AirkeyIcons.Keyboard,
                 iconAccent = ExpressiveAccents.Indigo,
                 iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = { onOpenSubPage(SettingsSubPage.TYPING) }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -576,13 +553,13 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = SettingsSubPage.CLIPBOARD.title,
                 subtitle = clipboardSummary,
-                icon = Icons.Rounded.SyncAlt,
+                icon = AirkeyIcons.SyncAlt,
                 iconAccent = ExpressiveAccents.Teal,
                 iconShape = ExpressiveShapes.Clover4Leaf,
                 onClick = { onOpenSubPage(SettingsSubPage.CLIPBOARD) }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -591,13 +568,13 @@ private fun SettingsHomeOverview(
             OrionRow(
                 title = SettingsSubPage.APPEARANCE.title,
                 subtitle = appearanceSummary,
-                icon = Icons.Rounded.Palette,
+                icon = AirkeyIcons.Palette,
                 iconAccent = ExpressiveAccents.Purple,
                 iconShape = ExpressiveShapes.Flower,
                 onClick = { onOpenSubPage(SettingsSubPage.APPEARANCE) }
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -623,7 +600,7 @@ private fun SettingsHomeOverview(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Article,
+                    imageVector = AirkeyIcons.Article,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
                     modifier = Modifier.size(13.dp)
@@ -635,7 +612,7 @@ private fun SettingsHomeOverview(
                     color = cs.onSurfaceVariant.copy(alpha = 0.78f)
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
                     modifier = Modifier.size(14.dp)
@@ -679,7 +656,7 @@ private fun SettingsSubPageScaffold(
                     modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = AirkeyIcons.ArrowBack,
                         contentDescription = "返回设置首页",
                         tint = cs.onSurface
                     )
@@ -740,13 +717,13 @@ private fun SettingsConnectionSubPage(
             OrionRow(
                 title = "蓝牙设备与双链路",
                 subtitle = connDesc,
-                icon = Icons.Rounded.Bluetooth,
+                icon = AirkeyIcons.Bluetooth,
                 iconAccent = ExpressiveAccents.Ocean,
                 iconShape = ExpressiveShapes.Cookie9Sided,
                 onClick = onOpenConnection
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -755,13 +732,13 @@ private fun SettingsConnectionSubPage(
             OrionRow(
                 title = "电脑适配向导与脚本部署",
                 subtitle = "检测 Windows GBK 或一键部署 Win / Mac 离线脚本",
-                icon = Icons.Rounded.Terminal,
+                icon = AirkeyIcons.Terminal,
                 iconAccent = ExpressiveAccents.Pink,
                 iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenOfflineScriptDeploy
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -772,13 +749,13 @@ private fun SettingsConnectionSubPage(
             OrionRow(
                 title = "硬件状态诊断 (DEBUG)",
                 subtitle = "查询固件 USB 挂载、NumLock/CapsLock、模式与序列号",
-                icon = Icons.Rounded.BugReport,
+                icon = AirkeyIcons.BugReport,
                 iconAccent = ExpressiveAccents.Orange,
                 iconShape = ExpressiveShapes.SoftBurst,
                 onClick = onRunDiagnostics
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -792,7 +769,7 @@ private fun SettingsConnectionSubPage(
             OrionRow(
                 title = "运行日志（本次连接）",
                 subtitle = logSub,
-                icon = Icons.Rounded.Article,
+                icon = AirkeyIcons.Article,
                 iconAccent = if (logErrorCount > 0) ExpressiveAccents.Danger else ExpressiveAccents.Indigo,
                 iconShape = ExpressiveShapes.Pill,
                 onClick = onOpenRuntimeLog
@@ -809,7 +786,7 @@ private fun SettingsConnectionSubPage(
                     Spacer(Modifier.width(4.dp))
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -861,7 +838,7 @@ private fun SettingsTypingSubPage(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
-                        icon = Icons.Rounded.Translate,
+                        icon = AirkeyIcons.Translate,
                         accent = ExpressiveAccents.Indigo,
                         shape = ExpressiveShapes.Cookie6Sided,
                         size = 38.dp,
@@ -952,7 +929,7 @@ private fun SettingsTypingSubPage(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
-                        icon = Icons.Rounded.Speed,
+                        icon = AirkeyIcons.Speed,
                         accent = ExpressiveAccents.Teal,
                         shape = ExpressiveShapes.Sunny,
                         size = 38.dp,
@@ -1008,7 +985,7 @@ private fun SettingsTypingSubPage(
                 subtitle = instantPasteSub,
                 checked = instantPasteEnabled,
                 onCheckedChange = onToggleInstantPaste,
-                icon = Icons.Rounded.Bolt,
+                icon = AirkeyIcons.Bolt,
                 iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
                 iconShape = ExpressiveShapes.SoftBurst
             )
@@ -1027,13 +1004,13 @@ private fun SettingsTypingSubPage(
             OrionRow(
                 title = if (showAdvanced) "收起进阶选项" else "展开进阶与防误触选项",
                 subtitle = "已开启：$advancedActiveTags",
-                icon = Icons.Rounded.Tune,
+                icon = AirkeyIcons.Tune,
                 iconAccent = ExpressiveAccents.Sky,
                 iconShape = ExpressiveShapes.Pill,
                 onClick = { showAdvanced = !showAdvanced }
             ) {
                 Icon(
-                    imageVector = if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (showAdvanced) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -1055,7 +1032,7 @@ private fun SettingsTypingSubPage(
                         subtitle = autoSwitchSub,
                         checked = autoSwitchEncodingEnabled,
                         onCheckedChange = onToggleAutoSwitchEncoding,
-                        icon = Icons.Rounded.SyncAlt,
+                        icon = AirkeyIcons.SyncAlt,
                         iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
                         iconShape = ExpressiveShapes.Clover4Leaf
                     )
@@ -1065,7 +1042,7 @@ private fun SettingsTypingSubPage(
                         subtitle = "发送前自动将换行/制表符转为空格，防止在 Edge 搜索框或聊天框中途发 Enter 跳转",
                         checked = singleLineSafeEnabled,
                         onCheckedChange = onToggleSingleLineSafe,
-                        icon = Icons.Rounded.Description,
+                        icon = AirkeyIcons.Description,
                         iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
                         iconShape = ExpressiveShapes.Pill
                     )
@@ -1075,7 +1052,7 @@ private fun SettingsTypingSubPage(
                         subtitle = "默认开启。GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
                         checked = asciiAltEnabled,
                         onCheckedChange = onToggleAsciiAlt,
-                        icon = Icons.Rounded.Shield,
+                        icon = AirkeyIcons.Shield,
                         iconAccent = ExpressiveAccents.Green,
                         iconShape = ExpressiveShapes.Gem
                     )
@@ -1085,7 +1062,7 @@ private fun SettingsTypingSubPage(
                         subtitle = "默认开启。GBK 异位数字滚键、零 Shift 离线部署与钩子 V3 双键和弦单帧直切；极老 HIS 偶发漏字时可关闭",
                         checked = keyRollingEnabled,
                         onCheckedChange = onToggleKeyRolling,
-                        icon = Icons.Rounded.Speed,
+                        icon = AirkeyIcons.Speed,
                         iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
                         iconShape = ExpressiveShapes.SoftBurst
                     )
@@ -1121,7 +1098,7 @@ private fun SettingsClipboardSubPage(
                 subtitle = "实时同步订阅/退订板子回传通道，关闭即纯单向键盘模式",
                 checked = receiveEnabled,
                 onCheckedChange = onToggleReceive,
-                icon = Icons.Rounded.SyncAlt,
+                icon = AirkeyIcons.SyncAlt,
                 iconAccent = ExpressiveAccents.Teal,
                 iconShape = ExpressiveShapes.Clover4Leaf
             )
@@ -1132,7 +1109,7 @@ private fun SettingsClipboardSubPage(
                 checked = autoCopyEnabled,
                 onCheckedChange = onToggleAutoCopy,
                 enabled = receiveEnabled,
-                icon = Icons.Rounded.ContentPasteGo,
+                icon = AirkeyIcons.ContentPasteGo,
                 iconAccent = ExpressiveAccents.Purple,
                 iconShape = ExpressiveShapes.Flower
             )
@@ -1143,7 +1120,7 @@ private fun SettingsClipboardSubPage(
                 checked = hideNotifPreview,
                 onCheckedChange = onToggleHideNotifPreview,
                 enabled = receiveEnabled,
-                icon = Icons.Rounded.Shield,
+                icon = AirkeyIcons.Shield,
                 iconAccent = ExpressiveAccents.Indigo,
                 iconShape = ExpressiveShapes.Pill
             )
@@ -1157,13 +1134,13 @@ private fun SettingsClipboardSubPage(
                 } else {
                     "支持 Win Ctrl+Alt+C 与 Mac Control+Option+C 一键回传，以及 0.2s 瞬发粘贴"
                 },
-                icon = Icons.Rounded.Terminal,
+                icon = AirkeyIcons.Terminal,
                 iconAccent = ExpressiveAccents.Pink,
                 iconShape = ExpressiveShapes.Cookie6Sided,
                 onClick = onOpenClipboardScript
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -1208,7 +1185,7 @@ private fun SettingsAppearanceSubPage(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
-                        icon = Icons.Rounded.DarkMode,
+                        icon = AirkeyIcons.DarkMode,
                         accent = ExpressiveAccents.Indigo,
                         shape = ExpressiveShapes.Cookie6Sided,
                         size = 38.dp,
@@ -1278,7 +1255,7 @@ private fun SettingsAppearanceSubPage(
                     subtitle = "开启后跟随手机系统壁纸自动生成配色，关闭可使用下方精选色板",
                     checked = dynamicColor,
                     onCheckedChange = onToggleDynamicColor,
-                    icon = Icons.Rounded.Palette,
+                    icon = AirkeyIcons.Palette,
                     iconAccent = ExpressiveAccents.Ocean,
                     iconShape = ExpressiveShapes.Flower
                 )
@@ -1343,7 +1320,7 @@ private fun SettingsAppearanceSubPage(
                             ) {
                                 if (selected) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Check,
+                                        imageVector = AirkeyIcons.Check,
                                         contentDescription = "已选",
                                         tint = Color.White,
                                         modifier = Modifier.size(22.dp)
@@ -1370,7 +1347,7 @@ private fun SettingsAppearanceSubPage(
                 subtitle = "停靠在底部悬浮导航栏上沿，随连接、打字、AI 与剪贴板状态互动，支持轻点看台词与手指拎起拖拽",
                 checked = pixelPetEnabled,
                 onCheckedChange = onTogglePixelPet,
-                icon = Icons.Rounded.Pets,
+                icon = AirkeyIcons.Pets,
                 iconAccent = ExpressiveAccents.Orange,
                 iconShape = ExpressiveShapes.Cookie6Sided
             )
@@ -1449,7 +1426,7 @@ private fun SettingsAppearanceSubPage(
                                 ) {
                                     if (selected) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Check,
+                                            imageVector = AirkeyIcons.Check,
                                             contentDescription = "已选",
                                             tint = cs.primary,
                                             modifier = Modifier.size(14.dp)

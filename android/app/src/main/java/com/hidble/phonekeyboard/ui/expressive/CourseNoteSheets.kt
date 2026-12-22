@@ -22,18 +22,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckBox
-import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.DateRange
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -168,7 +156,7 @@ private fun CourseDateTimePickerRow(
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.DateRange, contentDescription = "选择日期", tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Icon(AirkeyIcons.DateRange, contentDescription = "选择日期", tint = cs.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
                     Column {
                         Text("日期", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
@@ -191,7 +179,7 @@ private fun CourseDateTimePickerRow(
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = "选择时间", tint = cs.primary, modifier = Modifier.size(18.dp))
+                    Icon(AirkeyIcons.Schedule, contentDescription = "选择时间", tint = cs.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(7.dp))
                     Column {
                         Text("时间", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
@@ -270,7 +258,7 @@ private fun CourseDateTimePickerRow(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = if (useTimeKeyboardInput) Icons.Rounded.Schedule else Icons.Rounded.Keyboard,
+                            imageVector = if (useTimeKeyboardInput) AirkeyIcons.Schedule else AirkeyIcons.Keyboard,
                             contentDescription = if (useTimeKeyboardInput) "切换时钟表盘" else "切换键盘输入",
                             modifier = Modifier.size(18.dp)
                         )
@@ -388,7 +376,7 @@ fun AddCourseNoteSheet(
                 OrionSheetHeader(
                     title = "添加按日期${noun}记录",
                     subtitle = "${patient.displayTitle} · ${disease.name}（支持多次新建，默认折叠按时间排序）",
-                    icon = Icons.Rounded.EditNote,
+                    icon = AirkeyIcons.EditNote,
                     accent = cs.primary
                 )
                 Column(
@@ -492,7 +480,7 @@ fun AddCourseNoteSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                                    imageVector = if (checked) AirkeyIcons.CheckBox else AirkeyIcons.CheckBoxOutlineBlank,
                                     contentDescription = null,
                                     tint = if (checked) cs.primary else cs.onSurfaceVariant,
                                     modifier = Modifier.size(19.dp)
@@ -555,7 +543,7 @@ fun AddCourseNoteSheet(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                            Icon(AirkeyIcons.Add, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(2.dp))
                             Text("添加", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
                         }
@@ -576,7 +564,7 @@ fun AddCourseNoteSheet(
                                     Text(ct, style = MaterialTheme.typography.labelMedium, color = cs.onSecondaryContainer)
                                     Spacer(Modifier.width(4.dp))
                                     Icon(
-                                        imageVector = Icons.Rounded.Clear,
+                                        imageVector = AirkeyIcons.Clear,
                                         contentDescription = "移除",
                                         tint = cs.onSecondaryContainer,
                                         modifier = Modifier
@@ -616,7 +604,7 @@ fun AddCourseNoteSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = AirkeyIcons.AutoAwesome,
                                 contentDescription = null,
                                 tint = ExpressiveAccents.Indigo,
                                 modifier = Modifier.size(18.dp)
@@ -660,7 +648,7 @@ fun AddCourseNoteSheet(
                         totalSelected == 0 -> "创建本次${noun}（1 块）"
                         else -> "创建本次${noun}（$totalSelected 块）"
                     },
-                    icon = if (triggerAutoAi) Icons.Rounded.AutoAwesome else Icons.Rounded.Add,
+                    icon = if (triggerAutoAi) AirkeyIcons.AutoAwesome else AirkeyIcons.Add,
                     enabled = courseTitle.trim().isNotEmpty(),
                     onClick = {
                         val finalCustom = (customTitles + customDraft.trim()).filter { it.isNotEmpty() }
@@ -704,7 +692,7 @@ fun EditCourseMetaSheet(
             OrionSheetHeader(
                 title = "修改${noun}日期与标题",
                 subtitle = "点选日期与时间后将自动按时间轴排序",
-                icon = Icons.Rounded.Edit,
+                icon = AirkeyIcons.Edit,
                 accent = cs.primary
             )
             Column(
@@ -727,7 +715,7 @@ fun EditCourseMetaSheet(
                 )
                 OrionActionButton(
                     text = "保存修改",
-                    icon = Icons.Rounded.Save,
+                    icon = AirkeyIcons.Save,
                     enabled = titleText.trim().isNotEmpty(),
                     onClick = { onConfirm(dateText.trim(), titleText.trim()) },
                     modifier = Modifier.fillMaxWidth()

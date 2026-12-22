@@ -20,18 +20,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -105,7 +93,7 @@ fun FirstUsePcGuideBanner(
         ) {
             Row(verticalAlignment = Alignment.Top) {
                 OrionTonalIcon(
-                    icon = Icons.Rounded.LaptopMac,
+                    icon = AirkeyIcons.LaptopMac,
                     accent = cs.primary,
                     shape = ExpressiveShapes.Cookie6Sided,
                     size = 36.dp,
@@ -130,7 +118,7 @@ fun FirstUsePcGuideBanner(
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = AirkeyIcons.Close,
                         contentDescription = "不再提示",
                         tint = cs.onSecondaryContainer.copy(alpha = 0.7f),
                         modifier = Modifier.size(17.dp)
@@ -166,7 +154,7 @@ fun FirstUsePcGuideBanner(
                         )
                         Spacer(Modifier.width(2.dp))
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            imageVector = AirkeyIcons.KeyboardArrowRight,
                             contentDescription = null,
                             tint = cs.onPrimary,
                             modifier = Modifier.size(16.dp)
@@ -266,7 +254,7 @@ fun PcSetupWizardSheet(
                 OrionSheetHeader(
                     title = "电脑适配与离线脚本向导",
                     subtitle = "按当前电脑系统与需求，10 秒选出最省心的方案",
-                    icon = Icons.Rounded.LaptopMac,
+                    icon = AirkeyIcons.LaptopMac,
                     accent = ExpressiveAccents.Pink
                 )
 
@@ -294,7 +282,7 @@ fun PcSetupWizardSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
+                                    imageVector = AirkeyIcons.CheckCircle,
                                     contentDescription = null,
                                     tint = ExpressiveAccents.Safe,
                                     modifier = Modifier.size(20.dp)
@@ -446,7 +434,7 @@ private fun WindowsDecisionSection(
             )
             OrionActionButton(
                 text = if (gbkTesting) "正在试打「你好Airkey」…（点此取消）" else "一键试打测试（发「你好Airkey」）",
-                icon = if (gbkTesting) Icons.Rounded.Close else Icons.Rounded.PlayArrow,
+                icon = if (gbkTesting) AirkeyIcons.Close else AirkeyIcons.PlayArrow,
                 tonal = true,
                 onClick = onRunGbkProbe,
                 modifier = Modifier.fillMaxWidth()
@@ -524,7 +512,7 @@ private fun WindowsDecisionSection(
                     )
                     OrionActionButton(
                         text = "免脚本直接开始使用（推荐医院裸机）",
-                        icon = Icons.Rounded.CheckCircle,
+                        icon = AirkeyIcons.CheckCircle,
                         onClick = onUseGbkDirectly,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -537,7 +525,7 @@ private fun WindowsDecisionSection(
                             "电脑任意窗口按 Ctrl+Alt+C 一键把文字传回手机",
                             "空白 cmd 免手敲自动落盘「下载」，免管理员权限"
                         ),
-                        icon = Icons.Rounded.Bolt,
+                        icon = AirkeyIcons.Bolt,
                         iconAccent = ExpressiveAccents.Ocean,
                         onClick = { onChooseScript("win") }
                     )
@@ -574,7 +562,7 @@ private fun WindowsDecisionSection(
                     "支持 Ctrl+Alt+C 一键把电脑剪贴板/选中文字回传到手机",
                     "适合双向固件（个人或经授权电脑），安装即双向互通"
                 ),
-                icon = Icons.Rounded.Bolt,
+                icon = AirkeyIcons.Bolt,
                 iconAccent = ExpressiveAccents.Safe,
                 recommended = hasBidirectionalFirmware,
                 onClick = { onChooseScript("win") }
@@ -588,7 +576,7 @@ private fun WindowsDecisionSection(
                     "无视 GBK / UTF-8 与中英文输入法，零快捷键误触",
                     "适合只需单向打字（或纯单向固件/蓝牙直连），部署后自动切钩子模式"
                 ),
-                icon = Icons.Rounded.Keyboard,
+                icon = AirkeyIcons.Keyboard,
                 iconAccent = ExpressiveAccents.Indigo,
                 recommended = !hasBidirectionalFirmware,
                 onClick = { onChooseScript("win_hook") }
@@ -634,7 +622,7 @@ private fun MacDecisionSection(
             "手机发字 0.2 秒整段秒贴进当前光标",
             "自带全局热键 Control+Option+C 一键把 Mac 剪贴板回传手机"
         ),
-        icon = Icons.Rounded.Bolt,
+        icon = AirkeyIcons.Bolt,
         iconAccent = ExpressiveAccents.Safe,
         recommended = hasBidirectionalFirmware,
         onClick = { onChooseScript("mac") }
@@ -649,7 +637,7 @@ private fun MacDecisionSection(
             "兼容纯单向固件与手机蓝牙直连，无需切换「Unicode 十六进制输入法」",
             "注意：首次运行需给终端勾一次「系统设置 → 辅助功能」权限（部署后自动切钩子模式）"
         ),
-        icon = Icons.Rounded.Keyboard,
+        icon = AirkeyIcons.Keyboard,
         iconAccent = ExpressiveAccents.Indigo,
         recommended = !hasBidirectionalFirmware,
         onClick = { onChooseScript("mac_hook") }
@@ -750,7 +738,7 @@ private fun ScriptRecommendationCard(
                     }
                 }
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
                 )
@@ -797,7 +785,7 @@ private fun SingleScriptDeployView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    imageVector = AirkeyIcons.ArrowBack,
                     contentDescription = "返回向导",
                     tint = cs.onSurface,
                     modifier = Modifier.size(16.dp)
@@ -824,7 +812,7 @@ private fun SingleScriptDeployView(
     OrionSheetHeader(
         title = option.title,
         subtitle = option.subtitle,
-        icon = Icons.Rounded.Terminal,
+        icon = AirkeyIcons.Terminal,
         accent = ExpressiveAccents.Pink
     )
 
@@ -845,7 +833,7 @@ private fun SingleScriptDeployView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
+                        imageVector = AirkeyIcons.CheckCircle,
                         contentDescription = null,
                         tint = ExpressiveAccents.Safe,
                         modifier = Modifier.size(18.dp)
@@ -871,7 +859,7 @@ private fun SingleScriptDeployView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = AirkeyIcons.AutoAwesome,
                         contentDescription = null,
                         tint = cs.onTertiaryContainer,
                         modifier = Modifier.size(18.dp)
@@ -897,7 +885,7 @@ private fun SingleScriptDeployView(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
-                        icon = Icons.Rounded.LaptopMac,
+                        icon = AirkeyIcons.LaptopMac,
                         accent = cs.primary,
                         shape = ExpressiveShapes.Cookie6Sided,
                         size = 34.dp,
@@ -950,14 +938,14 @@ private fun SingleScriptDeployView(
         ) {
             OrionActionButton(
                 text = "复制源码",
-                icon = Icons.Rounded.ContentCopy,
+                icon = AirkeyIcons.ContentCopy,
                 tonal = true,
                 onClick = onCopySource,
                 modifier = Modifier.weight(0.9f)
             )
             OrionActionButton(
                 text = "3秒后开始输出",
-                icon = Icons.Rounded.PlayArrow,
+                icon = AirkeyIcons.PlayArrow,
                 onClick = onStartDeploy,
                 modifier = Modifier.weight(1.3f)
             )
@@ -989,7 +977,7 @@ private fun AllScriptsManualListView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    imageVector = AirkeyIcons.ArrowBack,
                     contentDescription = "返回向导",
                     tint = cs.onSurface,
                     modifier = Modifier.size(16.dp)
@@ -1007,7 +995,7 @@ private fun AllScriptsManualListView(
     OrionSheetHeader(
         title = "全部 4 份离线部署脚本",
         subtitle = "100% 纯 ASCII 自校验 · 点击任意项查看步骤并自动落盘",
-        icon = Icons.Rounded.Terminal,
+        icon = AirkeyIcons.Terminal,
         accent = ExpressiveAccents.Pink
     )
 

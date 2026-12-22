@@ -30,25 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Clear
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -264,7 +245,7 @@ fun BlockWorkspaceScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         OrionTonalIcon(
-                            icon = Icons.Rounded.PersonAdd,
+                            icon = AirkeyIcons.PersonAdd,
                             accent = cs.primary,
                             shape = ExpressiveShapes.Cookie9Sided,
                             size = 56.dp,
@@ -283,7 +264,7 @@ fun BlockWorkspaceScreen(
                         Spacer(Modifier.height(4.dp))
                         OrionActionButton(
                             text = "新建患者档案",
-                            icon = Icons.Rounded.PersonAdd,
+                            icon = AirkeyIcons.PersonAdd,
                             onClick = onCreateFirstPatient,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -359,7 +340,7 @@ fun BlockWorkspaceScreen(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        imageVector = AirkeyIcons.KeyboardArrowDown,
                                         contentDescription = "切换患者",
                                         tint = cs.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
@@ -404,7 +385,7 @@ fun BlockWorkspaceScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Edit,
+                                imageVector = AirkeyIcons.Edit,
                                 contentDescription = "编辑当前患者信息",
                                 tint = cs.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
@@ -425,7 +406,7 @@ fun BlockWorkspaceScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    imageVector = AirkeyIcons.AutoAwesome,
                                     contentDescription = "套用模板或添加信息块",
                                     tint = cs.onPrimaryContainer,
                                     modifier = Modifier.size(15.dp)
@@ -536,7 +517,7 @@ fun BlockWorkspaceScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OrionTonalIcon(
-                                    icon = Icons.Rounded.EditNote,
+                                    icon = AirkeyIcons.EditNote,
                                     accent = cs.primary,
                                     shape = ExpressiveShapes.Cookie9Sided,
                                     size = 50.dp,
@@ -560,13 +541,13 @@ fun BlockWorkspaceScreen(
                                 ) {
                                     OrionActionButton(
                                         text = "添加${noun}记录",
-                                        icon = Icons.Rounded.Add,
+                                        icon = AirkeyIcons.Add,
                                         onClick = { onAddDatedRecord(selectedStage) },
                                         modifier = Modifier.weight(1.15f)
                                     )
                                     OrionActionButton(
                                         text = "套用模板",
-                                        icon = Icons.Rounded.AutoAwesome,
+                                        icon = AirkeyIcons.AutoAwesome,
                                         tonal = true,
                                         onClick = onOpenTemplatePicker,
                                         modifier = Modifier.weight(0.85f)
@@ -620,7 +601,7 @@ fun BlockWorkspaceScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Add,
+                                        imageVector = AirkeyIcons.Add,
                                         contentDescription = "添加${noun}",
                                         tint = cs.onPrimaryContainer,
                                         modifier = Modifier.size(14.dp)
@@ -685,7 +666,7 @@ fun BlockWorkspaceScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OrionTonalIcon(
-                                icon = Icons.Rounded.AutoAwesome,
+                                icon = AirkeyIcons.AutoAwesome,
                                 accent = cs.primary,
                                 shape = ExpressiveShapes.Cookie9Sided,
                                 size = 50.dp,
@@ -710,13 +691,13 @@ fun BlockWorkspaceScreen(
                             ) {
                                 OrionActionButton(
                                     text = "套用模板",
-                                    icon = Icons.Rounded.AutoAwesome,
+                                    icon = AirkeyIcons.AutoAwesome,
                                     onClick = onOpenTemplatePicker,
                                     modifier = Modifier.weight(1f)
                                 )
                                 OrionActionButton(
                                     text = "新建空白块",
-                                    icon = Icons.Rounded.Add,
+                                    icon = AirkeyIcons.Add,
                                     tonal = true,
                                     onClick = onCreateBlankBlockQuick,
                                     modifier = Modifier.weight(1f)
@@ -772,7 +753,7 @@ fun BlockWorkspaceScreen(
                             }
                             OrionActionButton(
                                 text = label,
-                                icon = Icons.AutoMirrored.Rounded.Send,
+                                icon = AirkeyIcons.Send,
                                 onClick = { onSendBatchBlocks(selectedStage) },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -932,7 +913,7 @@ private fun AdmissionUnifiedCaptureCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OrionTonalIcon(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = AirkeyIcons.AutoAwesome,
                     accent = ExpressiveAccents.Indigo,
                     shape = ExpressiveShapes.SoftBurst,
                     size = 36.dp,
@@ -977,7 +958,7 @@ private fun AdmissionUnifiedCaptureCard(
                     Spacer(Modifier.width(4.dp))
                 }
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = if (expanded) "收起" else "展开",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
@@ -1078,7 +1059,7 @@ private fun AdmissionUnifiedCaptureCard(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Clear,
+                                        imageVector = AirkeyIcons.Clear,
                                         contentDescription = "关闭错误",
                                         tint = cs.onErrorContainer,
                                         modifier = Modifier.size(20.dp)
@@ -1098,7 +1079,7 @@ private fun AdmissionUnifiedCaptureCard(
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Rounded.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
+                                Icon(AirkeyIcons.AutoAwesome, null, tint = safeFg, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "已填入下方入院各块，请点开核对后发送",
@@ -1124,12 +1105,12 @@ private fun AdmissionUnifiedCaptureCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !parsing, onClick = {
+                        BlockTinyAction(AirkeyIcons.ContentPaste, "粘贴", enabled = !parsing, onClick = {
                             flushCaptureNow()
                             onPaste()
                         })
                         if (localCapture.isNotEmpty() && !parsing) {
-                            BlockTinyAction(Icons.Rounded.Clear, "清空", enabled = true, onClick = {
+                            BlockTinyAction(AirkeyIcons.Clear, "清空", enabled = true, onClick = {
                                 if (localCapture.length >= 10) {
                                     showClearCaptureConfirm = true
                                 } else {
@@ -1324,7 +1305,7 @@ private fun CourseNoteGroupCard(
                 Spacer(Modifier.width(4.dp))
                 val noun = group.stage.recordNoun
                 BlockIconTiny(
-                    icon = Icons.Rounded.Edit,
+                    icon = AirkeyIcons.Edit,
                     desc = "修改${noun}日期与标题",
                     onClick = onEditMeta
                 )
@@ -1342,7 +1323,7 @@ private fun CourseNoteGroupCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        imageVector = AirkeyIcons.Send,
                         contentDescription = "发送整次${noun}到电脑",
                         tint = if (canSendGroup) cs.onPrimaryContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
                         modifier = Modifier.size(15.dp)
@@ -1350,14 +1331,14 @@ private fun CourseNoteGroupCard(
                 }
                 Spacer(Modifier.width(4.dp))
                 BlockIconTiny(
-                    icon = Icons.Rounded.DeleteOutline,
+                    icon = AirkeyIcons.DeleteOutline,
                     desc = "删除本次${noun}",
                     tint = cs.error.copy(alpha = 0.8f),
                     onClick = onDeleteWholeCourse
                 )
                 Spacer(Modifier.width(2.dp))
                 Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = if (expanded) "收起分块" else "展开分块",
                     tint = cs.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
@@ -1512,7 +1493,7 @@ private fun CourseNoteGroupCard(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Clear,
+                                                imageVector = AirkeyIcons.Clear,
                                                 contentDescription = "关闭",
                                                 tint = cs.error,
                                                 modifier = Modifier.size(18.dp)
@@ -1579,7 +1560,7 @@ private fun CourseNoteGroupCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = AirkeyIcons.Add,
                                 contentDescription = null,
                                 tint = cs.primary,
                                 modifier = Modifier.size(16.dp)
@@ -1709,7 +1690,7 @@ private fun PatientBlockCard(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.OpenInFull,
+                        imageVector = AirkeyIcons.OpenInFull,
                         contentDescription = "放大录入",
                         modifier = Modifier.size(18.dp)
                     )
@@ -1733,7 +1714,7 @@ private fun PatientBlockCard(
                     modifier = Modifier.size(38.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        imageVector = AirkeyIcons.Send,
                         contentDescription = "发送此块到电脑",
                         modifier = Modifier.size(17.dp)
                     )
@@ -1795,16 +1776,16 @@ private fun PatientBlockCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                BlockTinyAction(Icons.Rounded.ContentPaste, "粘贴", enabled = !sendingBusy, onClick = onPaste)
-                BlockTinyAction(Icons.Rounded.Edit, "改名", enabled = !sendingBusy, onClick = onRename)
+                BlockTinyAction(AirkeyIcons.ContentPaste, "粘贴", enabled = !sendingBusy, onClick = onPaste)
+                BlockTinyAction(AirkeyIcons.Edit, "改名", enabled = !sendingBusy, onClick = onRename)
                 Spacer(Modifier.weight(1f))
                 if (canMoveUp) {
-                    BlockIconTiny(Icons.Rounded.ArrowUpward, "上移", onClick = onMoveUp)
+                    BlockIconTiny(AirkeyIcons.ArrowUpward, "上移", onClick = onMoveUp)
                 }
                 if (canMoveDown) {
-                    BlockIconTiny(Icons.Rounded.ArrowDownward, "下移", onClick = onMoveDown)
+                    BlockIconTiny(AirkeyIcons.ArrowDownward, "下移", onClick = onMoveDown)
                 }
-                BlockIconTiny(Icons.Rounded.DeleteOutline, "删除块", tint = cs.error.copy(alpha = 0.8f), onClick = onDelete)
+                BlockIconTiny(AirkeyIcons.DeleteOutline, "删除块", tint = cs.error.copy(alpha = 0.8f), onClick = onDelete)
             }
         }
     }
@@ -1926,14 +1907,14 @@ fun ActiveSendingProgressCard(
             ) {
                 OrionActionButton(
                     text = if (outputProgress.paused) "继续" else "暂停",
-                    icon = if (outputProgress.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    icon = if (outputProgress.paused) AirkeyIcons.PlayArrow else AirkeyIcons.Pause,
                     tonal = true,
                     onClick = onTogglePause,
                     modifier = Modifier.weight(1f)
                 )
                 OrionActionButton(
                     text = "急停",
-                    icon = Icons.Rounded.Stop,
+                    icon = AirkeyIcons.Stop,
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onEmergencyStop()

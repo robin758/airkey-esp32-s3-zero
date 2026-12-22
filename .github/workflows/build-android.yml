@@ -4,8 +4,11 @@ on:
   push:
     branches: [ main, 'feat/**', 'fix/**' ]
     paths:
+      - 'version.json'
       - 'android/**'
-      - 'scripts/offline_templates/**'
+      - 'tools/windows/**'
+      - 'tools/macos/**'
+      - 'scripts/bump_version.py'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/gen_pixel_pet_sprites.py'
       - 'scripts/extract_autodeploy_from_android.py'
@@ -13,8 +16,11 @@ on:
   pull_request:
     branches: [ main, 'feat/**', 'fix/**' ]
     paths:
+      - 'version.json'
       - 'android/**'
-      - 'scripts/offline_templates/**'
+      - 'tools/windows/**'
+      - 'tools/macos/**'
+      - 'scripts/bump_version.py'
       - 'scripts/gen_android_bootstrap_assets.py'
       - 'scripts/gen_pixel_pet_sprites.py'
       - 'scripts/extract_autodeploy_from_android.py'
@@ -47,31 +53,13 @@ jobs:
         with:
           gradle-version: '8.13'
 
-      - name: Verify offline PC bootstrap assets are in sync
-        run: python3 scripts/gen_android_bootstrap_assets.py --check
-
-      - name: Verify pixel pet sprite sheets are in sync
-        run: python3 scripts/gen_pixel_pet_sprites.py --check
-
-      - name: Verify Android auto-deploy templates parse cleanly
-        run: python3 scripts/extract_autodeploy_from_android.py --check
-
-      - name: Run Android JVM unit tests
-        working-directory: android
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
-
-      - name: Run Android Lint (lite variant)
-        working-directory: android
-        run: gradle lintLite --no-daemon --stacktrace
-
-      - name: Upload Android Lint report on failure
-        if: failure()
-        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
-        with:
-          name: android-lint-report
-          path: android/app/build/reports/lint-results-lite.*
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Verify version, offline assets, pet sprites and auto-deploy sync
+        run: |
+          set -euo pipefail
+          python3 scripts/bump_version.py --check
+          python3 scripts/gen_android_bootstrap_assets.py --check
+          python3 scripts/gen_pixel_pet_sprites.py --check
+          python3 scripts/extract_autodeploy_from_android.py --check
 
       - name: Configure Release Keystore (if configured in Secrets)
         id: signing
@@ -95,14 +83,14 @@ jobs:
             echo "mode=Debug Keystore (Temporary - configure ANDROID_KEYSTORE_* Secrets for seamless upgrades)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Assemble Airkey Bidirectional APK
+      - name: Run JVM unit tests (lite) and assemble Airkey APK in single hot Gradle pass
         working-directory: android
         env:
           AIRKEY_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           AIRKEY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           AIRKEY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           AIRKEY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleLite --no-daemon --stacktrace
+        run: gradle testLiteUnitTest assembleLite --stacktrace
 
       - name: Cleanup temporary keystore
         if: always()
@@ -160,3 +148,34 @@ jobs:
           name: airkey-bidirectional-apk
           path: dist-android/
           retention-days: 30
+
+  lint-lite:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-version: '8.13'
+
+      - name: Run Android Lint (lite variant, parallel gate)
+        working-directory: android
+        run: gradle lintLite --stacktrace
+
+      - name: Upload Android Lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: android-lint-report
+          path: android/app/build/reports/lint-results-lite.*
+          if-no-files-found: ignore
+          retention-days: 7
