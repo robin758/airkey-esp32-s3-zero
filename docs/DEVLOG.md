@@ -5,6 +5,23 @@
 
 ---
 
+## 2026-12-23｜老旧 Windows 10 空白 `cmd` 零回显防爆队列落盘与急停干净退场修复（Commit `ae2ddfe` / `v4.15.1`）
+
+- **真机问题复现与根因**：
+  - 两块 ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）刷入 `v4.15.0` 双向固件并通过 macOS 枚举、Raw HID `PING`（`128 KiB PSRAM`）及 macOS 离线落盘实机验收；但在旧 Windows 10 实测 `cmd` 离线部署 `Airkey_Clipboard_Win.bat` 时，出现「前半段快 → 手机进度先到 100% 但电脑越打越慢 → 无法急停 → 末尾报 `[FAIL]`」现象。
+  - 根因：Windows `stage2` 按 10 档滚键（`1ms/字` ≈ 940 键/秒）+ `maxInFlight=2` + `0ms` 停顿在 11 秒内灌入 10,550 个按键（>2 万条 Win32 键盘消息），远超旧 Win10 传统 `conhost.exe` 逐字 GDI 绘字 + 200 列 3 行折行滚屏的消费速率（~150–300 字/秒），导致 Windows 键盘消息队列积压溢出丢字符（且老机冷起 PowerShell 易超 `2.8s`），触发 Base44/SHA-256 拦截报 `[FAIL]`，同时积压按键导致手机假完成与急停失效。
+- **核心实现变更（纯 Android 端，免重刷固件，不影响 macOS 7–11 秒满速）**：
+  1. **零回显直读 + 进度打点 + `Esc` 清残键退出（`OutputSessionController.kt`）**：Windows `stage1` 升级为 19 行纯 PowerShell 5.1 接收器（零 `!` 字符、零 `Add-Type`），真机交互 `cmd`（`![Console]::IsInputRedirected`）走 `[Console]::ReadKey($true)` + `[Text.StringBuilder]`，先输出 `[RX]`、每收 1 行仅打 1 个 `.`，消除 10,496 次屏幕重绘；监听 `Esc (27)` 延迟 150ms 循环 `KeyAvailable` 排空残键后报 `Aborted` 干净退出；管道重定向自动回退 `ReadLine()` 兼容 CI 仿真。
+  2. **发送端 1:1 防洪控速**：`WIN_CMD_STAGE_PAUSE_MS` 增至 **`4.2s`**（状态条提示等待启动 PowerShell）；Windows `stage2` 封顶 **9 档无滚键**（`2ms/字` ≈ 440 字/秒，支持手动再降档）+ **`maxInFlight=1`、`maxLinesPerBatch=1`、`interBatchDelayMs=25ms`**，使 Windows 队列积压恒为 ≈ 0、手机进度与黑框 `.` 1:1 同步，传输尾补 `800ms` 校验等待。
+  3. **急停自动补发收场键**：`stopOutput()` 记录 `activeOfflineAutoDeployMode` 与 `activeOfflineSentAnyKeys`，急停停发后 160ms（未开新一轮输出时）自动向 Win 补发 `KEY:ESC`、向 Mac 补发 `MOD:CTRL+C`，优雅退出电脑端接收器。
+  4. **单测、向导与 CI 门禁同步**：同步更新 `extract_autodeploy_from_android.py`、`OutputSessionControllerTest.kt`、`test_pc_scripts.ps1`（校验新接收器不变量与管道实测）、`offline_scripts.json`、`devlog_digests.json`，执行 `bump_version.py patch` 递增至 **`v4.15.1`（`versionCode 40071`）**。
+- **云端 CI 验证与产物核验**：
+  - `Build Airkey Android APK`（Commit `ae2ddfe`，Run `51102881023`）：**一次全绿**（`build-lite-apk` **1m41s** + 并行 `lint-lite` **3m02s**），13 组 84 项单测与 5 份 JSON APK 门禁全过，产出 `Airkey-Bidirectional-v4.15.1.apk`（`versionCode 40071`，7,046,509 B，SHA-256 `9cfb815d3b967f88fe8704631a8cc0d48e71ec740768c7bd1243ec812317c5b4`）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `ae2ddfe`，Run `51102881322`）：**一次全绿**（`host-unit-tests` **4s** + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s），产出 `Airkey-FW-v4.15.1-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `adc147e6a836d712f9681bd7104b4ffb4e912a3ec1900faef962a4169bcfe342`）与 `Airkey-FW-v4.15.1-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `181d7092909a703b550d0a9e8f395a8ca395ac991e49a04350ac6723c813fe32`）（固件与 `v4.15.0` 功能完全一致）；
+  - `Verify PC Scripts`（Commit `ae2ddfe`，Run `51102881180`）：Ubuntu 跨平台 **7s** + Windows PowerShell 5.1 **24s**（实测通过新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器与逐字节落盘校验）一次全绿；`macos-15` 高峰排队中（同源 `v4.15.1` 已于本机 macOS 实跑 `test_pc_scripts.py --macos-native` 13 项全绿）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`（注：`v4.15.1` APK 尚未在旧 Windows 10 真机复测）。
+
+---
+
 ## 2026-12-22（续2）｜全栈代码审阅 Batch A+B 加固与单源文档精简（Commits `2b1fec3`..`70a1699` / `v4.15.0`）
 
 - **背景与目标**：

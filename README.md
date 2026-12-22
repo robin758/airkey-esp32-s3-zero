@@ -51,8 +51,8 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 ## 云端编译与烧录（无需本地装 ESP-IDF / Android SDK）
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
-   - **Build ESP32-S3-Zero Firmware**：按 `version.json` 动态产出 `Airkey-FW-v<version>-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `Airkey-FW-v<version>-zero_4mb-bidirectional_hid-merged.bin`（双向版，当前 `v4.15.0`；C99 ASan/UBSan 门禁保护，命中 ESP-IDF `ccache` 后单次编译打包仅约 15–18 秒）；
-   - **Build Airkey Android APK**：按 `version.json` 动态产出 `Airkey-Bidirectional-v<version>.apk`（当前 `v4.15.0` / `versionCode 40070`，包名 `com.airkey.app`；内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库/AppCompat/MDC，单热 Gradle + 并行 `lint-lite` 门禁将构建耗时压至约 2.5–3 分钟，覆盖 **13 组 84 项 JVM 单测**与 APK 内置 5 份 JSON 打包门禁；包含 **Deploy-V3 零 Shift Base44 + LZMA9/Deflate9 极速离线部署（253 行，7–16 秒，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）**、**纯键盘全链路 V3 物理满速（10 档 + 滚键开，GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒、钩子 V3 双键和弦+压缩千字 ~0.7 秒）**、**双向剪贴板 V2（384 KiB 明文上限 / 约 13 万汉字、BLE MTU=517、切窗防误贴保护）**、极简/临床双工作台、**DeepSeek API 直连 / 手机 AI App 一键接力双模式**、底部悬浮药丸像素宠物、Orion Material 3 Expressive 6 套双色主题与全套临床文书模板，同时兼容单向与双向固件）。
+   - **Build ESP32-S3-Zero Firmware**：按 `version.json` 动态产出 `Airkey-FW-v<version>-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `Airkey-FW-v<version>-zero_4mb-bidirectional_hid-merged.bin`（双向版，当前 `v4.15.1`；C99 ASan/UBSan 门禁保护，命中 ESP-IDF `ccache` 后单次编译打包仅约 15–18 秒）；
+   - **Build Airkey Android APK**：按 `version.json` 动态产出 `Airkey-Bidirectional-v<version>.apk`（当前 `v4.15.1` / `versionCode 40071`，包名 `com.airkey.app`；内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库/AppCompat/MDC，单热 Gradle + 并行 `lint-lite` 门禁，覆盖 **13 组 84 项 JVM 单测**与 APK 内置 5 份 JSON 打包门禁；包含 **Deploy-V3 零 Shift Base44 + LZMA9/Deflate9 离线部署（253 行，Mac 7–11 秒满速 / Win 空白 `cmd` 零回显防爆队列 24–33 秒且支持急停自动 `Esc` 干净退出，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）**、**纯键盘全链路 V3 物理满速（10 档 + 滚键开，GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒、钩子 V3 双键和弦+压缩千字 ~0.7 秒）**、**双向剪贴板 V2（384 KiB 明文上限 / 约 13 万汉字、BLE MTU=517、切窗防误贴保护）**、极简/临床双工作台、**DeepSeek API 直连 / 手机 AI App 一键接力双模式**、底部悬浮药丸像素宠物、Orion Material 3 Expressive 6 套双色主题与全套临床文书模板，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -68,7 +68,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 | **② Windows 默认 GBK 裸机（老 HIS）** | 任意固件 / 手机蓝牙直连 | **零脚本、免配置** | **`Windows · GBK（十进制）`** | 即插即用；默认 10 档满速 + 滚键开 + 数字小键盘直出（纯中文 ~92 字/秒、混排 120+ 字/秒），老 HIS 可调低档位 |
 | **③ Windows 开了 Beta UTF-8 或 HIS 屏蔽 Alt 码** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Win.bat`（V3 免管理员驻留托盘） | **`通用 · 钩子翻译`** | 纯键盘 **V3 双键 16×16 零序和弦 + Raw Deflate**（千字约 0.7 秒），**零快捷键误触**；右键可切「平滑逐字 / 粘贴加速 (`Ctrl+V`)」并查看 `OK/丢帧` |
 | **④ macOS 纯键盘（不开剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Mac.command`（V3 首次勾选终端「辅助功能」） | **`通用 · 钩子翻译`** | **无需切换「Unicode 十六进制输入法」**，保持日常简体拼音千字约 0.7 秒极速直出 |
-| **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件）或手机直连蓝牙（仅翻译钩子） | 切英文输入法；**Win 开空白 `cmd` / Mac 开空白「终端」（全程 0 手敲命令）** | 设置 → **「离线部署电脑脚本」** | 内置 4 份 **Deploy-V3 零 Shift Base44（Mac LZMA9 / Win Deflate9，免疫 CapsLock）** 极速离线部署包，空白终端 **Mac 7–11 秒 / Win 13–16 秒**自动校验 SHA-256 落盘「下载」并弹窗定位，详情见 [tools/README.md](tools/README.md) |
+| **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件）或手机直连蓝牙（仅翻译钩子） | 切英文输入法；**Win 开空白 `cmd` / Mac 开空白「终端」（全程 0 手敲命令）** | 设置 → **「离线部署电脑脚本」** | 内置 4 份 **Deploy-V3 零 Shift Base44（Mac LZMA9 / Win Deflate9，免疫 CapsLock）** 离线部署包：**Mac 7–11 秒满速 / Win 空白 `cmd` 零回显防爆队列 24–33 秒（每行打 `.` 进度同步，支持急停自动 `Esc` 干净退场）**，自动校验 SHA-256 落盘「下载」并弹窗定位，详情见 [tools/README.md](tools/README.md) |
 
 ## 临床 AI 双模式（API 直连 / 手机 AI App 一键接力）
 
@@ -106,5 +106,5 @@ Airkey 内置 9 大临床场景上下文拼装、去重与结构化 JSON 拆块�
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
 - [x] 完成双向剪贴板回传全栈开发、Airkey（原 CareKey Lite Clinical，三层临床模板树 + 按日期病程 + 9 场景透明 AI 助手）、跨平台纯键盘翻译钩子（`UMOD:4`）、极简离线 ASCII 引导部署（~60% 瘦身 + 记事本防卡顿）及全栈深度审计加固
 - [x] 完成全栈架构与代码审查整改（Batches 1–6，含固件模块化与 C99 ASan/UBSan 单测、Android 6 组 JVM 单元测试、Keystore 自愈与 HTTPS/重定向收紧、防跳光标防抖编辑器、通知预览隐私开关、R8 精简与 CI 供应链 SHA 锁定）
-- [x] 完成云端 GitHub Actions `v4.15.0` 全栈代码审阅 Batch A+B 加固（修复超限输出死锁、BLE 流水线超时错位与 STOP/GATT 竞态、Keystore 解密重建毁密文、切患者/切块草稿串写、Android 13+ 蓝牙发现、`ContentPasteGo` 路径、低 MTU `STATUS:CLIP2` 截断、钩子 V3 急停强补 `F20`、1–4 档自动关滚键、夜间息灯恢复、敏感缓冲防优化擦除、Win/Mac 单源脚本并发与边界加固、Deploy-V3 消除连字符断行净减 14% 行数、macOS 空白终端 CapsLock/Homebrew/无 `assert` 免疫与三端 CI 强门禁），完成本机 `dist/` 产物 SHA-256 与 APK 5 份内置 JSON 核验
-- [ ] 待完成 Android `v4.15.0` 装包、新版固件（`Airkey-FW-v4.15.0-*-merged.bin`）刷机与单源极简脚本 / Deploy-V3 零 Shift Base44 离线落盘真机端到端验收（含 BLE `STATUS:FW=4.15.0` 握手、10 档默认 GBK 满速 + 数字小键盘直出、Mac 7–11s / Win 13–16s 离线落盘、千字 0.7 秒钩子 V3 双键和弦以及双向剪贴板 V2 10 万字级压缩回环实测）
+- [x] 完成 `v4.15.0` 全栈代码审阅 Batch A+B 加固并实机完成两块 ESP32-S3-Zero（`Airkey-B156`/`Airkey-C07E`）双向固件刷机、macOS `Airkey Dual HID` 枚举、128 KiB PSRAM `PING` 握手与 macOS 离线落盘验收；随后针对旧 Windows 10 `cmd` 队列拥堵实机反馈完成 **`v4.15.1` 零回显 `ReadKey($true)` + 9 档无滚键逐行单批同步 + 急停自动补发 `Esc`/`Ctrl+C`** 修复并完成云端三端 CI 构建与 `dist/` SHA-256 核验
+- [ ] 待在旧 Windows 10 上装机复测 `Airkey-Bidirectional-v4.15.1.apk` 空白 `cmd` 零回显落盘与部署中途急停退场，以及双向剪贴板 V2 10 万字级回环与 2 分钟夜间息灯实测
