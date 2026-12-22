@@ -83,8 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [ keyboard_only, bidirectional_hid ]
-    if: ${{ inputs.usb_profile == '' || inputs.usb_profile == 'both' || inputs.usb_profile == matrix.profile }}
+        profile: ${{ fromJson(inputs.usb_profile == 'keyboard_only' && '["keyboard_only"]' || (inputs.usb_profile == 'bidirectional_hid' && '["bidirectional_hid"]' || '["keyboard_only","bidirectional_hid"]')) }}
     container:
       image: espressif/idf:v5.2.2@sha256:782e5a5dc615adffea73f8c9461573b6cb20e39464e7f928f3df68f5f65bdad9
     env:
