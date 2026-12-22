@@ -5,6 +5,29 @@
 
 ---
 
+## 2026-12-22｜纯键盘全链路 V3 物理满速突破：GBK 3.2×、零 Shift 离线部署 6–8×、钩子 V3 双键和弦+压缩千字 0.7 秒（Commit `7e9f0dc` / `v4.13.0`）
+
+- **背景与目标**：
+  - 在完成双向剪贴板 V2 扩容后，针对无双向通道的纯键盘场景（Windows GBK 免脚本、无网/禁 U 盘离线部署脚本、以及跨平台纯键盘翻译钩子）进行无兼容包袱的协议级极限提速与出厂默认满速改造，同时严守临床输入稳定性（零乱码、零快捷键串扰、SHA-256 与 CRC-16 强校验）。
+- **核心实现变更**：
+  1. **ESP32-S3-Zero 固件（`protocol_core.{h,c}` / `bridge_internal.h` / `usb_keyboard.c` / `bridge.c` / `ble_gatt.c` / `test_protocol_core.c`）**：
+     - **GBK 默认满速与数值快通道**：出厂默认调至 `s_speed = 10`、`s_key_rolling = true`；重标定 10 档为 `{1,1,0,2,2}`（单汉字 ~10.8ms ≈ 92 汉字/秒，较原默认 8 档 29 汉字/秒提速 3.2×），保留 8/9 档（~55/70 字/秒）与 1–7 档老机稳健区；在 `UNI_MODE_GBK && s_ascii_alt_in_gbk` 且确认 `NumLock=ON` 时，纯数字 `0–9` 改走小键盘 `KEY_KP_0..KEY_KP_9` 直出快通道（混排 120+ 字/秒），按目标键分级细化 `wait_after_alt_before_plain_for`（`KP` 6ms / `Space` 8ms / `Enter` 10ms / 其余 14ms）。
+     - **零 Shift ASCII 安全滚键**：`hid_press_ascii` 在 `s_key_rolling && s_speed >= 5`（非 Enter/Tab）下支持同修饰键不同键 1ms 单帧滚键（零 Shift Base32 速率 ~940 字/秒）；遇修饰键切换（Shift 0↔1）或同键连击严格发 `(0, NULL)` 并留足 `≥2ms` 释放窗，辅以 `flush_ascii_rollover()` 在命令尾/急停/断连彻底清场。
+     - **钩子 V3 双键 16×16 零序和弦与 `HOOKB`**：`protocol_core` 新增 `airkey_hook_hi_to_usage`（`a..p`）与 `airkey_hook_lo_to_usage`（`q..z,2..7`）及 `test_hook_v3_chord` 32 键互斥单测；`send_hook_raw_frame` 用标准 6KRO 的 2 键槽位 1 份报告传 1 完整字节（87.9% 无碰撞直切、12.1% 碰撞插 1 帧释放，100% 顺序无关）；`MAX_CMD_LINE` 扩至 1600，新增 **`HOOKB:<base64>`**（支持 1,024 B 压缩线载，零 zlib 依赖），双 Profile 均广播 `STATUS:CAPS=TEXTN,HOOK3,HOOKB...`。
+  2. **Win / Mac 翻译钩子 V3 与零 Shift Base32 离线资产（`tools/` + `scripts/` + `verify-tools.yml`）**：
+     - `Airkey_Hook_Win.bat` / `Airkey_Hook_Win_Lite.bat` 与 `Airkey_Hook_Mac.command` / `Airkey_Hook_Mac_Lite.command` 全面升级 V3 双键 16×16 状态机（乱序无关 + 同组重复键故障保持吞键至 `F20` 防泄字）、原生 Deflate 流式解压（`0xFE` 魔术前缀 + 64 KiB 防 Zip Bomb + 严格 UTF-8）；Win 粘贴加速合并上限扩至 16 KiB，Mac 提升至官方 20 UTF-16 单元 / 2ms 注入。
+     - `gen_android_bootstrap_assets.py` 将 4 份离线引导资产全线升级为 **Deflate Level 9 + 零 Shift 小写 Base32（`---AKB32---`，免疫 CapsLock）+ SHA-256**；`extract_autodeploy_from_android.py` 与 `verify-tools.yml` 同步升级覆盖零 Shift 落盘仿真与 V3 双键和弦乱序/防炸弹测试。
+  3. **Android 端（`v4.13.0` / `versionCode 40068`）**：
+     - 新增纯 Kotlin `HookCodecV3.kt` 与 `HookCodecV3Test.kt`（4 KiB 切块 Raw Deflate + ≤1,024 B 自动二分 + `HOOKB:` 组包 + 双键和弦解码校验）；
+     - `OutputSessionController.kt` 接入 `HOOKB:` 2-in-flight 流水线、`TEXTN:` 80 码点/300 B 高速批，以及 Win `cmd`（14 行短接收器 + 2.8s PS 缓冲）与 Mac 终端（2 行内联 `python3` Heredoc）分段调速（头 8 档无滚键 + 零 Shift Base32 主体 10 档 1ms 滚键 + 450 B `2-in-flight` 零空等，耗时由 59–108s 压缩至 7.5–17s）；
+     - `TypingEngine.kt` 升级 `DEFAULT_SPEED_LEVEL = 10`、蓝牙直连 `5ms` 安全底线、GBK 滚键与钩子 V3 双键和弦（直连千字由 ~65s 降至 ~4.2s）；`PcClipboardStore.kt` 将 `isKeyRollingEnabled` 默认改为 `true` 并新增老默认 `(8, false)` 一次性无损迁至 `(10, true)`（不覆盖手动低速档）；同步更新设置页、向导提示与 `DevlogDigestSheet.kt`。
+- **云端 CI 验证与产物核验（首轮一次通过）**：
+  - `Build ESP32-S3-Zero Firmware`（Commit `7e9f0dc`，Run `51054107486`）：C99 ASan/UBSan 主机单测 + 双 Profile 首轮全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（826,288 B，SHA-256 `11c2342dade10af0079aa482c0f6cbf9c2156a3d6c7b68acdd1a53c070558ef9`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（814,480 B，SHA-256 `0acc6a990d8a3d2d766714e8840574053dba533fc8cfc60a13406c41b61062e6`）；
+  - `Build Airkey Android APK`（Commit `7e9f0dc`，Run `51054107451`）：3 项 `--check` + 12 组 79 项 JVM 单测 + **`lintLite` 零错误门禁** + R8 打包首轮全绿，产出 `Airkey-Bidirectional-v4.13.0.apk`（`versionCode 40068`，6,142,440 B / ~5.9 MB，SHA-256 `ff1a6efbbb9aa513382be7b7412dda05359d78a365dfb842badbb7f5292f782b`）；
+  - `Verify PC Scripts`（Commit `7e9f0dc`，Run `51054107407`）：**全绿**（`verify-windows-bat` + `verify-macos-and-web` 全部一次运行通过；其中 `verify-macos-and-web` 首次遭遇 GitHub `macos-latest` arm64 资源池排队超时未获配机器，重跑后立即获配并一次全过）；三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`（注：新版 `v4.13.0` 三端尚未真机重刷与装包实测）。
+
+---
+
 ## 2026-12-21（续2）｜双向剪贴板 V2 十二倍扩容（384 KiB）、BLE MTU 517 提速与临床级防误贴护栏（Commits `8f48c60`..`6360d98` / `v4.12.0`）
 
 - **背景与目标**：
