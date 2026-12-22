@@ -3,7 +3,6 @@ package com.hidble.phonekeyboard.ui.expressive
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
-import com.hidble.phonekeyboard.OfflineAutoDeployMode
 import com.hidble.phonekeyboard.ResourceJsonLoader
 import com.hidble.phonekeyboard.clinical.AiPolishStore
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
