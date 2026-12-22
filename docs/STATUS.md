@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-22  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前活跃分支：**`fix/review-batch-ab-v4.15`**（基于 `main` / Tag `v4.14.0`，完成全栈审阅 Batch A+B 加固并递增至 **`v4.15.0` / `versionCode 40070`**，待确认合入 `main` 并打 Tag `v4.15.0`）  
+> 当前主干分支：**`main`**（Tag **`v4.15.0`**，已 fast-forward 合入 `fix/review-batch-ab-v4.15` 全部 Batch A+B 加固与精简改动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建（**全栈代码审阅 Batch A+B 加固与单源文档精简 `v4.15.0` / `versionCode 40070`**，核心代码 Commit `2b1fec3`..`70a1699`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
 > - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `2b1fec3`）：Actions Run `51084824288`（**一次全绿**：`host-unit-tests` **5s** 门禁通过后构建 `bidirectional_hid` 1m26s / `keyboard_only` 1m07s，产物 `Airkey-FW-v4.15.0-zero_4mb-{bidirectional_hid,keyboard_only}-merged.bin`，BLE 上报 `STATUS:FW=4.15.0`）
