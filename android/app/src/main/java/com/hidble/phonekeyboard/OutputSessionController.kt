@@ -39,7 +39,7 @@ class OutputSessionController(
         private const val BOARD_BATCH_SAFE_CODEPOINTS = 12
         private const val BOARD_BATCH_SAFE_UTF8_BYTES = 48
         private val SAFE_DEPLOY_FILENAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
-        private const val WIN_CMD_STAGE_PAUSE_MS = 2800L
+        private const val WIN_CMD_STAGE_PAUSE_MS = 4200L
 
         internal fun isSafeDeployFileName(name: String): Boolean =
             SAFE_DEPLOY_FILENAME_REGEX.matches(name) && !name.contains("..") && name != "."
@@ -60,9 +60,12 @@ class OutputSessionController(
         }
 
         /**
-         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift Base44 载荷，生成空白 cmd 两阶段极速落盘指令：
-         * - stage1：14 行短 cmd set + PowerShell Base44/Deflate/SHA-256 ReadLine() 接收器（8 档无滚键稳发）；
-         * - stage2：纯零 Shift Base44 行 + eof99（10 档 1ms 滚键极速流式发完，免疫 CapsLock，直接落盘「下载」并弹窗定位）。
+         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift Base44 载荷，生成空白 cmd 两阶段稳健落盘指令：
+         * - stage1：19 行短 cmd set + PowerShell 5.1 Base44/Deflate/SHA-256 接收器（8 档无滚键稳发；
+         *   真机交互 cmd 自动走 [Console]::ReadKey($true) 零回显直读、每行仅打 1 个 "." 防 conhost 滚屏阻塞，
+         *   并监听 Esc 键 150ms 排空残键优雅退出；管道重定向自动回退 ReadLine() 兼容 CI 仿真）；
+         * - stage2：纯零 Shift Base44 行 + eof99（9 档无滚键逐行单批同步发送，彻底消除队列积压与假完成，
+         *   支持随时急停，100% 免疫 CapsLock，直接落盘「下载」并弹窗定位）。
          */
         internal fun buildWinCmdAutoDeployPlan(
             scriptLines: List<String>,
@@ -82,7 +85,12 @@ class OutputSessionController(
                 "set \"D=%USERPROFILE%\\Downloads\"",
                 "set \"O=%D%\\$restoredFileName\"",
                 "set \"H=$sha256\"",
-                "set \"P=\$ErrorActionPreference='Stop';try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){\$b+=\$x.Trim().ToLower()};\"",
+                "set \"P=\$ErrorActionPreference='Stop';try{\$sb=New-Object Text.StringBuilder;\"",
+                "set \"P=%P%if([Console]::IsInputRedirected){while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){[void]\$sb.Append(\$x.Trim().ToLower())}}\"",
+                "set \"P=%P%else{[Console]::Write('[RX]');\$ls=New-Object Text.StringBuilder 256;while(\$true){\$n=[int]([Console]::ReadKey(\$true)).KeyChar;\"",
+                "set \"P=%P%if(\$n -eq 13){\$t=\$ls.ToString().Trim().ToLower();\$ls.Length=0;if(\$t -eq 'eof99'){break};[void]\$sb.Append(\$t);[Console]::Write('.')}\"",
+                "set \"P=%P%elseif(\$n -eq 27){Start-Sleep -Milliseconds 150;while([Console]::KeyAvailable){[void][Console]::ReadKey(\$true)};throw 'Aborted'}\"",
+                "set \"P=%P%elseif(\$n -gt 32){[void]\$ls.Append([char]\$n)}};[Console]::WriteLine()};\$b=\$sb.ToString();\"",
                 "set \"P=%P%\$a='0123456789abcdefghijklmnopqrstuvwxyz-=[];,./';\$m=New-Object System.Collections.Generic.List[byte];\"",
                 "set \"P=%P%for(\$i=0;\$i -lt \$b.Length;){if(\$i+1 -ge \$b.Length){throw 'b44'};\$x=\$a.IndexOf(\$b[\$i++]);\$y=\$a.IndexOf(\$b[\$i++]);\"",
                 "set \"P=%P%if(\$x -lt 0 -or \$y -lt 0){throw 'b44'};if(\$i -lt \$b.Length){\$z=\$a.IndexOf(\$b[\$i++]);if(\$z -lt 0){throw 'b44'};\"",
@@ -152,6 +160,8 @@ class OutputSessionController(
     private var outputGeneration = 0
     private var activeOutputIsBoard = false
     private var activeOutputIsOfflineDeploy = false
+    private var activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
+    private var activeOfflineSentAnyKeys = false
 
     private var cachedOfflineScriptOptions: List<OfflineScriptOption>? = null
 
@@ -635,13 +645,15 @@ class OutputSessionController(
             }
         }
         val totalLines = stage1Lines.size + stage2Lines.size
+        val isWinCmdDeploy = option.autoDeployMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS
         val stage1Speed = if (isAutoTerminalDeploy) speedLevel.coerceIn(1, 8) else speedLevel.coerceIn(1, 6)
-        val stage2Speed = speedLevel.coerceIn(1, 10)
+        val stage2Speed = if (isWinCmdDeploy) speedLevel.coerceIn(1, 9) else speedLevel.coerceIn(1, 10)
+        val stage2KeyRolling = !isWinCmdDeploy
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始离线部署脚本：$finalName（共 $totalLines 行，通道 ${if (useBoard) "ESP32" else "手机直连HID"}，头 ${stage1Speed}档 / 零Shift主体 ${stage2Speed}档）"
+            "开始离线部署脚本：$finalName（共 $totalLines 行，通道 ${if (useBoard) "ESP32" else "手机直连HID"}，头 ${stage1Speed}档 / 零Shift主体 ${stage2Speed}档${if (stage2KeyRolling) "·滚键" else "·无滚键单批"}）"
         )
 
         val generation = ++outputGeneration
@@ -649,6 +661,8 @@ class OutputSessionController(
         outputControl = control
         activeOutputIsBoard = useBoard
         activeOutputIsOfflineDeploy = true
+        activeOfflineAutoDeployMode = option.autoDeployMode
+        activeOfflineSentAnyKeys = false
         val targetDevice = if (useBoard) {
             BoardLink.connectedName() ?: "ESP32-S3-Zero"
         } else {
@@ -687,6 +701,7 @@ class OutputSessionController(
                     delay(1000)
                 }
                 outputProgress = outputProgress.copy(countdownSec = 0)
+                activeOfflineSentAnyKeys = true
 
                 if (useBoard) {
                     val board = BoardLink.get(app)
@@ -710,10 +725,20 @@ class OutputSessionController(
                         maxBatchChars = if (isAutoTerminalDeploy) 420 else 200,
                         maxLinesPerBatch = 2,
                         maxInFlight = 1,
-                        interBatchDelayMs = if (isAutoTerminalDeploy) 0L else 60L
+                        interBatchDelayMs = when {
+                            isWinCmdDeploy -> 25L
+                            isAutoTerminalDeploy -> 0L
+                            else -> 60L
+                        }
                     )
                     if (stage2Lines.isNotEmpty()) {
                         if (stagePauseMs > 0L) {
+                            if (isWinCmdDeploy) {
+                                customStatusBanner = StatusBannerState(
+                                    "等待电脑启动 PowerShell（约 ${stagePauseMs / 1000} 秒）…",
+                                    StatusTone.ACCENT
+                                )
+                            }
                             var waited = 0L
                             while (waited < stagePauseMs) {
                                 control.checkpoint()
@@ -722,12 +747,20 @@ class OutputSessionController(
                                 waited += 100L
                             }
                         }
-                        // 阶段 2（100% 零 Shift 小写 Base44）：切至用户满速档（默认 10 档）+ 1ms 滚键 + 450B 2-in-flight 零空等
+                        if (isWinCmdDeploy) {
+                            customStatusBanner = StatusBannerState(
+                                "零回显逐行同步中（电脑黑框每行打一个 .，可随时急停）",
+                                StatusTone.ACCENT
+                            )
+                        }
+                        // 阶段 2（100% 零 Shift Base44）：
+                        // - Win cmd：封顶 9 档无滚键 + 逐行单批 + 25ms 喘息，配合零回显 ReadKey($true) 杜绝老机队列积压与假完成；
+                        // - Mac 终端：10 档 1ms 滚键 + 450B 2-in-flight 零空等。
                         board.ensureTypingConfigSynced(
                             speedLevel = stage2Speed,
                             unicodeMode = TypingEngine.MODE_GBK,
                             asciiAltEnabled = false,
-                            keyRollingEnabled = true
+                            keyRollingEnabled = stage2KeyRolling
                         )
                         sendOfflineLinesChunked(
                             board = board,
@@ -735,10 +768,10 @@ class OutputSessionController(
                             sentOffset = stage1Lines.size,
                             totalLines = totalLines,
                             control = control,
-                            maxBatchChars = 450,
-                            maxLinesPerBatch = 4,
-                            maxInFlight = 2,
-                            interBatchDelayMs = 0L
+                            maxBatchChars = if (isWinCmdDeploy) 260 else 450,
+                            maxLinesPerBatch = if (isWinCmdDeploy) 1 else 4,
+                            maxInFlight = if (isWinCmdDeploy) 1 else 2,
+                            interBatchDelayMs = if (isWinCmdDeploy) 25L else 0L
                         )
                     }
                 } else {
@@ -753,6 +786,12 @@ class OutputSessionController(
                     )
                     if (stage2Lines.isNotEmpty()) {
                         if (stagePauseMs > 0L) {
+                            if (isWinCmdDeploy) {
+                                customStatusBanner = StatusBannerState(
+                                    "等待电脑启动 PowerShell（约 ${stagePauseMs / 1000} 秒）…",
+                                    StatusTone.ACCENT
+                                )
+                            }
                             var waited = 0L
                             while (waited < stagePauseMs) {
                                 control.checkpoint()
@@ -761,14 +800,31 @@ class OutputSessionController(
                                 waited += 100L
                             }
                         }
+                        if (isWinCmdDeploy) {
+                            customStatusBanner = StatusBannerState(
+                                "零回显逐行同步中（电脑黑框每行打一个 .，可随时急停）",
+                                StatusTone.ACCENT
+                            )
+                        }
                         sendOfflineLinesPhoneHid(
                             lines = stage2Lines,
                             sentOffset = stage1Lines.size,
                             totalLines = totalLines,
                             speedLevel = stage2Speed,
                             control = control,
-                            fastMode = true
+                            fastMode = !isWinCmdDeploy
                         )
+                    }
+                }
+
+                if (isWinCmdDeploy) {
+                    customStatusBanner = StatusBannerState("传输完毕，等待电脑校验 SHA-256 落盘…", StatusTone.ACCENT)
+                    var settle = 0L
+                    while (settle < 800L) {
+                        control.checkpoint()
+                        if (control.cancelled) throw CancellationException("Output stopped")
+                        delay(100L)
+                        settle += 100L
                     }
                 }
 
@@ -779,7 +835,7 @@ class OutputSessionController(
                 val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（已自动切为「通用 · 钩子翻译」）" else ""
                 val doneMessage = when (option.autoDeployMode) {
                     OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                        "已自动落盘「下载\\$finalName」$modeTip！请在弹出的资源管理器中双击启动"
+                        "传输完成！请确认电脑黑框显示 [OK] 并弹出「下载\\$finalName」$modeTip（若报 [FAIL] 请调低 1–2 档重试）"
                     OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
                         "已自动落盘 ~/Downloads/$finalName$modeTip！请在访达中双击启动"
                     OfflineAutoDeployMode.NONE ->
@@ -795,6 +851,8 @@ class OutputSessionController(
             } finally {
                 if (generation == outputGeneration) {
                     activeOutputIsOfflineDeploy = false
+                    activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
+                    activeOfflineSentAnyKeys = false
                 }
                 if (overrodeTypingPrefs) {
                     val requestedFinalMode = if (deploySucceeded && targetPostMode != null) targetPostMode else restoreMode
@@ -839,19 +897,54 @@ class OutputSessionController(
     fun stopOutput(statusMessage: String) {
         if (outputControl == null) return
         val wasOfflineDeploy = activeOutputIsOfflineDeploy
-        outputGeneration++
+        val abortMode = if (wasOfflineDeploy && activeOfflineSentAnyKeys) {
+            activeOfflineAutoDeployMode
+        } else {
+            OfflineAutoDeployMode.NONE
+        }
+        val abortIsBoard = activeOutputIsBoard
+        val abortGen = ++outputGeneration
         outputControl?.cancel()
         sendJob?.cancel()
         sendJob = null
-        if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
+        if (abortIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         outputControl = null
         gbkProbeActive = false
         activeOutputIsOfflineDeploy = false
+        activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
+        activeOfflineSentAnyKeys = false
         outputProgress = OutputProgressState()
-        val finalMsg = if (wasOfflineDeploy) {
-            "$statusMessage（若电脑终端仍在等待输入，请按 Ctrl+C 复位）"
-        } else {
-            statusMessage
+        if (abortMode != OfflineAutoDeployMode.NONE) {
+            scope.launch {
+                delay(160L)
+                if (outputGeneration != abortGen) return@launch
+                when (abortMode) {
+                    OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
+                        if (abortIsBoard) {
+                            if (BoardLink.isConnected()) BoardLink.sendKey("ESC")
+                        } else {
+                            KeyboardRuntime.sendQuickKey("ESC")
+                        }
+                    }
+                    OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
+                        if (abortIsBoard) {
+                            if (BoardLink.isConnected()) BoardLink.sendMod("CTRL+C")
+                        } else {
+                            KeyboardRuntime.sendQuickMod("CTRL+C")
+                        }
+                    }
+                    OfflineAutoDeployMode.NONE -> Unit
+                }
+            }
+        }
+        val finalMsg = when {
+            abortMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
+                "$statusMessage（已补发 Esc 退出电脑接收器，若仍等待可按 Ctrl+C）"
+            abortMode == OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
+                "$statusMessage（已补发 Ctrl+C 退出电脑终端接收器）"
+            wasOfflineDeploy ->
+                "$statusMessage（若电脑终端仍在等待输入，请按 Ctrl+C 复位）"
+            else -> statusMessage
         }
         customStatusBanner = StatusBannerState(finalMsg, StatusTone.NORMAL)
     }
@@ -895,6 +988,8 @@ class OutputSessionController(
         diagnosticsRunning = false
         gbkProbeActive = false
         activeOutputIsOfflineDeploy = false
+        activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
+        activeOfflineSentAnyKeys = false
         if (outputControl != null) {
             outputGeneration++
             outputControl?.cancel()

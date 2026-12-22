@@ -47,6 +47,10 @@ try {
       --restored-name $pair[1] --out-stage1 $s1 --out-stage2 $s2
     if ($LASTEXITCODE -ne 0) { throw "extract_autodeploy failed for $($pair[0])" }
     $s1Text = (Get-Content -LiteralPath $s1 -Raw) -replace "Start-Process explorer \('/select,'\+\[char\]34\+\`$env:O\+\[char\]34\)", "Write-Host 'NO_EXPLORER'"
+    if ($s1Text -notlike "*IsInputRedirected*" -or $s1Text -notlike "*ReadKey(`$true)*" -or $s1Text -notlike "*KeyAvailable*") {
+      throw "Missing zero-echo ReadKey/Esc-abort guard in Windows stage1"
+    }
+    if ($s1Text.Contains("!")) { throw "Windows stage1 must not contain '!' for cmd delayed-expansion safety" }
     [IO.File]::WriteAllText($s1, $s1Text, [System.Text.Encoding]::ASCII)
     $oldHome = $env:USERPROFILE
     $env:USERPROFILE = $fakeHome

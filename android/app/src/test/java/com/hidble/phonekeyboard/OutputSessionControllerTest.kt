@@ -34,11 +34,15 @@ class OutputSessionControllerTest {
         val plan = OutputSessionController.buildWinCmdAutoDeployPlan(lines, "Airkey_Clipboard_Win.bat")
         assertNotNull(plan)
         val (stage1, stage2) = plan!!
-        assertEquals(14, stage1.size)
+        assertEquals(19, stage1.size)
         assertTrue(stage1[1].contains("Airkey_Clipboard_Win.bat"))
         assertTrue(stage1[2].contains(validSha))
         assertTrue(stage1[3].contains("ErrorActionPreference='Stop'"))
+        assertTrue(stage1.any { it.contains("IsInputRedirected") })
+        assertTrue(stage1.any { it.contains("ReadKey(\$true)") })
+        assertTrue(stage1.any { it.contains("KeyAvailable") && it.contains("Aborted") })
         assertTrue(stage1.any { it.contains("Test-Path -LiteralPath") })
+        assertTrue(stage1.none { it.contains('!') })
         assertEquals(listOf("0123456789abc", "-=[];,./xyz", "eof99"), stage2)
     }
 

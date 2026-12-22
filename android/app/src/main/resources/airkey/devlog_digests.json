@@ -1,11 +1,11 @@
 [
   {
     "date": "2026-12-22",
-    "headline": "v4.15.0 全栈代码审阅 P0/P1 加固 + 纯键盘 V3 与构建 4× 提速",
+    "headline": "v4.15.1 老旧 Win10 零回显防爆队列落盘 + 全栈审阅加固",
     "highlights": [
-      "完成全栈深度审阅 P0/P1 闭环加固（v4.15.0）：修复超限拦截锁死输出、BLE 流水线超时错位与 STOP/GATT 竞态、Keystore 解密重建毁密文、切患者防串写、ContentPasteGo 图标修复、Android 13+ 蓝牙发现与临床数值 > 符号保护。",
-      "ESP32 固件修复低 MTU=23 下 CLIP2=128 截断、钩子 V3 急停强补 F20、Mac CapsLock 防误判与 NumLock 退避、1–4 档老 HIS 自动关滚键、BLE 复位清场、敏感缓冲防优化擦除、夜间息灯恢复与 NVS 避让打字。",
-      "PC 单源极简脚本修复 Mac 拔线 Ping 崩溃与修饰键未松误发、Win 托盘 Ping 互斥与 IME/杂键隔离、WebHID 离线提示与 Linux serve.sh；Deploy-V3 消除连字符断行行数再减 ~14% 且 macOS 免疫 CapsLock 与 PYTHONOPTIMIZE；补齐三端 CI 强门禁。"
+      "修复旧 Windows 10 离线 cmd 部署因 10 档滚键撑爆 conhost 队列导致的「假完成/无法急停/末尾 FAIL」（v4.15.1）：Windows 接收器切为 [Console]::ReadKey($true) 零回显直读（每行仅打一个 .）并支持 Esc 150ms 排空残键退出，冷启动等待增至 4.2s，主体封顶 9 档无滚键逐行单批发送 + 急停自动补发 Esc/Ctrl+C（macOS 仍维持 7–11 秒满速，免重刷固件）。",
+      "完成全栈深度审阅 P0/P1 闭环加固（v4.15.0）：修复超限拦截锁死输出、BLE 流水线超时错位与 STOP/GATT 竞态、Keystore 解密重建毁密文、切患者防串写、ContentPasteGo 图标、Android 13+ 蓝牙发现与临床数值 > 符号保护；ESP32 修复低 MTU CLIP2=128、钩子急停强补 F20、Mac CapsLock 防误判、1–4 档关滚键与夜间息灯恢复。",
+      "Deploy-V3 消除连字符断行净减 14% 行数且 macOS 免疫 CapsLock 与 PYTHONOPTIMIZE；补齐三端 CI 门禁与 70 图标全路径边界单测。"
     ]
   },
   {

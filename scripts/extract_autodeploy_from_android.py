@@ -193,10 +193,14 @@ def build_mac_heredoc(
 
 def run_check(src: str) -> None:
     win_tpl, win_eof = extract_win_stage1_template(src)
-    assert len(win_tpl) == 14, f"Expected 14 Windows stage1 lines, got {len(win_tpl)}"
+    assert len(win_tpl) == 19, f"Expected 19 Windows stage1 lines, got {len(win_tpl)}"
     assert any("$restoredFileName" in ln for ln in win_tpl), "Missing $restoredFileName in Windows stage1"
     assert any("$sha256" in ln for ln in win_tpl), "Missing $sha256 in Windows stage1"
     assert any("Test-Path -LiteralPath" in ln for ln in win_tpl), "Missing -LiteralPath in Windows stage1"
+    assert any("IsInputRedirected" in ln for ln in win_tpl), "Missing IsInputRedirected in Windows stage1"
+    assert any("ReadKey($true)" in ln for ln in win_tpl), "Missing zero-echo ReadKey($true) in Windows stage1"
+    assert any("KeyAvailable" in ln and "Aborted" in ln for ln in win_tpl), "Missing Esc abort drain in Windows stage1"
+    assert all("!" not in ln for ln in win_tpl), "Windows stage1 must avoid '!' for cmd delayed-expansion safety"
     assert win_tpl[-1].startswith("powershell "), f"Unexpected final Windows stage1 line: {win_tpl[-1]}"
     assert win_eof == "eof99", f"Unexpected Windows EOF sentinel: {win_eof}"
 

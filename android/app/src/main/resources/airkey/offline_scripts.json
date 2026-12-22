@@ -2,7 +2,7 @@
   {
     "id": "win",
     "title": "Windows 双向剪贴板助手",
-    "subtitleSuffix": " · 空白 cmd 免手敲，约 12–15 秒落盘「下载」",
+    "subtitleSuffix": " · 空白 cmd 免手敲零回显，约 28–33 秒稳健落盘「下载」",
     "fallbackStats": "约 12.2 KB · 79 行",
     "assetPath": "pc_scripts/Deploy_Airkey_Win.bat",
     "targetFileName": "Deploy_Airkey_Win.bat",
@@ -12,7 +12,7 @@
       "确认开发板已插稳 Windows 电脑 USB 口（双向固件），并将电脑输入法切换为【纯英文状态】（右下角显示「英」或「ENG」）；",
       "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲 copy con、Ctrl+Z 或新建记事本改后缀）；",
       "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下黑框激活光标（不要拖拽选中文字），随后放开鼠标键盘坐等完成；",
-      "传输前半段会自动停顿约 3.2 秒等待老旧电脑拉起 PowerShell，随后切 10 档零 Shift Base44 满速传输；完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Clipboard_Win.bat 并弹窗高亮选中；",
+      "前半段会自动停顿约 4 秒等老旧电脑拉起 PowerShell，随后切 9 档无滚键逐行零回显传输（黑框每收一行只打一个 .，手机进度与电脑 1:1 同步，可随时点急停自动发送 Esc 干净退出）；校验 SHA-256 后自动生成「下载\\Airkey_Clipboard_Win.bat」并弹窗高亮选中；",
       "直接双击 Airkey_Clipboard_Win.bat 静默驻留右下角托盘：手机发字自动 0.2s 瞬发粘贴（免编码），电脑选中文字按 Ctrl+Alt+C 即可秒传回手机！"
     ]
   },
@@ -36,7 +36,7 @@
   {
     "id": "win_hook",
     "title": "Windows 纯键盘翻译钩子 V3",
-    "subtitleSuffix": " · 空白 cmd 免手敲，约 10–13 秒落盘，千字 0.7 秒抗 UTF-8",
+    "subtitleSuffix": " · 空白 cmd 免手敲零回显，约 24–28 秒落盘，千字 0.7 秒抗 UTF-8",
     "fallbackStats": "约 10.1 KB · 68 行",
     "assetPath": "pc_scripts/Deploy_Airkey_Hook_Win.bat",
     "targetFileName": "Deploy_Airkey_Hook_Win.bat",
@@ -45,7 +45,7 @@
     "steps": [
       "适用场景：Windows 开了 Beta UTF-8 导致 GBK 打字变问号，或使用纯单向键盘固件/手机直连蓝牙 HID 时防快捷键误触；先将电脑切换为【纯英文输入法】；",
       "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲命令或改文件后缀）；",
-      "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途自动停顿约 3.2 秒等 PowerShell 启动，属正常现象）；",
+      "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途停顿约 4 秒等 PowerShell 启动，随后逐行零回显每行打一个 .，进度同步且支持随时急停）；",
       "完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Hook_Win.bat，同时弹出资源管理器高亮选中；",
       "双击 Airkey_Hook_Win.bat 启动（免管理员权限，静默驻留右下角托盘；右键可切换「平滑逐字 / 粘贴加速 (Ctrl+V)」并查看版本与 OK/丢帧），并将手机编码模式切为「通用 · 钩子翻译」，之后无论 GBK/UTF-8 或中英文输入法都可直接零误触极速打字！"
     ]
