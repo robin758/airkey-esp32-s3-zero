@@ -5,6 +5,36 @@
 
 ---
 
+## 2026-12-22（续）｜四维体系化优化：三端统一版本源、单源极简 PC 脚本 + Deploy-V3、全端构建提速与 Android 无损代码瘦身（Commits `2b3f28d`..`63f4326` / `v4.14.0`）
+
+- **背景与目标**：
+  - 随着三端持续迭代，逐渐暴露出四类工程瓶颈：① 三端版本口径分散（Android 有 `versionName/versionCode`，固件文件名无版本号、PC 脚本无统一版本查询）；② `tools/` 完整脚本与 `scripts/offline_templates/` 精简脚本双份维护达 292 KB / 6,624 行，实际日常与离线部署只需 1 份极简脚本；③ Android 云端单次构建耗时高达 7m02s（35 MB `material-icons-extended` 引发 12,000+ 类编译与 R8 耗时近 100s，且串行 `debug`+`lint`+`--no-daemon` 重复编译）；④ 大段静态提示词/模板/调色板/弹窗样板导致 Android Kotlin 源码膨胀至 38,981 行。
+  - 在 **100% 保留 Android 功能、UI 视觉、主题、宠物、9 场景 AI 与全部 CI 质检门禁**的前提下，落地四阶段体系化改造。
+- **核心实现变更**：
+  1. **阶段 1：三端统一语义化版本源与自动同步（`version.json` + `scripts/bump_version.py` + `firmware/main/airkey_version.h`）**：
+     - 建立根目录唯一真相源 `version.json`（`version: "4.14.0"`, `androidVersionCode: 40069`, 独立协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）与 `scripts/bump_version.py`（支持 `patch|minor|major|--sync|--check`）；
+     - 固件新增 `airkey_version.h`，BLE 握手新增 `STATUS:FW=4.14.0` 并在 `DBG:` 附带 `fw=4.14.0`，产出固件名统一升级为 `Airkey-FW-vX.Y.Z-zero_4mb-<profile>-merged.bin`；Android `BoardBleProtocol`/`BoardBleManager`/`SettingsTabScreen` 解析并实时展示 `FW v4.14.0`；PC 4 份脚本保持固定文件名（免改快捷方式），内置 `--version` 与托盘/横幅版本头；三条 CI 均接入 `bump_version.py --check` 强制校验；工作区自动版本规则同步切为 `bump_version.py`。
+  2. **阶段 2：单源极简 PC 脚本收口 + Deploy-V3 零 Shift Base44 极速离线部署**：
+     - 删除 `scripts/offline_templates/` 与 4 份冗余完整脚本，收敛为 `tools/{windows,macos}/` 4 份单源极简脚本（292 KB / 6,624 行 → **59 KB / 983 行**，净减 **5,641 行 / -80%**）：Windows 保留托盘全部功能、Ping、`--version` 与 `SystemIcons.Application` 零字节系统图标，macOS 表驱动 `ctypes` 并保留 `[p] ping` / `--version`；离线编译与逻辑单测独立迁至 `scripts/test_pc_scripts.{py,ps1}`；
+     - `gen_android_bootstrap_assets.py`、`OutputSessionController.kt`、`extract_autodeploy_from_android.py` 全面升级 **Deploy-V3**：**零 Shift 44 进制编码（Base44 `0123456789abcdefghijklmnopqrstuvwxyz-=[];,./`，标记 `---AKB44---`，200 列折行，100% 免疫 CapsLock，2B→3C 较 Base32 再降 6.25% 字符）+ macOS `lzma` FORMAT_ALONE Level 9 / Windows `Deflate` Level 9**，4 份资产载荷压至 Mac 5,504 / 9,352 字符（~7–11s）、Win 8,433 / 10,552 字符（~13–16s），保持 SHA-256 强制校验。
+  3. **阶段 3：三端构建流水线全面提速与重型依赖清除**：
+     - **Android**：新建 `ui/expressive/AirkeyIcons.kt`（118 行单类，完整内联 70 枚官方 Google Material Rounded 矢量图标并保留 7 枚 `autoMirror`）+ `AirkeyIconsTest.kt`，移除 `material-icons-extended`（35 MB）、`appcompat`、`com.google.android.material`、`ui-tooling*`；`LiteKeyboardActivity`/`LiteConnectionActivity` 迁至 `ComponentActivity` + `Theme.DeviceDefault.*`；`build-android.yml` 改为单热 Gradle 进程 `testLiteUnitTest assembleLite` + 并行 `lint-lite` Job（`checkTestSources false`），`gradle.properties` 开启缓存/并行/`-Xmx6g -XX:+UseParallelGC`，`build.gradle` 切换 `proguard-android.txt`（`minifyLiteWithR8` 由 98s 骤降至 **30s**）；
+     - **Firmware**：`build-firmware.yml` 移除串行 `prepare` Job 改为内联 `fromJson` 矩阵 + 并行 `host-unit-tests`（7s）+ ESP-IDF `ccache`（命中后编译打包仅 **15–18 秒**）；
+     - **PC Scripts**：`verify-tools.yml` 拆为 Ubuntu 跨平台（6s）+ Windows PowerShell 5.1（19s）+ `macos-15` 稳定池原生 ctypes（9s）三路并行（避开拥堵的 `macos-latest`/`macos-26` 池并排除 `!tools/**/*.md` 纯文档触发）。
+  4. **阶段 4：Android 100% 功能/UI 无损代码瘦身**：
+     - 新建 `ResourceJsonLoader.kt`，将 5 份静态配置外置至 `src/main/resources/airkey/{clinical_templates,ai_prompts,devlog_digests,offline_scripts,pet_dialogues}.json`（同时兼容纯 JVM 单测与 Android APK ClassLoader）；
+     - `ExpressivePalettes.kt` 压为位完全一致的紧凑 ARGB 表（671 → 155 行）；新建 `AtomicTextFileIo.kt` 统一 4 大存储模块原子写盘与损坏备份；在 `ExpressiveSharedParts.kt` 抽取 `OrionModalSheet` / `OrionConfirmDialog` / `OrionInlineNoteBox` 统一重构弹窗与抽屉，并将 `AiSettingsScreen.kt` 9 项场景提示词卡片表驱动化；`src/main` Kotlin 由 38,981 行净减 **1,608 行**至 **37,373 行**，同步扩展 `AirkeyIconsTest.kt` 覆盖全部 5 份 JSON 与 6 套调色板（总单测增至 13 组 82 项）。
+- **踩坑复盘**：
+  - `build-firmware.yml` 初期将 `matrix.profile` 写入 `job.if` 导致 GitHub Actions YAML 校验报错，改为在 `strategy.matrix.profile` 内联 `fromJson(...)` 后立即全绿；
+  - Ubuntu 跨平台校验执行 Mac `.command` `--extract-only` 时触发 `! xcode-select -p` 跳过 `/usr/bin/python3`，补 `[ "$(uname)" = "Darwin" ]&&` 守卫后 Ubuntu 6 秒秒过；
+  - `verify-macos-native` 使用 `macos-latest`（2026 年底指向 `macos-26`）遭遇托管机分配掉线重排超时 8+ 分钟，切换为显式 `macos-15` 后立即降至 **9 秒**。
+- **云端 CI 实测数据与产物核验（三端全绿）**：
+  - `Build Airkey Android APK`（Commit `e7470b7`，Run `51069268213`）：`build-lite-apk` **2m38s**（`minifyLiteWithR8` **30s**）、并行 `lint-lite` **2m43s**（总耗时 **3m08s**，较旧版 7m02s 提速 **2.24×–2.67×**），13 组 82 项 JVM 单测与 4 项 `--check` 一次全绿；产出 `Airkey-Bidirectional-v4.14.0.apk`（`versionCode 40069`，7,029,569 B，单 `classes.dex`，ZIP 3.03 MB，SHA-256 `897ffa5f11fc1665d45c4b7ec1c2a132add93a1061aa9d805d1ae86402719664`），`unzip -l` 已确认 5 份 `airkey/*.json` 与 4 份 Deploy-V3 资产完整入包；
+  - `Build ESP32-S3-Zero Firmware`（Commit `e7470b7`，Run `51069304385`）：`host-unit-tests` **7s** 并行、命中 `ccache` 后编译打包 **15–18s**，产出 `Airkey-FW-v4.14.0-zero_4mb-bidirectional_hid-merged.bin`（826,336 B，SHA-256 `7dd5341e4a69b1ef2a9516be0a04e5a60e0df3d6d08c8b19ed63060de77b739b`）与 `Airkey-FW-v4.14.0-zero_4mb-keyboard_only-merged.bin`（814,544 B，SHA-256 `6863cb6a19b5477efbf1f8425632e0a92ecd865dfee7c2642f288eecae4950ff`）；
+  - `Verify PC Scripts`（Commit `63f4326`，Run `51071998524`）：三平台并行 **总耗时 19 秒**全绿（Ubuntu 6s / `macos-15` 9s / Windows PowerShell 5.1 19s）；三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`（注：`v4.14.0` 三端产物尚未在真机重刷与装包实测）。
+
+---
+
 ## 2026-12-22｜纯键盘全链路 V3 物理满速突破：GBK 3.2×、零 Shift 离线部署 6–8×、钩子 V3 双键和弦+压缩千字 0.7 秒（Commit `7e9f0dc` / `v4.13.0`）
 
 - **背景与目标**：

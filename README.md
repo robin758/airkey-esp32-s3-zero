@@ -22,11 +22,12 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) — 双向剪贴板回传架构设计与分阶段计划
 - [docs/HARDWARE_COMPATIBILITY.md](docs/HARDWARE_COMPATIBILITY.md) — ESP32-S3-Zero 硬件兼容性与双 App 协议核查报告
 - [docs/FIRMWARE_REVIEW.md](docs/FIRMWARE_REVIEW.md) — 原版固件代码审计与优化建议清单
-- `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 模块化固件源码（`bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c`，支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
-- `tools/` — Windows / macOS 双向剪贴板单文件助手（`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command`）、跨平台纯键盘翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`）与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
-- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（默认开启并记忆 **3 Tab 极简快速输入模式**，支持切换 **4 Tab 临床分块工作台与患者档案 `.md` 导出**，内置精简通用科室/通用模板 9 类标准文书、按日期折叠病程时间轴、**AI 双模式共存**——支持按需 `INTERNET` 直连 DeepSeek 等 API 且 API Key 由 Android Keystore `AES-GCM` 加密保存，同时支持零 API **手机 AI App 一键接力**唤起 ChatGPT / Gemini / DeepSeek App / 豆包并复制或系统分享自动解析回填含 JSON 拆块、零外部存储权限且禁用云备份、底部悬浮药丸像素陪伴宠物（默认蜡笔小新 / 可切小橘猫，支持状态联动、台词轮播与浮升避指拖拽）、双链路 BLE+USB 状态指示与 USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
-- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile、Airkey Android APK 与 PC/离线引导脚本自动化校验）
-- `scripts/` — 本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、离线引导脚本生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py)、自动落盘模板同源校验器 [extract_autodeploy_from_android.py](scripts/extract_autodeploy_from_android.py)、像素小橘猫精灵图生成器 [gen_pixel_pet_sprites.py](scripts/gen_pixel_pet_sprites.py) 与 4 份零 Shift Base32 极简离线模板 `scripts/offline_templates/`（7.0–12.3 KB / 77–136 行，空白终端 7.5–17 秒自动落盘）
+- `version.json` — **三端统一语义化版本单一真相源**（同时驱动 Android `versionName`/`versionCode`、固件 `airkey_version.h` + BLE `STATUS:FW` + 产物文件名、PC 4 份脚本 `--version` 与协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`），配合 `python3 scripts/bump_version.py patch|minor|major` 一键递增同步与 `--check` CI 强制校验
+- `firmware/` — ESP32-S3-Zero 专属 ESP-IDF 模块化固件源码（`bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` / `airkey_version.h`，支持 `keyboard_only` 纯单向与 `bidirectional_hid` 双向剪贴板双 Profile 隔离构建）
+- `tools/` — 单源极简版 Windows / macOS 双向剪贴板助手（`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command`）、跨平台纯键盘翻译钩子（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，均支持 `--version`，总体积 59 KB 兼顾零依赖日常使用与极速离线落盘）与 WebHID 调试页，详见 [tools/README.md](tools/README.md)
+- `android/` — 基于 Jetpack Compose + Material 3 Expressive（Orion 风格）打造的 Airkey Android 客户端源码（内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库与 AppCompat/MDC，5 份静态临床模板/AI 提示词/开发摘要/宠物台词/离线向导配置外置为 `src/main/resources/airkey/*.json`；默认开启并记忆 **3 Tab 极简快速输入模式**，支持切换 **4 Tab 临床分块工作台与患者档案 `.md` 导出**，内置精简通用科室/通用模板 9 类标准文书、按日期折叠病程时间轴、**AI 双模式共存**——支持按需 `INTERNET` 直连 DeepSeek 等 API 且 API Key 由 Android Keystore `AES-GCM` 加密保存，同时支持零 API **手机 AI App 一键接力**唤起 ChatGPT / Gemini / DeepSeek App / 豆包并复制或系统分享自动解析回填含 JSON 拆块、零外部存储权限且禁用云备份、底部悬浮药丸像素陪伴宠物（默认蜡笔小新 / 可切小橘猫，支持状态联动、台词轮播与浮升避指拖拽）、双链路 BLE+USB 状态指示与固件版本 `FW vX.Y.Z` 展示、USB 未挂载发字拦截、静默自动重连、`0x1237` 动态开关、按宿主机系统自动切换编码、双向瞬发粘贴优先与动态批次极速打字降级、快捷微键、`ASCII_ALT`/`DEBUG` 诊断及离线 PC 脚本一键键入部署，向下兼容单向固件）
+- `.github/workflows/` — GitHub Actions 云端自动构建工作流（固件双 Profile + ESP-IDF `ccache` 并行构建、Android 单热 Gradle 进程 + 并行 `lint-lite` 门禁、以及 Ubuntu / Windows PowerShell 5.1 / macOS 三路并行 PC 脚本校验）
+- `scripts/` — 三端版本同步器 [bump_version.py](scripts/bump_version.py)、本地构建脚本 [build_zero.sh](scripts/build_zero.sh)、烧录脚本 [flash_zero.sh](scripts/flash_zero.sh)、Deploy-V3 零 Shift Base44 离线资产生成器 [gen_android_bootstrap_assets.py](scripts/gen_android_bootstrap_assets.py)、自动落盘模板同源校验器 [extract_autodeploy_from_android.py](scripts/extract_autodeploy_from_android.py)、独立 PC 脚本自动化回归套件 [test_pc_scripts.py](scripts/test_pc_scripts.py) / [test_pc_scripts.ps1](scripts/test_pc_scripts.ps1) 与像素小橘猫精灵图生成器 [gen_pixel_pet_sprites.py](scripts/gen_pixel_pet_sprites.py)
 
 ## 双固件 Profile 说明
 
@@ -34,11 +35,24 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 - **`bidirectional_hid`（双向剪贴板扩展，用于个人电脑或经授权环境）**：使用独立 USB PID（`0x303A:0x4012`），枚举为 `HID Keyboard (接口 0)` + `Vendor Raw HID 64B (接口 1, UsagePage 0xFF00)`，无 U 盘/MTP/串口，并在 BLE `0x1234` 下新增 `0x1237` 特征值（`MTU=517` + 128 KiB PSRAM 分级缓冲 + PC/手机端自动 Raw Deflate 压缩），实现双向剪贴板互通：**V2 单条明文上限 `384 KiB`（约 13.1 万纯汉字 / 15–20 万混排，CRC-16/CCITT-FALSE 与严格 UTF-8 校验，内置切窗防误贴保护）**，并 100% 向下兼容 V1 32 KiB 旧端。
 - 两个 Profile 均内置 `STATUS:USB=0/1` 实时挂载上报、2 分钟空闲自动息灯（夜班护眼）与 NVS 偏好断电记忆（模式/速率/`ASCII_ALT`）。
 
+## 三端统一版本命名规范与自动更新
+
+本项目以根目录 [version.json](version.json) 作为唯一版本真相源，执行 **“产品版本 `vX.Y.Z` 三端统一 + 协议代号（`Clip-V2` / `Hook-V3` / `Deploy-V3`）独立演进”** 规范：
+
+| 端侧 | 产物文件名 / 标识 | 运行时版本展示 | 自动同步位置 |
+| :--- | :--- | :--- | :--- |
+| **Android App** | `Airkey-Bidirectional-vX.Y.Z.apk` | 设置页右上角 `vX.Y.Z` + 开发摘要 | `android/app/build.gradle`（`versionName` / `versionCode`） |
+| **ESP32-S3-Zero 固件** | `Airkey-FW-vX.Y.Z-zero_4mb-<profile>-merged.bin` | BLE `STATUS:FW=X.Y.Z` + `DBG:` + App 硬件页显示 `FW vX.Y.Z` | `firmware/main/airkey_version.h` |
+| **PC 端 4 份单源脚本** | 保持固定文件名 `Airkey_{Clipboard,Hook}_{Win,Mac}.{bat,command}`（免改快捷方式） | 启动横幅 / 托盘菜单头 + 命令行 `--version` | `tools/{windows,macos}/*` + `assets/pc_scripts/Deploy_*` |
+
+- **一键递增与同步**：每次迭代前运行 `python3 scripts/bump_version.py patch|minor|major`（修复 `patch` / 新特性 `minor` / 破坏性升级 `major`），自动更新 `version.json` 并全量同步上述三端文件与 4 份离线部署资产；
+- **CI 强制门禁**：三条 GitHub Actions 均执行 `python3 scripts/bump_version.py --check`，任一端漏同步将立即阻断构建。
+
 ## 云端编译与烧录（无需本地装 ESP-IDF / Android SDK）
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
-   - **Build ESP32-S3-Zero Firmware**：分别产出 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（双向版）；
-   - **Build Airkey Android APK**：按 `build.gradle` 版本号动态产出 `Airkey-Bidirectional-v<versionName>.apk`（当前 `v4.13.0`，包名 `com.airkey.app`，约 5.9 MB，新增 **纯键盘全链路 V3 物理满速改造：出厂默认拉满至 10 档 + 滚键开（GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒），零 Shift Base32 离线自动落盘压进 7.5–17 秒，通用翻译钩子升级 V3 2-Key 16×16 零序双键和弦 + Raw Deflate 透明压缩使纯单向固件千字病程压进 ~0.7 秒、手机蓝牙直连提速 15×+**，以及 **双向剪贴板 V2：384 KiB 明文上限 / 约 13 万汉字、自动 Raw Deflate 压缩、BLE MTU=517 提速、切窗防误贴提示、超限严禁静默降级打字、收发进度条与 10 万字懒加载渲染**，默认极简模式启动并记忆开关、**支持「DeepSeek API 直连 / 手机 AI App 接力」双模式共存**——底部与各临床入口统一采用 Material 3 分裂按钮，零 API 唤起手机 ChatGPT / Gemini / DeepSeek App / 豆包并自动解析回填、设置页角落内置按日期开发摘要抽屉、默认开启底部悬浮药丸上沿像素陪伴宠物（默认 `64×64` 像素蜡笔小新 / 可切 `32×32` 像素小橘猫）、默认开启 `ASCII_ALT` 防中文输入法截胡、零存储权限、按需 `INTERNET` 且强制 HTTPS + Keystore 损坏自愈、Orion 风格 Material 3 Expressive UI、9 类通用临床文书与病程/评估/沟通时间轴、Obsidian `.md` 导出、独立文件极简草稿持久化、紧凑主屏 + 4 分类子页设置、仅首次 Win/Mac 电脑适配向导、300 条环形运行日志、USB 未连拦截、BLE `0x1237` 动态开关、`TEXTN:`/`HOOKB:` 2-in-Flight 流水线与 4 项零 Shift 纯 ASCII 离线脚本部署，同时兼容单向与双向固件）。
+   - **Build ESP32-S3-Zero Firmware**：按 `version.json` 动态产出 `Airkey-FW-v<version>-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `Airkey-FW-v<version>-zero_4mb-bidirectional_hid-merged.bin`（双向版，当前 `v4.14.0`；命中 ESP-IDF `ccache` 后单次编译打包仅约 15–18 秒）；
+   - **Build Airkey Android APK**：按 `version.json` 动态产出 `Airkey-Bidirectional-v<version>.apk`（当前 `v4.14.0` / `versionCode 40069`，包名 `com.airkey.app`；内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库/AppCompat/MDC，单热 Gradle + 并行 `lint-lite` 门禁将构建耗时由 7m02s 压降至 2m38s，覆盖 **13 组 82 项 JVM 单测**；包含 **Deploy-V3 零 Shift Base44 + LZMA9/Deflate9 极速离线部署（7–16 秒）**、**纯键盘全链路 V3 物理满速（10 档 + 滚键开，GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒、钩子 V3 双键和弦+压缩千字 ~0.7 秒）**、**双向剪贴板 V2（384 KiB 明文上限 / 约 13 万汉字、BLE MTU=517、切窗防误贴保护）**、极简/临床双工作台、**DeepSeek API 直连 / 手机 AI App 一键接力双模式**、底部悬浮药丸像素宠物、Orion Material 3 Expressive 6 套双色主题与全套临床文书模板，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -54,7 +68,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 | **② Windows 默认 GBK 裸机（老 HIS）** | 任意固件 / 手机蓝牙直连 | **零脚本、免配置** | **`Windows · GBK（十进制）`** | 即插即用；默认 10 档满速 + 滚键开 + 数字小键盘直出（纯中文 ~92 字/秒、混排 120+ 字/秒），老 HIS 可调低档位 |
 | **③ Windows 开了 Beta UTF-8 或 HIS 屏蔽 Alt 码** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Win.bat`（V3 免管理员驻留托盘） | **`通用 · 钩子翻译`** | 纯键盘 **V3 双键 16×16 零序和弦 + Raw Deflate**（千字约 0.7 秒），**零快捷键误触**；右键可切「平滑逐字 / 粘贴加速 (`Ctrl+V`)」并查看 `OK/丢帧` |
 | **④ macOS 纯键盘（不开剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Mac.command`（V3 首次勾选终端「辅助功能」） | **`通用 · 钩子翻译`** | **无需切换「Unicode 十六进制输入法」**，保持日常简体拼音千字约 0.7 秒极速直出 |
-| **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件）或手机直连蓝牙（仅翻译钩子） | 切英文输入法；**Win 开空白 `cmd` / Mac 开空白「终端」（全程 0 手敲命令）** | 设置 → **「离线部署电脑脚本」** | 内置 4 份**零 Shift 小写 Base32 + Deflate9** 极速离线部署包（免疫 CapsLock），空白终端 **7.5–17 秒**自动校验 SHA-256 落盘「下载」并弹窗定位，详情见 [tools/README.md](tools/README.md) |
+| **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件）或手机直连蓝牙（仅翻译钩子） | 切英文输入法；**Win 开空白 `cmd` / Mac 开空白「终端」（全程 0 手敲命令）** | 设置 → **「离线部署电脑脚本」** | 内置 4 份 **Deploy-V3 零 Shift Base44（Mac LZMA9 / Win Deflate9，免疫 CapsLock）** 极速离线部署包，空白终端 **Mac 7–11 秒 / Win 13–16 秒**自动校验 SHA-256 落盘「下载」并弹窗定位，详情见 [tools/README.md](tools/README.md) |
 
 ## 临床 AI 双模式（API 直连 / 手机 AI App 一键接力）
 
@@ -92,5 +106,5 @@ Airkey 内置 9 大临床场景上下文拼装、去重与结构化 JSON 拆块�
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
 - [x] 完成双向剪贴板回传全栈开发、Airkey（原 CareKey Lite Clinical，三层临床模板树 + 按日期病程 + 9 场景透明 AI 助手）、跨平台纯键盘翻译钩子（`UMOD:4`）、极简离线 ASCII 引导部署（~60% 瘦身 + 记事本防卡顿）及全栈深度审计加固
 - [x] 完成全栈架构与代码审查整改（Batches 1–6，含固件模块化与 C99 ASan/UBSan 单测、Android 6 组 JVM 单元测试、Keystore 自愈与 HTTPS/重定向收紧、防跳光标防抖编辑器、通知预览隐私开关、R8 精简与 CI 供应链 SHA 锁定）
-- [x] 完成云端 GitHub Actions 双 Profile V3 满速固件（`keyboard_only` / `bidirectional_hid` + C99 ASan/UBSan 强门禁单测 + 128 KiB PSRAM / MTU 517 + 10 档默认满速与钩子 V3 双键和弦）、Airkey Android APK（`v4.13.0` + 12 组 79 项 JVM 单测 + `lintLite` 零错误门禁）与 Win/Mac PC 脚本零 Shift 落盘/钩子 V3 校验三端全绿，完成本机 `dist/` 产物 SHA-256 核验
-- [ ] 待完成 Android `v4.13.0` 装包、新版 V3 固件（`7e9f0dc`）刷机与新版 V3 钩子/零 Shift 离线落盘真机端到端验收（重点含 10 档默认 GBK 满速 + 数字小键盘直出、7.5–17 秒零 Shift 离线部署、千字 0.7 秒钩子 V3 双键和弦以及双向剪贴板 V2 10 万字级压缩回环实测）
+- [x] 完成云端 GitHub Actions `v4.14.0` 三端统一版本、单源极简 PC 脚本 + Deploy-V3 零 Shift Base44/LZMA9 离线部署、Android 无损代码瘦身（Kotlin 净减 1,608 行、外置 5 份静态 JSON、内联 70 枚图标移除 35 MB 依赖）与三端构建流水线全面提速（Android 7m02s → 2m38s、固件 `ccache` 15–18 秒、Ubuntu 跨平台校验 6 秒），完成本机 `dist/` 产物 SHA-256 与 APK 内置资源核验
+- [ ] 待完成 Android `v4.14.0` 装包、新版固件（`Airkey-FW-v4.14.0-*-merged.bin`）刷机与单源极简脚本 / Deploy-V3 零 Shift Base44 离线落盘真机端到端验收（含 BLE `STATUS:FW=4.14.0` 握手、10 档默认 GBK 满速 + 数字小键盘直出、Mac 7–11s / Win 13–16s 离线落盘、千字 0.7 秒钩子 V3 双键和弦以及双向剪贴板 V2 10 万字级压缩回环实测）

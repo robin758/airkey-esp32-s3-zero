@@ -1,6 +1,6 @@
 # PC 端单文件助手与纯键盘翻译钩子使用说明（Windows 10/11 & macOS）
 
-本目录提供两套纯明文、零第三方依赖的单文件脚本，按你的使用环境二选一即可：
+本目录仅保留 **4 份单源极简版**纯明文、零第三方依赖的单文件脚本（已取消历史“完整版/离线精简版”双份维护，脚本总代码量由 292 KB 精简至 59 KB / 983 行，同时 100% 保留全部业务功能、托盘控制、状态诊断、`--version` 统一版本查询与离线极速落盘能力；自动化回归测试已独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`），按使用环境二选一即可：
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -14,7 +14,7 @@
 ### 1. Windows 10 / 11：`tools/windows/Airkey_Hook_Win.bat`
 - **零管理员权限、零第三方依赖**：纯明文 `.bat` 内嵌 PowerShell 5.1 + C# 5.0（`WH_KEYBOARD_LL` 低级键盘钩子 + 独立 STA 后台线程）。
 - **使用步骤**：
-  1. 双击 **`Airkey_Hook_Win.bat`**（V3 双键和弦+解压版，需配套 `v4.13.0`+ App 与固件），静默驻留右下角托盘（Airkey 青蓝键帽图标）；
+  1. 双击 **`Airkey_Hook_Win.bat`**（V3 双键和弦+解压版，需配套 `v4.13.0`+ App 与固件；Windows 托盘采用零字节系统图标以换取最快离线传输），静默驻留右下角托盘并显示当前版本与 `Hook-V3` 协议代号；
   2. 手机 Airkey App 将中文输入模式切为 **「通用 · 钩子翻译（Win / Mac 零误触）」**（默认 10 档即可千字约 0.7 秒极速上屏；极老 HIS 若遇丢帧可降至 6–7 档）；
   3. 无论 Windows 是否开启 Beta UTF-8、无论当前是中文还是英文输入法，均可直接在记事本 / 浏览器 / Word / HIS 零误触上屏。
 - **右键托盘功能（二选一上屏策略 + 实时丢帧诊断）**：
@@ -24,7 +24,7 @@
     - **开（粘贴加速）**：自动合并积压多帧并暂存原剪贴板纯文本（同时写入 `Win+V`/云剪贴板排除标记）→ `Ctrl+V` 一次性上屏 → 空闲且序号未变时自动还原原剪贴板，彻底消除老旧 HIS 1000 字长文逐字重绘卡死（若当前剪贴板含图片/文件等非文本内容或被外部程序占用，自动保护不覆盖并无感降级平滑逐字）；
   - **暂停拦截 / 重新挂载键盘钩子 / 退出**：支持随时暂停或锁屏唤醒后一键重挂。
 - **防卡键安全阀**：随时按 `Esc` 或超过 1.5 秒无后续帧按键，钩子立即自动释放键盘并透传，绝不锁死键盘；CRC-16 校验未通过的残帧自动丢弃并计入丢帧数。
-- **命令行自检**：`Airkey_Hook_Win.bat --self-test`
+- **命令行参数与离线自检**：`Airkey_Hook_Win.bat --version`（查看版本与协议代号）；完整自动化编译与 V3 和弦/防炸弹测试见 `scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Hook_Mac.command`
 - **零第三方依赖**：纯系统 `python3` + `ctypes` 调用原生 `CoreGraphics CGEventTap` + `CGEventKeyboardSetUnicodeString`（V3 双键和弦 + `zlib` 64 KiB 防炸弹解压，按官方 20 `UniChar` 上限 / 2ms 切分且不拆分 Emoji 代理对，每 2 秒巡检合盖睡眠/唤醒后自动重建事件钩子）。
@@ -32,7 +32,7 @@
   1. 在 Finder 直接双击 **`Airkey_Hook_Mac.command`**（或在终端运行）；
   2. **首次使用**按提示在 **「系统设置 → 隐私与安全性 → 辅助功能」** 勾选当前终端 App（勾选后窗口会自动检测到权限并立即启动监听）；
   3. 手机 Airkey App 切为 **「通用 · 钩子翻译（Win / Mac 零误触）」**，**无需切换 macOS「Unicode 十六进制输入法」**，保持日常简体拼音即可直接输出中英文、标点、换行与 Emoji；按 `Ctrl+C` 安全退出。
-- **命令行自检**：`./tools/macos/Airkey_Hook_Mac.command --self-test`
+- **命令行参数与离线自检**：`./tools/macos/Airkey_Hook_Mac.command --version`（查看版本与协议代号）；完整自动化 V3 和弦/防炸弹与原生 ctypes 测试见 `python3 scripts/test_pc_scripts.py --macos-native`。
 
 ---
 
@@ -47,9 +47,10 @@
 4. 右键托盘图标可点击「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.14.0 (Clip-V2)`）；
 - `Airkey_Clipboard_Win.bat --ping`：命令行检测板子、手机连接状态与 V2 通道容量；
 - `Airkey_Clipboard_Win.bat --once`：单次发送当前剪贴板后退出；
-- `Airkey_Clipboard_Win.bat --self-test`：离线编译、V1+V2 Deflate 与防 Zip Bomb 自检。
+- 完整离线编译、V1+V2 Deflate 与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
 > Vendor Raw HID (`UsagePage 0xFF00`)、Carbon `RegisterEventHotKey` 与 `NSWorkspace` 前台应用检测在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
@@ -60,7 +61,7 @@
 3. **Mac → 手机（内置原生全局快捷键 `Control + Option + C`）**：
    - **免权限默认模式**：在任意软件先 `Cmd + C` 复制，再按 **`Control + Option + C`** 即可秒传到手机并弹右上角通知；
    - **可选 1 步直传**：若希望选中文字免按 `Cmd + C` 直接按 `Control + Option + C` 自动复制并发送，在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次当前终端 App 后重开脚本即可；
-   - 终端窗口内也支持输入 `s` 回车发送剪贴板、`p` 回车检测状态、`w` 回车开关 `Cmd+C` 自动发送、`q` 回车退出（仍向下兼容「快捷指令」管道调用）。
+   - 终端窗口内也支持输入 `s` 回车发送剪贴板、`p` 回车检测 ESP32/手机与 V2 通道状态、`w` 回车开关 `Cmd+C` 自动发送、`q` 回车退出（亦支持命令行 `--version`、`--once` 与「快捷指令」管道调用；完整回归自检运行 `python3 scripts/test_pc_scripts.py --macos-native`）。
 
 ---
 
@@ -73,20 +74,20 @@
 
 ## 四、无网 / 无 U 盘电脑离线部署（双端免手敲命令，自动存进「下载」文件夹）
 
-如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机 **Airkey App**（设置 → **「离线部署电脑脚本」**）通过 ESP32-S3-Zero 模拟键盘一键部署（两份「纯键盘翻译钩子 V3」脚本同样支持通过**手机直连电脑蓝牙 HID** 免硬件离线部署）。全套 4 份纯 ASCII 自校验脚本已升级为 **Deflate Level 9 + 零 Shift 纯小写 Base32（免疫 CapsLock）**，部署期间 App 自动切换分段调速（命令头 8 档稳发、零 Shift 主体 10 档 1ms 滚键，结束后自动恢复原编码），**Windows 约 14–17 秒、macOS 约 7.5–12 秒即可 0 手敲自动校验 SHA-256 落盘至系统「下载」文件夹并弹窗定位**：
+如果目标 Windows 或 macOS 电脑未联网且禁 U 盘，可直接用手机 **Airkey App**（设置 → **「离线部署电脑脚本」**）通过 ESP32-S3-Zero 模拟键盘一键部署（两份「纯键盘翻译钩子 V3」脚本同样支持通过**手机直连电脑蓝牙 HID** 免硬件离线部署）。全套 4 份纯 ASCII 自校验脚本已升级至 **Deploy-V3：零 Shift 44 进制编码（Base44 `0-9 a-z - = [ ] ; , . /`，200 列折行，100% 免疫 CapsLock）+ macOS `lzma` Level 9 / Windows `Deflate` Level 9 极限压缩**，部署期间 App 自动切换分段调速（命令头 8 档稳发、零 Shift Base44 主体 10 档 1ms 滚键，结束后自动恢复原编码），**macOS 约 7–11 秒、Windows 约 13–16 秒即可 0 手敲自动校验 SHA-256 落盘至系统「下载」文件夹并弹窗定位**：
 
-### 1. Windows 10 / 11 详细部署步骤（空白 `cmd` 零手敲，约 14–17 秒）
+### 1. Windows 10 / 11 详细部署步骤（空白 `cmd` 零手敲，约 13–16 秒）
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳电脑 USB 口，把 Windows 输入法切到 **纯英文状态**（任务栏右下角显示「英」或「ENG」）；
 2. **开空白黑框**：按键盘 **`Win + R`** 打开「运行」，输入 **`cmd`** 后按回车，弹出一个空白黑色命令提示符窗口（**什么命令都不用自己打，不用敲 `copy con` 也不用按 `Ctrl+Z`**）；
 3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `Windows 双向剪贴板助手`（需双向固件）或 `Windows 纯键盘翻译钩子`（任意固件适用），点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下黑框内部**激活光标（注意不要按住拖拽选中文字），随后放开鼠标键盘；
-4. **等待自动校验落盘**：手机先以 8 档稳发 14 行短接收命令并停顿约 **2.8 秒**等待老旧电脑拉起 PowerShell，随后自动切 10 档零 Shift 1ms 滚键高速灌入纯小写 Base32 载荷并发送 `eof99` 结束；校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留任何临时文件），并自动弹出文件资源管理器高亮选中它；
+4. **等待自动校验落盘**：手机先以 8 档稳发 11 行短接收命令并停顿约 **2.8 秒**等待老旧电脑拉起 PowerShell，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷并发送 `eof99` 结束；校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留任何临时文件），并自动弹出文件资源管理器高亮选中它；
 5. **双击启动**：直接在弹出的资源管理器里**双击**该 `.bat` 文件即可静默驻留右下角托盘使用。
 
-### 2. macOS 详细部署步骤（空白「终端」零手敲，约 7.5–12 秒）
+### 2. macOS 详细部署步骤（空白「终端」零手敲，约 7–11 秒）
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳 Mac USB 口，将输入法切换为 **英文 ABC**（屏幕右上角菜单栏显示「ABC」或「U.S.」）；
 2. **开空白终端**：按 **`Cmd + 空格`** 打开聚焦搜索，输入 **`终端`**（或 `Terminal`）按回车，打开一个空白终端窗口（**什么命令都不用自己打**）；
 3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `macOS 双向剪贴板助手` 或 `macOS 纯键盘翻译钩子`，点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下空白终端窗口**让光标落进去，随后放开鼠标键盘；
-4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3` Heredoc 接收器，随后自动切 10 档零 Shift 1ms 滚键高速灌入纯小写 Base32 载荷至 `eof99`，传输结束瞬间自动解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
+4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3` Base44+LZMA Heredoc 接收器，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷至 `eof99`，传输结束瞬间自动解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
 5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
 
-> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份纯净零 Shift Base32 自解压脚本（`Deploy_Airkey_Win.bat` 12.3 KB / `Deploy_Airkey_Mac.command` 10.9 KB / `Deploy_Airkey_Hook_Win.bat` 10.3 KB / `Deploy_Airkey_Hook_Mac.command` 7.0 KB）。
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.7 KB / 51 行、`Deploy_Airkey_Hook_Win.bat` 10.0 KB / 78 行、`Deploy_Airkey_Mac.command` 10.5 KB / 74 行、`Deploy_Airkey_Win.bat` 12.1 KB / 92 行）。

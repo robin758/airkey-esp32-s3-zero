@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-22  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：**`feat/keyboard-speed-v3`**（基于 `main` / Tag `v4.12.0` 切出，纯键盘全链路 V3 物理满速改造开发完成待合并）  
+> 当前开发分支：**`feat/optimize-v4.14`**（基于 `feat/keyboard-speed-v3` 切出，四维体系化优化 `v4.14.0` 已完成并通过三端云端 CI 实测，待真机验收或合入 `main`）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建（**纯键盘全链路 V3 物理满速 `v4.13.0`**，Commit `7e9f0dc`，三端新产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验）：
-> - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2`，Commit `7e9f0dc`）：Actions Run `51054107486`（**一次全绿**：10 档默认满速 + `KEY_ROLL=1` + GBK 数字小键盘直出 + 零 Shift ASCII 滚键 + 钩子 V3 2-Key 16×16 零序双键和弦与 `HOOKB` 指令，`host-unit-tests` + `bidirectional_hid` + `keyboard_only` 全过；注：前序 `7bdd4cb` 已实机烧录并验证 128 KiB PSRAM 握手，新版 `7e9f0dc` 固件待重刷实机）
-> - Airkey 双向临床版 APK + 12 组（79 项）JVM 单元测试 + **`lintLite` 零错误门禁**（`com.airkey.app` **v4.13.0 / versionCode 40068**，应用名 `Airkey`，Commit `7e9f0dc`）：Actions Run `51054107451`（**一次全绿**：含新增 `HookCodecV3Test`、离线资产/精灵图/零 Shift 落盘模板 3 项 `--check` 校验）
-> - PC 完整脚本 + 4 份零 Shift Base32 离线引导脚本解压编译（含 V3 2-Key 16×16 双键和弦 + Raw Deflate + 64 KiB 防 Zip Bomb）、**直接从 `OutputSessionController.kt` 源码提取的 Win 空白 `cmd` + Mac 空白终端零 Shift 落盘**与 `--check` 校验（Commit `7e9f0dc`）：Actions Run `51054107407`（**全绿**：`verify-windows-bat` + `verify-macos-and-web` 全部通过）
+> 最近一次云端构建（**四维体系化优化 `v4.14.0` / `versionCode 40069`**，核心代码 Commit `e7470b7` + CI `macos-15` 固化 Commit `63f4326`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
+> - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2` + `ccache`，Commit `e7470b7`）：Actions Run `51069304385`（**一次全绿**：`host-unit-tests` 7s 并行、命中 `ccache` 后双 Profile 编译打包 **15–18 秒**，产物升级统一版本命名 `Airkey-FW-v4.14.0-zero_4mb-{bidirectional_hid,keyboard_only}-merged.bin` 且 BLE 上报 `STATUS:FW=4.14.0`）
+> - Airkey 双向临床版 APK + 13 组（82 项）JVM 单元测试 + **并行 `lint-lite` 零错误门禁**（`com.airkey.app` **v4.14.0 / versionCode 40069**，Commit `e7470b7`）：Actions Run `51069268213`（**一次全绿**：`build-lite-apk` **2m38s** / `minifyLiteWithR8` **30s**，总耗时较改造前 7m02s 提速 2.24×，内联 70 枚图标移除 35MB 依赖，Kotlin 净减 1,608 行并验证 5 份 `airkey/*.json` 完整打入单 DEX APK）
+> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘与三平台并行校验（Commit `63f4326`）：Actions Run `51071998524`（**总耗时 19 秒全绿**：Ubuntu 跨平台 6s + `macos-15` 原生 ctypes 9s + Windows PowerShell 5.1 19s，单源脚本总代码量由 292 KB 压至 59 KB / -5,641 行）
 
 ---
 
@@ -28,12 +28,9 @@
   - `firmware/sdkconfig.bidirectional_hid.defaults`（`CONFIG_TINYUSB_HID_COUNT=2`）；
   - `firmware/main/raw_hid_clip.c` 与 `firmware/main/ble_gatt.c` 实现双接口 TinyUSB 描述符（独立 PID `0x4012`）、64B Raw HID V1/V2 帧解析（`START/DATA/END/CANCEL/PING` + CRC-16/CCITT-FALSE，V2 128 KiB PSRAM 分级物理缓冲 + 端到端压缩支持 384 KiB 明文，无 PSRAM 自动回退 32 KiB）、`clip_tx_task` 按协商 MTU（最高 517）分片并通过 `0x1237` Indicate (`BLE_HS_EDONE`) / Notify 推送至手机、亮白青双闪回传灯效，以及 `STATUS:USB=0/1` 实时推送、2 分钟空闲自动息灯（夜班护眼）与 NVS 偏好断电记忆（`umod`/`speed`/`aalt`/`mhex`）；
   - `.github/workflows/build-firmware.yml` 支持双 Profile 矩阵自动构建与 `workflow_dispatch` 单选/双选。
-- [x] **Windows 10/11 与 macOS 单文件零依赖助手 & 纯键盘翻译钩子 + 离线纯 ASCII 引导部署 + WebHID 调试页（`tools/` + `scripts/gen_android_bootstrap_assets.py`）**：
-  - `tools/windows/Airkey_Clipboard_Win.bat`：双向剪贴板单文件助手（纯明文 `.bat` 内嵌 PowerShell 5.1 + C# 5.0 调 `SetupAPI`/`hid.dll`/`RegisterHotKey`），双击静默驻留托盘（32×32 GDI+ 1:1 复刻 Android Airkey 图标），支持 `Ctrl+Alt+C` 一键复制回传手机与后台 `0xCC` 瞬发粘贴（绕过一切编码）；
-  - `tools/macos/Airkey_Clipboard_Mac.command`：macOS 双向剪贴板单文件助手（纯系统 `python3` + `ctypes` 调 `IOKit.framework`，零第三方依赖），支持后台瞬发粘贴与「快捷指令」绑定 `Control+Option+C` 回传剪贴板；
-  - `tools/windows/Airkey_Hook_Win.bat`：Windows 纯键盘翻译钩子 V3（免管理员，内嵌 `WH_KEYBOARD_LL` + 独立 STA 后台线程 + `dwExtraInfo=0x414B484B` 防回环 + `Esc`/1.5s 超时安全阀 + 32×32 Airkey 托盘图标），拦截 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate (64 KiB 防炸弹) + CRC16 + F20` 直接上屏，支持托盘二选一「平滑节拍逐字（每批 8 字停 12ms 不憋 HIS）/ 粘贴加速（自动合并最高 16 KiB 积压帧 + 暂存剪贴板 `Ctrl+V` + 260ms 空闲还原 + 占用降级）」与托盘/菜单实时 `OK / 丢帧` 提示，彻底解决 Beta UTF-8 乱码与长文卡顿，兼容纯键盘固件、双向固件与手机蓝牙直连；
-  - `tools/macos/Airkey_Hook_Mac.command`：macOS 纯键盘翻译钩子 V3（纯系统 `python3` + `CoreGraphics CGEventTap` + `2-Key 16×16` 零序双键和弦 + `zlib` 64 KiB 防炸弹 + `CGEventKeyboardSetUnicodeString` ≤20 UniChar / 2ms 防代理对拆分 + 首次自动引导「辅助功能」授权 + 超时自恢复），无需切换「Unicode 十六进制输入法」即可跨中文输入法直接打字；
-  - `scripts/gen_android_bootstrap_assets.py` + `scripts/offline_templates/*_Lite.*`：保留 `tools/` 完整可读版不变，专供离线键入部署生成 4 份 100% 纯 ASCII、**Deflate Level 9 + 零 Shift 小写 Base32（`a-z, 2-7`，免疫 CapsLock）+ SHA-256 校验**引导脚本打入 APK（`Deploy_Airkey_Win.bat` 12.3 KB / 136 行、`Deploy_Airkey_Hook_Win.bat` 10.3 KB / 114 行、`Deploy_Airkey_Mac.command` 10.9 KB / 117 行、`Deploy_Airkey_Hook_Mac.command` 7.0 KB / 77 行；空白 `cmd`/终端自动落盘仅发精简接收头 + 纯小写零 Shift 载荷，约 7.5–17 秒落盘）；
+- [x] **Windows 10/11 与 macOS 单源极简零依赖助手 & 纯键盘翻译钩子 + Deploy-V3 零 Shift Base44 离线部署 + WebHID 调试页（`tools/` + `scripts/`）**：
+  - 废止历史“完整版 / 离线精简版”双份维护，删除 `scripts/offline_templates/` 并将 `tools/` 统一收口为 4 份单源极简脚本（总代码量由 6,624 行 / 292 KB 降至 **983 行 / 59 KB**，净减 5,641 行 / 80%），100% 保留双向 V2 剪贴板（384 KiB + 切窗防误贴 + Ping）、纯键盘 V3 翻译钩子（2-Key 16×16 双键和弦 + Raw Deflate + Win 平滑逐字/粘贴加速二选一 + Mac `CGEventTap`）、统一 `--version` 与托盘/横幅版本展示（Windows 托盘采用零字节系统图标以换取最快离线落盘）；离线自测独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`；
+  - `scripts/gen_android_bootstrap_assets.py` 升级为 **Deploy-V3**：**零 Shift 44 进制编码（Base44 `0-9a-z-=[];,./`，标记 `---AKB44---`，200 列折行，100% 免疫 CapsLock）+ macOS `lzma` Level 9 / Windows `Deflate` Level 9 + SHA-256 强校验**，生成 4 份纯 ASCII 资产打入 APK（`Deploy_Airkey_Hook_Mac.command` 6.7 KB / 51 行、`Deploy_Airkey_Hook_Win.bat` 10.0 KB / 78 行、`Deploy_Airkey_Mac.command` 10.5 KB / 74 行、`Deploy_Airkey_Win.bat` 12.1 KB / 92 行；空白终端/cmd 自动落盘压缩至 Mac **~7–11 秒**、Win **~13–16 秒**）；
   - `tools/web/clipboard-debug.html` + `serve.sh`：Chrome/Edge WebHID 调试台。
 - [x] **Airkey（原 CareKey Lite Clinical，Orion Material 3 Expressive）Android App（`android/` + 云端打包）**：
   - 基于 Jetpack Compose + Material 3 Expressive（`material3:1.5.0-alpha15` + `MotionScheme.expressive()`），支持 **4 Tab 临床分块工作台（输入 / 患者 / 收件箱 / 设置）** 与持久化记忆的 **3 Tab 极简快速输入模式**；内置三层可编辑临床模板树（科室 → 疾病谱 → 文书分类 → 分块模板，支持新增/重命名/复制衍生、模板块可选 AI 角色与上下文绑定及 SAF JSON 备份）、**病程 / 评估 / 沟通 / 其他 4 栏目按日期多条折叠时间轴**（含纯 M3 日历与表盘/键盘双模式 24h 时钟）、查房/日常/沟通/出院情况与医嘱预设底稿、入院统一语音采集 AI 拆块、首程/评估/沟通/出院诊疗经过全闭环 AI 生成与首程病例特点自动引用、**9 场景完全透明 AI 双模式配置**（API 直连保留 DeepSeek 快捷预设，同时支持零 API 手机 AI App 接力 ChatGPT / Gemini / DeepSeek App / 豆包并自动解析回填）与编辑器「当前 AI 规则提示条（点击直达对应规则）」；
@@ -132,30 +129,36 @@
       - **离线自动部署 6×–8× 极速化**：4 份离线引导资产全线升级为 **Deflate Level 9 + 零 Shift 纯小写 Base32（`a-z, 2-7`，结束标记 `eof99`，免疫 CapsLock）**；固件 `hid_press_ascii` 实现同修饰键安全 1ms 滚键（跨 Shift 变化强制留 `≥2ms` 释放窗防大小写错乱）；Android 空白 `cmd`（14 行短接收器 + 2.8s PS 缓冲）与空白终端（2 行内联 `python3` Heredoc）改为分段调速：命令头 8 档无滚键稳发，零 Shift 主体切 **10 档 1ms 滚键 + 450 B `2-in-flight` 零批间空等**，Win 剪贴板/钩子压缩至约 14–17 秒、Mac 剪贴板/钩子压缩至约 7.5–12 秒且保留 SHA-256 强制校验；
       - **通用 · 钩子翻译 V3（不兼容 V1 Base32，三端同步升级）**：将原 32 个无修饰键重组为 **2-Key 16×16 零序双键和弦**（Bank H `a..p` + Bank L `q..z,2..7`，1 份 USB 报告传 1 完整字节、100% 顺序无关、仅 12.1% 碰撞插释放帧，帧内漏键触发同组冲突即保持吞键至 `F20` 防泄字）；新增纯 Kotlin `HookCodecV3.kt`（≤4 KiB 分块 Raw Deflate + `0xFE` 魔术前缀 + ≤1024 B 线载自动二分）与固件 **`HOOKB:<base64>`** 透传指令（`MAX_CMD_LINE` 扩至 1600，`STATUS:CAPS=TEXTN,HOOK3,HOOKB...`，双 Profile 零 zlib 依赖通用），972 字病程压进 `~0.71 秒`（`~1,375 字/秒`，总 OS 键盘事件量反降 69%），手机直连蓝牙 HID 提速至 `~232 字/秒`（15×+）；Win/Mac 完整与精简钩子接入原生 Deflate 64 KiB 防 Zip Bomb 解压与 macOS 20 单元/2ms 注入；新增 `HookCodecV3Test`（Android 单测增至 12 组 79 项）并递增至 **`v4.13.0`（`versionCode 40068`）**。
 
+    - **四维体系化优化：三端统一版本源、单源极简脚本 + Deploy-V3、全端构建提速与 Android 无损瘦身（Commits `2b3f28d`..`63f4326` / `v4.14.0`）**：
+      - **三端统一版本与自动同步**：新增根目录单一真相源 `version.json`（`4.14.0` / `versionCode 40069` / `Clip-V2`、`Hook-V3`、`Deploy-V3`）与 `scripts/bump_version.py`（`patch|minor|major|--sync|--check`）；固件新增 `firmware/main/airkey_version.h`，BLE 新增 `STATUS:FW=4.14.0` + `DBG:` 带 `fw=4.14.0`，固件产物命名统一为 `Airkey-FW-vX.Y.Z-zero_4mb-<profile>-merged.bin`；Android 设置页硬件详情实时展示 `FW v4.14.0`；PC 4 份脚本保持固定运行文件名、内置 `--version` 与托盘/横幅版本展示；三条 CI 均接入 `bump_version.py --check` 强制校验；
+      - **单源极简 PC 脚本 + Deploy-V3 零 Shift Base44**：删除 `scripts/offline_templates/` 与 4 份冗余完整脚本，收敛为 4 份单源极简脚本（292 KB / 6,624 行 → **59 KB / 983 行**，净减 80% / -5,641 行；Windows 托盘改用零字节 `SystemIcons.Application`，独立自测迁至 `scripts/test_pc_scripts.{py,ps1}`）；离线资产全面升级 **Deploy-V3 零 Shift Base44 (`---AKB44---`, 200 列折行) + Mac `lzma` Level 9 / Win `Deflate` Level 9**，空白终端/cmd 自动落盘压缩至 Mac ~7–11s、Win ~13–16s；
+      - **三端构建流水线全面提速**：Android 内联全部 70 枚官方 Google Material Rounded 矢量图标至 `AirkeyIcons.kt`（118 行单类，彻底移除 35 MB `material-icons-extended`、12,000+ 类与 `appcompat`/`material`/`ui-tooling*`），`LiteKeyboardActivity`/`LiteConnectionActivity` 迁至 `ComponentActivity` + `Theme.DeviceDefault.*`，改为单次热 Gradle 进程 `testLiteUnitTest assembleLite` + 并行 `lint-lite` Job + `proguard-android.txt` + `-Xmx6g -XX:+UseParallelGC`（`minifyLiteWithR8` 98s → **30s**，`build-lite-apk` **7m02s → 2m38s**，总耗时 **2.24× 提速**）；固件移除串行 `prepare` 跳板改为内联 `fromJson` 矩阵 + 并行 `host-unit-tests`（7s）+ ESP-IDF `ccache`（命中后编译打包 **15–18 秒**）；PC 脚本 CI 拆为 Ubuntu 跨平台（**6 秒**）+ Windows PowerShell 5.1（**19 秒**）+ `macos-15` 稳定池原生 ctypes（**9 秒**）三路并行（总耗时 **19 秒**，且排除 `!tools/**/*.md` 防纯文档触发）；
+      - **Android 100% 功能/UI 无损代码瘦身**：新建 `ResourceJsonLoader.kt` 将 5 份大块静态数据（临床模板、AI 提示词/场景元数据、开发摘要、宠物台词、离线脚本向导配置）外置至 `src/main/resources/airkey/*.json`（纯 JVM 与 Android APK 双兼容），将 `ExpressivePalettes.kt` 压为位完全一致的紧凑 ARGB 表（671 → 155 行），提取 `AtomicTextFileIo.kt` 统一 4 大存储模块原子读写，并在 `ExpressiveSharedParts.kt` 抽取 `OrionModalSheet` / `OrionConfirmDialog` / `OrionInlineNoteBox` 统一替换多处弹窗与抽屉样板（`src/main` Kotlin 净减 **1,608 行**，38,981 → **37,373 行**）；新增 `AirkeyIconsTest.kt` 覆盖 70 图标 + 5 份 JSON 资源 + 6 套调色板校验（总单测增至 **13 组 82 项**）。
+
 ---
 
 ## 3. 当前验证状态（严禁虚报）
 
 - **已在本机与云端 CI 验证**：
-  - GitHub Actions 最新构建（**纯键盘全链路 V3 物理满速 `v4.13.0`**，Commit `7e9f0dc`，三端新产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）：
-    - **Build Airkey Android APK**（Commit `7e9f0dc`，Run `51054107451`）：**首轮一次通过**——离线脚本/精灵图/零 Shift 自动落盘模板 3 项 `--check` + 12 组（79 项）JVM 单元测试（含新增 `HookCodecV3Test` 32 键互斥、长病历压缩、随机数据自动二分、64 KiB Zip Bomb 与 `TypingEngine` 蓝牙直连双键和弦解码及 GBK 滚键断言）+ **`lintLite` 零错误门禁**全过，产出 `Airkey-Bidirectional-v4.13.0.apk`（`versionCode 40068`，5.9 MB / 6,142,440 B，SHA-256 `ff1a6efbbb9aa513382be7b7412dda05359d78a365dfb842badbb7f5292f782b`）；
-    - **Build ESP32-S3-Zero Firmware**（Commit `7e9f0dc`，Run `51054107486`）：**首轮一次通过**——`host-unit-tests`（GCC C99 + ASan/UBSan 门禁，新增 `test_hook_v3_chord` 32 键互斥断言）与双 Profile（默认 10 档满速 + GBK 数字快通道 + 零 Shift ASCII 滚键 + 钩子 V3 双键和弦 & `HOOKB`）构建全绿，产出 `ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin`（807 KB / 826,288 B，SHA-256 `11c2342dade10af0079aa482c0f6cbf9c2156a3d6c7b68acdd1a53c070558ef9`）与 `ESP32-S3-Zero-zero_4mb-keyboard_only-merged.bin`（795 KB / 814,480 B，SHA-256 `0acc6a990d8a3d2d766714e8840574053dba533fc8cfc60a13406c41b61062e6`）；
-    - **Verify PC Scripts**（Commit `7e9f0dc`，Run `51054107407`）：**全绿**（`verify-windows-bat` 与 `verify-macos-and-web` 全部通过——覆盖 Win/Mac 完整与精简版 V3 双键和弦乱序解码 + Raw Deflate + 64 KiB 防 Zip Bomb、源码实时提取的空白 `cmd` / 空白终端零 Shift Base32 自动落盘、Pure ASCII/CRLF 与 WebHID CRC-16 校验）。
+  - GitHub Actions 最新构建（**四维体系化优化 `v4.14.0`**，核心代码 Commit `e7470b7` + CI `macos-15` 固化 Commit `63f4326`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）：
+    - **Build Airkey Android APK**（Commit `e7470b7`，Run `51069268213`）：**首轮一次通过（总耗时 3m08s，APK Job 2m38s，较旧版 7m02s 提速 2.24×–2.67×）**——4 项 `--check` 门禁（三端版本同步/Deploy-V3 资产/精灵图/零 Shift 模板同源）+ **13 组（82 项）JVM 单元测试**（含新增 `AirkeyIconsTest` 校验 70 图标、6 套调色板、9 场景元数据、3 预设与全部 5 份内置 JSON）+ **并行 `lint-lite` 零错误门禁**全过，产出 `Airkey-Bidirectional-v4.14.0.apk`（`versionCode 40069`，6.7 MB / 7,029,569 B，单 `classes.dex`，ZIP 3.03 MB，SHA-256 `897ffa5f11fc1665d45c4b7ec1c2a132add93a1061aa9d805d1ae86402719664`），`unzip -l` 已实测确认全部 5 份 `airkey/*.json`、4 份 Deploy-V3 离线资产与双宠物精灵图完整打包入 APK；
+    - **Build ESP32-S3-Zero Firmware**（Commit `e7470b7`，Run `51069304385`）：**首轮一次通过（`host-unit-tests` 7s 并行，命中 `ccache` 后固件编译打包仅 15–18 秒）**——GCC C99 ASan/UBSan + `bump_version --check` 与双 Profile 构建全绿，产出 `Airkey-FW-v4.14.0-zero_4mb-bidirectional_hid-merged.bin`（807 KB / 826,336 B，SHA-256 `7dd5341e4a69b1ef2a9516be0a04e5a60e0df3d6d08c8b19ed63060de77b739b`）与 `Airkey-FW-v4.14.0-zero_4mb-keyboard_only-merged.bin`（795 KB / 814,544 B，SHA-256 `6863cb6a19b5477efbf1f8425632e0a92ecd865dfee7c2642f288eecae4950ff`）；
+    - **Verify PC Scripts**（Commit `63f4326`，Run `51071998524`）：**三平台并行总耗时 19 秒一次全绿**——`verify-cross-platform`（Ubuntu，6s）+ `verify-macos-native`（`macos-15`，9s）+ `verify-windows-bat`（Windows PowerShell 5.1，19s），完整覆盖单源 4 份脚本 `--version`、V2 剪贴板压缩/防炸弹、V3 钩子双键和弦、Deploy-V3 Base44 + LZMA9/Deflate9 源码提取实时空白 `cmd`/终端自动落盘与 WebHID CRC-16 校验。
 - **实测问题排查与已知环境限制**：
+  - **GitHub Actions `macos-latest` 队列拥堵**：2026 年底 `macos-latest` 已切至 `macos-26`，高峰期易出现托管机掉线重排（8–12 分钟无响应）；已将 `verify-macos-native` 显式固化为稳定池 `macos-15`（实测 9 秒秒过）并排除 `!tools/**/*.md` 纯文档触发。
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子 V3（开启右键「粘贴加速」后千字约 0.7 秒秒贴，或平滑逐字护 HIS）**。
-  - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认 10 档满速 + 滚键开 + `ASCII_ALT` + 数字 `KP_0..9` 直出）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单文件翻译钩子 V3（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，支持零 Shift 7–17 秒离线极速部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法极速上屏。
+  - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认 10 档满速 + 滚键开 + `ASCII_ALT` + 数字 `KP_0..9` 直出）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单源极简翻译钩子 V3（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，支持 Deploy-V3 零 Shift Base44 7–16 秒离线极速部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法极速上屏。
 - **尚未验证（需真实硬件与真机环境实测）**：
-  - 前序 V2 固件 `7bdd4cb` 已完成真机烧录、`Airkey Dual HID` 枚举、PSRAM `128 KiB` (`131072 B`) 握手与 Android `v4.12.0` 离线部署实测；但 **最新 `v4.13.0` 三端产物（V3 满速固件 `7e9f0dc`、Android `v4.13.0`、新版 V3 Win/Mac 钩子脚本）尚未重刷真机与装包实测**：重点待实测 ① **默认 10 档 + 滚键开**在 Windows GBK（记事本/Edge/Word/HIS）下纯中文与含数字混排的真实速度与零漏字/零 `Alt+3` 稳态；② **零 Shift Base32 离线自动部署**在 Mac 空白终端（预计 ~7.5–12s）与 Win 空白 `cmd`（预计 ~14–17s）下 10 档一次 SHA-256 校验通过；③ **钩子 V3 双键 16×16 和弦 + Raw Deflate**在 Mac / Win（含纯单向 `keyboard_only` 与手机蓝牙直连）下千字病程 ~0.7s 上屏速度与零丢帧表现。
+  - 前序 V2 固件 `7bdd4cb` 已完成真机烧录、`Airkey Dual HID` 枚举、PSRAM `128 KiB` (`131072 B`) 握手与 Android `v4.12.0` 离线部署实测；但 **最新 `v4.14.0` 三端产物（`Airkey-FW-v4.14.0-*-merged.bin`、`Airkey-Bidirectional-v4.14.0.apk`、单源极简 PC 脚本与 Deploy-V3 离线落盘）尚未重刷真机与装包实测**：重点待实测 ① **Android `v4.14.0` 实机装包**核验 70 枚内联图标、5 份外置 JSON 资源（临床模板、AI 提示词、开发摘要、宠物台词、离线向导）、`ComponentActivity` 边缘渲染与连接后硬件页 **`FW v4.14.0`** 显示；② **Deploy-V3 零 Shift Base44 离线自动部署**在 Mac 空白终端（预计 ~7–11s）与 Win 空白 `cmd`（预计 ~13–16s）下 10 档一次 SHA-256 校验落盘与单源极简脚本托盘/热键/`--version` 正常；③ **V3 纯键盘物理满速**（10 档 GBK + 数字小键盘直出与钩子 V3 双键和弦千字 ~0.7s）及 **双向剪贴板 V2** 10 万字级回环实测。
 
 ---
 
 ## 4. 下一步真机联调验收清单
 
-1. **装包与刷机全链路验收（`v4.13.0` + V3 固件 `7e9f0dc`）**：
-   - 使用 `./scripts/flash_zero.sh dist/esp32-s3-zero-zero_4mb-bidirectional_hid-firmware/ESP32-S3-Zero-zero_4mb-bidirectional_hid-merged.bin` 重刷 ESP32-S3-Zero，并安装 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.13.0.apk`（`com.airkey.app` / `versionCode 40068`）；
-   - **三项 V3 极限提速专项实测**：
-     1. **离线极速部署**：用新版 App 对 Mac 空白终端与 Win 空白 `cmd` 测试离线部署新版 V3 钩子与剪贴板助手，记录实际耗时（预期 Mac ~7.5–12s / Win ~14–17s）与 SHA-256 一次通过率；
-     2. **钩子翻译 V3**：启动新落盘的 V3 钩子，手机切 `通用 · 钩子翻译`（默认 10 档），在 Mac 与 Win（分别测平滑逐字与粘贴加速）实测 50 字短句、1,000 字病程与 5,000 字长病历的上屏速度与 `OK / 丢弃` 统计，并补测手机蓝牙直连 HID；
-     3. **Windows GBK 免脚本默认满速**：在中文输入法状态下直接以默认 10 档 + 滚键开实测 500 字临床混排病历（含血压/化验数字、空格、换行），核验零丢字、无 `Alt` 快捷键串扰（若极老 HIS 偶发漏字验证降到 8–9 档即可稳跑）。
-2. **双向剪贴板 V2 回归实测**：
-   - 配合新版 `Airkey_Clipboard_*` 助手双向实测 10 万字级（~288–384 KiB）长病历同步、切窗防误贴（`OK:PASTED_MANUAL`）与收件箱 `LazyColumn` 滑动流畅度。
+1. **装包与刷机全链路验收（`v4.14.0` 统一版本）**：
+   - 使用 `./scripts/flash_zero.sh dist/esp32-s3-zero-zero_4mb-bidirectional_hid-firmware/Airkey-FW-v4.14.0-zero_4mb-bidirectional_hid-merged.bin` 重刷 ESP32-S3-Zero，并安装 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.14.0.apk`（`com.airkey.app` / `versionCode 40069`）；
+   - **四项核心真机抽检**：
+     1. **Android 瘦身无损抽检**：冷启动确认首页、6 套主题、蜡笔小新/小橘猫宠物台词、9 类临床模板、AI 9 场景提示词、开发摘要（含 `2026-12-22 v4.14.0`）及设置 → 连接与硬件页显示 `FW v4.14.0` 均完全正常；
+     2. **Deploy-V3 零 Shift Base44 离线极速部署**：用新版 App 对 Mac 空白终端与 Win 空白 `cmd` 测试离线落盘单源极简脚本，记录实际耗时（预期 Mac ~7–11s / Win ~13–16s）与 SHA-256 一次通过率，并核验落盘脚本 `--version` 与托盘菜单正常；
+     3. **钩子翻译 V3 & Windows GBK 10 档满速**：启动新落盘 V3 钩子实测千字病程上屏速度与 `OK / 丢弃` 统计，并测默认 10 档 + 滚键开 GBK 500 字临床混排零漏字表现；
+     4. **双向剪贴板 V2 回归实测**：配合新版单源 `Airkey_Clipboard_*` 实测 10 万字级（~288–384 KiB）长病历同步、切窗防误贴（`OK:PASTED_MANUAL`）与收件箱 `LazyColumn` 滑动流畅度。
