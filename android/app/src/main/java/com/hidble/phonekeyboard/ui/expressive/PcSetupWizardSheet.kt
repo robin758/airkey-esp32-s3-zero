@@ -920,19 +920,17 @@ private fun SingleScriptDeployView(
                         Text(
                             text = when (option.autoDeployMode) {
                                 OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
-                                    speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白 cmd 自动写入建议调至 6–8 档防丢键"
-                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
-                                    else -> "当前 ${speedLevel} 档，空白 cmd 免手敲，自动落盘「下载」并弹窗定位"
+                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 15 秒零 Shift 极速落盘"
+                                    else -> "当前 ${speedLevel} 档，空白 cmd 零 Shift 极速落盘（约 14–17 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
                                 }
                                 OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
-                                    speedLevel >= 9 -> "提示：当前 ${speedLevel} 档，空白终端自动写入建议调至 6–8 档防丢键"
-                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 6–8 档释放更快"
-                                    else -> "当前 ${speedLevel} 档，空白终端免手敲，自动落盘「下载」并弹出访达定位"
+                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 8–12 秒零 Shift 极速落盘"
+                                    else -> "当前 ${speedLevel} 档，空白终端零 Shift 极速落盘（约 8–12 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
                                 }
                                 OfflineAutoDeployMode.NONE -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (speedLevel in 5..8) ExpressiveAccents.safeText(cs.isLightSurface) else ExpressiveAccents.cautionText(cs.isLightSurface)
+                            color = if (speedLevel >= 5) ExpressiveAccents.safeText(cs.isLightSurface) else ExpressiveAccents.cautionText(cs.isLightSurface)
                         )
                     }
                 }

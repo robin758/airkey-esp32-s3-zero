@@ -72,6 +72,8 @@ object PcClipboardStore {
     private const val KEY_WIN_PREFERRED_UNICODE_MODE = "win_preferred_unicode_mode"
     private const val KEY_SINGLE_LINE_SAFE = "single_line_safe_enabled"
     private const val KEY_KEY_ROLLING = "key_rolling_enabled"
+    private const val KEY_SPEED_V3_MIGRATED = "speed_v3_max_default_migrated_v1"
+    private const val KEY_LEGACY_SPEED_LEVEL = "speed_level"
     private const val KEY_THEME_MODE = "lite_theme_mode" // 0=浅色, 1=深色, 2=跟随系统, 3=暮灰(Dusk), 4=纯黑(OLED)
     private const val KEY_PALETTE_ID = "lite_palette_id"
     private const val KEY_DYNAMIC_COLOR = "lite_dynamic_color"
@@ -296,11 +298,11 @@ object PcClipboardStore {
         notifyListeners()
     }
 
-    /** 实验性不同位数字滚键开关（默认关闭，仅建议现代 Win/Mac 7–10 档开启） */
+    /** 滚键极速输出开关（默认开启：GBK/零 Shift 离线部署/钩子 V3 均默认满速，极老 HIS 可手动关闭） */
     fun isKeyRollingEnabled(context: Context): Boolean =
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_KEY_ROLLING, false)
+            .getBoolean(KEY_KEY_ROLLING, true)
 
     fun setKeyRollingEnabled(context: Context, enabled: Boolean) {
         context.applicationContext
@@ -309,6 +311,23 @@ object PcClipboardStore {
             .putBoolean(KEY_KEY_ROLLING, enabled)
             .apply()
         notifyListeners()
+    }
+
+    /** 一次性默认极速迁移：将仍停留在旧出厂默认（8 档 + 滚键关）的老用户平滑升级至 10 档 + 滚键开，尊重手动低速档 */
+    fun migrateDefaultSpeedToV3MaxIfNeeded(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_SPEED_V3_MIGRATED, false)) return
+        val editor = prefs.edit()
+        val hasSpeed = prefs.contains(KEY_LEGACY_SPEED_LEVEL)
+        val curSpeed = prefs.getInt(KEY_LEGACY_SPEED_LEVEL, TypingEngine.DEFAULT_SPEED_LEVEL)
+        val hasRoll = prefs.contains(KEY_KEY_ROLLING)
+        val curRoll = prefs.getBoolean(KEY_KEY_ROLLING, true)
+        if (!hasSpeed || (curSpeed == 8 && (!hasRoll || !curRoll))) {
+            editor.putInt(KEY_LEGACY_SPEED_LEVEL, TypingEngine.DEFAULT_SPEED_LEVEL)
+            editor.putBoolean(KEY_KEY_ROLLING, true)
+        }
+        editor.putBoolean(KEY_SPEED_V3_MIGRATED, true)
+        editor.apply()
     }
 
     fun getThemeMode(context: Context): Int =

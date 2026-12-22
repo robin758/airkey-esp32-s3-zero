@@ -47,6 +47,10 @@ uint32_t airkey_gbk_clinical_fallback_cp(uint32_t cp);
 size_t airkey_hook_base32_encode_syms(const uint8_t *data, size_t len, uint8_t *out_syms, size_t out_cap);
 /** 将 5-bit Base32 符号（0..31）映射为标准 USB HID Usage（'a'..'z'=0x04..0x1D, '2'..'7'=0x1F..0x24；越界返回 0） */
 uint8_t airkey_hook_b32_to_usage(uint8_t sym);
+/** 钩子 V3 双键 16x16 零序和弦：高位半字节（0..15 -> 'a'..'p'=0x04..0x13；越界返回 0） */
+uint8_t airkey_hook_hi_to_usage(uint8_t nibble);
+/** 钩子 V3 双键 16x16 零序和弦：低位半字节（0..9 -> 'q'..'z'=0x14..0x1D, 10..15 -> '2'..'7'=0x1F..0x24；越界返回 0） */
+uint8_t airkey_hook_lo_to_usage(uint8_t nibble);
 
 int airkey_b64_char_val(char c);
 /** 解码一段单行 Base64（忽略空白，严格校验 RFC 4648 长度/填充/尾部零位与溢出），成功返回 true 并写入 *out_len */

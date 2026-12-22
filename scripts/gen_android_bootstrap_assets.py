@@ -18,7 +18,6 @@
 
 import argparse
 import base64
-import gzip
 import hashlib
 import sys
 import textwrap
@@ -56,25 +55,18 @@ MAC_TARGETS = [
 ]
 
 
-def encode_deflate_raw(raw: bytes) -> tuple[str, str]:
+def encode_deflate_b32(raw: bytes) -> tuple[str, str]:
+    """Deflate level 9 + 零 Shift 纯小写 Base32（a-z, 2-7，无 '=' 填充，免疫 CapsLock 与 Shift 抖动）。"""
     sha256 = hashlib.sha256(raw).hexdigest().lower()
     comp = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-15)
     deflated = comp.compress(raw) + comp.flush()
-    b64 = base64.b64encode(deflated).decode("ascii")
-    wrapped = "\n".join(textwrap.wrap(b64, 96))
-    return sha256, wrapped
-
-
-def encode_gzip(raw: bytes) -> tuple[str, str]:
-    sha256 = hashlib.sha256(raw).hexdigest().lower()
-    gz = gzip.compress(raw, compresslevel=9, mtime=0)
-    b64 = base64.b64encode(gz).decode("ascii")
-    wrapped = "\n".join(textwrap.wrap(b64, 96))
+    b32 = base64.b32encode(deflated).decode("ascii").lower().rstrip("=")
+    wrapped = "\n".join(textwrap.wrap(b32, 96))
     return sha256, wrapped
 
 
 def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
-    sha256, wrapped = encode_deflate_raw(raw)
+    sha256, wrapped = encode_deflate_b32(raw)
     lines = [
         "@echo off",
         "setlocal",
@@ -84,9 +76,9 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
         f'set "H={sha256}"',
         'set "P=$ErrorActionPreference=\'Stop\';try{"',
         'set "P=%P%$t=Get-Content -LiteralPath $env:F -Raw;"',
-        'set "P=%P%$b=($t -split (\'---AK\'+\'B64---\'),2)[1] -replace \'\\s\',\'\';"',
-        'set "P=%P%$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String($b));"',
-        'set "P=%P%$cm=[IO.Compression.CompressionMode]0;$ds=New-Object IO.Compression.DeflateStream($ms,$cm);"',
+        'set "P=%P%$b=(($t -split (\'---AK\'+\'B32---\'),2)[1] -replace \'\\s\',\'\').ToLower();"',
+        'set "P=%P%$m=New-Object System.Collections.Generic.List[byte];$f=0;$c=0;foreach($k in $b.ToCharArray()){$v=[int]$k;if($v -ge 97 -and $v -le 122){$v-=97}elseif($v -ge 50 -and $v -le 55){$v-=24}else{throw \'bad b32\'};$f=(($f -shl 5) -bor $v);$c+=5;if($c -ge 8){$c-=8;$m.Add([byte](($f -shr $c) -band 255));$f=$f -band 255}};"',
+        'set "P=%P%$ms=New-Object IO.MemoryStream(,$m.ToArray());$ds=New-Object IO.Compression.DeflateStream($ms,[IO.Compression.CompressionMode]0);"',
         'set "P=%P%$os=New-Object IO.MemoryStream;$ds.CopyTo($os);$r=$os.ToArray();"',
         'set "P=%P%$s=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($r));"',
         'set "P=%P%if(($s -replace \'-\',\'\').ToLower() -ne $env:H){throw \'SHA mismatch\'};"',
@@ -97,7 +89,7 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
         'if /i "%A1%"=="--extract-only" exit /b 0',
         'call "%O%"',
         "exit /b 0",
-        "---AKB64---",
+        "---AKB32---",
         wrapped,
         "",
     ]
@@ -107,24 +99,22 @@ def build_win_bootstrap(raw: bytes, output_filename: str) -> str:
 
 
 def build_mac_bootstrap(raw: bytes, output_filename: str) -> str:
-    sha256, wrapped = encode_gzip(raw)
+    sha256, wrapped = encode_deflate_b32(raw)
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         'D="$(cd "$(dirname "$0")" && pwd)"',
         f'O="$D/{output_filename}"',
         f'H="{sha256}"',
-        'M="---AK""B64---"',
-        'F="-D"; echo "" | base64 -D >/dev/null 2>&1 || F="-d"',
-        'T="$(mktemp "$D/.ak.XXXXXX")"',
-        'trap \'rm -f "$T"\' EXIT',
-        'awk -v m="$M" \'{sub(/\\r$/,"")} f{print} $0==m{f=1}\' "$0" | tr -d \' \\r\\n\\t\' | base64 "$F" | gunzip > "$T"',
-        'G="$(shasum -a 256 "$T" | awk \'{print $1}\')"',
-        '[ "$G" = "$H" ] || { echo "[FAIL] SHA mismatch"; exit 1; }',
-        'chmod +x "$T"; mv "$T" "$O"; trap - EXIT; echo "[OK] $O"',
+        'P=""',
+        'for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do',
+        '  [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break',
+        "done",
+        '[ -n "$P" ]||{ echo "[FAIL] No python3" >&2; exit 1; }',
+        '"$P" -c \'import base64,hashlib,os,sys,zlib; t=open(sys.argv[1],"r",encoding="ascii").read(); s="".join(t.split("---AK"+"B32---",1)[1].split()).upper(); r=zlib.decompress(base64.b32decode(s+"="*(-len(s)%8)),-15); assert hashlib.sha256(r).hexdigest()==sys.argv[3],"SHA mismatch"; open(sys.argv[2],"wb").write(r); os.chmod(sys.argv[2],0o755); print("[OK]",sys.argv[2])\' "$0" "$O" "$H"',
         '[ "${1:-}" = "--extract-only" ] && exit 0',
         'exec "$O" "$@"',
-        "---AKB64---",
+        "---AKB32---",
         wrapped,
         "",
     ]

@@ -45,6 +45,15 @@ data class DevlogDayDigest(
 object AirkeyDevlogDigests {
     val entries: List<DevlogDayDigest> = listOf(
         DevlogDayDigest(
+            date = "2026-12-22",
+            headline = "纯键盘全链路 V3 物理满速突破（GBK 3.2×、离线部署 6–8×、钩子 V3 千字 0.7 秒）",
+            highlights = listOf(
+                "Windows GBK 免脚本默认拉满至 10 档 + 滚键默认开启（老用户默认配置自动无损迁移），重标定 1000Hz 卡帧节奏并新增 NumLock 确认态下 0–9 小键盘直出快通道与分级防快捷键清空窗，纯中文提速至 ~92 字/秒、临床混排 120+ 字/秒（3.2×–3.5×）。",
+                "离线自动部署重构为 Deflate9 + 零 Shift 纯小写 Base32（免疫 CapsLock），空白 cmd / 空白终端分段调速（头 8 档稳发 + 主体 10 档 1ms 滚键 + 450B 2-in-flight 零空等），耗时由约 1–2 分钟压至 7–17 秒（6×–8×）并保留 SHA-256 强校验。",
+                "通用翻译钩子升级 V3：原 32 个无修饰键重组为 2-Key 16×16 零序双键和弦（1 份 USB 报告直传 1 字节，100% 顺序无关）叠加端到端 Raw Deflate 透明压缩（HOOKB 指令与 64 KiB 防 Zip Bomb），纯单向固件千字病程压进 ~0.7 秒，手机蓝牙直连同步提速 15×+。"
+            )
+        ),
+        DevlogDayDigest(
             date = "2026-12-21",
             headline = "双向剪贴板 V2 十二倍扩容（384 KiB）、MTU 517 提速与全栈加固",
             highlights = listOf(

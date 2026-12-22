@@ -185,8 +185,27 @@ class BoardBleProtocolHelpersTest {
             BleStatusLineParser.parse("OK:PASTED_MANUAL")
         )
 
+        assertEquals(
+            BleStatusNotice.Caps(
+                hasTextN = true,
+                hasHook = true,
+                raw = "STATUS:CAPS=TEXTN,HOOK3,HOOKB,CLIP2=128",
+                clipV2MaxWireBytes = 128 * 1024,
+                hasHookBinary = true
+            ),
+            BleStatusLineParser.parse("STATUS:CAPS=TEXTN,HOOK3,HOOKB,CLIP2=128")
+        )
+        assertEquals(
+            BleStatusNotice.Caps(
+                hasTextN = false,
+                hasHook = true,
+                raw = "STATUS:CAPS=HOOKB",
+                hasHookBinary = true
+            ),
+            BleStatusLineParser.parse("STATUS:CAPS=HOOKB")
+        )
         val dbg = BleStatusLineParser.parse(
-            "DBG:mount=1 susp=0 ready=1 umod=4 spd=8 bidir=1 phelp=1/2 os=UNK caps=TEXTN,HOOK,CLIP2=128 pv2=1 hv2=1 sn=1234"
+            "DBG:mount=1 susp=0 ready=1 umod=4 spd=10 bidir=1 phelp=1/2 os=UNK caps=TEXTN,HOOK3,HOOKB,CLIP2=128 pv2=1 hv2=1 sn=1234"
         ) as BleStatusNotice.DebugReport
         assertEquals(true, dbg.usbMounted)
         assertEquals("MAC", dbg.detectedHostOs)
@@ -195,6 +214,7 @@ class BoardBleProtocolHelpersTest {
         assertEquals("MAC", dbg.pcHelperOs)
         assertTrue(dbg.hasTextN)
         assertTrue(dbg.hasHook)
+        assertTrue(dbg.hasHookBinary)
         assertEquals(128 * 1024, dbg.clipV2MaxWireBytes)
         assertEquals(true, dbg.pcHelperClipV2)
     }

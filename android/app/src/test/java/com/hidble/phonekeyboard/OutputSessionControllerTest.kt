@@ -27,56 +27,63 @@ class OutputSessionControllerTest {
         val lines = listOf(
             "@echo off",
             "set \"H=$validSha\"",
-            "---AKB64---",
-            "QUJDREVGRw==",
-            "MTIzNDU2Nzg="
+            "---AKB32---",
+            "mzxw6ytboi",
+            "nbswy3dp"
         )
         val plan = OutputSessionController.buildWinCmdAutoDeployPlan(lines, "Airkey_Clipboard_Win.bat")
         assertNotNull(plan)
         val (stage1, stage2) = plan!!
-        assertEquals(12, stage1.size)
+        assertEquals(14, stage1.size)
         assertTrue(stage1[1].contains("Airkey_Clipboard_Win.bat"))
         assertTrue(stage1[2].contains(validSha))
-        assertEquals(listOf("QUJDREVGRw==", "MTIzNDU2Nzg=", "EOF_AK"), stage2)
+        assertEquals(listOf("mzxw6ytboi", "nbswy3dp", "eof99"), stage2)
     }
 
     @Test
     fun buildWinCmdAutoDeployPlanRejectsInvalidShaMissingMarkerAndBadFilename() {
-        val missingMarker = listOf("set \"H=$validSha\"", "QUJD")
+        val missingMarker = listOf("set \"H=$validSha\"", "mzxw6ytb")
         assertNull(OutputSessionController.buildWinCmdAutoDeployPlan(missingMarker, "Airkey.bat"))
 
-        val badSha = listOf("set \"H=not_a_sha\"", "---AKB64---", "QUJD")
+        val badSha = listOf("set \"H=not_a_sha\"", "---AKB32---", "mzxw6ytb")
         assertNull(OutputSessionController.buildWinCmdAutoDeployPlan(badSha, "Airkey.bat"))
 
-        val validLines = listOf("set \"H=$validSha\"", "---AKB64---", "QUJD")
+        val validLines = listOf("set \"H=$validSha\"", "---AKB32---", "mzxw6ytb")
         assertNull(OutputSessionController.buildWinCmdAutoDeployPlan(validLines, "bad&cmd.bat"))
 
-        val sentinelCollision = listOf("set \"H=$validSha\"", "---AKB64---", "QUJD", "EOF_AK")
+        val sentinelCollision = listOf("set \"H=$validSha\"", "---AKB32---", "mzxw6ytb", "eof99")
         assertNull(OutputSessionController.buildWinCmdAutoDeployPlan(sentinelCollision, "Airkey.bat"))
     }
 
     @Test
-    fun buildMacHeredocAutoDeployLinesRejectsSentinelCollisionAndUnsafeName() {
-        val ok = OutputSessionController.buildMacHeredocAutoDeployLines(
-            scriptLines = listOf("#!/bin/bash", "echo hi"),
-            targetFileName = "Deploy_Airkey_Mac.command",
+    fun buildMacHeredocAutoDeployPlanParsesB32AndRejectsCollisionOrUnsafeName() {
+        val validMacLines = listOf(
+            "#!/usr/bin/env bash",
+            "H=\"$validSha\"",
+            "---AKB32---",
+            "mzxw6ytboi",
+            "nbswy3dp"
+        )
+        val ok = OutputSessionController.buildMacHeredocAutoDeployPlan(
+            scriptLines = validMacLines,
             finalName = "Airkey_Clipboard_Mac.command"
         )
         assertNotNull(ok)
-        assertEquals("EOF_AK", ok!!.last())
-        assertTrue(ok[1].contains("cat << 'EOF_AK' >|"))
+        val (stage1, stage2) = ok!!
+        assertEquals(2, stage1.size)
+        assertTrue(stage1[0].contains("Airkey_Clipboard_Mac.command") && stage1[0].contains(validSha))
+        assertTrue(stage1[1].contains("python3 -c") && stage1[1].contains("<< 'eof99'"))
+        assertEquals(listOf("mzxw6ytboi", "nbswy3dp", "eof99"), stage2)
 
-        val collision = OutputSessionController.buildMacHeredocAutoDeployLines(
-            scriptLines = listOf("#!/bin/bash", "EOF_AK"),
-            targetFileName = "Deploy_Airkey_Mac.command",
+        val collision = OutputSessionController.buildMacHeredocAutoDeployPlan(
+            scriptLines = validMacLines + "eof99",
             finalName = "Airkey_Clipboard_Mac.command"
         )
         assertNull(collision)
 
-        val badName = OutputSessionController.buildMacHeredocAutoDeployLines(
-            scriptLines = listOf("#!/bin/bash"),
-            targetFileName = "bad\$(id).command",
-            finalName = "Airkey.command"
+        val badName = OutputSessionController.buildMacHeredocAutoDeployPlan(
+            scriptLines = validMacLines,
+            finalName = "bad\$(id).command"
         )
         assertNull(badName)
     }

@@ -142,6 +142,7 @@ class BoardBleManager(private val context: Context) {
     @Volatile private var detectedHostOs: String? = null
     @Volatile private var supportsTextEscaped = false
     @Volatile private var supportsHookMode: Boolean? = null
+    @Volatile private var supportsHookBinary = false
     @Volatile private var boardClipV2MaxWireBytes = 0
     @Volatile private var clipCapHandshakeSent = false
     @Volatile private var syncedSpeed: Int? = null
@@ -464,6 +465,7 @@ class BoardBleManager(private val context: Context) {
     fun detectedHostOs(): String? = if (ready) detectedHostOs else null
     fun supportsTextEscaped(): Boolean = ready && supportsTextEscaped
     fun supportsHookMode(): Boolean? = if (ready) supportsHookMode else null
+    fun supportsHookBinary(): Boolean = ready && supportsHookBinary
     fun boardClipV2MaxWireBytes(): Int = if (ready) boardClipV2MaxWireBytes else 0
     fun isPcHelperClipV2(): Boolean = ready && pcPasteReady && pcHelperClipV2
     fun currentAddress(): String? = connectedAddress
@@ -845,6 +847,7 @@ class BoardBleManager(private val context: Context) {
         detectedHostOs = null
         supportsTextEscaped = false
         supportsHookMode = null
+        supportsHookBinary = false
         boardClipV2MaxWireBytes = 0
         clipCapHandshakeSent = false
         syncedSpeed = null
@@ -1816,11 +1819,14 @@ class BoardBleManager(private val context: Context) {
                         }
                     }
                     is BleStatusNotice.Caps -> {
-                        // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN / HOOK / CLIP2=128
+                        // 兼容低 MTU=23 拆分下发 STATUS:CAPS=TEXTN / HOOK3 / HOOKB / CLIP2=128
                         if (notice.hasHook) {
                             supportsHookMode = true
-                        } else if (supportsHookMode == null && notice.clipV2MaxWireBytes == null) {
+                        } else if (supportsHookMode == null && notice.clipV2MaxWireBytes == null && !notice.hasHookBinary) {
                             supportsHookMode = false
+                        }
+                        if (notice.hasHookBinary) {
+                            supportsHookBinary = true
                         }
                         if (notice.hasTextN && !supportsTextEscaped) {
                             supportsTextEscaped = true
@@ -1919,6 +1925,9 @@ class BoardBleManager(private val context: Context) {
                             supportsHookMode = true
                         } else if (notice.hasCapsField && supportsHookMode == null) {
                             supportsHookMode = false
+                        }
+                        if (notice.hasHookBinary) {
+                            supportsHookBinary = true
                         }
                         publishState()
                         logEntry = Triple(LogChannel.BOARD_PC, LogLevel.INFO, "硬件诊断回报：${notice.raw}")
@@ -2054,6 +2063,7 @@ object BoardLink {
     fun detectedHostOs(): String? = manager?.detectedHostOs()
     fun supportsTextEscaped(): Boolean = manager?.supportsTextEscaped() == true
     fun supportsHookMode(): Boolean? = manager?.supportsHookMode()
+    fun supportsHookBinary(): Boolean = manager?.supportsHookBinary() == true
     fun boardClipV2MaxWireBytes(): Int = manager?.boardClipV2MaxWireBytes() ?: 0
     fun isPcHelperClipV2(): Boolean = manager?.isPcHelperClipV2() == true
     fun setClipboardReceiveEnabled(enabled: Boolean): Boolean =

@@ -167,7 +167,8 @@ internal sealed class BleStatusNotice {
         val hasTextN: Boolean,
         val hasHook: Boolean,
         val raw: String,
-        val clipV2MaxWireBytes: Int? = null
+        val clipV2MaxWireBytes: Int? = null,
+        val hasHookBinary: Boolean = false
     ) : BleStatusNotice()
     data object NumLockUnknown : BleStatusNotice()
     data class HostOs(val os: String?, val raw: String) : BleStatusNotice()
@@ -188,7 +189,8 @@ internal sealed class BleStatusNotice {
         val hasHook: Boolean,
         val hasCapsField: Boolean,
         val clipV2MaxWireBytes: Int? = null,
-        val pcHelperClipV2: Boolean? = null
+        val pcHelperClipV2: Boolean? = null,
+        val hasHookBinary: Boolean = false
     ) : BleStatusNotice()
     data object StoppedAck : BleStatusNotice()
     data class FirmwareError(val raw: String, val isHidError: Boolean) : BleStatusNotice()
@@ -207,7 +209,8 @@ internal object BleStatusLineParser {
             hasTextN = data.contains("TEXTN", ignoreCase = true),
             hasHook = data.contains("HOOK", ignoreCase = true),
             raw = data,
-            clipV2MaxWireBytes = parseClip2Bytes(data)
+            clipV2MaxWireBytes = parseClip2Bytes(data),
+            hasHookBinary = data.contains("HOOKB", ignoreCase = true)
         )
         data.startsWith("STATUS:NUMLOCK=UNKNOWN") || data.startsWith("STATUS:NUMLOCK=UNK") ->
             BleStatusNotice.NumLockUnknown
@@ -296,6 +299,7 @@ internal object BleStatusLineParser {
         val hasCapsField = data.contains("caps=", ignoreCase = true)
         val hasTextN = data.contains("caps=TEXTN", ignoreCase = true)
         val hasHook = hasCapsField && data.contains("HOOK", ignoreCase = true)
+        val hasHookBinary = hasCapsField && data.contains("HOOKB", ignoreCase = true)
         val clip2Bytes = parseClip2Bytes(data)
         val hv2 = when {
             data.contains("hv2=1") -> true
@@ -313,7 +317,8 @@ internal object BleStatusLineParser {
             hasHook = hasHook,
             hasCapsField = hasCapsField,
             clipV2MaxWireBytes = clip2Bytes,
-            pcHelperClipV2 = hv2
+            pcHelperClipV2 = hv2,
+            hasHookBinary = hasHookBinary
         )
     }
 }

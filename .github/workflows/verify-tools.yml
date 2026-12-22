@@ -171,7 +171,7 @@ jobs:
           if (-not $blocked) { throw "AKC Lite ZipBomb not rejected" }
           Write-Host "[OK] Extracted Windows Clipboard Lite compiled & passed V1+V2 PastePushAssembler, Deflate, ZipBomb & CRC16!" -ForegroundColor Green
 
-          # 2. Compile and test extracted Airkey_Hook_Win.bat (lite)
+          # 2. Compile and test extracted Airkey_Hook_Win.bat (lite V3: 2-Key 16x16 chord + Deflate + ZipBomb)
           $hookRaw = Get-Content -LiteralPath "$env:TEMP\ak_test\Airkey_Hook_Win.bat" -Raw -Encoding UTF8
           $hookPs = ($hookRaw -split ('###A'+'KH###'), 2)[1]
           $hookCs = [regex]::Match($hookPs, "(?s)\$cs=@'\r?\n(.*?)\r?\n'@").Groups[1].Value
@@ -180,42 +180,57 @@ jobs:
           if ([AKH.I]::Sz() -ne $expSz) { throw "AKH INPUT size mismatch" }
           $hcrc = [AKH.C]::Crc([System.Text.Encoding]::ASCII.GetBytes("123456789"), 0, 9)
           if ($hcrc -ne 0x29B1) { throw "AKH CRC mismatch" }
-          # Encode sample in PS using RFC4648 Base32 + CRC16-BE, feed through AKH.F FSM and decode with AKH.C.Dec
-          $txt = ([char]0x60A3) + ([char]0x8005) + "62; SpO" + ([char]0x2082) + " 98%, kg/m" + ([char]0x00B2) + "`nLine1`tTab`nEmoji" + [char]::ConvertFromUtf32(0x1F600) + "!"
-          $tu8 = [System.Text.Encoding]::UTF8.GetBytes($txt)
-          $tcrc = [AKH.C]::Crc($tu8, 0, $tu8.Length)
-          $full = New-Object byte[] ($tu8.Length + 2)
-          [Array]::Copy($tu8, 0, $full, 0, $tu8.Length)
-          $full[$tu8.Length] = [byte](($tcrc -shr 8) -band 255)
-          $full[$tu8.Length + 1] = [byte]($tcrc -band 255)
-          $alp = [AKH.C]::A
-          $sb = New-Object System.Text.StringBuilder
-          $bf = 0; $bc = 0
-          foreach ($b in $full) {
-            $bf = ($bf -shl 8) -bor $b; $bc += 8
-            while ($bc -ge 5) { $bc -= 5; [void]$sb.Append($alp[($bf -shr $bc) -band 31]) }
+          $txtPlain = ([char]0x60A3) + ([char]0x8005) + "62; SpO" + ([char]0x2082) + " 98%, kg/m" + ([char]0x00B2) + "`nLine1`tTab`nEmoji" + [char]::ConvertFromUtf32(0x1F600) + "!"
+          $txtComp = ($txtPlain + " CRP 18.6mg/L`n") * 25
+          foreach ($tc in @(@{ T = $txtPlain; C = $false }, @{ T = $txtComp; C = $true })) {
+            $tu8 = [System.Text.Encoding]::UTF8.GetBytes($tc.T)
+            if ($tc.C) {
+              $df = [AKH.C]::Def($tu8)
+              $body = New-Object byte[] (1 + $df.Length)
+              $body[0] = 0xFE
+              [Array]::Copy($df, 0, $body, 1, $df.Length)
+            } else {
+              $body = $tu8
+            }
+            $tcrc = [AKH.C]::Crc($body, 0, $body.Length)
+            $full = New-Object byte[] ($body.Length + 2)
+            [Array]::Copy($body, 0, $full, 0, $body.Length)
+            $full[$body.Length] = [byte](($tcrc -shr 8) -band 255)
+            $full[$body.Length + 1] = [byte]($tcrc -band 255)
+            $fsm = New-Object AKH.F
+            [byte[]]$comp = $null
+            if (-not $fsm.K(0x82, 100, [ref]$comp)) { throw "F19 not swallowed" }
+            $t = 101
+            for ($i = 0; $i -lt $full.Length; $i++) {
+              $bv = [int]$full[$i]
+              $hi = ($bv -shr 4) -band 15; $lo = $bv -band 15
+              $vkHi = [uint32](0x41 + $hi)
+              $vkLo = if ($lo -lt 10) { [uint32](0x51 + $lo) } else { [uint32](0x32 + ($lo - 10)) }
+              $pair = if (($i % 2) -eq 0) { @($vkHi, $vkLo) } else { @($vkLo, $vkHi) }
+              foreach ($vk in $pair) {
+                if (-not $fsm.K($vk, $t, [ref]$comp)) { throw "chord key not swallowed" }
+                $t += 1
+              }
+            }
+            if (-not $fsm.K(0x83, $t, [ref]$comp) -or $null -eq $comp -or $comp.Length -ne $full.Length) { throw "F20 failed" }
+            $dec = $null
+            if (-not [AKH.C]::Dec($comp, [ref]$dec) -or $dec -ne $tc.T) { throw "AKH V3 decode mismatch" }
           }
-          if ($bc -gt 0) { [void]$sb.Append($alp[($bf -shl (5 - $bc)) -band 31]) }
-          $enc = $sb.ToString()
-          $fsm = New-Object AKH.F
-          $comp = $null
-          if (-not $fsm.K(0x82, 100, [ref]$comp)) { throw "F19 not swallowed" }
-          $t = 105
-          foreach ($ch in $enc.ToCharArray()) {
-            $vk = if ($ch -ge 'a' -and $ch -le 'z') { [uint32](0x41 + ([int]$ch - [int][char]'a')) } else { [uint32](0x32 + ([int]$ch - [int][char]'2')) }
-            if (-not $fsm.K($vk, $t, [ref]$comp)) { throw "char not swallowed" }
-            $t += 5
-          }
-          if (-not $fsm.K(0x83, $t, [ref]$comp) -or $comp -ne $enc) { throw "F20 failed" }
-          $dec = $null
-          if (-not [AKH.C]::Dec($comp, [ref]$dec) -or $dec -ne $txt) { throw "AKH decode mismatch" }
-          if ([AKH.C]::Dec($comp + "a", [ref]$dec)) { throw "Non-canonical base32 should fail" }
-          [void]$fsm.K(0x82, 1000, [ref]$comp)
-          if ($fsm.K(0x1B, 1010, [ref]$comp) -or $fsm.Rx) { throw "ESC failed" }
-          [void]$fsm.K(0x82, 2000, [ref]$comp)
-          if ($fsm.K(0x41, 4000, [ref]$comp) -or $fsm.Rx) { throw "Timeout failed" }
+          $bDef = [AKH.C]::Def((New-Object byte[] (70 * 1024)))
+          $bBody = New-Object byte[] (1 + $bDef.Length); $bBody[0] = 0xFE; [Array]::Copy($bDef, 0, $bBody, 1, $bDef.Length)
+          $bCrc = [AKH.C]::Crc($bBody, 0, $bBody.Length)
+          $bFrm = New-Object byte[] ($bBody.Length + 2); [Array]::Copy($bBody, 0, $bFrm, 0, $bBody.Length); $bFrm[$bBody.Length] = [byte](($bCrc -shr 8) -band 255); $bFrm[$bBody.Length + 1] = [byte]($bCrc -band 255)
+          $decBomb = $null
+          if ([AKH.C]::Dec($bFrm, [ref]$decBomb)) { throw "AKH Lite ZipBomb not rejected" }
+          $fsm2 = New-Object AKH.F; [byte[]]$comp2 = $null
+          [void]$fsm2.K(0x82, 500, [ref]$comp2); [void]$fsm2.K(0x41, 501, [ref]$comp2); [void]$fsm2.K(0x42, 502, [ref]$comp2)
+          if (-not $fsm2.K(0x83, 503, [ref]$comp2) -or $null -eq $comp2 -or $comp2.Length -ne 0) { throw "Fault frame isolation failed" }
+          [void]$fsm2.K(0x82, 1000, [ref]$comp2)
+          if ($fsm2.K(0x1B, 1010, [ref]$comp2) -or $fsm2.Rx) { throw "ESC failed" }
+          [void]$fsm2.K(0x82, 2000, [ref]$comp2)
+          if ($fsm2.K(0x41, 4000, [ref]$comp2) -or $fsm2.Rx) { throw "Timeout failed" }
           if ([AKH.I]::Nc("a`nb`r`nc`rd") -ne "a`r`nb`r`nc`r`nd") { throw "AKH Nc mismatch" }
-          Write-Host "[OK] Extracted Windows Hook Lite compiled & passed INPUT=40B, FSM, Base32/CRC16, Nc & safety valves!" -ForegroundColor Green
+          Write-Host "[OK] Extracted Windows Hook V3 Lite compiled & passed INPUT=40B, 2-Key 16x16 chord, Deflate, ZipBomb & safety valves!" -ForegroundColor Green
 
   verify-macos-and-web:
     runs-on: macos-latest
@@ -323,35 +338,46 @@ jobs:
               hk.close()
               assert hk.on is False
 
-          # 2. Runtime test extracted macOS Hook Lite
+          # 2. Runtime test extracted macOS Hook V3 Lite (2-Key 16x16 chord + Deflate + ZipBomb)
           hook_p = tdp / "Airkey_Hook_Mac.command"
           hook_src = hook_p.read_text("utf-8").split("\n###AKHM###\n", 1)[1]
           hns = {"__name__": "test"}
           exec(compile(hook_src, str(hook_p), "exec"), hns)
           assert hns["crc16"](b"123456789") == 0x29B1
-          assert len(hns["KM"]) == 32 and set(hns["KM"].values()) == set(hns["ALP"])
+          assert len(hns["KM"]) == 32 and set(hns["KM"].values()) == set(range(32))
           full_src = pathlib.Path("tools/macos/Airkey_Hook_Mac.command").read_text("utf-8").split("\n###__AIRKEY_HOOK_PY_START__###\n", 1)[1]
           fns = {"__name__": "test"}
           exec(compile(full_src, "full", "exec"), fns)
-          txt = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。\n第一行\tTab对齐\nEmoji😀测试!"
-          enc = fns["encode_frame_payload"](txt)
-          fsm = hns["FSM"]()
+          txt_plain = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。\n第一行\tTab对齐\nEmoji😀测试!"
+          txt_comp = (txt_plain + " CRP 18.6mg/L\n") * 25
           inv = {v: k for k, v in hns["KM"].items()}
-          t = 10.0
-          sw, comp = fsm.key(0x50, t); assert sw and comp is None
-          for ch in enc:
-              t += 0.005
-              sw, comp = fsm.key(inv[ch], t); assert sw and comp is None
-          sw, comp = fsm.key(0x5A, t + 0.005); assert sw and comp == enc
-          assert hns["dec"](comp) == txt
-          assert hns["dec"](comp + "a") is None
+          for txt, use_comp in ((txt_plain, False), (txt_comp, True)):
+              raw_frame = fns["encode_frame_bytes"](txt, compress=use_comp)
+              fsm = hns["FSM"]()
+              t = 10.0
+              sw, comp = fsm.key(0x50, t); assert sw and comp is None
+              for idx, b in enumerate(raw_frame):
+                  hi_kc, lo_kc = inv[(b >> 4) & 0x0F], inv[16 + (b & 0x0F)]
+                  for kc in ((hi_kc, lo_kc) if idx % 2 == 0 else (lo_kc, hi_kc)):
+                      t += 0.001
+                      sw, comp = fsm.key(kc, t); assert sw and comp is None
+              sw, comp = fsm.key(0x5A, t + 0.001); assert sw and comp == raw_frame
+              assert hns["dec"](comp) == txt
+          bomb_body = bytes([0xFE]) + fns["deflate_raw"](b"A" * 70000)
+          bcrc = hns["crc16"](bomb_body)
+          assert hns["dec"](bomb_body + bytes([(bcrc >> 8) & 0xFF, bcrc & 0xFF])) is None
+          fsm = hns["FSM"]()
+          sw, _ = fsm.key(0x50, 50.0); assert sw
+          sw, _ = fsm.key(inv[0], 50.001); assert sw
+          sw, _ = fsm.key(inv[1], 50.002); assert sw
+          sw, comp = fsm.key(0x5A, 50.003); assert sw and comp == b""
           sw, _ = fsm.key(0x50, 100.0); assert sw and fsm.rx
           sw, _ = fsm.key(0x35, 100.1); assert not sw and not fsm.rx
           sw, _ = fsm.key(0x50, 200.0); assert sw and fsm.rx
           sw, _ = fsm.key(0x00, 202.0); assert not sw and not fsm.rx
-          eh = "中" * 15 + "😀" + "文" * 10
+          eh = "中" * 19 + "😀" + "文" * 10
           cks = hns["u16_chunks"](eh)
-          assert len(cks[0]) == 15 and len(cks[1]) == 12
+          assert len(cks[0]) == 19 and len(cks[1]) == 12
           nt = hns["Native"]()
           sr = nt.src()
           if sr: nt.c.CFRelease(sr)

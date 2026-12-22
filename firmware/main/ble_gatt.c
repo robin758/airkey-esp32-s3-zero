@@ -103,23 +103,25 @@ void notify_caps_paced(void)
 {
 #if ENABLE_BIDIRECTIONAL_HID
     unsigned cap_kb = (unsigned)((raw_hid_clip_max_wire_bytes() / 1024u) & 0xFFFFu);
-    char full_caps[56];
-    snprintf(full_caps, sizeof(full_caps), "STATUS:CAPS=TEXTN,HOOK,CLIP2=%u", cap_kb);
+    char full_caps[64];
+    snprintf(full_caps, sizeof(full_caps), "STATUS:CAPS=TEXTN,HOOK3,HOOKB,CLIP2=%u", cap_kb);
     if (cur_notify_max_payload() < strlen(full_caps)) {
         char clip_cap[36];
         snprintf(clip_cap, sizeof(clip_cap), "STATUS:CAPS=CLIP2=%u", cap_kb);
         notify_status_paced("STATUS:CAPS=TEXTN");
-        notify_status_paced("STATUS:CAPS=HOOK");
+        notify_status_paced("STATUS:CAPS=HOOK3");
+        notify_status_paced("STATUS:CAPS=HOOKB");
         notify_status_paced(clip_cap);
     } else {
         notify_status_paced(full_caps);
     }
 #else
-    if (cur_notify_max_payload() < 22u) {
+    if (cur_notify_max_payload() < 30u) {
         notify_status_paced("STATUS:CAPS=TEXTN");
-        notify_status_paced("STATUS:CAPS=HOOK");
+        notify_status_paced("STATUS:CAPS=HOOK3");
+        notify_status_paced("STATUS:CAPS=HOOKB");
     } else {
-        notify_status_paced("STATUS:CAPS=TEXTN,HOOK");
+        notify_status_paced("STATUS:CAPS=TEXTN,HOOK3,HOOKB");
     }
 #endif
 }

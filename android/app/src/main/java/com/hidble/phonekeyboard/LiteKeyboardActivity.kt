@@ -1489,6 +1489,7 @@ class LiteKeyboardActivity : AppCompatActivity() {
     }
 
     private fun loadInitialPreferences() {
+        PcClipboardStore.migrateDefaultSpeedToV3MaxIfNeeded(this)
         val rawMode = prefs.getInt(KEY_UNICODE_MODE, TypingEngine.MODE_GBK)
         unicodeMode = TypingEngine.sanitizeMode(rawMode)
         if (unicodeMode != rawMode) {

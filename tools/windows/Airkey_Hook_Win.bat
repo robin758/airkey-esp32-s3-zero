@@ -39,6 +39,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -49,8 +51,9 @@ namespace AirkeyHook
 {
     public static class HookCodec
     {
-        public const string ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
-        public const int MAX_FRAME_CHARS = 8192;
+        public const byte DEFLATE_MAGIC = 0xFE;
+        public const int MAX_FRAME_BYTES = 2048;
+        public const int MAX_DECOMPRESSED_BYTES = 65536;
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         public static ushort Crc16Ccitt(byte[] data, int offset, int length)
@@ -70,54 +73,77 @@ namespace AirkeyHook
             return crc;
         }
 
-        public static string EncodeFramePayload(string text)
+        public static byte[] DeflateRaw(byte[] input)
         {
-            if (string.IsNullOrEmpty(text)) return "";
-            byte[] utf8 = Encoding.UTF8.GetBytes(text);
-            ushort crc = Crc16Ccitt(utf8, 0, utf8.Length);
-            byte[] full = new byte[utf8.Length + 2];
-            Buffer.BlockCopy(utf8, 0, full, 0, utf8.Length);
-            full[utf8.Length] = (byte)((crc >> 8) & 0xFF);
-            full[utf8.Length + 1] = (byte)(crc & 0xFF);
-            return Base32Encode(full);
+            using (MemoryStream ms = new MemoryStream())
+            {
+                using (DeflateStream ds = new DeflateStream(ms, CompressionMode.Compress, true))
+                {
+                    ds.Write(input, 0, input.Length);
+                }
+                return ms.ToArray();
+            }
         }
 
-        public static string Base32Encode(byte[] data)
+        public static bool TryInflateRawBounded(byte[] data, int offset, int count, int maxBytes, out byte[] plain)
         {
-            if (data == null || data.Length == 0) return "";
-            StringBuilder sb = new StringBuilder((data.Length * 8 + 4) / 5);
-            int bitBuf = 0;
-            int bitCount = 0;
-            for (int i = 0; i < data.Length; i++)
+            plain = null;
+            if (data == null || count <= 0) return false;
+            try
             {
-                bitBuf = (bitBuf << 8) | data[i];
-                bitCount += 8;
-                while (bitCount >= 5)
+                using (MemoryStream src = new MemoryStream(data, offset, count, false))
+                using (DeflateStream ds = new DeflateStream(src, CompressionMode.Decompress))
+                using (MemoryStream dst = new MemoryStream())
                 {
-                    bitCount -= 5;
-                    sb.Append(ALPHABET[(bitBuf >> bitCount) & 0x1F]);
+                    byte[] buf = new byte[4096];
+                    int total = 0;
+                    int n;
+                    while ((n = ds.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        total += n;
+                        if (total > maxBytes) return false;
+                        dst.Write(buf, 0, n);
+                    }
+                    plain = dst.ToArray();
+                    return true;
                 }
             }
-            if (bitCount > 0)
+            catch
             {
-                sb.Append(ALPHABET[(bitBuf << (5 - bitCount)) & 0x1F]);
+                return false;
             }
-            return sb.ToString();
         }
 
-        public static bool TryDecodeFramePayload(string b32, out string text, out string error)
+        public static byte[] EncodeFrameBytes(string text, bool compress)
+        {
+            if (string.IsNullOrEmpty(text)) return new byte[0];
+            byte[] utf8 = Encoding.UTF8.GetBytes(text);
+            byte[] body = utf8;
+            if (compress)
+            {
+                byte[] comp = DeflateRaw(utf8);
+                if (1 + comp.Length < utf8.Length)
+                {
+                    body = new byte[1 + comp.Length];
+                    body[0] = DEFLATE_MAGIC;
+                    Buffer.BlockCopy(comp, 0, body, 1, comp.Length);
+                }
+            }
+            ushort crc = Crc16Ccitt(body, 0, body.Length);
+            byte[] full = new byte[body.Length + 2];
+            Buffer.BlockCopy(body, 0, full, 0, body.Length);
+            full[body.Length] = (byte)((crc >> 8) & 0xFF);
+            full[body.Length + 1] = (byte)(crc & 0xFF);
+            return full;
+        }
+
+        public static bool TryDecodeFrameBytes(byte[] raw, out string text, out string error)
         {
             text = null;
             error = null;
-            if (string.IsNullOrEmpty(b32) || b32.Length > MAX_FRAME_CHARS)
+            if (raw == null || raw.Length == 0 || raw.Length > MAX_FRAME_BYTES)
             {
                 error = "EMPTY_OR_TOO_LONG";
-                return false;
-            }
-            byte[] raw;
-            if (!TryBase32Decode(b32, out raw))
-            {
-                error = "BAD_BASE32";
                 return false;
             }
             if (raw.Length < 3)
@@ -133,52 +159,35 @@ namespace AirkeyHook
                 error = string.Format("CRC_MISMATCH(calc={0:X4},want={1:X4})", actualCrc, expectedCrc);
                 return false;
             }
+            byte[] plainBuf = raw;
+            int plainOff = 0;
+            int plainLen = payloadLen;
+            if (raw[0] == DEFLATE_MAGIC)
+            {
+                if (payloadLen < 2)
+                {
+                    error = "BAD_DEFLATE_EMPTY";
+                    return false;
+                }
+                byte[] inflated;
+                if (!TryInflateRawBounded(raw, 1, payloadLen - 1, MAX_DECOMPRESSED_BYTES, out inflated))
+                {
+                    error = "BAD_DEFLATE_OR_BOMB";
+                    return false;
+                }
+                plainBuf = inflated;
+                plainOff = 0;
+                plainLen = inflated.Length;
+            }
             try
             {
-                text = StrictUtf8.GetString(raw, 0, payloadLen);
+                text = StrictUtf8.GetString(plainBuf, plainOff, plainLen);
             }
             catch (DecoderFallbackException)
             {
                 error = "BAD_UTF8";
                 return false;
             }
-            return true;
-        }
-
-        public static bool TryBase32Decode(string s, out byte[] bytes)
-        {
-            bytes = null;
-            if (string.IsNullOrEmpty(s)) return false;
-            List<byte> output = new List<byte>((s.Length * 5) / 8);
-            int bitBuf = 0;
-            int bitCount = 0;
-            for (int i = 0; i < s.Length; i++)
-            {
-                char ch = s[i];
-                int val;
-                if (ch >= 'a' && ch <= 'z') val = ch - 'a';
-                else if (ch >= 'A' && ch <= 'Z') val = ch - 'A';
-                else if (ch >= '2' && ch <= '7') val = 26 + (ch - '2');
-                else return false;
-
-                bitBuf = (bitBuf << 5) | val;
-                bitCount += 5;
-                if (bitCount >= 8)
-                {
-                    bitCount -= 8;
-                    output.Add((byte)((bitBuf >> bitCount) & 0xFF));
-                }
-            }
-            if (bitCount >= 5)
-            {
-                return false;
-            }
-            if (bitCount > 0)
-            {
-                int mask = (1 << bitCount) - 1;
-                if ((bitBuf & mask) != 0) return false;
-            }
-            bytes = output.ToArray();
             return true;
         }
     }
@@ -191,8 +200,11 @@ namespace AirkeyHook
         public const long FRAME_TIMEOUT_MS = 1500;
 
         private volatile bool _receiving = false;
+        private bool _corrupt = false;
         private long _lastKeyTickMs = 0;
-        private readonly StringBuilder _buf = new StringBuilder(256);
+        private int _hi = -1;
+        private int _lo = -1;
+        private readonly List<byte> _buf = new List<byte>(512);
 
         public bool IsReceiving { get { return _receiving; } }
 
@@ -210,17 +222,20 @@ namespace AirkeyHook
         public void Reset()
         {
             _receiving = false;
+            _corrupt = false;
+            _hi = -1;
+            _lo = -1;
             Interlocked.Exchange(ref _lastKeyTickMs, 0);
-            _buf.Length = 0;
+            _buf.Clear();
         }
 
         /// <summary>
-        /// 处理一次按键按下事件。返回 swallow=true 表示吞掉该键不传给目标软件；
-        /// 若收到完整帧，completedPayload 返回待解码的 Base32 载荷。
+        /// 钩子 V3 双键 16x16 零序和弦状态机：Bank H (A..P = 0..15) 与 Bank L (Q..Z,2..7 = 16..31) 完全互斥、顺序无关。
+        /// 帧内发生错位/缺键时保持吞键至 F20 防泄字，并在 F20 返回空数组触发丢帧计数。
         /// </summary>
-        public bool OnKeyDown(uint vkCode, long nowMs, out string completedPayload)
+        public bool OnKeyDown(uint vkCode, long nowMs, out byte[] completedFrame)
         {
-            completedPayload = null;
+            completedFrame = null;
             long prevTs = Interlocked.Read(ref _lastKeyTickMs);
             if (_receiving && prevTs > 0 && (nowMs - prevTs) > FRAME_TIMEOUT_MS)
             {
@@ -229,8 +244,11 @@ namespace AirkeyHook
 
             if (vkCode == VK_F19)
             {
-                _buf.Length = 0;
+                _buf.Clear();
                 _receiving = true;
+                _corrupt = false;
+                _hi = -1;
+                _lo = -1;
                 Interlocked.Exchange(ref _lastKeyTickMs, nowMs);
                 return true;
             }
@@ -239,7 +257,14 @@ namespace AirkeyHook
             {
                 if (_receiving)
                 {
-                    completedPayload = _buf.ToString();
+                    if (!_corrupt && _hi < 0 && _lo < 0 && _buf.Count >= 3)
+                    {
+                        completedFrame = _buf.ToArray();
+                    }
+                    else
+                    {
+                        completedFrame = new byte[0];
+                    }
                     Reset();
                 }
                 return true;
@@ -252,42 +277,58 @@ namespace AirkeyHook
 
             if (vkCode == VK_ESCAPE)
             {
-                // 用户按下 Esc 立即释放键盘并透传，物理上绝不锁死键盘
                 Reset();
                 return false;
             }
 
-            char mapped = MapVkToBase32Char(vkCode);
-            if (mapped != '\0')
+            int slot = MapVkToChordSlot(vkCode);
+            if (slot >= 0)
             {
-                if (_buf.Length < HookCodec.MAX_FRAME_CHARS)
+                Interlocked.Exchange(ref _lastKeyTickMs, nowMs);
+                if (!_corrupt)
                 {
-                    _buf.Append(mapped);
-                    Interlocked.Exchange(ref _lastKeyTickMs, nowMs);
-                }
-                else
-                {
-                    Reset();
+                    if (slot < 16)
+                    {
+                        if (_hi >= 0) _corrupt = true;
+                        else _hi = slot;
+                    }
+                    else
+                    {
+                        if (_lo >= 0) _corrupt = true;
+                        else _lo = slot - 16;
+                    }
+                    if (!_corrupt && _hi >= 0 && _lo >= 0)
+                    {
+                        if (_buf.Count < HookCodec.MAX_FRAME_BYTES)
+                        {
+                            _buf.Add((byte)((_hi << 4) | _lo));
+                            _hi = -1;
+                            _lo = -1;
+                        }
+                        else
+                        {
+                            _corrupt = true;
+                        }
+                    }
                 }
                 return true;
             }
 
-            // 收到非协议按键时自动退出接收态并透传，避免阻塞用户真实打字
             Reset();
             return false;
         }
 
-        public static char MapVkToBase32Char(uint vkCode)
+        public static int MapVkToChordSlot(uint vkCode)
         {
             if (vkCode >= 0x41 && vkCode <= 0x5A)
             {
-                return (char)('a' + (vkCode - 0x41));
+                return (int)(vkCode - 0x41);
             }
             if (vkCode >= 0x32 && vkCode <= 0x37)
             {
-                return (char)('2' + (vkCode - 0x32));
+                return 26 + (int)(vkCode - 0x32);
             }
-            return '\0';
+            return -1;
         }
     }
 
@@ -578,7 +619,7 @@ namespace AirkeyHook
         private readonly LowLevelKeyboardProc _hookProc;
         private readonly FrameStateMachine _fsm = new FrameStateMachine();
         private readonly bool[] _swallowedVks = new bool[256];
-        private readonly ConcurrentQueue<string> _queue = new ConcurrentQueue<string>();
+        private readonly ConcurrentQueue<byte[]> _queue = new ConcurrentQueue<byte[]>();
         private readonly AutoResetEvent _queueEvent = new AutoResetEvent(false);
         private readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -626,7 +667,7 @@ namespace AirkeyHook
                 {
                     _fsm.Reset();
                     Array.Clear(_swallowedVks, 0, _swallowedVks.Length);
-                    string dump;
+                    byte[] dump;
                     while (_queue.TryDequeue(out dump)) { }
                     _queueEvent.Set();
                 }
@@ -705,7 +746,7 @@ namespace AirkeyHook
             base.OnHandleCreated(e);
             _stopping = false;
             // 预热热路径 JIT，防止首次按键触发 CLR 编译超过 Windows LowLevelHooksTimeout
-            string dummy;
+            byte[] dummy;
             _fsm.OnKeyDown(0, 0, out dummy);
             _fsm.Reset();
 
@@ -837,11 +878,11 @@ namespace AirkeyHook
                 uint vk = info.vkCode;
                 if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
                 {
-                    string completed;
+                    byte[] completed;
                     bool swallow = _fsm.OnKeyDown(vk, _clock.ElapsedMilliseconds, out completed);
-                    if (completed != null && completed.Length > 0)
+                    if (completed != null)
                     {
-                        if (_queue.Count < 256)
+                        if (completed.Length > 0 && _queue.Count < 256)
                         {
                             _queue.Enqueue(completed);
                             _queueEvent.Set();
@@ -1035,12 +1076,12 @@ namespace AirkeyHook
 
             while (!_stopping)
             {
-                string payload;
+                byte[] payload;
                 if (!_enabled || !_queue.TryDequeue(out payload))
                 {
                     if (!_enabled)
                     {
-                        string dump;
+                        byte[] dump;
                         while (_queue.TryDequeue(out dump)) { }
                     }
                     long nowMs = _clock.ElapsedMilliseconds;
@@ -1056,7 +1097,7 @@ namespace AirkeyHook
 
                 string firstText;
                 string err;
-                if (!HookCodec.TryDecodeFramePayload(payload, out firstText, out err))
+                if (!HookCodec.TryDecodeFrameBytes(payload, out firstText, out err))
                 {
                     OnFrameDropped();
                     continue;
@@ -1067,12 +1108,12 @@ namespace AirkeyHook
                     // 粘贴加速模式：自动合并队列中已积压的多帧，减少 Ctrl+V 次数与 HIS 重绘开销
                     StringBuilder burst = new StringBuilder(firstText);
                     int frameCount = 1;
-                    string extra;
-                    while (_enabled && !_stopping && burst.Length < 4096 && _queue.TryDequeue(out extra))
+                    byte[] extra;
+                    while (_enabled && !_stopping && burst.Length < 16384 && _queue.TryDequeue(out extra))
                     {
                         string extraText;
                         string extraErr;
-                        if (HookCodec.TryDecodeFramePayload(extra, out extraText, out extraErr))
+                        if (HookCodec.TryDecodeFrameBytes(extra, out extraText, out extraErr))
                         {
                             burst.Append(extraText);
                             frameCount++;
@@ -1277,44 +1318,79 @@ if ($modeArg -eq "--self-test") {
         throw ("CRC16 mismatch: got 0x{0:X4}, expected 0x29B1" -f $crc)
     }
 
-    $sample = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。`n第一行`tTab对齐`nEmoji😀测试!"
-    $encoded = [AirkeyHook.HookCodec]::EncodeFramePayload($sample)
-    if ($encoded -notmatch '^[a-z2-7]+$') {
-        throw "Base32 output contains invalid chars: $encoded"
+    $samplePlain = "患者男，62岁；SpO₂ 98%，BMI 24.5 kg/m²。`n第一行`tTab对齐`nEmoji😀测试!"
+    $sampleComp = ($samplePlain + " 复查血常规示WBC 9.2，CRP 18.6mg/L，继续当前方案治疗。`n") * 25
+
+    foreach ($case in @(
+        @{ Name = "plain"; Text = $samplePlain; Compress = $false },
+        @{ Name = "deflate"; Text = $sampleComp; Compress = $true }
+    )) {
+        $rawFrame = [AirkeyHook.HookCodec]::EncodeFrameBytes($case.Text, $case.Compress)
+        if ($case.Compress -and $rawFrame[0] -ne [AirkeyHook.HookCodec]::DEFLATE_MAGIC) {
+            throw "Expected Deflate magic 0xFE for compressed sample"
+        }
+        $fsm = New-Object AirkeyHook.FrameStateMachine
+        [byte[]]$completed = $null
+        if (-not $fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F19, 100, [ref]$completed)) { throw "F19 not swallowed" }
+        $t = 101
+        for ($i = 0; $i -lt $rawFrame.Length; $i++) {
+            $b = [int]$rawFrame[$i]
+            $hi = ($b -shr 4) -band 0x0F
+            $lo = $b -band 0x0F
+            $vkHi = [uint32](0x41 + $hi)
+            $vkLo = if ($lo -lt 10) { [uint32](0x51 + $lo) } else { [uint32](0x32 + ($lo - 10)) }
+            # 交替测试先高位与先低位，验证 2-Key 16x16 和弦 100% 顺序无关
+            $pair = if (($i % 2) -eq 0) { @($vkHi, $vkLo) } else { @($vkLo, $vkHi) }
+            foreach ($vk in $pair) {
+                if (-not $fsm.OnKeyDown($vk, $t, [ref]$completed)) { throw "Chord key not swallowed" }
+                $t += 1
+            }
+        }
+        if (-not $fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F20, $t, [ref]$completed) -or $null -eq $completed -or $completed.Length -ne $rawFrame.Length) {
+            throw "F20 did not complete expected $($case.Name) frame"
+        }
+        $decoded = $null
+        $err = $null
+        $ok = [AirkeyHook.HookCodec]::TryDecodeFrameBytes($completed, [ref]$decoded, [ref]$err)
+        if (-not $ok -or $decoded -ne $case.Text) {
+            throw "Decode failed for $($case.Name): ok=$ok err=$err"
+        }
     }
 
-    $fsm = New-Object AirkeyHook.FrameStateMachine
-    $completed = $null
-    $sw = $fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F19, 100, [ref]$completed)
-    if (-not $sw) { throw "F19 was not swallowed" }
-    $t = 105
-    foreach ($ch in $encoded.ToCharArray()) {
-        $vk = if ($ch -ge 'a' -and $ch -le 'z') { [uint32](0x41 + ([int]$ch - [int][char]'a')) } else { [uint32](0x32 + ([int]$ch - [int][char]'2')) }
-        $sw = $fsm.OnKeyDown($vk, $t, [ref]$completed)
-        if (-not $sw) { throw "Payload char '$ch' was not swallowed" }
-        $t += 5
-    }
-    $sw = $fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F20, $t, [ref]$completed)
-    if (-not $sw -or $completed -ne $encoded) {
-        throw "F20 did not complete expected payload"
+    # 验证篡改 CRC、同组冲突漏键与 Zip Bomb (>64 KiB) 必被拦截
+    $tampered = [AirkeyHook.HookCodec]::EncodeFrameBytes($samplePlain, $false)
+    $tampered[$tampered.Length - 1] = [byte]($tampered[$tampered.Length - 1] -bxor 0xFF)
+    $badText = $null; $badErr = $null
+    if ([AirkeyHook.HookCodec]::TryDecodeFrameBytes($tampered, [ref]$badText, [ref]$badErr)) {
+        throw "Tampered frame should have failed CRC"
     }
 
-    $decoded = $null
-    $err = $null
-    $ok = [AirkeyHook.HookCodec]::TryDecodeFramePayload($completed, [ref]$decoded, [ref]$err)
-    if (-not $ok -or $decoded -ne $sample) {
-        throw "Decode failed: ok=$ok err=$err"
+    $bombDef = [AirkeyHook.HookCodec]::DeflateRaw((New-Object byte[] (70 * 1024)))
+    $bombBody = New-Object byte[] (1 + $bombDef.Length)
+    $bombBody[0] = [AirkeyHook.HookCodec]::DEFLATE_MAGIC
+    [Array]::Copy($bombDef, 0, $bombBody, 1, $bombDef.Length)
+    $bombCrc = [AirkeyHook.HookCodec]::Crc16Ccitt($bombBody, 0, $bombBody.Length)
+    $bombFrame = New-Object byte[] ($bombBody.Length + 2)
+    [Array]::Copy($bombBody, 0, $bombFrame, 0, $bombBody.Length)
+    $bombFrame[$bombBody.Length] = [byte](($bombCrc -shr 8) -band 0xFF)
+    $bombFrame[$bombBody.Length + 1] = [byte]($bombCrc -band 0xFF)
+    if ([AirkeyHook.HookCodec]::TryDecodeFrameBytes($bombFrame, [ref]$badText, [ref]$badErr) -or $badErr -ne "BAD_DEFLATE_OR_BOMB") {
+        throw "ZipBomb not blocked: err=$badErr"
     }
 
-    # 验证篡改 CRC 必被拦截
-    $tampered = $encoded.Substring(0, $encoded.Length - 1) + $(if ($encoded.EndsWith("a")) { "b" } else { "a" })
-    $badText = $null
-    $badErr = $null
-    if ([AirkeyHook.HookCodec]::TryDecodeFramePayload($tampered, [ref]$badText, [ref]$badErr)) {
-        throw "Tampered payload should have failed CRC"
+    # 验证同组重复键故障隔离（继续吞键至 F20 返回空帧）
+    $fsmErr = New-Object AirkeyHook.FrameStateMachine
+    [byte[]]$compErr = $null
+    [void]$fsmErr.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F19, 500, [ref]$compErr)
+    if (-not $fsmErr.OnKeyDown(0x41, 501, [ref]$compErr)) { throw "Bank H1 not swallowed" }
+    if (-not $fsmErr.OnKeyDown(0x42, 502, [ref]$compErr)) { throw "Bank H2 fault not swallowed" }
+    if (-not $fsmErr.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F20, 503, [ref]$compErr) -or $null -eq $compErr -or $compErr.Length -ne 0) {
+        throw "Corrupt frame should return empty byte array on F20"
     }
 
     # 验证 Esc 与超时安全复位
+    $fsm = New-Object AirkeyHook.FrameStateMachine
+    [byte[]]$completed = $null
     [void]$fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_F19, 1000, [ref]$completed)
     $escSw = $fsm.OnKeyDown([AirkeyHook.FrameStateMachine]::VK_ESCAPE, 1010, [ref]$completed)
     if ($escSw -or $fsm.IsReceiving) { throw "ESC did not release hook state" }
@@ -1331,7 +1407,7 @@ if ($modeArg -eq "--self-test") {
         throw "NormalizeForClipboard mismatch"
     }
 
-    Write-Host ("[SELF-TEST OK] Airkey_Hook_Win.bat compiled, INPUT={0}B, CRC16=0x{1:X4}, paced/paste & safety valves OK" -f $actualInputSize, $crc) -ForegroundColor Green
+    Write-Host ("[SELF-TEST OK] Airkey_Hook_Win.bat V3 compiled, INPUT={0}B, CRC16=0x{1:X4}, 2-Key 16x16 chord + Deflate + ZipBomb + paced/paste OK" -f $actualInputSize, $crc) -ForegroundColor Green
     exit 0
 }
 

@@ -127,7 +127,9 @@
 /* ---------- 缓冲与看门狗参数 ---------- */
 #define RX_BUF_PSRAM_SIZE         (512 * 1024)
 #define RX_BUF_FALLBACK           (32 * 1024)
-#define MAX_CMD_LINE              1200
+#define MAX_CMD_LINE              1600
+#define HOOK_RAW_MAX_BYTES        1024u
+#define HOOK_CHUNK_MAX_UTF8       512u
 
 #define WATCHDOG_POLL_MS          200u
 #define USB_KEEPALIVE_INTERVAL_MS 5000u
@@ -223,6 +225,8 @@ extern volatile uint8_t s_speed;
 extern volatile bool s_ascii_alt_in_gbk;
 extern volatile bool s_key_rolling;
 extern uint8_t s_prev_ascii_usage;
+extern uint8_t s_prev_ascii_mod;
+extern bool s_ascii_key_held;
 
 extern volatile bool s_num_lock_on;
 extern volatile bool s_num_lock_known;
@@ -305,10 +309,14 @@ bool hid_send_report_ex(uint8_t modifier, const uint8_t *keycode, uint32_t max_w
 bool hid_send_report(uint8_t modifier, const uint8_t *keycode);
 void hid_press(uint8_t modifier, uint8_t usage);
 void hid_press_ascii(uint8_t modifier, uint8_t usage);
+void flush_ascii_rollover(void);
 bool ascii_to_hid(char ch, uint8_t *mod, uint8_t *usage);
 uint8_t key_from_name(const char *name);
 uint8_t modifiers_from_string(const char *name);
 void wait_after_alt_before_plain(void);
+void wait_after_alt_before_plain_for(uint8_t next_usage);
+void send_hook_raw_frame(const uint8_t *body, size_t len);
+void handle_hook_b64(const char *b64);
 void type_codepoint(uint32_t cp);
 void handle_text(const char *payload);
 void handle_text_escaped(const char *payload);

@@ -8,53 +8,62 @@ done
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"HM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKHM###
-import ctypes,fcntl,os,queue,signal,sys,tempfile,threading,time
-ALP="abcdefghijklmnopqrstuvwxyz234567"
+import ctypes,fcntl,os,queue,signal,sys,tempfile,threading,time,zlib
 MAG=0x414B484B
-KM={0:"a",11:"b",8:"c",2:"d",14:"e",3:"f",5:"g",4:"h",34:"i",38:"j",40:"k",37:"l",46:"m",45:"n",31:"o",35:"p",12:"q",15:"r",1:"s",17:"t",32:"u",9:"v",13:"w",7:"x",16:"y",6:"z",19:"2",20:"3",21:"4",23:"5",22:"6",26:"7"}
+KM={0:0,11:1,8:2,2:3,14:4,3:5,5:6,4:7,34:8,38:9,40:10,37:11,46:12,45:13,31:14,35:15,12:16,15:17,1:18,17:19,32:20,9:21,13:22,7:23,16:24,6:25,19:26,20:27,21:28,23:29,22:30,26:31}
 def crc16(d):
  c=0xFFFF
  for b in d:
   c^=b<<8
   for _ in range(8):c=((c<<1)^0x1021 if c&0x8000 else c<<1)&0xFFFF
  return c
-def dec(s):
- if not s or len(s)>8192:return None
- o=bytearray();bf=bc=0
- for ch in s:
-  k=ord(ch)
-  if 97<=k<=122:v=k-97
-  elif 65<=k<=90:v=k-65
-  elif 50<=k<=55:v=26+k-50
-  else:return None
-  bf=(bf<<5)|v;bc+=5
-  if bc>=8:bc-=8;o.append((bf>>bc)&255)
- if bc>=5 or (bc>0 and bf&((1<<bc)-1)) or len(o)<3:return None
- b=bytes(o[:-2])
- if crc16(b)!=((o[-2]<<8)|o[-1]):return None
- try:return b.decode("utf-8")
+def dec(raw):
+ if not raw or len(raw)<3 or len(raw)>2048:return None
+ b=raw[:-2]
+ if crc16(b)!=((raw[-2]<<8)|raw[-1]):return None
+ if b[0]==0xFE:
+  if len(b)<2:return None
+  try:
+   dc=zlib.decompressobj(-15);o=dc.decompress(b[1:],65537)
+   if len(o)>65536 or dc.unconsumed_tail:return None
+   t=dc.flush()
+   if len(o)+len(t)>65536:return None
+   b=o+t
+  except:return None
+ try:return b.decode("utf-8","strict")
  except:return None
 def u16_chunks(t):
  cs,cur=[],[]
  for ch in t:
   r=ch.encode("utf-16-le");u=[int.from_bytes(r[i:i+2],"little") for i in range(0,len(r),2)]
-  if cur and len(cur)+len(u)>16:cs.append(cur);cur=[]
+  if cur and len(cur)+len(u)>20:cs.append(cur);cur=[]
   cur.extend(u)
  if cur:cs.append(cur)
  return cs
 class FSM:
- def __init__(s):s.rx=False;s.ts=0.0;s.b=[]
- def reset(s):s.rx=False;s.ts=0.0;s.b.clear()
+ def __init__(s):s.rx=False;s.bad=False;s.ts=0.0;s.hi=-1;s.lo=-1;s.b=bytearray()
+ def reset(s):s.rx=False;s.bad=False;s.ts=0.0;s.hi=-1;s.lo=-1;s.b.clear()
  def key(s,kc,now):
   if s.rx and s.ts>0 and now-s.ts>1.5:s.reset()
-  if kc==0x50:s.b.clear();s.rx=True;s.ts=now;return True,None
-  if kc==0x5A:p="".join(s.b) if s.rx else None;s.reset();return True,p
+  if kc==0x50:s.b.clear();s.rx=True;s.bad=False;s.hi=-1;s.lo=-1;s.ts=now;return True,None
+  if kc==0x5A:
+   p=bytes(s.b) if (s.rx and not s.bad and s.hi<0 and s.lo<0 and len(s.b)>=3) else (b"" if s.rx else None)
+   s.reset();return True,p
   if not s.rx:return False,None
   if kc==0x35:s.reset();return False,None
-  m=KM.get(kc)
-  if m:
-   if len(s.b)<8192:s.b.append(m);s.ts=now
-   else:s.reset()
+  sl=KM.get(kc)
+  if sl is not None:
+   s.ts=now
+   if not s.bad:
+    if sl<16:
+     if s.hi>=0:s.bad=True
+     else:s.hi=sl
+    else:
+     if s.lo>=0:s.bad=True
+     else:s.lo=sl-16
+    if not s.bad and s.hi>=0 and s.lo>=0:
+     if len(s.b)<2048:s.b.append((s.hi<<4)|s.lo);s.hi=-1;s.lo=-1
+     else:s.bad=True
    return True,None
   s.reset();return False,None
 CB=ctypes.CFUNCTYPE(ctypes.c_void_p,ctypes.c_void_p,ctypes.c_uint32,ctypes.c_void_p,ctypes.c_void_p)
@@ -108,7 +117,7 @@ class Native:
      if dn:s.a.CGEventKeyboardSetUnicodeString(e,len(us),buf)
      s.a.CGEventPost(0,e)
     finally:s.c.CFRelease(e)
-  time.sleep(0.004)
+  time.sleep(0.002)
  def inject(s,raw):
   if not raw:return
   t=raw.replace("\r\n","\n").replace("\r","\n");sr=s.src();seg=[]
@@ -151,9 +160,11 @@ def main():
     kc=int(n.a.CGEventGetIntegerValueField(ev,9))
     if et==10:
      s,p=fm.key(kc,time.monotonic())
-     if p:
-      try:q.put_nowait(p)
-      except queue.Full:dr[0]+=1
+     if p is not None:
+      if len(p)==0:dr[0]+=1
+      else:
+       try:q.put_nowait(p)
+       except queue.Full:dr[0]+=1
      if s:sw.add(kc);return None
     elif et==11 and (kc in sw or kc in(0x50,0x5A)):sw.discard(kc);return None
     return ev
@@ -183,7 +194,7 @@ def main():
      except Exception as e:print(e,file=sys.stderr)
     else:dr[0]+=1;print(f"[DROP] CRC fail (total={dr[0]})",flush=True)
   th=threading.Thread(target=wk,daemon=True);th.start()
-  print("Airkey macOS Hook Ready (F19/F20). Ctrl+C to exit.",flush=True)
+  print("Airkey macOS Hook V3 Ready (2-Key Chord + Deflate). Ctrl+C to exit.",flush=True)
   hc=time.monotonic()
   try:
    while not st.is_set():

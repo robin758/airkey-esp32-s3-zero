@@ -172,27 +172,23 @@ class TypingEngine(
     companion object {
         // 中文输入模式（与固件 UMOD 一致）
         const val MODE_GBK = 2     // Windows GBK 十进制（Alt+小键盘机内码，默认免脚本）
-        const val MODE_HOOK = 4    // 通用 · 钩子翻译（F19 + Base32(UTF-8+CRC16) + F20，Win/Mac 零误触）
-        const val DEFAULT_SPEED_LEVEL = 8
+        const val MODE_HOOK = 4    // 通用 · 钩子翻译 V3（F19 + 双键 16x16 零序和弦 + Raw Deflate + F20，Win/Mac 零误触）
+        const val DEFAULT_SPEED_LEVEL = 10
 
         /** 将旧版本残留的 Hex(1) 平滑迁移至通用钩子翻译(4)，Decimal(0)/Alt+X(3) 迁移回 GBK(2) */
         fun sanitizeMode(mode: Int): Int = if (mode == MODE_HOOK || mode == 1) MODE_HOOK else MODE_GBK
-
-        private const val HOOK_BASE32_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567"
-        private const val HOOK_CHUNK_MAX_UTF8 = 48
 
         private const val KEY_DOWN_MS = 15
         private const val KEY_UP_MS = 15
         // 字符抬起后不再额外等待：下一键的按下延迟负责拉开间距
         private const val CHAR_GAP_MS = 0
-        // Alt 组合收尾：按 Alt+X（或松开 Alt）前先停顿，让宿主应用把最后一位数字写进文档，
-        // 避免 Alt+X 来得太早导致不转换/丢字（此停顿随速度缩放，最慢档最稳）
+        // Alt 组合收尾：按松开 Alt 前先停顿，让宿主应用把最后一位数字写进文档（随速度缩放）
         private const val ALT_PRE_MS = 100
         private const val ALT_FINAL_MS = 40
-        // 1-8 档使用 8ms 稳定下限；9、10 档进一步提高极限速度。
+        // 蓝牙直连 HID L2CAP 安全底线：1-8 档 8ms，9 档 6ms，10 档 5ms（配合 GBK 滚键与钩子 V3 双键和弦，绝不溢包）
         private const val STABLE_MIN_DELAY_MS = 8L
-        private const val LEVEL_9_MIN_DELAY_MS = 5L
-        private const val LEVEL_10_MIN_DELAY_MS = 2L
+        private const val LEVEL_9_MIN_DELAY_MS = 6L
+        private const val LEVEL_10_MIN_DELAY_MS = 5L
         /** 长文本自动分段：每段字符数 */
         const val CHUNK_SIZE = 40
         /** 段间暂停，让蓝牙发送缓冲消化，避免长文本高速发送时丢字 */
@@ -261,26 +257,11 @@ class TypingEngine(
             // 发送前先清掉目标端可能残留的按键/修饰键状态（避免误触全选/快捷键导致删光文本）
             releaseAll()
             if (activeMode == MODE_HOOK) {
-                val chunkBuf = ByteArray(HOOK_CHUNK_MAX_UTF8)
-                var chunkLen = 0
-                var chunkCodepoints = 0
-                for (cp in cps) {
+                val frames = HookCodecV3.encodeTextToFrames(cleaned)
+                for (frame in frames) {
                     control?.checkpoint()
-                    val u8 = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)
-                    if (chunkLen > 0 && chunkLen + u8.size > HOOK_CHUNK_MAX_UTF8) {
-                        typeHookChunkLocked(chunkBuf.copyOf(chunkLen), control)
-                        sent += chunkCodepoints
-                        control?.onProgress?.invoke(sent, cps.size)
-                        chunkLen = 0
-                        chunkCodepoints = 0
-                    }
-                    System.arraycopy(u8, 0, chunkBuf, chunkLen, u8.size)
-                    chunkLen += u8.size
-                    chunkCodepoints++
-                }
-                if (chunkLen > 0) {
-                    typeHookChunkLocked(chunkBuf.copyOf(chunkLen), control)
-                    sent += chunkCodepoints
+                    typeHookV3FrameLocked(frame.body, control)
+                    sent = frame.endCodePointCount
                     control?.onProgress?.invoke(sent, cps.size)
                 }
                 releaseAll()
@@ -405,41 +386,6 @@ class TypingEngine(
         delay(maxOf(scaled(KEY_UP_MS), 14L))
     }
 
-    internal fun encodeHookPayload(utf8: ByteArray): String {
-        val crc = Crc16Ccitt.compute(utf8)
-        val raw = ByteArray(utf8.size + 2)
-        System.arraycopy(utf8, 0, raw, 0, utf8.size)
-        raw[utf8.size] = ((crc ushr 8) and 0xFF).toByte()
-        raw[utf8.size + 1] = (crc and 0xFF).toByte()
-        return hookBase32Encode(raw)
-    }
-
-    private fun hookBase32Encode(data: ByteArray): String {
-        if (data.isEmpty()) return ""
-        val sb = StringBuilder((data.size * 8 + 4) / 5)
-        var bitBuf = 0
-        var bitCount = 0
-        for (b in data) {
-            bitBuf = (bitBuf shl 8) or (b.toInt() and 0xFF)
-            bitCount += 8
-            while (bitCount >= 5) {
-                bitCount -= 5
-                sb.append(HOOK_BASE32_ALPHABET[(bitBuf ushr bitCount) and 0x1F])
-            }
-            bitBuf = if (bitCount > 0) bitBuf and ((1 shl bitCount) - 1) else 0
-        }
-        if (bitCount > 0) {
-            sb.append(HOOK_BASE32_ALPHABET[(bitBuf shl (5 - bitCount)) and 0x1F])
-        }
-        return sb.toString()
-    }
-
-    private fun hookBase32ToKey(ch: Char): Int = when (ch) {
-        in 'a'..'z' -> HidKeys.KEY_A + (ch - 'a')
-        in '2'..'7' -> HidKeys.KEY_1 + (ch - '1')
-        else -> 0
-    }
-
     private fun sendRawKeyBestEffort(key: Int) {
         runCatching {
             val press = ByteArray(8)
@@ -449,49 +395,70 @@ class TypingEngine(
         }
     }
 
-    /** 跨平台纯键盘钩子协议：F19 + Base32(UTF-8 + CRC16-BE) + F20（全程无修饰键，无视 CapsLock/输入法） */
-    private suspend fun typeHookChunkLocked(utf8: ByteArray, control: TextOutputControl?) {
-        if (utf8.isEmpty()) return
+    /** 发送双键和弦 8 字节报告（modifier=0, key0=hiKey, key1=loKey） */
+    private suspend fun queueChord(hiKey: Int, loKey: Int, delayMs: Int, control: TextOutputControl?) {
+        if (control?.cancelled == true) throw CancellationException("HID output stopped")
+        val report = ByteArray(8)
+        report[2] = hiKey.toByte()
+        report[3] = loKey.toByte()
+        sendReportWithRetry(report, control)
+        val waitMs = scaled(delayMs)
+        if (waitMs > 0L) delay(waitMs)
+    }
+
+    /** 跨平台纯键盘钩子 V3 协议：F19 + 2-Key 16x16 零序双键和弦(Body + CRC16-BE) + F20（全程无修饰键，兼容蓝牙安全底线） */
+    private suspend fun typeHookV3FrameLocked(body: ByteArray, control: TextOutputControl?) {
+        if (body.isEmpty()) return
         waitAfterAltBeforePlainLocked()
-        val encoded = encodeHookPayload(utf8)
+        val wire = HookCodecV3.wrapFrameWithCrc(body)
         var f19Sent = false
         var f20Sent = false
         try {
             queue(0, HidKeys.KEY_F19, KEY_DOWN_MS, control)
             f19Sent = true
             queue(0, 0, KEY_UP_MS, control)
-            var prevKey = 0
-            for (ch in encoded) {
+            var prevHi = 0
+            var prevLo = 0
+            for (rawByte in wire) {
                 control?.checkpoint()
-                val key = hookBase32ToKey(ch)
-                if (key == 0) continue
-                if (prevKey == key) {
-                    delay(scaled(KEY_UP_MS) + 2L)
+                val b = rawByte.toInt() and 0xFF
+                val hiKey = HookCodecV3.hiNibbleToKey((b ushr 4) and 0x0F)
+                val loKey = HookCodecV3.loNibbleToKey(b and 0x0F)
+                if (hiKey == 0 || loKey == 0) continue
+                if (prevHi != 0 && (hiKey == prevHi || loKey == prevLo)) {
+                    queue(0, 0, KEY_UP_MS, control)
                 }
-                queue(0, key, KEY_DOWN_MS, control)
+                queueChord(hiKey, loKey, KEY_DOWN_MS, control)
+                prevHi = hiKey
+                prevLo = loKey
+            }
+            if (prevHi != 0) {
                 queue(0, 0, KEY_UP_MS, control)
-                prevKey = key
             }
             control?.checkpoint()
             queue(0, HidKeys.KEY_F20, KEY_DOWN_MS, control)
             f20Sent = true
             queue(0, 0, KEY_UP_MS, control)
-            delay(8L)
+            delay(6L)
         } finally {
-            // 急停或异常中断时尽力补发收尾 F20，让电脑端钩子状态机立刻退出帧缓冲而非持续吞键
+            // 急停或异常中断时尽力清键并补发收尾 F20，让电脑端钩子状态机立刻退出帧缓冲而非持续吞键
             if (f19Sent && !f20Sent) {
+                releaseAll()
                 sendRawKeyBestEffort(HidKeys.KEY_F20)
             }
         }
     }
 
-    private suspend fun altHoldKeyLocked(key: Int, prevKey: Int, control: TextOutputControl?): Int {
+    /** GBK 滚键输入单数字位：相邻不同数字单帧直切，同数字连击先释放再按，报告数由 12 降至 ~7.4 */
+    private suspend fun altHoldKeyLocked(key: Int, prevKey: Int, isLast: Boolean, control: TextOutputControl?): Int {
         if (prevKey == key) {
-            // 同键连击（如 GBK 45755 的 "55"）额外拉开间隔防合帧吞键
-            delay(scaled(KEY_UP_MS) + 2L)
+            queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+            delay(2L)
         }
         queue(HidKeys.MOD_LEFTALT, key, KEY_DOWN_MS, control)
-        queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+        if (isLast) {
+            queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
+        }
         return key
     }
 
@@ -499,16 +466,17 @@ class TypingEngine(
         when (sanitizeMode(unicodeMode)) {
             MODE_HOOK -> {
                 val u8 = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8)
-                typeHookChunkLocked(u8, control)
+                typeHookV3FrameLocked(u8, control)
             }
-            else -> { // MODE_GBK：Alt + 小键盘 GBK 十进制机内码
+            else -> { // MODE_GBK：Alt + 小键盘 GBK 十进制机内码（不同位数字滚键）
                 val gbk = gbkValue(cp)
                 val digits = if (gbk != null) gbk.toString() else "0$cp"
                 ensureNumLockOnLocked(control)
                 queue(HidKeys.MOD_LEFTALT, 0, KEY_UP_MS, control)
                 var prevKey = 0
-                for (ch in digits) {
-                    prevKey = altHoldKeyLocked(HidKeys.KP_DIGITS[ch - '0'], prevKey, control)
+                for (i in digits.indices) {
+                    val ch = digits[i]
+                    prevKey = altHoldKeyLocked(HidKeys.KP_DIGITS[ch - '0'], prevKey, i == digits.lastIndex, control)
                 }
                 delay(scaled(ALT_PRE_MS))
                 queue(0, 0, ALT_FINAL_MS, control)

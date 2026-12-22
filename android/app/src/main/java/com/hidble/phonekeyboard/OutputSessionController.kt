@@ -32,14 +32,14 @@ class OutputSessionController(
         const val ASSET_MAC_HOOK_BOOTSTRAP = "pc_scripts/Deploy_Airkey_Hook_Mac.command"
 
         private const val MAX_INSTANT_PASTE_V1_BYTES = ClipboardCodecV2.V1_MAX_BYTES
-        private const val BOARD_BATCH_FAST_CODEPOINTS = 48
-        private const val BOARD_BATCH_FAST_UTF8_BYTES = 180
-        private const val BOARD_BATCH_MID_CODEPOINTS = 24
-        private const val BOARD_BATCH_MID_UTF8_BYTES = 96
+        private const val BOARD_BATCH_FAST_CODEPOINTS = 80
+        private const val BOARD_BATCH_FAST_UTF8_BYTES = 300
+        private const val BOARD_BATCH_MID_CODEPOINTS = 32
+        private const val BOARD_BATCH_MID_UTF8_BYTES = 128
         private const val BOARD_BATCH_SAFE_CODEPOINTS = 12
         private const val BOARD_BATCH_SAFE_UTF8_BYTES = 48
         private val SAFE_DEPLOY_FILENAME_REGEX = Regex("^[A-Za-z0-9._-]+$")
-        private const val WIN_CMD_STAGE_PAUSE_MS = 3200L
+        private const val WIN_CMD_STAGE_PAUSE_MS = 2800L
 
         internal fun isSafeDeployFileName(name: String): Boolean =
             SAFE_DEPLOY_FILENAME_REGEX.matches(name) && !name.contains("..") && name != "."
@@ -60,9 +60,9 @@ class OutputSessionController(
         }
 
         /**
-         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与纯 Base64 载荷，生成空白 cmd 免手敲两阶段指令：
-         * - stage1：12 行短 cmd set + powershell ReadLine() 接收器；
-         * - stage2：纯 Base64 行 + EOF_AK（无临时 Deploy_*.bat 文件，直接落盘 %USERPROFILE%\Downloads 并弹出资源管理器定位）。
+         * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift 小写 Base32 载荷，生成空白 cmd 两阶段极速落盘指令：
+         * - stage1：13 行短 cmd set + PowerShell Base32/Deflate/SHA-256 ReadLine() 接收器（8 档无滚键稳发）；
+         * - stage2：纯小写零 Shift Base32 行 + eof99（10 档 1ms 滚键极速流式发完，免疫 CapsLock，直接落盘「下载」并弹窗定位）。
          */
         internal fun buildWinCmdAutoDeployPlan(
             scriptLines: List<String>,
@@ -72,19 +72,21 @@ class OutputSessionController(
             val hashLine = scriptLines.firstOrNull { it.startsWith("set \"H=") && it.endsWith("\"") } ?: return null
             val sha256 = hashLine.removePrefix("set \"H=").removeSuffix("\"").trim()
             if (sha256.length != 64 || !sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
-            val markerIdx = scriptLines.indexOf("---AKB64---")
+            val markerIdx = scriptLines.indexOf("---AKB32---")
             if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
-            val b64Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
-            if (b64Lines.isEmpty()) return null
-            if (b64Lines.any { it.trim() == "EOF_AK" }) return null
+            val b32Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+            if (b32Lines.isEmpty()) return null
+            if (b32Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
 
             val stage1 = listOf(
                 "set \"D=%USERPROFILE%\\Downloads\"",
                 "set \"O=%D%\\$restoredFileName\"",
                 "set \"H=$sha256\"",
-                "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim() -ne 'EOF_AK'){\$b+=\$x.Trim()};\"",
-                "set \"P=%P%\$ms=New-Object IO.MemoryStream(,[Convert]::FromBase64String(\$b));\"",
-                "set \"P=%P%\$cm=[IO.Compression.CompressionMode]0;\$ds=New-Object IO.Compression.DeflateStream(\$ms,\$cm);\"",
+                "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){\$b+=\$x.Trim().ToLower()};\"",
+                "set \"P=%P%\$m=New-Object System.Collections.Generic.List[byte];\$f=0;\$c=0;foreach(\$k in \$b.ToCharArray()){\$v=[int]\$k;\"",
+                "set \"P=%P%if(\$v -ge 97 -and \$v -le 122){\$v-=97}elseif(\$v -ge 50 -and \$v -le 55){\$v-=24}else{throw 'bad b32'};\"",
+                "set \"P=%P%\$f=((\$f -shl 5) -bor \$v);\$c+=5;if(\$c -ge 8){\$c-=8;\$m.Add([byte]((\$f -shr \$c) -band 255));\$f=\$f -band 255}};\"",
+                "set \"P=%P%\$ms=New-Object IO.MemoryStream(,\$m.ToArray());\$ds=New-Object IO.Compression.DeflateStream(\$ms,[IO.Compression.CompressionMode]0);\"",
                 "set \"P=%P%\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
                 "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
                 "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
@@ -92,26 +94,41 @@ class OutputSessionController(
                 "set \"P=%P%}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
                 "powershell -NoP -Ep Bypass -C \"%P%\""
             )
-            val stage2 = buildList(b64Lines.size + 1) {
-                addAll(b64Lines)
-                add("EOF_AK")
+            val stage2 = buildList(b32Lines.size + 1) {
+                addAll(b32Lines)
+                add("eof99")
             }
             return stage1 to stage2
         }
 
-        internal fun buildMacHeredocAutoDeployLines(
+        /**
+         * 从内置 Deploy_Airkey*_Mac.command 提取 SHA-256 与零 Shift 小写 Base32 载荷，生成空白终端两阶段极速落盘指令：
+         * - stage1：2 行精简内联 python3 Base32/Deflate/SHA-256 Heredoc 接收器（8 档无滚键稳发，直到 eof99 才触盘防权限弹窗中断）；
+         * - stage2：纯小写零 Shift Base32 行 + eof99（10 档 1ms 滚键极速发完，免临时文件，自动赋 +x 并弹出访达定位）。
+         */
+        internal fun buildMacHeredocAutoDeployPlan(
             scriptLines: List<String>,
-            targetFileName: String,
             finalName: String
-        ): List<String>? {
-            if (!isSafeDeployFileName(targetFileName) || !isSafeDeployFileName(finalName)) return null
-            if (scriptLines.any { it.trim() == "EOF_AK" }) return null
-            return buildList(scriptLines.size + 3) {
-                add("d=\"\$HOME/Downloads\"; f=\"\$d/$targetFileName\"; o=\"\$d/$finalName\"")
-                add("mkdir -p \"\$d\" && cat << 'EOF_AK' >| \"\$f\" && bash \"\$f\" --extract-only && rm -f \"\$f\" && open -R \"\$o\"")
-                addAll(scriptLines)
-                add("EOF_AK")
+        ): Pair<List<String>, List<String>>? {
+            if (!isSafeDeployFileName(finalName)) return null
+            val hashLine = scriptLines.firstOrNull { it.startsWith("H=\"") && it.endsWith("\"") } ?: return null
+            val sha256 = hashLine.removePrefix("H=\"").removeSuffix("\"").trim()
+            if (sha256.length != 64 || !sha256.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+            val markerIdx = scriptLines.indexOf("---AKB32---")
+            if (markerIdx < 0 || markerIdx + 1 >= scriptLines.size) return null
+            val b32Lines = scriptLines.subList(markerIdx + 1, scriptLines.size).filter { it.isNotBlank() }
+            if (b32Lines.isEmpty()) return null
+            if (b32Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
+
+            val stage1 = listOf(
+                "d=\"\$HOME/Downloads\"; o=\"\$d/$finalName\"; h=\"$sha256\"",
+                "mkdir -p \"\$d\" && python3 -c 'import base64,hashlib,os,sys,zlib; s=\"\".join(sys.stdin.read().split()).upper(); r=zlib.decompress(base64.b32decode(s+\"=\"*(-len(s)%8)),-15); assert hashlib.sha256(r).hexdigest()==sys.argv[2],\"SHA mismatch\"; open(sys.argv[1],\"wb\").write(r); os.chmod(sys.argv[1],0o755); print(\"[OK]\",sys.argv[1])' \"\$o\" \"\$h\" << 'eof99' && open -R \"\$o\""
+            )
+            val stage2 = buildList(b32Lines.size + 1) {
+                addAll(b32Lines)
+                add("eof99")
             }
+            return stage1 to stage2
         }
     }
 
@@ -623,21 +640,21 @@ class OutputSessionController(
             return false
         }
         // 离线免手敲部署分阶段构造：
-        // - macOS 空白终端：整条 heredoc + 校验解包 + 删临时文件 + 访达定位在单条复合语句中声明，直到 EOF_AK 回车后才触盘；
-        // - Windows 空白 cmd：先发 12 行短 set + powershell ReadLine() 接收器，停顿 3.2s 等老旧电脑拉起 PowerShell 后，
-        //   再仅发送纯 Base64 载荷 + EOF_AK，免临时文件、免记事本卡顿、直接落盘「下载」并弹出资源管理器高亮选中。
+        // - macOS 空白终端：2 行 python3 零 Shift Base32/Deflate Heredoc 接收器（8 档稳发）+ 纯小写 Base32 主体（10 档 1ms 滚键，约 8–12 秒落盘）；
+        // - Windows 空白 cmd：短 cmd set + PowerShell Base32/Deflate 接收器（8 档稳发）+ 2.8s 启动窗 + 纯小写零 Shift Base32 主体（10 档 1ms 滚键，约 14–17 秒落盘）。
         val stage1Lines: List<String>
         val stage2Lines: List<String>
         val stagePauseMs: Long
+        val isAutoTerminalDeploy = option.autoDeployMode != OfflineAutoDeployMode.NONE
         when (option.autoDeployMode) {
             OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
-                val macLines = buildMacHeredocAutoDeployLines(scriptLines, option.targetFileName, finalName)
-                if (macLines == null) {
-                    onToast("离线脚本包含保留结束标记或非法文件名，已中止自动部署", true)
+                val macPlan = buildMacHeredocAutoDeployPlan(scriptLines, finalName)
+                if (macPlan == null) {
+                    onToast("内置 macOS 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
                     return false
                 }
-                stage1Lines = macLines
-                stage2Lines = emptyList()
+                stage1Lines = macPlan.first
+                stage2Lines = macPlan.second
                 stagePauseMs = 0L
             }
             OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
@@ -657,12 +674,13 @@ class OutputSessionController(
             }
         }
         val totalLines = stage1Lines.size + stage2Lines.size
-        val deploySpeed = speedLevel.coerceIn(1, 6)
+        val stage1Speed = if (isAutoTerminalDeploy) speedLevel.coerceIn(1, 8) else speedLevel.coerceIn(1, 6)
+        val stage2Speed = speedLevel.coerceIn(1, 10)
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
-            "开始离线部署脚本：$finalName（共 $totalLines 行，通道 ${if (useBoard) "ESP32" else "手机直连HID"}，安全限速 ${deploySpeed} 档）"
+            "开始离线部署脚本：$finalName（共 $totalLines 行，通道 ${if (useBoard) "ESP32" else "手机直连HID"}，头 ${stage1Speed}档 / 零Shift主体 ${stage2Speed}档）"
         )
 
         val generation = ++outputGeneration
@@ -712,11 +730,11 @@ class OutputSessionController(
                 if (useBoard) {
                     val board = BoardLink.get(app)
                     if (!board.isConnected()) error("开发板连接已断开")
-                    // 离线引导脚本 100% 纯 ASCII：发出首条覆写前即标记需恢复，强制限速 1..6、明文态且关闭实验滚键 KEY_ROLL
+                    // 阶段 1（命令头含复杂标点/Shift）：8 档无滚键稳发，杜绝引号/管道符号错位
                     overrodeTypingPrefs = true
                     board.invalidateConfigSync()
                     board.ensureTypingConfigSynced(
-                        speedLevel = deploySpeed,
+                        speedLevel = stage1Speed,
                         unicodeMode = TypingEngine.MODE_GBK,
                         asciiAltEnabled = false,
                         keyRollingEnabled = false
@@ -727,7 +745,11 @@ class OutputSessionController(
                         lines = stage1Lines,
                         sentOffset = 0,
                         totalLines = totalLines,
-                        control = control
+                        control = control,
+                        maxBatchChars = if (isAutoTerminalDeploy) 420 else 200,
+                        maxLinesPerBatch = 2,
+                        maxInFlight = 1,
+                        interBatchDelayMs = if (isAutoTerminalDeploy) 0L else 60L
                     )
                     if (stage2Lines.isNotEmpty()) {
                         if (stagePauseMs > 0L) {
@@ -739,12 +761,23 @@ class OutputSessionController(
                                 waited += 100L
                             }
                         }
+                        // 阶段 2（100% 零 Shift 小写 Base32）：切至用户满速档（默认 10 档）+ 1ms 滚键 + 450B 2-in-flight 零空等
+                        board.ensureTypingConfigSynced(
+                            speedLevel = stage2Speed,
+                            unicodeMode = TypingEngine.MODE_GBK,
+                            asciiAltEnabled = false,
+                            keyRollingEnabled = true
+                        )
                         sendOfflineLinesChunked(
                             board = board,
                             lines = stage2Lines,
                             sentOffset = stage1Lines.size,
                             totalLines = totalLines,
-                            control = control
+                            control = control,
+                            maxBatchChars = 450,
+                            maxLinesPerBatch = 4,
+                            maxInFlight = 2,
+                            interBatchDelayMs = 0L
                         )
                     }
                 } else {
@@ -753,8 +786,9 @@ class OutputSessionController(
                         lines = stage1Lines,
                         sentOffset = 0,
                         totalLines = totalLines,
-                        speedLevel = deploySpeed,
-                        control = control
+                        speedLevel = stage1Speed,
+                        control = control,
+                        fastMode = isAutoTerminalDeploy
                     )
                     if (stage2Lines.isNotEmpty()) {
                         if (stagePauseMs > 0L) {
@@ -770,8 +804,9 @@ class OutputSessionController(
                             lines = stage2Lines,
                             sentOffset = stage1Lines.size,
                             totalLines = totalLines,
-                            speedLevel = deploySpeed,
-                            control = control
+                            speedLevel = stage2Speed,
+                            control = control,
+                            fastMode = true
                         )
                     }
                 }
@@ -915,40 +950,50 @@ class OutputSessionController(
         sentOffset: Int,
         totalLines: Int,
         speedLevel: Int,
-        control: TextOutputControl
+        control: TextOutputControl,
+        fastMode: Boolean = false
     ) {
         if (lines.isEmpty()) return
-        for ((index, line) in lines.withIndex()) {
+        val batchSize = if (fastMode) 4 else 1
+        var idx = 0
+        while (idx < lines.size) {
             control.checkpoint()
             if (control.cancelled) throw CancellationException("Output stopped")
+            val end = minOf(idx + batchSize, lines.size)
+            val chunk = lines.subList(idx, end).joinToString(separator = "\n", postfix = "\n")
             KeyboardRuntime.typeTextControlledSuspend(
-                text = "$line\n",
+                text = chunk,
                 speed = speedLevel,
                 control = control,
                 unicodeMode = TypingEngine.MODE_GBK
             )
-            control.onProgress?.invoke(sentOffset + index + 1, totalLines)
-            if ((index + 1) % 2 == 0) delay(60L)
+            control.onProgress?.invoke(sentOffset + end, totalLines)
+            idx = end
+            if (!fastMode && idx % 2 == 0) delay(60L)
         }
     }
 
-    /** 离线脚本防卡顿分批发送（每批 ≤ 2 行、单批在途、批间留 60ms 喘息，兼容新旧固件）。 */
+    /** 离线脚本分批发送：空白终端模式走 450B 2-in-flight 零空等；传统记事本模式保持 200B 单批 + 60ms 喘息。 */
     private suspend fun sendOfflineLinesChunked(
         board: BoardBleManager,
         lines: List<String>,
         sentOffset: Int,
         totalLines: Int,
-        control: TextOutputControl
+        control: TextOutputControl,
+        maxBatchChars: Int = 200,
+        maxLinesPerBatch: Int = 2,
+        maxInFlight: Int = 1,
+        interBatchDelayMs: Long = 60L
     ) {
         if (lines.isEmpty()) return
         if (board.supportsTextEscaped()) {
             val commands = mutableListOf<String>()
             val endLines = mutableListOf<Int>()
-            val batchSb = StringBuilder(220)
+            val batchSb = StringBuilder(maxBatchChars + 64)
             var linesInBatch = 0
             for ((index, line) in lines.withIndex()) {
                 val escaped = escapeForTextN(line) + "\\n"
-                if (linesInBatch > 0 && (batchSb.length + escaped.length > 200 || linesInBatch >= 2)) {
+                if (linesInBatch > 0 && (batchSb.length + escaped.length > maxBatchChars || linesInBatch >= maxLinesPerBatch)) {
                     commands += "TEXTN:$batchSb"
                     endLines += sentOffset + index
                     batchSb.setLength(0)
@@ -963,9 +1008,9 @@ class OutputSessionController(
             }
             board.streamCommandsPipelined(
                 commands = commands,
-                maxInFlight = 1,
+                maxInFlight = maxInFlight,
                 timeoutMs = 25_000L,
-                interBatchDelayMs = 60L,
+                interBatchDelayMs = interBatchDelayMs,
                 isPaused = { control.paused },
                 isCancelled = { control.cancelled },
                 onPauseWait = { control.checkpoint() },
@@ -1013,6 +1058,27 @@ class OutputSessionController(
             asciiAltEnabled = asciiAltEnabled,
             keyRollingEnabled = keyRollingEnabled
         )
+
+        // 钩子 V3 极速通道：手机端 Raw Deflate 透明压缩 + 固件 HOOKB:<base64> 双键 16x16 零序和弦直出（千字约 0.7 秒）
+        if (unicodeMode == TypingEngine.MODE_HOOK && board.supportsHookBinary()) {
+            val frames = HookCodecV3.encodeTextToFrames(text)
+            if (frames.isEmpty()) return
+            val total = text.codePointCount(0, text.length)
+            val hookCommands = frames.map { HookCodecV3.buildHookBCommand(it.body) }
+            val hookProgress = frames.map { it.endCodePointCount }
+            board.streamCommandsPipelined(
+                commands = hookCommands,
+                maxInFlight = if (speedLevel >= 4) 2 else 1,
+                timeoutMs = 25_000L,
+                isPaused = { control.paused },
+                isCancelled = { control.cancelled },
+                onPauseWait = { control.checkpoint() },
+                onCommandAck = { completedIdx ->
+                    control.onProgress?.invoke(hookProgress[completedIdx], total)
+                }
+            )
+            return
+        }
 
         val (maxCp, maxBytes) = when {
             speedLevel >= 8 -> BOARD_BATCH_FAST_CODEPOINTS to BOARD_BATCH_FAST_UTF8_BYTES

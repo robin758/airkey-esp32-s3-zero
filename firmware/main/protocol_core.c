@@ -272,6 +272,19 @@ uint8_t airkey_hook_b32_to_usage(uint8_t sym)
     return 0u;
 }
 
+uint8_t airkey_hook_hi_to_usage(uint8_t nibble)
+{
+    if (nibble < 16u) return (uint8_t)(0x04u + nibble); /* Bank H: KEY_A .. KEY_P */
+    return 0u;
+}
+
+uint8_t airkey_hook_lo_to_usage(uint8_t nibble)
+{
+    if (nibble < 10u) return (uint8_t)(0x14u + nibble); /* Bank L[0..9]: KEY_Q .. KEY_Z */
+    if (nibble < 16u) return (uint8_t)(0x1Fu + (nibble - 10u)); /* Bank L[10..15]: '2' .. '7' */
+    return 0u;
+}
+
 int airkey_b64_char_val(char c)
 {
     if (c >= 'A' && c <= 'Z') return c - 'A';

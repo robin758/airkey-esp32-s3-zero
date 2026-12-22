@@ -7,35 +7,37 @@ exit /b 0
 ###AKH###
 $ErrorActionPreference="Stop"
 $cs=@'
-using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.IO;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
+using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
 namespace AKH{
 public static class C{
-public const string A="abcdefghijklmnopqrstuvwxyz234567";
 static readonly UTF8Encoding U=new UTF8Encoding(false,true);
 public static ushort Crc(byte[] d,int o,int l){ushort c=0xFFFF;for(int i=o;i<o+l;i++){c^=(ushort)(d[i]<<8);for(int b=0;b<8;b++)c=(ushort)((c&0x8000)!=0?(c<<1)^0x1021:c<<1);}return c;}
-public static bool Dec(string s,out string t){
-t=null;if(string.IsNullOrEmpty(s)||s.Length>8192)return false;
-List<byte> o=new List<byte>((s.Length*5)/8);int bf=0,bc=0;
-for(int i=0;i<s.Length;i++){char ch=s[i];int v=ch>='a'&&ch<='z'?ch-'a':(ch>='A'&&ch<='Z'?ch-'A':(ch>='2'&&ch<='7'?26+ch-'2':-1));if(v<0)return false;bf=(bf<<5)|v;bc+=5;if(bc>=8){bc-=8;o.Add((byte)((bf>>bc)&255));}}
-if(bc>=5||(bc>0&&(bf&((1<<bc)-1))!=0)||o.Count<3)return false;
-byte[] r=o.ToArray();int n=r.Length-2;
-if(Crc(r,0,n)!=((r[n]<<8)|r[n+1]))return false;
-try{t=U.GetString(r,0,n);return true;}catch{return false;}
+public static byte[] Def(byte[] d){using(MemoryStream ms=new MemoryStream()){using(DeflateStream ds=new DeflateStream(ms,CompressionMode.Compress,true)){ds.Write(d,0,d.Length);}return ms.ToArray();}}
+public static bool Inf(byte[] d,int o,int l,int mx,out byte[] r){
+r=null;if(d==null||l<=0)return false;
+try{using(MemoryStream ms=new MemoryStream(d,o,l,false))using(DeflateStream ds=new DeflateStream(ms,CompressionMode.Decompress))using(MemoryStream os=new MemoryStream()){byte[] bf=new byte[4096];int tot=0,n;while((n=ds.Read(bf,0,bf.Length))>0){tot+=n;if(tot>mx)return false;os.Write(bf,0,n);}r=os.ToArray();return true;}}catch{return false;}
+}
+public static bool Dec(byte[] r,out string t){
+t=null;if(r==null||r.Length<3||r.Length>2048)return false;
+int n=r.Length-2;if(Crc(r,0,n)!=((r[n]<<8)|r[n+1]))return false;
+byte[] pb=r;int po=0,pl=n;
+if(r[0]==0xFE){if(n<2||!Inf(r,1,n-1,65536,out pb))return false;po=0;pl=pb.Length;}
+try{t=U.GetString(pb,po,pl);return true;}catch{return false;}
 }
 }
 public sealed class F{
-volatile bool rx;long ts;readonly StringBuilder b=new StringBuilder(256);
+volatile bool rx;bool bd;long ts;int hi=-1,lo=-1;readonly List<byte> b=new List<byte>(512);
 public bool Rx{get{return rx;}}
 public bool RxAt(long now){if(!rx)return false;long t=Interlocked.Read(ref ts);return t<=0||now-t<=1500;}
-public void R(){rx=false;Interlocked.Exchange(ref ts,0);b.Length=0;}
-public bool K(uint vk,long now,out string p){
+public void R(){rx=false;bd=false;hi=-1;lo=-1;Interlocked.Exchange(ref ts,0);b.Clear();}
+public bool K(uint vk,long now,out byte[] p){
 p=null;long pt=Interlocked.Read(ref ts);if(rx&&pt>0&&now-pt>1500)R();
-if(vk==0x82){b.Length=0;rx=true;Interlocked.Exchange(ref ts,now);return true;}
-if(vk==0x83){if(rx){p=b.ToString();R();}return true;}
+if(vk==0x82){b.Clear();rx=true;bd=false;hi=-1;lo=-1;Interlocked.Exchange(ref ts,now);return true;}
+if(vk==0x83){if(rx){p=(!bd&&hi<0&&lo<0&&b.Count>=3)?b.ToArray():new byte[0];R();}return true;}
 if(!rx)return false;
 if(vk==0x1B){R();return false;}
-char m=vk>=0x41&&vk<=0x5A?(char)('a'+(vk-0x41)):(vk>=0x32&&vk<=0x37?(char)('2'+(vk-0x32)):'\0');
-if(m!='\0'){if(b.Length<8192){b.Append(m);Interlocked.Exchange(ref ts,now);}else R();return true;}
+int sl=vk>=0x41&&vk<=0x5A?(int)(vk-0x41):(vk>=0x32&&vk<=0x37?26+(int)(vk-0x32):-1);
+if(sl>=0){Interlocked.Exchange(ref ts,now);if(!bd){if(sl<16){if(hi>=0)bd=true;else hi=sl;}else{if(lo>=0)bd=true;else lo=sl-16;}if(!bd&&hi>=0&&lo>=0){if(b.Count<2048){b.Add((byte)((hi<<4)|lo));hi=-1;lo=-1;}else bd=true;}}return true;}
 R();return false;
 }
 }
@@ -91,7 +93,7 @@ delegate IntPtr HP(int n,IntPtr w,IntPtr l);
 [DllImport("kernel32.dll",CharSet=CharSet.Auto)]static extern IntPtr GetModuleHandle(string m);
 [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
 readonly NotifyIcon tr;readonly ToolStripMenuItem si,tg,pi;readonly HP hp;readonly F fm=new F();readonly bool[] sw=new bool[256];
-readonly ConcurrentQueue<string> q=new ConcurrentQueue<string>();readonly AutoResetEvent ev=new AutoResetEvent(false);readonly Stopwatch swc=Stopwatch.StartNew();
+readonly ConcurrentQueue<byte[]> q=new ConcurrentQueue<byte[]>();readonly AutoResetEvent ev=new AutoResetEvent(false);readonly Stopwatch swc=Stopwatch.StartNew();
 IntPtr hh=IntPtr.Zero;Thread th;volatile bool en=true,pm=false,st=false;long ok=0,dr=0,lw=-60000,ld=-60000,lt=-5000;
 public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Opacity=0;Width=1;Height=1;
@@ -99,7 +101,7 @@ hp=new HP(Cb);ContextMenuStrip cm=new ContextMenuStrip();
 si=new ToolStripMenuItem("OK:0 Drop:0 [Paced]");
 si.Click+=delegate{long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);Bal("Airkey Hook",(hh==IntPtr.Zero?"FAIL":(en?(pm?"Paste":"Paced"):"PAUSED"))+" | OK:"+o+" Drop:"+d,ToolTipIcon.Info);};
 tg=new ToolStripMenuItem("Hook ON"){Checked=true};
-tg.Click+=delegate{en=!en;if(!en){fm.R();Array.Clear(sw,0,256);string dm;while(q.TryDequeue(out dm)){}ev.Set();}tg.Checked=en;tg.Text=en?"Hook ON":"Hook PAUSED";Rf();};
+tg.Click+=delegate{en=!en;if(!en){fm.R();Array.Clear(sw,0,256);byte[] dm;while(q.TryDequeue(out dm)){}ev.Set();}tg.Checked=en;tg.Text=en?"Hook ON":"Hook PAUSED";Rf();};
 pi=new ToolStripMenuItem("Paste Mode (Ctrl+V)"){Checked=false};
 pi.Click+=delegate{pm=!pm;pi.Checked=pm;Rf();Bal(pm?"Paste Mode ON":"Paced Typing ON",pm?"Coalesced Ctrl+V for long HIS text (restores clipboard).":"Paced keyboard SendInput (no clipboard use).",ToolTipIcon.Info);};
 ToolStripMenuItem rh=new ToolStripMenuItem("Rehook");rh.Click+=delegate{int er;bool r=Hook(out er);Rf();Bal(r?"Rehook OK":"Rehook FAIL",r?"Hook restored.":"Win32="+er,r?ToolTipIcon.Info:ToolTipIcon.Error);};
@@ -163,7 +165,7 @@ bool Hook(out int er){er=0;if(st||IsDisposed)return false;if(hh!=IntPtr.Zero){Un
 void OnSw(object s,SessionSwitchEventArgs e){if((e.Reason==SessionSwitchReason.SessionUnlock||e.Reason==SessionSwitchReason.ConsoleConnect)&&!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(delegate{int er;Hook(out er);Rf();}));}catch{}}
 void OnPw(object s,PowerModeChangedEventArgs e){if(e.Mode==PowerModes.Resume&&!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(delegate{int er;Hook(out er);Rf();}));}catch{}}
 protected override void OnHandleCreated(EventArgs e){
-base.OnHandleCreated(e);string dm;fm.K(0,0,out dm);fm.R();
+base.OnHandleCreated(e);byte[] dm;fm.K(0,0,out dm);fm.R();
 th=new Thread(Run){IsBackground=true};th.SetApartmentState(ApartmentState.STA);th.Start();
 SystemEvents.SessionSwitch+=OnSw;SystemEvents.PowerModeChanged+=OnPw;
 int er;if(!Hook(out er)){Rf();MessageBox.Show("Hook install failed (Win32="+er+")","Airkey Hook",MessageBoxButtons.OK,MessageBoxIcon.Error);}
@@ -179,7 +181,7 @@ if(n>=0&&en){
 KS k=(KS)Marshal.PtrToStructure(l,typeof(KS));
 if((k.fl&0x10)!=0&&k.ex==I.M)return CallNextHookEx(hh,n,w,l);
 int m=w.ToInt32();uint v=k.vk;
-if(m==0x100||m==0x104){string p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(!string.IsNullOrEmpty(p)){if(q.Count<256){q.Enqueue(p);ev.Set();}else Drop();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
+if(m==0x100||m==0x104){byte[] p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(p!=null){if(p.Length>0&&q.Count<256){q.Enqueue(p);ev.Set();}else Drop();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
 else if(m==0x101||m==0x105){if((v<256&&sw[v])||v==0x82||v==0x83){if(v<256)sw[v]=false;return(IntPtr)1;}}
 }
 return CallNextHookEx(hh,n,w,l);
@@ -187,16 +189,16 @@ return CallNextHookEx(hh,n,w,l);
 void Run(){
 bool hb=false,ht=false;string bt=null;uint lq=0;long lp=0;
 while(!st){
-string p;if(!en||!q.TryDequeue(out p)){
-if(!en){string dm;while(q.TryDequeue(out dm)){}}
+byte[] p;if(!en||!q.TryDequeue(out p)){
+if(!en){byte[] dm;while(q.TryDequeue(out dm)){}}
 long nw=swc.ElapsedMilliseconds;
 if(hb&&(!en||!fm.RxAt(nw))&&nw-lp>=260){Rs(ref hb,ref ht,ref bt,lq,6);Up(true);}
 ev.WaitOne(hb?100:250);continue;
 }
 string t;if(!C.Dec(p,out t)){Drop();continue;}
 if(pm){
-StringBuilder sb=new StringBuilder(t);int fc=1;string ex;
-while(en&&!st&&sb.Length<4096&&q.TryDequeue(out ex)){string et;if(C.Dec(ex,out et)){sb.Append(et);fc++;}else Drop();}
+StringBuilder sb=new StringBuilder(t);int fc=1;byte[] ex;
+while(en&&!st&&sb.Length<16384&&q.TryDequeue(out ex)){string et;if(C.Dec(ex,out et)){sb.Append(et);fc++;}else Drop();}
 string ck=sb.ToString();
 if(hb&&GetClipboardSequenceNumber()!=lq){hb=false;ht=false;bt=null;}
 bool sp=hb;

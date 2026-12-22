@@ -32,10 +32,12 @@ volatile uint32_t s_usb_umount_seq = 0;
 volatile bool s_initial_status_pending = false;
 
 volatile uint8_t s_unicode_mode = UNI_MODE_GBK;
-volatile uint8_t s_speed = 5;
+volatile uint8_t s_speed = 10;
 volatile bool s_ascii_alt_in_gbk = (DEFAULT_ASCII_ALT_IN_GBK != 0);
-volatile bool s_key_rolling = false;
+volatile bool s_key_rolling = true;
 uint8_t s_prev_ascii_usage = 0;
+uint8_t s_prev_ascii_mod = 0;
+bool s_ascii_key_held = false;
 
 volatile bool s_num_lock_on = false;
 volatile bool s_num_lock_known = false;
@@ -443,10 +445,14 @@ static void handle_command(char *line)
         s_hid_failed = false;
         s_typing_active = true;
         type_codepoint(cp);
+        flush_ascii_rollover();
         s_typing_active = false;
         if (!s_stop_requested) {
             notify_status(s_hid_failed ? "ERR:HID_NOT_READY" : "OK");
         }
+    } else if (!strcasecmp(cmd, "HOOKB")) {
+        airkey_trim_trailing_spaces(arg);
+        handle_hook_b64(arg);
     } else if (!strcasecmp(cmd, "UMOD")) {
         airkey_trim_trailing_spaces(arg);
         uint32_t mode = 0;
@@ -524,16 +530,16 @@ static void handle_command(char *line)
         notify_status("ERR:PASTE_UNSUPPORTED");
 #endif
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[300];
+        char dbuf[340];
         const char *os_str = host_os_label(s_detected_host_os);
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = false;
         uint8_t p_os = PC_HELPER_OS_UNKNOWN;
         bool p_v2 = false;
         pc_helper_snapshot_ex(&p_on, &p_os, &p_v2);
-        unsigned clip2_kb = (unsigned)(raw_hid_clip_max_wire_bytes() / 1024u);
+        unsigned clip2_kb = (unsigned)((raw_hid_clip_max_wire_bytes() / 1024u) & 0xFFFFu);
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK,CLIP2=%u pv2=%d hv2=%d sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=1 csub=%d/%d phelp=%d/%u os=%s hz=%u caps=TEXTN,HOOK3,HOOKB,CLIP2=%u pv2=%d hv2=%d sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
@@ -545,7 +551,7 @@ static void handle_command(char *line)
                  clip2_kb, (int)s_phone_clip_v2, (int)p_v2, s_serial_str);
 #else
         snprintf(dbuf, sizeof(dbuf),
-                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK sn=%s",
+                 "DBG:mount=%d susp=%d ready=%d hidrdy=%d umod=%u spd=%u nl=%d/%d cl=%d/%d aalt=%d kroll=%d bidir=0 os=%s hz=%u caps=TEXTN,HOOK3,HOOKB sn=%s",
                  (int)tud_mounted(), (int)tud_suspended(), (int)tud_ready(),
                  (int)tud_hid_n_ready(0), (unsigned)s_unicode_mode, (unsigned)s_speed,
                  (int)s_num_lock_known, (int)s_num_lock_on,
@@ -616,7 +622,9 @@ static void data_task(void *arg)
 #endif
             s_typing_active = false;
             s_last_was_alt_combo = false;
+            s_ascii_key_held = false;
             s_prev_ascii_usage = 0;
+            s_prev_ascii_mod = 0;
             hid_send_report_ex(0, NULL, 250u);
             notify_status("OK:STOPPED");
             ESP_LOGI(TAG, "STOP consumed: output interrupted & local line cleared");
@@ -636,7 +644,9 @@ static void data_task(void *arg)
 #endif
             s_typing_active = false;
             s_last_was_alt_combo = false;
+            s_ascii_key_held = false;
             s_prev_ascii_usage = 0;
+            s_prev_ascii_mod = 0;
             bool key_stuck = false;
             if (s_hid_mtx) {
                 xSemaphoreTake(s_hid_mtx, portMAX_DELAY);

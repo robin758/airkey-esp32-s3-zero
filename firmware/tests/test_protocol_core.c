@@ -264,6 +264,31 @@ static void test_clipboard_v2_framing(void)
     assert(ble_v2[8] == 0x01u);
 }
 
+static void test_hook_v3_chord(void)
+{
+    /* Verify Bank H (0..15 -> a..p) and Bank L (0..15 -> q..z,2..7) are 100% disjoint, unique, and valid */
+    uint8_t seen_hi[256] = {0};
+    uint8_t seen_lo[256] = {0};
+    for (uint8_t n = 0; n < 16u; n++) {
+        uint8_t h = airkey_hook_hi_to_usage(n);
+        uint8_t l = airkey_hook_lo_to_usage(n);
+        assert(h >= 0x04u && h <= 0x13u);
+        assert((l >= 0x14u && l <= 0x1Du) || (l >= 0x1Fu && l <= 0x24u));
+        assert(h != l);
+        assert(h != 0x6Eu && h != 0x6Fu && h != 0x29u);
+        assert(l != 0x6Eu && l != 0x6Fu && l != 0x29u);
+        assert(seen_hi[h] == 0u);
+        assert(seen_lo[l] == 0u);
+        seen_hi[h] = 1u;
+        seen_lo[l] = 1u;
+    }
+    for (size_t u = 0; u < 256u; u++) {
+        assert(!(seen_hi[u] && seen_lo[u]));
+    }
+    assert(airkey_hook_hi_to_usage(16u) == 0u);
+    assert(airkey_hook_lo_to_usage(16u) == 0u);
+}
+
 int main(void)
 {
     test_crc16();
@@ -275,6 +300,7 @@ int main(void)
     test_debug_chunking_lossless();
     test_all_24_clinical_fallbacks();
     test_clipboard_v2_framing();
+    test_hook_v3_chord();
     printf("[OK] firmware protocol_core host unit tests passed!\n");
     return 0;
 }

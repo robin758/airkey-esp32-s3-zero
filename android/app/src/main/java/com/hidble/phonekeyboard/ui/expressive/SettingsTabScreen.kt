@@ -962,7 +962,7 @@ private fun SettingsTypingSubPage(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "1000Hz 卡帧同步：默认 8 档极速稳定，5 档稳妥兼容老 HIS，9–10 档极限极速",
+                            "1000Hz 卡帧同步：默认 10 档物理满速（GBK ~92 字/秒、钩子 V3 千字约 0.7 秒），老旧 HIS 可调至 5–7 档",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -1081,8 +1081,8 @@ private fun SettingsTypingSubPage(
                     )
 
                     OrionToggleRow(
-                        title = "实验性：滚键极速输出 (KEY_ROLL)",
-                        subtitle = "默认关闭。相邻不同编码键单帧切换（10档可达 ~75–85 汉字/秒）；老旧 HIS 请关闭",
+                        title = "滚键极速输出 (KEY_ROLL)",
+                        subtitle = "默认开启。GBK 异位数字滚键、零 Shift 离线部署与钩子 V3 双键和弦单帧直切；极老 HIS 偶发漏字时可关闭",
                         checked = keyRollingEnabled,
                         onCheckedChange = onToggleKeyRolling,
                         icon = Icons.Rounded.Speed,
@@ -1543,9 +1543,9 @@ private fun SettingsAppearanceSubPage(
 
 fun formatSpeedBadge(level: Int): String = when {
     level <= 3 -> "${level}档 · 稳妥"
-    level <= 5 -> "${level}档 · 兼容推荐"
+    level <= 5 -> "${level}档 · 老机兼容"
     level <= 7 -> "${level}档 · 高速"
-    level == 8 -> "${level}档 · 极速稳定"
-    level == 9 -> "${level}档 · 超速"
-    else -> "${level}档 · 极限极速"
+    level == 8 -> "${level}档 · 高兼容极速"
+    level == 9 -> "${level}档 · 稳态极速"
+    else -> "${level}档 · 物理满速"
 }
