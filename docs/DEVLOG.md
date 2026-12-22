@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-12-22（续2）｜全栈代码审阅 Batch A+B 加固与单源文档精简（Commits `2b1fec3`..`70a1699` / `v4.15.0`）
+
+- **背景与目标**：
+  - 在 `v4.14.0` 体系化瘦身基础上，对全栈约 5.47 万行代码（ESP32-S3-Zero 固件、Android 核心/AI/UI/单测、PC 单源脚本、WebHID、Deploy-V3 及 CI 工作流）完成行级代码审阅，随即执行 **Batch A（全部 P0/P1 缺陷）+ Batch B（高收益零风险 P2 与精简脚本/精简文档）** 全量修复并统一递增至 **`v4.15.0`（`versionCode 40070`）**。
+- **核心实现变更**：
+  1. **ESP32-S3-Zero 固件（`protocol_core.{h,c}` / `bridge_internal.h` / `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `test_protocol_core.c`）**：
+     - **协议与低 MTU=23 闭环**：新增 `airkey_format_clip2_low_mtu()`（16B `STATUS:CLIP2=<kb>`）解决低 MTU 截断 `CLIP2=128`；缩短超 20B 错误码为 `ERR:BAD_CODEPOINT` / `ERR:NO_PASTE`；低 MTU `notify_paste_state` 统一走节拍化发送；
+     - **键盘、OS 识别与急停**：统一 `is_key_rolling_allowed()`（`s_key_rolling && s_speed >= 5`）消除 1–4 档老 HIS 误滚键；修复钩子 V3 急停因 `s_hid_failed` 跳过 `F20` 强制闭合；忽略 Mac CapsLock-only `{0x02}` LED 误判 OS 并处理 2B Report-ID 前缀；`ensure_num_lock_on()` 增加失败锁存退避；KVM <200ms 瞬断补发 `STATUS:USB=0`；
+     - **并发、功耗与敏感擦除**：`ble_handle_link_down_cleanup()` 统一覆盖 `DISCONNECT` 与 `on_reset()`；`BLE_GAP_EVENT_NOTIFY_TX`、`PASTE_ACK`、`clip_ble_send_packet()` 与 `s_initial_status_pending` 补齐 `s_state_spinlock`；`PING`/`HELPER_HELLO` 不再刷新空闲计时（恢复 2 分钟夜班息灯）；新增 `airkey_secure_zero()` 防优化擦除敏感命令/钩子/Base64 失败/剪贴板缓冲且在回包前清零切 `IDLE`；NVS 延后打字期间写盘；扩增任务栈并加 `_Static_assert(CFG_TUD_HID_EP_BUFSIZE >= 64)`。
+  2. **Android 端（`v4.15.0` / `versionCode 40070`）**：
+     - **P0 传输与状态修复**：`OutputSessionController` 将 V2 超限校验前置至 `outputControl = control` 之前，根治拦截后永久锁死输出；`BoardBleManager.streamCommandsPipelined()` 改为 `first()` 等待完成后再出队，消除超时/异常后流水线错位；`connectGatt()` 纳入 `gattLock` 锁内；GATT 回调校验 `activeOp` 类型与 UUID，STOP ACK 在途期间隔离普通 ACK，避免锁嵌套；
+     - **数据安全、临床 AI 与防串写**：`AiPolishStore` 解密改走只读 Keystore 查询，瞬态异常绝不重建密钥毁密文；`ExternalAiRelay` 收紧 Markdown 引用正则保留行首临床数值（`>38.5℃` / `> 140/90`）；`AiResultParser` 仅在 `depth > 0` 切换引号状态防前言 `3"` 破坏 JSON 解析；`AiHttpTransport` 拒绝非可见 ASCII 的 API Key 并补齐取消传播；`PcClipboardStore` 增写盘代次计数防乱序覆盖；编辑器传递显式 `(patientId, blockId)` 防切患者/切块串写草稿并解除撤销阻断；
+     - **UI、蓝牙与单测**：修复 `AirkeyIcons.ContentPasteGo` 相对坐标越界并开启 `autoMirror`、`Clear` 复用 `Close`；`LiteConnectionActivity` 蓝牙发现广播切 `RECEIVER_EXPORTED`（修 Android 13+）且仅清自有回调；`QuickModeSpeedSheet` 支持滚动并持久化 Win 编码；`TypingEngine` 断连重置 LED 与 `NonCancellable` 补发 `F20`；单测扩充至 **13 组 84 项**（含 70 枚图标全路径视口边界与 5 份 JSON schema 校验）。
+  3. **PC 单源脚本、WebHID、Deploy-V3 与精简文档（`tools/` + `scripts/`）**：
+     - **单源脚本与 WebHID**：Win 剪贴板托盘 Ping 增并发互斥；Win 钩子补回 `VK_PROCESSKEY (0xE5)` 过滤、帧内非和弦杂键吞键至 `F20` 与修饰键忙检；Mac 剪贴板缓存 `_IO`、补 `osascript --`、修饰键未松中止发送、拔线 Ping 异常兜底；Mac 钩子校验 `dc.eof`、吞杂键至 `F20` 并透传系统修饰键；`serve.sh` 仅在 Darwin 探测 `xcode-select`；`clipboard-debug.html` 修正 384 KiB 标题与离线 PING 防护；
+     - **Deploy-V3 瘦身与 CapsLock 免疫**：`gen_android_bootstrap_assets.py` 改用定宽 200 列切片替代 `textwrap.wrap`（消除 Base44 连字符提前折行，4 份资产总行数由 295 → **253 行 / -14%**）；macOS 空白终端接收器升级自动探测 Homebrew/CLT `python3`、去除 `assert`（免疫 `PYTHONOPTIMIZE=2`）并改用大小写不敏感 `eof99`（100% 免疫 CapsLock）；`tools/README.md` 同步精简删除已废止的旧版参数说明。
+  4. **CI 门禁补齐（`.github/workflows/` + `scripts/`）**：
+     - `build-firmware.yml` 恢复 `build.needs: [host-unit-tests]` 强阻断并移除 `ccache` 键中 `${{ github.sha }}` 防缓存淘汰；`build-android.yml` 新增 `unzip -l` 门禁强校验 5 份 `airkey/*.json` 入包；`verify-tools.yml` 新增 WebHID `<script>` 全量语法检查；`bump_version.py --check` 联动资产一致性校验。
+- **CI 踩坑复盘**：
+  - 首轮 CI 检出 Kotlin <2.2 不支持 inline lambda 内 `continue`（`ifBlank { continue }` 改为显式 `if`）、`AiPolishStore.kt` 漏 `import org.json.JSONObject`、C# 5.0 `catch(Exception ex)` 与后续 `var ex` 作用域冲突，以及 `AirkeyIconsTest.kt` 同包多余导入 `OfflineAutoDeployMode`，均已逐一修复并一次通过。
+- **云端 CI 实测数据与产物核验**：
+  - `Build ESP32-S3-Zero Firmware`（Commit `2b1fec3`，Run `51084824288`）：**一次全绿**（`host-unit-tests` **5s** 门禁 + `bidirectional_hid` 1m26s / `keyboard_only` 1m07s），产出 `Airkey-FW-v4.15.0-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `042da9325f2fdce0bbdeea91a9703faf743fb5bf930acda21d5f8bf9188a6352`）与 `Airkey-FW-v4.15.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `d2372179ae5e35fbb2b65b5c419a7c515a60a0b4a965595d53f04911a9fa7bc6`）；
+  - `Build Airkey Android APK`（Commit `70a1699`，Run `51088088492`）：**全绿**（`build-lite-apk` **2m52s** + 并行 `lint-lite` **2m12s**），13 组 84 项 JVM 单测、4 项 `--check` 与 APK 5 份 JSON 门禁全过，产出 `Airkey-Bidirectional-v4.15.0.apk`（`versionCode 40070`，7,046,301 B，单 `classes.dex`，SHA-256 `550a3591b8888698074500da801bd337134b6b37141a08392bc8d10c29522368`）；
+  - `Verify PC Scripts`（Commit `70a1699`，Run `51088982814`）：**三平台全绿**（Ubuntu 跨平台 **7s** + Windows PowerShell 5.1 **17s** + `macos-15` 原生 ctypes **10s**，完整覆盖 WebHID JS 语法、Win C# 5.0 与 `bash`/`zsh` CapsLock + `PYTHONOPTIMIZE=2` 自动落盘）；三端产物已拉回本机 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`（注：`v4.15.0` 三端产物尚未完成真机刷机与装包实测）。
+
+---
+
 ## 2026-12-22（续）｜四维体系化优化：三端统一版本源、单源极简 PC 脚本 + Deploy-V3、全端构建提速与 Android 无损代码瘦身（Commits `2b3f28d`..`63f4326` / `v4.14.0`）
 
 - **背景与目标**：
