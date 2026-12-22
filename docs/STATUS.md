@@ -2,7 +2,7 @@
 
 > 更新日期：2026-12-22  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前开发分支：**`feat/optimize-v4.14`**（基于 `feat/keyboard-speed-v3` 切出，四维体系化优化 `v4.14.0` 已完成并通过三端云端 CI 实测，待真机验收或合入 `main`）  
+> 当前主干分支：**`main`**（Tag **`v4.14.0`**，已 fast-forward 合入 `feat/keyboard-speed-v3` `v4.13.0` 与 `feat/optimize-v4.14` `v4.14.0` 全部改动）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
 > 最近一次云端构建（**四维体系化优化 `v4.14.0` / `versionCode 40069`**，核心代码 Commit `e7470b7` + CI `macos-15` 固化 Commit `63f4326`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
 > - 固件双 Profile + 主机 C99 ASan/UBSan 门禁单测（ESP-IDF `v5.2.2` + `ccache`，Commit `e7470b7`）：Actions Run `51069304385`（**一次全绿**：`host-unit-tests` 7s 并行、命中 `ccache` 后双 Profile 编译打包 **15–18 秒**，产物升级统一版本命名 `Airkey-FW-v4.14.0-zero_4mb-{bidirectional_hid,keyboard_only}-merged.bin` 且 BLE 上报 `STATUS:FW=4.14.0`）
