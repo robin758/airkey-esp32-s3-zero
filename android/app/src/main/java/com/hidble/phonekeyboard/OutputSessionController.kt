@@ -161,7 +161,8 @@ class OutputSessionController(
         val parsed = buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val assetPath = o.optString("assetPath").ifBlank { continue }
+                val assetPath = o.optString("assetPath")
+                if (assetPath.isBlank()) continue
                 val mode = runCatching {
                     OfflineAutoDeployMode.valueOf(o.optString("autoDeployMode"))
                 }.getOrDefault(OfflineAutoDeployMode.NONE)

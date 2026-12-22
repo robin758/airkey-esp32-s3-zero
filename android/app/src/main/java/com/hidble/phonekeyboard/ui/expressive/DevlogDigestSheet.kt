@@ -40,7 +40,8 @@ object AirkeyDevlogDigests {
         buildList(arr.length()) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val date = o.optString("date").ifBlank { continue }
+                val date = o.optString("date")
+                if (date.isBlank()) continue
                 val hl = o.optJSONArray("highlights")?.toStringList().orEmpty()
                 add(DevlogDayDigest(date = date, headline = o.optString("headline"), highlights = hl))
             }

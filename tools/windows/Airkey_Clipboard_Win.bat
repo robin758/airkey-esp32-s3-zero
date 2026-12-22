@@ -175,7 +175,7 @@ readonly NotifyIcon tr;readonly ToolStripMenuItem tg;int busy;volatile bool stop
 public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Size=new Size(0,0);Opacity=0;
 var cm=new ContextMenuStrip();
-var hd=new ToolStripMenuItem("Airkey Sync v"+H.VER+" ("+H.PT+")");hd.Click+=delegate{if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;ThreadPool.QueueUserWorkItem(delegate{try{Tip("Airkey v"+H.VER,H.Ping(),ToolTipIcon.Info);}catch(Exception ex){Tip("Airkey v"+H.VER,ex.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}});};
+var hd=new ToolStripMenuItem("Airkey Sync v"+H.VER+" ("+H.PT+")");hd.Click+=delegate{if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;ThreadPool.QueueUserWorkItem(delegate{try{Tip("Airkey v"+H.VER,H.Ping(),ToolTipIcon.Info);}catch(Exception er){Tip("Airkey v"+H.VER,er.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}});};
 tg=new ToolStripMenuItem("Paste ON"){CheckOnClick=true,Checked=true};tg.CheckedChanged+=delegate{pen=tg.Checked;tg.Text=pen?"Paste ON":"Paste OFF";};
 var sn=new ToolStripMenuItem("Send Clipboard");sn.Click+=delegate{SendNow();};
 var ex=new ToolStripMenuItem("Exit");ex.Click+=delegate{Close();};
