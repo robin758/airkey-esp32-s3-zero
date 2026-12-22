@@ -9,35 +9,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,26 +87,14 @@ fun QuickModeSpeedSheet(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            OrionSheetHeader(
-                title = "快速切换输入参数",
-                subtitle = "即时同步至 ESP32-S3-Zero 并写入 NVS 记忆",
-                icon = AirkeyIcons.Tune,
-                accent = cs.primary
-            )
+    OrionModalSheet(onDismiss = onDismiss, scrollable = false) {
+        OrionSheetHeader(
+            title = "快速切换输入参数",
+            subtitle = "即时同步至 ESP32-S3-Zero 并写入 NVS 记忆",
+            icon = AirkeyIcons.Tune,
+            accent = cs.primary
+        )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -381,7 +358,6 @@ fun QuickModeSpeedSheet(
                     }
                 }
             }
-        }
     }
 }
 
@@ -393,27 +369,14 @@ fun DebugDiagnosticsSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            OrionSheetHeader(
-                title = "ESP32-S3-Zero 硬件诊断",
-                subtitle = "来自固件实时 DEBUG 寄存器回报",
-                icon = AirkeyIcons.BugReport,
-                accent = ExpressiveAccents.Orange
-            )
+    OrionModalSheet(onDismiss = onDismiss) {
+        OrionSheetHeader(
+            title = "ESP32-S3-Zero 硬件诊断",
+            subtitle = "来自固件实时 DEBUG 寄存器回报",
+            icon = AirkeyIcons.BugReport,
+            accent = ExpressiveAccents.Orange
+        )
 
             Column(
                 modifier = Modifier
@@ -458,7 +421,6 @@ fun DebugDiagnosticsSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
     }
 }
 
@@ -473,26 +435,14 @@ fun ClipboardDetailSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            OrionSheetHeader(
-                title = "来自电脑剪贴板",
-                subtitle = "${item.text.length} 字 · ${item.byteCount} 字节",
-                icon = AirkeyIcons.ContentCopy,
-                accent = ExpressiveAccents.Teal
-            )
+    OrionModalSheet(onDismiss = onDismiss, scrollable = false) {
+        OrionSheetHeader(
+            title = "来自电脑剪贴板",
+            subtitle = "${item.text.length} 字 · ${item.byteCount} 字节",
+            icon = AirkeyIcons.ContentCopy,
+            accent = ExpressiveAccents.Teal
+        )
 
             Column(
                 modifier = Modifier
@@ -586,7 +536,6 @@ fun ClipboardDetailSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
     }
 }
 
@@ -600,29 +549,15 @@ fun PhraseEditorSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var value by remember(editingIndex, initialText) { mutableStateOf(initialText) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            OrionSheetHeader(
-                title = if (editingIndex >= 0) "编辑常用语" else "新增常用语",
-                subtitle = "单击胶囊快捷插入输入框，长按随时修改或删除",
-                icon = AirkeyIcons.EditNote,
-                accent = cs.primary
-            )
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true) {
+        OrionSheetHeader(
+            title = if (editingIndex >= 0) "编辑常用语" else "新增常用语",
+            subtitle = "单击胶囊快捷插入输入框，长按随时修改或删除",
+            icon = AirkeyIcons.EditNote,
+            accent = cs.primary
+        )
 
             Column(
                 modifier = Modifier
@@ -665,28 +600,15 @@ fun PhraseEditorSheet(
                     )
                 }
             }
-        }
     }
 }
 
 @Composable
-fun ClearInboxConfirmDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("清空剪贴板收件箱") },
-        text = { Text("确定清空全部已接收的电脑剪贴板历史记录？此操作不可撤销。") },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text("清空", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        }
-    )
-}
+fun ClearInboxConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) = OrionConfirmDialog(
+    title = "清空剪贴板收件箱",
+    message = "确定清空全部已接收的电脑剪贴板历史记录？此操作不可撤销。",
+    confirmLabel = "清空",
+    dangerConfirm = true,
+    onConfirm = onConfirm,
+    onDismiss = onDismiss
+)

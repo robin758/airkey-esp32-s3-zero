@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -40,8 +39,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1287,109 +1284,72 @@ private fun ImmersiveTextEditorCore(
     }
 
     if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("清空当前正文？") },
-            text = { Text("当前已录入 ${textValue.text.length} 字，清空后无法直接恢复，确定要清空吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearConfirm = false
-                    onTextValueChange(TextFieldValue(""))
-                }) {
-                    Text("确认清空", color = cs.error, fontWeight = FontWeight.Bold)
-                }
+        OrionConfirmDialog(
+            title = "清空当前正文？",
+            message = "当前已录入 ${textValue.text.length} 字，清空后无法直接恢复，确定要清空吗？",
+            confirmLabel = "确认清空",
+            dangerConfirm = true,
+            onConfirm = {
+                showClearConfirm = false
+                onTextValueChange(TextFieldValue(""))
             },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("取消")
-                }
-            }
+            onDismiss = { showClearConfirm = false }
         )
     }
 
     if (showCancelAiOnBackDialog) {
-        AlertDialog(
-            onDismissRequest = { showCancelAiOnBackDialog = false },
-            title = { Text("AI 正在处理中") },
-            text = { Text("此时退出编辑页将中止本次 AI 生成。确定要中断并返回吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showCancelAiOnBackDialog = false
-                    onClose()
-                }) {
-                    Text("中断并返回", color = cs.error, fontWeight = FontWeight.Bold)
-                }
+        OrionConfirmDialog(
+            title = "AI 正在处理中",
+            message = "此时退出编辑页将中止本次 AI 生成。确定要中断并返回吗？",
+            confirmLabel = "中断并返回",
+            dismissLabel = "继续等待",
+            dangerConfirm = true,
+            onConfirm = {
+                showCancelAiOnBackDialog = false
+                onClose()
             },
-            dismissButton = {
-                TextButton(onClick = { showCancelAiOnBackDialog = false }) {
-                    Text("继续等待")
-                }
-            }
+            onDismiss = { showCancelAiOnBackDialog = false }
         )
     }
 
     pendingQuickImportText?.let { importContent ->
-        AlertDialog(
-            onDismissRequest = { pendingQuickImportText = null },
-            title = { Text(quickImportLabel ?: "导入内容") },
-            text = {
-                Text("当前信息块已有 ${textValue.text.length} 字，为防误覆盖请选择导入方式：")
+        OrionConfirmDialog(
+            title = quickImportLabel ?: "导入内容",
+            message = "当前信息块已有 ${textValue.text.length} 字，为防误覆盖请选择导入方式：",
+            confirmLabel = "追加到末尾",
+            onConfirm = {
+                pendingQuickImportText = null
+                val merged = "${textValue.text.trimEnd()}\n\n$importContent"
+                onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingQuickImportText = null
-                    val merged = "${textValue.text.trimEnd()}\n\n$importContent"
-                    onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
-                }) {
-                    Text("追加到末尾", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { pendingQuickImportText = null }) {
-                        Text("取消")
-                    }
-                    TextButton(onClick = {
-                        pendingQuickImportText = null
-                        onTextValueChange(TextFieldValue(importContent, TextRange(importContent.length)))
-                    }) {
-                        Text("覆盖当前正文", color = cs.error, fontWeight = FontWeight.Bold)
-                    }
-                }
+            onDismiss = { pendingQuickImportText = null },
+            secondaryLabel = "覆盖当前正文",
+            secondaryDanger = true,
+            onSecondary = {
+                pendingQuickImportText = null
+                onTextValueChange(TextFieldValue(importContent, TextRange(importContent.length)))
             }
         )
     }
 
     pendingLongPressPasteClip?.let { clip ->
-        AlertDialog(
-            onDismissRequest = { pendingLongPressPasteClip = null },
-            title = { Text("当前信息块已有正文") },
-            text = {
-                Text("检测到当前已录入 ${textValue.text.length} 字，为防误清空病历草稿，请选择长按粘贴后的操作：")
+        OrionConfirmDialog(
+            title = "当前信息块已有正文",
+            message = "检测到当前已录入 ${textValue.text.length} 字，为防误清空病历草稿，请选择长按粘贴后的操作：",
+            confirmLabel = "追加并发送粘贴内容",
+            onConfirm = {
+                pendingLongPressPasteClip = null
+                val merged = "${textValue.text.trimEnd()}\n$clip"
+                onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
+                onSendText(clip)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingLongPressPasteClip = null
-                    val merged = "${textValue.text.trimEnd()}\n$clip"
-                    onTextValueChange(TextFieldValue(merged, TextRange(merged.length)))
-                    onSendText(clip)
-                }) {
-                    Text("追加并发送粘贴内容", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { pendingLongPressPasteClip = null }) {
-                        Text("取消")
-                    }
-                    TextButton(onClick = {
-                        pendingLongPressPasteClip = null
-                        onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
-                        onSendText(clip)
-                    }) {
-                        Text("覆盖并发送", color = cs.error, fontWeight = FontWeight.Bold)
-                    }
-                }
+            onDismiss = { pendingLongPressPasteClip = null },
+            secondaryLabel = "覆盖并发送",
+            secondaryDanger = true,
+            onSecondary = {
+                pendingLongPressPasteClip = null
+                onTextValueChange(TextFieldValue(clip, TextRange(clip.length)))
+                onSendText(clip)
             }
         )
     }

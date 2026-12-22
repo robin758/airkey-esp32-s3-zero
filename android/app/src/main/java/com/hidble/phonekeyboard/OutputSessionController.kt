@@ -154,76 +154,22 @@ class OutputSessionController(
     private var activeOutputIsOfflineDeploy = false
 
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
-        val winSub = describeAssetStats(context, ASSET_WIN_BOOTSTRAP, "约 7.5 KB · 89 行")
-        val macSub = describeAssetStats(context, ASSET_MAC_BOOTSTRAP, "约 6.9 KB · 80 行")
-        val winHookSub = describeAssetStats(context, ASSET_WIN_HOOK_BOOTSTRAP, "约 5.0 KB · 62 行")
-        val macHookSub = describeAssetStats(context, ASSET_MAC_HOOK_BOOTSTRAP, "约 4.9 KB · 60 行")
-        return listOf(
+        val arr = ResourceJsonLoader.loadArray("offline_scripts.json")
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val assetPath = o.getString("assetPath")
+            val stats = describeAssetStats(context, assetPath, o.getString("fallbackStats"))
             OfflineScriptOption(
-                id = "win",
-                title = "Windows 双向剪贴板助手（极简离线版）",
-                subtitle = "$winSub · 空白 cmd 免手敲，自动存到「下载」",
-                assetPath = ASSET_WIN_BOOTSTRAP,
-                targetFileName = "Deploy_Airkey_Win.bat",
-                autoDeployMode = OfflineAutoDeployMode.WIN_CMD_DOWNLOADS,
-                restoredFileName = "Airkey_Clipboard_Win.bat",
-                steps = listOf(
-                    "确认开发板已插稳 Windows 电脑 USB 口（双向固件），并将电脑输入法切换为【纯英文状态】（右下角显示「英」或「ENG」）；",
-                    "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲 copy con、Ctrl+Z 或新建记事本改后缀）；",
-                    "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下黑框激活光标（不要拖拽选中文字），随后放开鼠标键盘坐等完成；",
-                    "传输前半段会自动停顿约 3 秒等待老旧电脑拉起 PowerShell，属正常现象；完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Clipboard_Win.bat，同时弹出资源管理器高亮选中；",
-                    "直接双击 Airkey_Clipboard_Win.bat 静默驻留右下角托盘：手机发字自动 0.2s 瞬发粘贴（免编码），电脑选中文字按 Ctrl+Alt+C 即可秒传回手机！"
-                )
-            ),
-            OfflineScriptOption(
-                id = "mac",
-                title = "macOS 双向剪贴板助手（极简离线版）",
-                subtitle = "$macSub · 空白终端免手敲，内置 Ctrl+Opt+C 全局回传",
-                assetPath = ASSET_MAC_BOOTSTRAP,
-                targetFileName = "Deploy_Airkey_Mac.command",
-                autoDeployMode = OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS,
-                restoredFileName = "Airkey_Clipboard_Mac.command",
-                steps = listOf(
-                    "确认开发板已插稳 Mac USB 口（双向固件），并将 Mac 输入法切换为【英文 ABC】（屏幕右上角菜单栏显示「ABC」或「U.S.」）；",
-                    "按 Cmd + 空格 打开聚焦搜索，输入「终端」或 Terminal 并回车，打开一个空白终端窗口（什么命令都不用自己敲）；",
-                    "点下方「3秒后开始输出」，趁 3 秒倒计时用鼠标单击一下空白终端窗口让光标落进去，随后放开鼠标键盘坐等自动输入完成；",
-                    "传输结束瞬间会自动校验 SHA-256、在「下载」文件夹生成 Airkey_Clipboard_Mac.command、清理临时文件并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点「好」即可，不会丢字）；",
-                    "在访达中双击 Airkey_Clipboard_Mac.command 启动（终端显示 [ONLINE] 即就绪，最小化不影响）：手机发字自动瞬发粘贴，Mac 任意软件按 Control + Option + C 即可秒传回手机（免权模式先 Cmd+C 再按 Control+Option+C；若给终端勾选一次「隐私与安全性 → 辅助功能」还可选中一键直传）。"
-                )
-            ),
-            OfflineScriptOption(
-                id = "win_hook",
-                title = "Windows 纯键盘翻译钩子（极简离线版）",
-                subtitle = "$winHookSub · 空白 cmd 免手敲，免管理员抗 UTF-8",
-                assetPath = ASSET_WIN_HOOK_BOOTSTRAP,
-                targetFileName = "Deploy_Airkey_Hook_Win.bat",
-                autoDeployMode = OfflineAutoDeployMode.WIN_CMD_DOWNLOADS,
-                restoredFileName = "Airkey_Hook_Win.bat",
-                steps = listOf(
-                    "适用场景：Windows 开了 Beta UTF-8 导致 GBK 打字变问号，或使用纯单向键盘固件/手机直连蓝牙 HID 时防快捷键误触；先将电脑切换为【纯英文输入法】；",
-                    "在电脑按 Win + R 打开「运行」，输入 cmd 后回车，打开一个空白黑色命令提示符窗口（全程无需手敲命令或改文件后缀）；",
-                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下黑框激活光标，随后放开鼠标键盘等待自动完成（中途自动停顿约 3 秒等 PowerShell 启动，属正常现象）；",
-                    "完成后自动校验 SHA-256 并在「下载」文件夹生成 Airkey_Hook_Win.bat，同时弹出资源管理器高亮选中；",
-                    "双击 Airkey_Hook_Win.bat 启动（免管理员权限，静默驻留右下角托盘；右键可切换「平滑逐字 / 粘贴加速 (Ctrl+V)」并查看 OK/丢帧），并将手机编码模式切为「通用 · 钩子翻译」，之后无论 GBK/UTF-8 或中英文输入法都可直接零误触打字！"
-                )
-            ),
-            OfflineScriptOption(
-                id = "mac_hook",
-                title = "macOS 纯键盘翻译钩子（极简离线版）",
-                subtitle = "$macHookSub · 空白终端免手敲，免切 Mac 输入法",
-                assetPath = ASSET_MAC_HOOK_BOOTSTRAP,
-                targetFileName = "Deploy_Airkey_Hook_Mac.command",
-                autoDeployMode = OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS,
-                restoredFileName = "Airkey_Hook_Mac.command",
-                steps = listOf(
-                    "适用场景：使用纯单向键盘固件、手机直连蓝牙 HID，或不开双向剪贴板助手时在 Mac 免切输入法直接打中文；先将 Mac 切换为【英文 ABC】输入法；",
-                    "按 Cmd + 空格 搜「终端」或 Terminal 回车，打开一个空白终端窗口（什么命令都不用自己敲）；",
-                    "点下方「3秒后开始输出」，趁 3 秒倒计时单击一下空白终端窗口让光标落进去，随后放开鼠标键盘等待自动输入完成；",
-                    "传输结束会自动校验 SHA-256、在「下载」文件夹生成 Airkey_Hook_Mac.command、删临时文件并弹出访达定位（首次若弹窗询问访问「下载」文件夹点「好」即可）；",
-                    "双击 Airkey_Hook_Mac.command 启动，首次按提示前往「系统设置 → 隐私与安全性 → 辅助功能」勾选当前终端 App（勾选后自动开始监听），手机切为「通用 · 钩子翻译」即可保持日常简体拼音直接打中文！"
-                )
+                id = o.getString("id"),
+                title = o.getString("title"),
+                subtitle = stats + o.getString("subtitleSuffix"),
+                assetPath = assetPath,
+                targetFileName = o.getString("targetFileName"),
+                autoDeployMode = OfflineAutoDeployMode.valueOf(o.getString("autoDeployMode")),
+                restoredFileName = o.optString("restoredFileName").ifBlank { null },
+                steps = with(ResourceJsonLoader) { o.getJSONArray("steps").toStringList() }
             )
-        )
+        }
     }
 
     fun readAssetAscii(context: Context, assetPath: String): String? = runCatching {

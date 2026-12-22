@@ -1,14 +1,8 @@
 package com.hidble.phonekeyboard.ui.expressive
 
 import android.content.Context
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.text.font.FontWeight
 import com.hidble.phonekeyboard.BlockTitleMode
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.DangerAction
@@ -652,64 +646,52 @@ fun LiteWorkspaceDialogsHost(
 
     vm.pendingAiFillConfirm?.let { req ->
         when (req) {
-            is PendingAiFillConfirm.GroupSingleBlockGenerate -> {
-                AlertDialog(
-                    onDismissRequest = { vm.pendingAiFillConfirm = null },
-                    title = { Text("「${req.group.title}」已有手改正文") },
-                    text = {
-                        Text("当前已录入 ${req.targetBlock.content.length} 字，为防误覆盖，是否依据最新病历重新生成并替换？（支持一键撤销还原）")
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            vm.pendingAiFillConfirm = null
-                            vm.executeGroupSingleBlockAiGenerate(
-                                context,
-                                req.patientId,
-                                req.deptDiseaseLabel,
-                                req.group,
-                                req.targetBlock,
-                                forceExternalPicker = req.forceExternalPicker
-                            )
-                        }) {
-                            Text("覆盖重生成", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
-                            Text("取消")
-                        }
-                    }
-                )
-            }
+            is PendingAiFillConfirm.GroupSingleBlockGenerate -> OrionConfirmDialog(
+                title = "「${req.group.title}」已有手改正文",
+                message = "当前已录入 ${req.targetBlock.content.length} 字，为防误覆盖，是否依据最新病历重新生成并替换？（支持一键撤销还原）",
+                confirmLabel = "覆盖重生成",
+                dangerConfirm = true,
+                onConfirm = {
+                    vm.pendingAiFillConfirm = null
+                    vm.executeGroupSingleBlockAiGenerate(
+                        context, req.patientId, req.deptDiseaseLabel, req.group, req.targetBlock,
+                        forceExternalPicker = req.forceExternalPicker
+                    )
+                },
+                onDismiss = { vm.pendingAiFillConfirm = null }
+            )
 
-            is PendingAiFillConfirm.BlockConflict -> {
-                AlertDialog(
-                    onDismissRequest = { vm.pendingAiFillConfirm = null },
-                    title = { Text("「${req.blockTitle}」期间已被手改") },
-                    text = {
-                        Text("AI 处理期间检测到您修改了该分块（当前 ${req.manualContent.length} 字，AI 结果 ${req.aiResult.length} 字）。为防止丢失手改，请选择保留手改或采用 AI 结果（采用后仍可一键撤销）。")
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            vm.pendingAiFillConfirm = null
-                            vm.applyConflictAiBlockResult(context, req)
-                        }) {
-                            Text("采用 AI 结果", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = {
-                            vm.pendingAiFillConfirm = null
-                            onShowToast("已保留您的手改内容", false)
-                        }) {
-                            Text("保留手改")
-                        }
-                    }
-                )
-            }
+            is PendingAiFillConfirm.BlockConflict -> OrionConfirmDialog(
+                title = "「${req.blockTitle}」期间已被手改",
+                message = "AI 处理期间检测到您修改了该分块（当前 ${req.manualContent.length} 字，AI 结果 ${req.aiResult.length} 字）。为防止丢失手改，请选择保留手改或采用 AI 结果（采用后仍可一键撤销）。",
+                confirmLabel = "采用 AI 结果",
+                dismissLabel = "保留手改",
+                onConfirm = {
+                    vm.pendingAiFillConfirm = null
+                    vm.applyConflictAiBlockResult(context, req)
+                },
+                onDismiss = {
+                    vm.pendingAiFillConfirm = null
+                    onShowToast("已保留您的手改内容", false)
+                }
+            )
 
             is PendingAiFillConfirm.AdmissionParse,
             is PendingAiFillConfirm.FirstCourseGenerate -> {
+                fun runBatch(overwrite: Boolean) {
+                    vm.pendingAiFillConfirm = null
+                    when (req) {
+                        is PendingAiFillConfirm.AdmissionParse -> vm.executeAdmissionAiParse(
+                            context, req.patientId, req.deptDiseaseLabel, req.rawCapture, req.templates,
+                            overwriteExisting = overwrite, forceExternalPicker = req.forceExternalPicker
+                        )
+                        is PendingAiFillConfirm.FirstCourseGenerate -> vm.executeFirstCourseAiGenerate(
+                            context, req.patientId, req.deptDiseaseLabel, req.group, req.admissionSummary,
+                            overwriteExisting = overwrite, forceExternalPicker = req.forceExternalPicker
+                        )
+                        else -> Unit
+                    }
+                }
                 val (titleText, bodyText) = when (req) {
                     is PendingAiFillConfirm.AdmissionParse ->
                         "已有 ${req.filledCount} 个入院分块包含正文" to
@@ -719,75 +701,15 @@ fun LiteWorkspaceDialogsHost(
                             "可选择「仅填空白块」保护已有文字，或「覆盖全部重填」（优先对齐入院初步诊断、不改诊疗计划，支持增量一键撤销）。"
                     else -> "" to ""
                 }
-                AlertDialog(
-                    onDismissRequest = { vm.pendingAiFillConfirm = null },
-                    title = { Text(titleText) },
-                    text = { Text(bodyText) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            vm.pendingAiFillConfirm = null
-                            when (req) {
-                                is PendingAiFillConfirm.AdmissionParse ->
-                                    vm.executeAdmissionAiParse(
-                                        context,
-                                        req.patientId,
-                                        req.deptDiseaseLabel,
-                                        req.rawCapture,
-                                        req.templates,
-                                        overwriteExisting = false,
-                                        forceExternalPicker = req.forceExternalPicker
-                                    )
-                                is PendingAiFillConfirm.FirstCourseGenerate ->
-                                    vm.executeFirstCourseAiGenerate(
-                                        context,
-                                        req.patientId,
-                                        req.deptDiseaseLabel,
-                                        req.group,
-                                        req.admissionSummary,
-                                        overwriteExisting = false,
-                                        forceExternalPicker = req.forceExternalPicker
-                                    )
-                                else -> Unit
-                            }
-                        }) {
-                            Text("仅填空白块", fontWeight = FontWeight.Bold)
-                        }
-                    },
-                    dismissButton = {
-                        Row {
-                            TextButton(onClick = { vm.pendingAiFillConfirm = null }) {
-                                Text("取消")
-                            }
-                            TextButton(onClick = {
-                                vm.pendingAiFillConfirm = null
-                                when (req) {
-                                    is PendingAiFillConfirm.AdmissionParse ->
-                                        vm.executeAdmissionAiParse(
-                                            context,
-                                            req.patientId,
-                                            req.deptDiseaseLabel,
-                                            req.rawCapture,
-                                            req.templates,
-                                            overwriteExisting = true,
-                                            forceExternalPicker = req.forceExternalPicker
-                                        )
-                                    is PendingAiFillConfirm.FirstCourseGenerate ->
-                                        vm.executeFirstCourseAiGenerate(
-                                            context,
-                                            req.patientId,
-                                            req.deptDiseaseLabel,
-                                            req.group,
-                                            req.admissionSummary,
-                                            overwriteExisting = true,
-                                            forceExternalPicker = req.forceExternalPicker
-                                        )
-                                    else -> Unit
-                                }
-                            }) {
-                                Text("覆盖重填", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
+                OrionConfirmDialog(
+                    title = titleText,
+                    message = bodyText,
+                    confirmLabel = "仅填空白块",
+                    onConfirm = { runBatch(false) },
+                    onDismiss = { vm.pendingAiFillConfirm = null },
+                    secondaryLabel = "覆盖重填",
+                    secondaryDanger = true,
+                    onSecondary = { runBatch(true) }
                 )
             }
         }
@@ -796,36 +718,18 @@ fun LiteWorkspaceDialogsHost(
     vm.pendingTemplateImportPreview?.let { preview ->
         val conflictList = preview.conflictingDeptNames.take(4).joinToString("、") +
             if (preview.conflictingDeptNames.size > 4) " 等 ${preview.conflictingDeptNames.size} 个科室" else ""
-        AlertDialog(
-            onDismissRequest = { vm.pendingTemplateImportPreview = null },
-            title = { Text("导入模板与现有科室冲突") },
-            text = {
-                Text("待导入的 ${preview.departments.size} 个科室中，以下科室已存在：$conflictList。\n请选择「另存为副本」保留现有模板，或「覆盖同名科室」。")
+        OrionConfirmDialog(
+            title = "导入模板与现有科室冲突",
+            message = "待导入的 ${preview.departments.size} 个科室中，以下科室已存在：$conflictList。\n请选择「另存为副本」保留现有模板，或「覆盖同名科室」。",
+            confirmLabel = "另存为副本",
+            onConfirm = {
+                vm.confirmTemplateImport(context, com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.COPY_AS_NEW)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.confirmTemplateImport(
-                        context,
-                        com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.COPY_AS_NEW
-                    )
-                }) {
-                    Text("另存为副本", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { vm.pendingTemplateImportPreview = null }) {
-                        Text("取消")
-                    }
-                    TextButton(onClick = {
-                        vm.confirmTemplateImport(
-                            context,
-                            com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE
-                        )
-                    }) {
-                        Text("覆盖同名", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                    }
-                }
+            onDismiss = { vm.pendingTemplateImportPreview = null },
+            secondaryLabel = "覆盖同名",
+            secondaryDanger = true,
+            onSecondary = {
+                vm.confirmTemplateImport(context, com.hidble.phonekeyboard.clinical.TemplateImportConflictPolicy.OVERWRITE)
             }
         )
     }
@@ -906,7 +810,7 @@ fun LiteWorkspaceDialogsHost(
             val raw = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName
             }.getOrNull().orEmpty()
-            if (raw.isBlank()) "v4.10.1" else "v${raw.substringBefore('-')}"
+            if (raw.isBlank()) "v4.14.0" else "v${raw.substringBefore('-')}"
         }
         DevlogDigestSheet(
             appVersionLabel = versionLabel,
@@ -915,26 +819,18 @@ fun LiteWorkspaceDialogsHost(
     }
 
     if (vm.showStopOutputBackDialog) {
-        AlertDialog(
-            onDismissRequest = { vm.showStopOutputBackDialog = false },
-            title = { Text("正在向电脑输入中") },
-            text = {
-                Text("当前已输入 ${outputProgress.sent}/${outputProgress.total} ${outputProgress.unitLabel}，退出应用会中止传输。确定急停并退出？")
+        OrionConfirmDialog(
+            title = "正在向电脑输入中",
+            message = "当前已输入 ${outputProgress.sent}/${outputProgress.total} ${outputProgress.unitLabel}，退出应用会中止传输。确定急停并退出？",
+            confirmLabel = "急停并退出",
+            dismissLabel = "继续输入",
+            dangerConfirm = true,
+            onConfirm = {
+                vm.showStopOutputBackDialog = false
+                vm.outputController.stopOutput("已急停并退出")
+                onFinishActivity()
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.showStopOutputBackDialog = false
-                    vm.outputController.stopOutput("已急停并退出")
-                    onFinishActivity()
-                }) {
-                    Text("急停并退出", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { vm.showStopOutputBackDialog = false }) {
-                    Text("继续输入")
-                }
-            }
+            onDismiss = { vm.showStopOutputBackDialog = false }
         )
     }
 }

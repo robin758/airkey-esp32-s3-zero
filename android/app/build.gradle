@@ -40,7 +40,7 @@ android {
             if (hasReleaseSigning) {
                 signingConfig signingConfigs.release
             }
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
         lite {
             initWith release
@@ -48,7 +48,7 @@ android {
             minifyEnabled true
             shrinkResources true
             signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             resValue "bool", "lite_edition", "true"
         }
     }

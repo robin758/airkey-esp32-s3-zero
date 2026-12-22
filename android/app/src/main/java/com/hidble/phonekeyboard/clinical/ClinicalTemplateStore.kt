@@ -2,7 +2,6 @@ package com.hidble.phonekeyboard.clinical
 
 import android.content.Context
 import android.util.Log
-import androidx.core.util.AtomicFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -944,8 +943,7 @@ object ClinicalTemplateStore {
     private fun loadFromDiskLocked(context: Context): DiskLoadResult? {
         val file = File(context.filesDir, FILE_NAME)
         return try {
-            // 直接经 AtomicFile.readFully() 读取，保留其内置 .bak 备份自动恢复能力
-            val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            val raw = com.hidble.phonekeyboard.AtomicTextFileIo.readUtf8(file)
             val (ver, parsed) = parseDepartmentsWithVersionStrict(raw)
             _loadError.value = null
             DiskLoadResult(schemaVersion = ver, departments = parsed, fileAbsent = false)
@@ -954,31 +952,13 @@ object ClinicalTemplateStore {
             DiskLoadResult(schemaVersion = CURRENT_SCHEMA_VERSION, departments = emptyList(), fileAbsent = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load template tree, backing up corrupt file", e)
-            val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
-            val bakFile = File(context.filesDir, "$FILE_NAME.bak")
-            val source = when {
-                file.exists() -> file
-                bakFile.exists() -> bakFile
-                else -> null
-            }
-            val backedUp = source != null && runCatching { source.copyTo(backup, overwrite = true); true }.getOrDefault(false)
-            pruneOldCorruptBackups(context.filesDir)
-            _loadError.value = if (backedUp) {
+            val backup = com.hidble.phonekeyboard.AtomicTextFileIo.backupCorruptFile(context.filesDir, FILE_NAME, MAX_CORRUPT_BACKUPS)
+            _loadError.value = if (backup != null) {
                 "模板库文件读取异常，已自动备份原文件至 ${backup.name}"
             } else {
                 "模板库文件读取异常（原始文件备份失败）"
             }
             null
-        }
-    }
-
-    private fun pruneOldCorruptBackups(dir: File) {
-        runCatching {
-            val prefix = "$FILE_NAME.corrupt."
-            val backups = dir.listFiles { _, name ->
-                name.startsWith(prefix) && name.endsWith(".bak")
-            }?.sortedByDescending { it.lastModified() }.orEmpty()
-            backups.drop(MAX_CORRUPT_BACKUPS).forEach { runCatching { it.delete() } }
         }
     }
 
@@ -990,16 +970,10 @@ object ClinicalTemplateStore {
             val latest = synchronized(lock) { writeGeneration }
             if (gen < latest) return@execute
             runCatching {
-                val atomic = AtomicFile(File(app.filesDir, FILE_NAME))
-                val payload = serializeEnvelope(snapshot).toString().toByteArray(Charsets.UTF_8)
-                val out = atomic.startWrite()
-                try {
-                    out.write(payload)
-                    atomic.finishWrite(out)
-                } catch (e: Exception) {
-                    atomic.failWrite(out)
-                    throw e
-                }
+                com.hidble.phonekeyboard.AtomicTextFileIo.writeUtf8(
+                    File(app.filesDir, FILE_NAME),
+                    serializeEnvelope(snapshot).toString()
+                )
             }.onFailure {
                 Log.e(TAG, "Failed to save template tree", it)
             }

@@ -32,22 +32,15 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1121,7 +1114,6 @@ fun BlockTitleSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(initialTitle, isRename) { mutableStateOf(initialTitle) }
     var stage by remember(initialStage, isRename) { mutableStateOf(initialStage) }
     val isCourseAdd = !isRename && !lockedToCourseTitle.isNullOrBlank()
@@ -1134,20 +1126,7 @@ fun BlockTitleSheet(
         else -> PatientNotesStore.SUGGESTED_BLOCK_TITLES
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true) {
             OrionSheetHeader(
                 title = when {
                     isRename -> "修改信息块标题与阶段"
@@ -1244,7 +1223,6 @@ fun BlockTitleSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
     }
 }
 
@@ -1262,7 +1240,6 @@ fun PatientMetaSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var bedNumber by remember(editingPatient?.id, suggestedBed) {
         mutableStateOf(editingPatient?.bedNumber ?: suggestedBed)
     }
@@ -1286,20 +1263,7 @@ fun PatientMetaSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true, bottomPadding = 26.dp) {
             OrionSheetHeader(
                 title = if (editingPatient == null) "新建患者档案" else "编辑患者信息",
                 subtitle = "默认自动生成床号与代号，均可自由修改；为护隐私请勿填写真实姓名",
@@ -1423,7 +1387,6 @@ fun PatientMetaSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
     }
 }
 
@@ -1439,20 +1402,8 @@ fun QuickPatientSwitcherSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    OrionModalSheet(onDismiss = onDismiss, scrollable = false) {
             OrionSheetHeader(
                 title = "切换当前患者",
                 subtitle = "每位患者独立保存各病历分块，点击右侧图标可编辑床号、科室与疾病谱",
@@ -1535,7 +1486,6 @@ fun QuickPatientSwitcherSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-        }
     }
 }
 
@@ -1546,18 +1496,11 @@ fun ConfirmDangerDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { Text(message) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(confirmLabel, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
+) = OrionConfirmDialog(
+    title = title,
+    message = message,
+    confirmLabel = confirmLabel,
+    dangerConfirm = true,
+    onConfirm = onConfirm,
+    onDismiss = onDismiss
+)

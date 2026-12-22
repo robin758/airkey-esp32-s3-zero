@@ -11,8 +11,6 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /** AI 运行方式：应用内 API 直连 vs 手机外部 AI App 接力 */
 enum class AiExecutionMode(
@@ -416,9 +414,7 @@ object ExternalAiRelayPersistence {
     private const val FILE_NAME = "airkey_pending_relay_v1.json"
     private val lock = Any()
     private var writeGeneration = 0L
-    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "airkey-relay-io").apply { isDaemon = false }
-    }
+    private val ioExecutor = com.hidble.phonekeyboard.AtomicTextFileIo.newSingleIoExecutor("airkey-relay-io")
 
     fun save(context: Context, relay: PendingExternalAiRelay) {
         val app = context.applicationContext
@@ -426,17 +422,7 @@ object ExternalAiRelayPersistence {
         val gen = synchronized(lock) { ++writeGeneration }
         ioExecutor.execute {
             if (synchronized(lock) { gen < writeGeneration }) return@execute
-            runCatching {
-                val atomic = AtomicFile(File(app.filesDir, FILE_NAME))
-                val out = atomic.startWrite()
-                try {
-                    out.write(json.toByteArray(Charsets.UTF_8))
-                    atomic.finishWrite(out)
-                } catch (e: Exception) {
-                    atomic.failWrite(out)
-                    throw e
-                }
-            }
+            runCatching { com.hidble.phonekeyboard.AtomicTextFileIo.writeUtf8(File(app.filesDir, FILE_NAME), json) }
         }
     }
 
@@ -445,24 +431,18 @@ object ExternalAiRelayPersistence {
         val gen = synchronized(lock) { ++writeGeneration }
         ioExecutor.execute {
             if (synchronized(lock) { gen < writeGeneration }) return@execute
-            runCatching {
-                AtomicFile(File(app.filesDir, FILE_NAME)).delete()
-            }
+            runCatching { AtomicFile(File(app.filesDir, FILE_NAME)).delete() }
         }
     }
 
     /** 退后台/退出前等待单线程落盘队列刷完，保证切往外部 AI App 前接力上下文已安全落盘 */
-    fun flushSync(timeoutMs: Long = 1000L) {
-        runCatching {
-            ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
-        }
-    }
+    fun flushSync(timeoutMs: Long = 1000L) =
+        com.hidble.phonekeyboard.AtomicTextFileIo.flush(ioExecutor, timeoutMs)
 
     fun loadValid(context: Context, nowMs: Long = System.currentTimeMillis()): PendingExternalAiRelay? {
         flushSync()
         val file = File(context.applicationContext.filesDir, FILE_NAME)
-        val raw = runCatching { AtomicFile(file).readFully().toString(Charsets.UTF_8) }.getOrNull()
-            ?: return null
+        val raw = runCatching { com.hidble.phonekeyboard.AtomicTextFileIo.readUtf8(file) }.getOrNull() ?: return null
         val parsed = runCatching { deserialize(raw) }.getOrNull()
         if (parsed == null || nowMs - parsed.createdAtMs > ExternalAiRelayHelper.AUTO_DETECT_MAX_AGE_MS) {
             clear(context)

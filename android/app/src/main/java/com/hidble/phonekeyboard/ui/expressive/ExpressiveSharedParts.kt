@@ -1,24 +1,37 @@
 package com.hidble.phonekeyboard.ui.expressive
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -140,5 +153,96 @@ fun AiInlineErrorBanner(
                 )
             }
         }
+    }
+}
+
+/** 统一底部抽屉容器（全应用 ModalBottomSheet 复用，保持 M3 Expressive 容器色与导航栏避让一致） */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrionModalSheet(
+    onDismiss: () -> Unit,
+    scrollable: Boolean = true,
+    useImePadding: Boolean = false,
+    spacedBy: Dp = 14.dp,
+    bottomPadding: Dp = 24.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = cs.surfaceContainerLow
+    ) {
+        val mod = Modifier
+            .fillMaxWidth()
+            .let { if (scrollable) it.verticalScroll(rememberScrollState()) else it }
+            .let { if (useImePadding) it.imePadding() else it }
+            .navigationBarsPadding()
+            .padding(bottom = bottomPadding)
+        Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(spacedBy), content = content)
+    }
+}
+
+/** 统一轻量确认弹窗（支持危险红按钮与可选第三中间按钮） */
+@Composable
+fun OrionConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    dismissLabel: String = "取消",
+    dangerConfirm: Boolean = false,
+    confirmEnabled: Boolean = true,
+    secondaryLabel: String? = null,
+    secondaryDanger: Boolean = false,
+    onSecondary: (() -> Unit)? = null
+) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(enabled = confirmEnabled, onClick = onConfirm) {
+                Text(
+                    confirmLabel,
+                    color = if (dangerConfirm) cs.error else Color.Unspecified,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text(dismissLabel) }
+                if (secondaryLabel != null && onSecondary != null) {
+                    TextButton(onClick = onSecondary) {
+                        Text(
+                            secondaryLabel,
+                            color = if (secondaryDanger) cs.error else Color.Unspecified,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    )
+}
+
+/** 统一圆角提示条（用于状态提示/警告/成功说明） */
+@Composable
+fun OrionInlineNoteBox(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(shape = RoundedCornerShape(14.dp), color = containerColor, modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = contentColor,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        )
     }
 }

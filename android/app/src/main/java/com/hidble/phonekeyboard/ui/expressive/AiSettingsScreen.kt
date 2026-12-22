@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -797,122 +796,32 @@ fun AiSettingsScreen(
                     )
                 }
 
-                ScenePromptAccordionCard(
-                    title = "① 快速输入模式 · AI 润色",
-                    triggerLocation = "极简模式主输入框 / 沉浸放大页点「AI 润色」",
-                    autoInputs = "仅传入您在输入框中的当前文本 + 本场景规则（不附带患者病历上下文，按原文篇幅限流防扩写）。",
-                    outputTarget = "与原文篇幅相当的精炼纯文本，直接回填输入框，支持一键「撤销还原」。",
-                    value = quickPolishPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT,
-                    expanded = expandedSceneId == "quick",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "quick") null else "quick" },
-                    onValueChange = { quickPolishPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("quick"))
+                val sceneBindings: Map<String, Triple<String, String, (String) -> Unit>> = mapOf(
+                    "quick" to Triple(quickPolishPrompt, AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT, { quickPolishPrompt = it }),
+                    "block" to Triple(blockPolishPrompt, AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT, { blockPolishPrompt = it }),
+                    "admission" to Triple(admissionSplitPrompt, AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT, { admissionSplitPrompt = it }),
+                    "first_course" to Triple(firstCoursePrompt, AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT, { firstCoursePrompt = it }),
+                    "dx_basis" to Triple(dxBasisPrompt, AiPolishStore.DEFAULT_DX_BASIS_PROMPT, { dxBasisPrompt = it }),
+                    "ddx" to Triple(ddxPrompt, AiPolishStore.DEFAULT_DDX_PROMPT, { ddxPrompt = it }),
+                    "course_analysis_plan" to Triple(courseAnalysisPlanPrompt, AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT, { courseAnalysisPlanPrompt = it }),
+                    "assess_comm" to Triple(assessCommPrompt, AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT, { assessCommPrompt = it }),
+                    "discharge_course" to Triple(dischargeCoursePrompt, AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT, { dischargeCoursePrompt = it })
                 )
-
-                ScenePromptAccordionCard(
-                    title = "② 单块病历编辑 · 通用 AI 润色",
-                    triggerLocation = "任意常规分块（如主诉、现病史、体格检查、出院医嘱等）编辑页点「AI 润色」",
-                    autoInputs = "科室与病种 + 当前模块名称 + 自动剥离虚构参考范例后的精简规范要点 + 该块质控要点 + 医生原始草稿 + 本场景规则。",
-                    outputTarget = "精炼规范的 HIS 纯文本正文（主诉≤20字、去口语赘词），回填当前信息块，支持一键「撤销还原」。",
-                    value = blockPolishPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_BLOCK_POLISH_PROMPT,
-                    expanded = expandedSceneId == "block",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "block") null else "block" },
-                    onValueChange = { blockPolishPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("block"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "③ 入院大框 · AI 拆解填入各分块",
-                    triggerLocation = "首页「入院」栏目顶部「入院病史统一语音采集」点「AI 拆解填入各块」",
-                    autoInputs = "科室与病种 + 大框语音原文 + 各入院模板块精简要点/纯常规模板（自动剥离虚构参考范例，大幅节省输入 token）+ 本场景规则。",
-                    outputTarget = "严格 JSON 对象，按块批量填入下方入院各分块（主诉≤20字、现病史约200–350字并按模板补齐发病以来一般情况）；已有正文时弹窗防覆盖，支持增量「整批撤销」。",
-                    value = admissionSplitPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
-                    expanded = expandedSceneId == "admission",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "admission") null else "admission" },
-                    onValueChange = { admissionSplitPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("admission"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "④ 首次病程 · 联动入院生成核心块",
-                    triggerLocation = "「病程」→「首次病程记录」折叠卡片顶部点「AI 生成」（以及空「病例特点/初步诊断」块内点「AI 依入院生成」）",
-                    autoInputs = "科室与病种 + 精简入院摘要（自动压缩纯阴性个人/婚育/家族史）+ 已确认的入院「初步诊断」（已确认时程序直接复用，不再消耗 AI 重复输出）+ 本场景规则。",
-                    outputTarget = "严格 JSON 对象，精炼回填「病例特点(约220–350字，含2–3行生命体征与查体概括) / 初步诊断 / 诊断依据(每诊断约80–130字)」，不改动诊疗计划与鉴别诊断；支持防覆盖弹窗与增量「整批撤销」。",
-                    value = firstCoursePrompt,
-                    defaultValue = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
-                    expanded = expandedSceneId == "first_course",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "first_course") null else "first_course" },
-                    onValueChange = { firstCoursePrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("first_course"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "⑤ 首次病程 · 依初步诊断生成「诊断依据」",
-                    triggerLocation = "修改或增添「初步诊断」后，进入首次病程「诊断依据」编辑页点「AI 依诊断生成」",
-                    autoInputs = "科室与病种 + 最新「初步诊断」+ 去重后的入院精简摘要 + 专科诊断要点 + 医生现有草稿（如有）+ 本场景规则。",
-                    outputTarget = "精炼纯文本正文（按①②③逐条对应最新诊断，每条约80–120字，严禁套话与复述现病史），直接回填「诊断依据」，支持一键「撤销还原」。",
-                    value = dxBasisPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_DX_BASIS_PROMPT,
-                    expanded = expandedSceneId == "dx_basis",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "dx_basis") null else "dx_basis" },
-                    onValueChange = { dxBasisPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("dx_basis"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "⑥ 鉴别诊断 · 首程展开 / 查房递进",
-                    triggerLocation = "首次病程或查房记录的「鉴别诊断」编辑页点「AI 生成鉴别 / AI 递进更新鉴别」",
-                    autoInputs = "首程鉴别带入「初步诊断 + 首程/入院精简基线」；查房鉴别自动带入「首程病例特点与原鉴别诊断 + 本次当日症状查体与新辅检」实现递进缩小范围 + 医生拟鉴病名 + 本场景规则。",
-                    outputTarget = "精炼纯文本正文（首程3–5病共约200–280字；查房递进更新约80–150字，严禁照搬首程），直接回填，支持一键「撤销还原」。",
-                    value = ddxPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_DDX_PROMPT,
-                    expanded = expandedSceneId == "ddx",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "ddx") null else "ddx" },
-                    onValueChange = { ddxPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("ddx"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "⑦ 查房与日常病程 · 病情分析 / 诊疗计划",
-                    triggerLocation = "主治/主任查房（含首次）的「病情分析与诊断依据」「诊疗计划」以及日常病程「病情分析与诊疗计划」编辑页",
-                    autoInputs = "科室与病种 + 首程精简基线（自动剔除鉴别诊断与重复诊断依据）+ 本次当日症状查体与新辅检 + 医生要点 + 本场景规则。",
-                    outputTarget = "精炼纯文本正文（查房分析约100–180字、查房计划约100–160字、日常病程约80–150字，禁复述已写查体），直接回填，支持一键「撤销还原」。",
-                    value = courseAnalysisPlanPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
-                    expanded = expandedSceneId == "course_analysis_plan",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "course_analysis_plan") null else "course_analysis_plan" },
-                    onValueChange = { courseAnalysisPlanPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("course_analysis_plan"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "⑧ 评估与医患沟通 · 分级去重精炼生成",
-                    triggerLocation = "「入院/病情/术前/出院评估」及「入院首次/结果回报/病情变化/出院前沟通」卡片或编辑页点 AI（含新建自动生成开关）",
-                    autoInputs = "按场景三级精准去重：入院类仅带首程精简基线（无鉴别）；结果/变化类带首程基线 + 最近1–2次病程；出院类优先出院记录（诊疗经过已填时不再重传全病程与入院全文）；不再回喂400字预设长底稿 + 本场景规则。",
-                    outputTarget = "紧凑规范的 HIS 纯文本（四维评估约220–320字、入/出院沟通约220–350字、结果/变化沟通约120–220字，未提项留「___」），支持一键「撤销还原」。",
-                    value = assessCommPrompt,
-                    defaultValue = AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
-                    expanded = expandedSceneId == "assess_comm",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "assess_comm") null else "assess_comm" },
-                    onValueChange = { assessCommPrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("assess_comm"))
-                )
-
-                ScenePromptAccordionCard(
-                    title = "⑨ 出院记录 · 汇总全病程生成「诊疗经过」",
-                    triggerLocation = "「出院」栏目 →「出院 · 诊疗经过」编辑页点「AI 汇总病程生成」",
-                    autoInputs = "科室与病种 + 精简病程时间轴（自动剔除历次鉴别诊断、首程冗长依据与未编辑占位草稿；有首程时不再重传入院全文）+ 已填其他出院分块 + 医生补充要点 + 本场景规则。",
-                    outputTarget = "高度概括的纯文本正文（按实验室动态→器械检查→治疗调整/操作与转归归并，常规约250–450字，禁按天流水账），直接回填，支持一键「撤销还原」。",
-                    value = dischargeCoursePrompt,
-                    defaultValue = AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
-                    expanded = expandedSceneId == "discharge_course",
-                    onToggle = { expandedSceneId = if (expandedSceneId == "discharge_course") null else "discharge_course" },
-                    onValueChange = { dischargeCoursePrompt = it },
-                    modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue("discharge_course"))
-                )
+                AiPolishStore.SCENE_METAS.forEach { meta ->
+                    val (curVal, defVal, onChange) = sceneBindings.getValue(meta.id)
+                    ScenePromptAccordionCard(
+                        title = meta.title,
+                        triggerLocation = meta.triggerLocation,
+                        autoInputs = meta.autoInputs,
+                        outputTarget = meta.outputTarget,
+                        value = curVal,
+                        defaultValue = defVal,
+                        expanded = expandedSceneId == meta.id,
+                        onToggle = { expandedSceneId = if (expandedSceneId == meta.id) null else meta.id },
+                        onValueChange = onChange,
+                        modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue(meta.id))
+                    )
+                }
             }
 
             // 底部固定区：测试反馈横幅固定紧贴按钮上方（无需滚动，一眼看到！） + 测试连接 / 保存配置
@@ -987,33 +896,22 @@ fun AiSettingsScreen(
     }
 
     if (showUnsavedConfirm) {
-        AlertDialog(
-            onDismissRequest = { showUnsavedConfirm = false },
-            title = { Text("有未保存的 AI 配置修改") },
-            text = { Text("离开页面将丢失刚才修改的接口、模型或提示词规则，是否先保存再返回？") },
-            confirmButton = {
-                TextButton(
-                    enabled = canSaveOrTest,
-                    onClick = {
-                        showUnsavedConfirm = false
-                        onSave(currentDraftConfig())
-                    }
-                ) {
-                    Text("保存并返回", fontWeight = FontWeight.Bold)
-                }
+        OrionConfirmDialog(
+            title = "有未保存的 AI 配置修改",
+            message = "离开页面将丢失刚才修改的接口、模型或提示词规则，是否先保存再返回？",
+            confirmLabel = "保存并返回",
+            dismissLabel = "继续编辑",
+            confirmEnabled = canSaveOrTest,
+            onConfirm = {
+                showUnsavedConfirm = false
+                onSave(currentDraftConfig())
             },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { showUnsavedConfirm = false }) {
-                        Text("继续编辑")
-                    }
-                    TextButton(onClick = {
-                        showUnsavedConfirm = false
-                        onBack()
-                    }) {
-                        Text("不保存离开", color = cs.error)
-                    }
-                }
+            onDismiss = { showUnsavedConfirm = false },
+            secondaryLabel = "不保存离开",
+            secondaryDanger = true,
+            onSecondary = {
+                showUnsavedConfirm = false
+                onBack()
             }
         )
     }

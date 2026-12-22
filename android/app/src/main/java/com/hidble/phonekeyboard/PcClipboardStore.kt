@@ -19,7 +19,6 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import androidx.core.util.AtomicFile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +30,6 @@ import java.io.FileNotFoundException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 data class ReceivedClipboardItem(
     val id: Long,
@@ -395,7 +393,7 @@ object PcClipboardStore {
             cachedMinimalDraft?.let { return it }
             val file = File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME)
             val fromFile: String? = try {
-                AtomicFile(file).readFully().toString(Charsets.UTF_8)
+                AtomicTextFileIo.readUtf8(file)
             } catch (_: FileNotFoundException) {
                 null
             } catch (e: Exception) {
@@ -436,16 +434,7 @@ object PcClipboardStore {
         val appContext = context.applicationContext
         ioExecutor.execute {
             runCatching {
-                val file = File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME)
-                val atomic = AtomicFile(file)
-                val out = atomic.startWrite()
-                try {
-                    out.write(draft.toByteArray(Charsets.UTF_8))
-                    atomic.finishWrite(out)
-                } catch (e: Exception) {
-                    atomic.failWrite(out)
-                    throw e
-                }
+                AtomicTextFileIo.writeUtf8(File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME), draft)
                 if (clearLegacyKeyOnSuccess) {
                     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()
@@ -823,9 +812,8 @@ object PcClipboardStore {
         history.clear()
         val file = File(context.filesDir, HISTORY_FILE_NAME)
         var migratedFromLegacy = false
-        // 直接经 AtomicFile.readFully() 读取，保留其内置 .bak 备份自动恢复能力
         val raw: String? = try {
-            AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            AtomicTextFileIo.readUtf8(file)
         } catch (_: FileNotFoundException) {
             // 一次性从旧版 hidble_prefs 迁移出剪贴板历史；等新文件落盘成功后再清理旧键
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -886,15 +874,7 @@ object PcClipboardStore {
                         }
                     )
                 }
-                val atomic = AtomicFile(File(appContext.filesDir, HISTORY_FILE_NAME))
-                val out = atomic.startWrite()
-                try {
-                    out.write(arr.toString().toByteArray(Charsets.UTF_8))
-                    atomic.finishWrite(out)
-                } catch (e: Exception) {
-                    atomic.failWrite(out)
-                    throw e
-                }
+                AtomicTextFileIo.writeUtf8(File(appContext.filesDir, HISTORY_FILE_NAME), arr.toString())
                 if (clearLegacyKeyOnSuccess) {
                     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()
@@ -908,11 +888,7 @@ object PcClipboardStore {
     }
 
     /** 等待后台剪贴板历史异步写盘任务刷完，防止进程退出截断 AtomicFile */
-    fun flushSync(timeoutMs: Long = 1500L) {
-        runCatching {
-            ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
-        }
-    }
+    fun flushSync(timeoutMs: Long = 1500L) = AtomicTextFileIo.flush(ioExecutor, timeoutMs)
 
     private fun notifyListeners() {
         mainHandler.post {

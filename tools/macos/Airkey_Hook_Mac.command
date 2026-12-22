@@ -2,7 +2,7 @@
 set -euo pipefail
 P=""
 for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do
- [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
+ [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&[ "$(uname)" = "Darwin" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
 done
 [ -n "$P" ]||{ echo "No python3 (run: xcode-select --install)" >&2;exit 1;}
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"

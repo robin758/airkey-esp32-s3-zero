@@ -2,7 +2,6 @@ package com.hidble.phonekeyboard
 
 import android.content.Context
 import android.util.Log
-import androidx.core.util.AtomicFile
 import com.hidble.phonekeyboard.clinical.AiContextFlags
 import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.BlockTemplateNode
@@ -1841,8 +1840,7 @@ object PatientNotesStore {
     private fun loadFromDiskLocked(context: Context): List<PatientRecord> {
         val file = File(context.filesDir, FILE_NAME)
         return try {
-            // 直接通过 AtomicFile.readFully() 读取，确保中断落盘后的 .bak 自动恢复机制生效
-            val raw = AtomicFile(file).readFully().toString(Charsets.UTF_8)
+            val raw = AtomicTextFileIo.readUtf8(file)
             val root = JSONArray(raw)
             val parsed = buildList {
                 for (i in 0 until root.length()) {
@@ -1946,26 +1944,13 @@ object PatientNotesStore {
             emptyList()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to load patient records, preserving backup", e)
-            val backup = File(context.filesDir, "$FILE_NAME.corrupt.${System.currentTimeMillis()}.bak")
-            val srcFile = if (file.exists()) file else File(context.filesDir, "$FILE_NAME.bak").takeIf { it.exists() }
-            val backedUp = srcFile != null && runCatching { srcFile.copyTo(backup, overwrite = true); true }.getOrDefault(false)
-            pruneOldCorruptBackups(context.filesDir)
-            _loadError.value = if (backedUp) {
+            val backup = AtomicTextFileIo.backupCorruptFile(context.filesDir, FILE_NAME, MAX_CORRUPT_BACKUPS)
+            _loadError.value = if (backup != null) {
                 "患者档案文件损坏，已自动备份至 ${backup.name}"
             } else {
                 "患者档案文件损坏且未能备份原文件，请检查设备存储空间"
             }
             emptyList()
-        }
-    }
-
-    private fun pruneOldCorruptBackups(dir: File) {
-        runCatching {
-            val prefix = "$FILE_NAME.corrupt."
-            val backups = dir.listFiles { _, name ->
-                name.startsWith(prefix) && name.endsWith(".bak")
-            }?.sortedByDescending { it.lastModified() }.orEmpty()
-            backups.drop(MAX_CORRUPT_BACKUPS).forEach { runCatching { it.delete() } }
         }
     }
 
@@ -2016,16 +2001,7 @@ object PatientNotesStore {
                     }
                 )
             }
-            val atomic = AtomicFile(File(context.filesDir, FILE_NAME))
-            val bytes = arr.toString().toByteArray(Charsets.UTF_8)
-            val out = atomic.startWrite()
-            try {
-                out.write(bytes)
-                atomic.finishWrite(out)
-            } catch (e: Exception) {
-                atomic.failWrite(out)
-                throw e
-            }
+            AtomicTextFileIo.writeUtf8(File(context.filesDir, FILE_NAME), arr.toString())
             true
         }.onFailure {
             Log.e(TAG, "Failed to save patient records", it)
