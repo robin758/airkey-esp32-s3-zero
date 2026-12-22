@@ -124,7 +124,7 @@
 
     <div class="card">
       <div class="row" style="justify-content: space-between;">
-        <strong>待发往手机的文本（支持 Ctrl/Cmd+Enter 快捷发送，上限 32 KB）</strong>
+        <strong>待发往手机的文本（支持 Ctrl/Cmd+Enter 快捷发送，V2 上限 384 KiB）</strong>
         <label style="font-size: 13px; color: var(--muted); cursor: pointer;">
           <input type="checkbox" id="chkAutoSendPaste" /> 在输入框内粘贴时自动发送
         </label>
@@ -224,8 +224,7 @@
       try {
         const cs = new CompressionStream("deflate-raw");
         const writer = cs.writable.getWriter();
-        writer.write(bytes);
-        writer.close();
+        const writeDone = Promise.all([writer.write(bytes), writer.close()]).catch(() => {});
         const chunks = [];
         const reader = cs.readable.getReader();
         let total = 0;
@@ -235,6 +234,7 @@
           chunks.push(value);
           total += value.length;
         }
+        await writeDone;
         const out = new Uint8Array(total);
         let off = 0;
         for (const c of chunks) {
@@ -474,23 +474,38 @@
       updateButtons();
       const t0 = performance.now();
       try {
-        // 先探测固件与手机端 V2 能力
-        let fwV2 = false, phoneV2 = false, fwCapBytes = V1_MAX_BYTES;
+        // 先探测固件与手机端连接及 V2 能力
+        let fwV2 = false, phoneV2 = false, pingOk = false, fwCapBytes = V1_MAX_BYTES;
         try {
           const pid = nextMsgId();
           const pwait = waitResponse(pid, 1500);
           await dev.sendReport(0, buildFrame(CMD_PING, pid));
           const prsp = await pwait;
           if (myGen !== sessionGen || !dev.opened) return;
+          pingOk = true;
+          if ((prsp.flags & 0x01) === 0) {
+            log("发送取消：手机尚未连接 ESP32 蓝牙");
+            return;
+          }
+          if ((prsp.flags & 0x02) === 0) {
+            log("发送取消：手机尚未开启 0x1237 双向剪贴板接收");
+            return;
+          }
           fwV2 = (prsp.flags & FLAG_FW_V2) !== 0;
           phoneV2 = (prsp.flags & FLAG_PHONE_V2) !== 0;
           fwCapBytes = prsp.fwCapBytes || V1_MAX_BYTES;
         } catch {
           clearPendingWaiter();
+          if (myGen !== sessionGen || !dev.opened) {
+            log("发送取消：设备已断开");
+            return;
+          }
         }
         const canV2 = fwV2 && phoneV2;
         if (!canV2 && utf8.length > V1_MAX_BYTES) {
-          log(!fwV2 ? "发送取消：超过 32 KiB，请升级 ESP32 固件至 V2" : "发送取消：超过 32 KiB，请升级手机 Airkey App 至 V2");
+          log(!pingOk
+            ? "发送取消：ESP32 PING 无响应，请检查连接后重试"
+            : (!fwV2 ? "发送取消：超过 32 KiB，请升级 ESP32 固件至 V2" : "发送取消：超过 32 KiB，请升级手机 Airkey App 至 V2"));
           return;
         }
         let wire = utf8;

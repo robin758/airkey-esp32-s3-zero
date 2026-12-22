@@ -173,6 +173,15 @@ class BoardBleProtocolHelpersTest {
             BleStatusLineParser.parse("STATUS:CAPS=CLIP2=32")
         )
         assertEquals(
+            BleStatusNotice.Caps(
+                hasTextN = false,
+                hasHook = false,
+                raw = "STATUS:CLIP2=128",
+                clipV2MaxWireBytes = 128 * 1024
+            ),
+            BleStatusLineParser.parse("STATUS:CLIP2=128")
+        )
+        assertEquals(
             BleStatusNotice.PasteState(ready = true, os = "WIN", helperV2 = true),
             BleStatusLineParser.parse("STATUS:PASTE=1,OS=WIN,V=2")
         )

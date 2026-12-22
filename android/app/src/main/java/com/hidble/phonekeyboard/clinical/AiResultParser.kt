@@ -77,7 +77,7 @@ internal object AiResultParser {
                 continue
             }
             when (ch) {
-                '"' -> inString = true
+                '"' -> if (depth > 0) inString = true
                 '{' -> {
                     if (depth == 0) start = i
                     depth++

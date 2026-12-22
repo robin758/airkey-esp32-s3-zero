@@ -273,7 +273,11 @@ class LiteKeyboardActivity : ComponentActivity() {
                     return@LaunchedEffect
                 }
                 if (!autoSwitchEncodingEnabled) return@LaunchedEffect
-                if (lastAutoAppliedOs == effectiveDetectedOs) return@LaunchedEffect
+                val needWinOldFwFallback = effectiveDetectedOs == "WIN" &&
+                    boardState.connected &&
+                    boardState.supportsHookMode == false &&
+                    unicodeMode == TypingEngine.MODE_HOOK
+                if (lastAutoAppliedOs == effectiveDetectedOs && !needWinOldFwFallback) return@LaunchedEffect
                 if (effectiveDetectedOs == "MAC" && boardState.connected && boardState.supportsHookMode != true) {
                     // 等待低 MTU 拆分帧 STATUS:CAPS=HOOK 抵达；若超时仍不支持则仅提示一次，不锁死 lastAutoAppliedOs
                     delay(800L)
@@ -497,10 +501,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                             vm.selectedWorkspaceStage = it
                                             vm.expandedCourseGroupId = null
                                         },
-                                        onUpdateAdmissionCapture = { raw ->
-                                            activePatient?.let { p ->
-                                                PatientNotesStore.updateAdmissionRawCapture(this@LiteKeyboardActivity, p.id, raw)
-                                            }
+                                        onUpdateAdmissionCapture = { pid, raw ->
+                                            PatientNotesStore.updateAdmissionRawCapture(this@LiteKeyboardActivity, pid, raw)
                                         },
                                         onPasteAdmissionCapture = {
                                             val latestPatient = activePatient?.let { cur ->
@@ -955,6 +957,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 PatientNotesStore.computeBlockEditorContextPresence(expPatient, expBlock)
                             }
                             ExpandedBlockEditorScreen(
+                                patientId = expPatient.id,
                                 patientTitle = expPatient.displayTitle,
                                 deptDiseaseLabel = deptDisLabel,
                                 block = expBlock,
@@ -979,12 +982,12 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 aiError = vm.blockAiError(expPatient.id, expBlock.id),
                                 canUndoAiPolish = vm.preAiBackup?.first == (expPatient.id to expBlock.id),
                                 externalSyncVersion = vm.blockExternalSyncVersion,
-                                onUpdateContent = { nextText ->
-                                    vm.onManualBlockContentEdited(expPatient.id, expBlock.id)
+                                onUpdateContent = { pid, bid, nextText ->
+                                    vm.onManualBlockContentEdited(pid, bid)
                                     PatientNotesStore.updateBlock(
                                         context = this@LiteKeyboardActivity,
-                                        patientId = expPatient.id,
-                                        blockId = expBlock.id,
+                                        patientId = pid,
+                                        blockId = bid,
                                         content = nextText
                                     )
                                 },
@@ -1401,8 +1404,10 @@ class LiteKeyboardActivity : ComponentActivity() {
             }
             if (vm.pruneExpiredExternalAiRelay()) return@launch
             // 先读 primaryClipDescription 元数据去重，避免每次关闭弹窗都触发 Android 12–15 剪贴板读取提示
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@launch
-            val desc = cm.primaryClipDescription ?: return@launch
+            val desc = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.primaryClipDescription
+            }.getOrNull() ?: return@launch
             val hasText = desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
                 desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
             if (!hasText) return@launch
@@ -1444,6 +1449,9 @@ class LiteKeyboardActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         leftForegroundSinceCheck = true
+        if (::vm.isInitialized) {
+            PcClipboardStore.setMinimalDraft(this, vm.textValue.text)
+        }
         PatientNotesStore.flushSync(this)
         ExternalAiRelayPersistence.flushSync()
         KeyboardRuntime.removeStateListener(phoneStateListener)

@@ -127,6 +127,9 @@ try {
   $fsm2 = New-Object AKH.F; [byte[]]$comp2 = $null
   [void]$fsm2.K(0x82, 500, [ref]$comp2); [void]$fsm2.K(0x41, 501, [ref]$comp2); [void]$fsm2.K(0x42, 502, [ref]$comp2)
   if (-not $fsm2.K(0x83, 503, [ref]$comp2) -or $null -eq $comp2 -or $comp2.Length -ne 0) { throw "Fault frame isolation failed" }
+  [void]$fsm2.K(0x82, 600, [ref]$comp2)
+  if (-not $fsm2.K(0x20, 601, [ref]$comp2) -or -not $fsm2.Rx) { throw "Stray non-chord key must be swallowed until F20" }
+  if (-not $fsm2.K(0x83, 602, [ref]$comp2) -or $null -eq $comp2 -or $comp2.Length -ne 0) { throw "Stray key frame drop failed" }
   [void]$fsm2.K(0x82, 1000, [ref]$comp2); if ($fsm2.K(0x1B, 1010, [ref]$comp2) -or $fsm2.Rx) { throw "ESC failed" }
   [void]$fsm2.K(0x82, 2000, [ref]$comp2); if ($fsm2.K(0x41, 4000, [ref]$comp2) -or $fsm2.Rx) { throw "Timeout failed" }
   if ([AKH.I]::Nc("a`nb`r`nc`rd") -ne "a`r`nb`r`nc`r`nd") { throw "AKH Nc mismatch" }

@@ -3,8 +3,10 @@ package com.hidble.phonekeyboard
 import android.os.SystemClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
@@ -96,6 +98,10 @@ object HidKeys {
         "DELETE" to KEY_DELETE, "DEL" to KEY_DELETE, "END" to KEY_END,
         "UP" to KEY_UP, "DOWN" to KEY_DOWN, "LEFT" to KEY_LEFT, "RIGHT" to KEY_RIGHT,
         "MENU" to KEY_MENU, "APP" to KEY_MENU,
+        "MINUS" to KEY_MINUS, "EQUALS" to KEY_EQUAL, "COMMA" to KEY_COMMA,
+        "PERIOD" to KEY_PERIOD, "SLASH" to KEY_SLASH, "BACKSLASH" to KEY_BACKSLASH,
+        "SEMICOLON" to KEY_SEMICOLON, "APOSTROPHE" to KEY_APOSTROPHE, "GRAVE" to KEY_GRAVE,
+        "LEFTBRACKET" to KEY_LBRACKET, "RIGHTBRACKET" to KEY_RBRACKET,
         "KP_0" to KEY_KP_0, "KP_1" to KEY_KP_1, "KP_2" to KEY_KP_1 + 1,
         "KP_3" to KEY_KP_1 + 2, "KP_4" to KEY_KP_1 + 3, "KP_5" to KEY_KP_1 + 4,
         "KP_6" to KEY_KP_1 + 5, "KP_7" to KEY_KP_1 + 6, "KP_8" to KEY_KP_1 + 7,
@@ -111,7 +117,8 @@ object HidKeys {
         "SHIFT" to MOD_LEFTSHIFT, "LEFTSHIFT" to MOD_LEFTSHIFT, "RIGHTSHIFT" to MOD_RIGHTSHIFT,
         "ALT" to MOD_LEFTALT, "LEFTALT" to MOD_LEFTALT, "RIGHTALT" to MOD_RIGHTALT,
         "GUI" to MOD_LEFTGUI, "WIN" to MOD_LEFTGUI, "WINDOWS" to MOD_LEFTGUI,
-        "LEFTGUI" to MOD_LEFTGUI, "RIGHTGUI" to MOD_RIGHTGUI
+        "LEFTGUI" to MOD_LEFTGUI, "CMD" to MOD_LEFTGUI, "COMMAND" to MOD_LEFTGUI,
+        "SUPER" to MOD_LEFTGUI, "RIGHTGUI" to MOD_RIGHTGUI
     )
 
     /** 按名称查特殊键 keycode（ENUM 名或协议名，均大写） */
@@ -212,6 +219,8 @@ class TypingEngine(
     private var numLock = false
     @Volatile
     private var ledKnown = false
+    @Volatile
+    private var numLockToggleFailed = false
     private var gbkNumLockWarned = false
     private var lastWasAltCombo = false
     private val mutex = Mutex()
@@ -229,7 +238,18 @@ class TypingEngine(
     fun onLedReport(led: Int) {
         capsLock = (led and 0x02) != 0
         numLock = (led and 0x01) != 0
+        if (numLock) numLockToggleFailed = false
         ledKnown = true
+    }
+
+    /** 蓝牙断连或切换宿主机时重置旧主机 LED 记忆，防止跨机大小写反转与 NumLock 退避残留 */
+    fun resetHostLedState() {
+        capsLock = false
+        numLock = false
+        ledKnown = false
+        numLockToggleFailed = false
+        gbkNumLockWarned = false
+        lastWasAltCombo = false
     }
 
     /**
@@ -277,9 +297,12 @@ class TypingEngine(
                 }
                 if (cp == '\n'.code) {
                     waitAfterAltBeforePlainLocked()
+                    if (prevAsciiKey == HidKeys.KEY_RETURN) {
+                        delay(maxOf(scaled(KEY_UP_MS), 4L))
+                    }
                     queue(0, HidKeys.KEY_RETURN, KEY_DOWN_MS, control)
                     queue(0, 0, CHAR_GAP_MS, control)
-                    prevAsciiKey = 0
+                    prevAsciiKey = HidKeys.KEY_RETURN
                 } else if (cp < 0x80) {
                     val hit = asciiToHid(cp.toChar())
                     if (hit != null) {
@@ -292,8 +315,8 @@ class TypingEngine(
                         queue(0, 0, CHAR_GAP_MS, control)
                         prevAsciiKey = hit.second
                     } else {
+                        // 与固件保持一致：跳过未映射的 ASCII 控制字符，不误触发 Alt+小键盘
                         prevAsciiKey = 0
-                        typeUnicodeLocked(cp, control)
                     }
                 } else {
                     prevAsciiKey = 0
@@ -363,14 +386,17 @@ class TypingEngine(
     }
 
     private suspend fun ensureNumLockOnLocked(control: TextOutputControl?) {
-        // 主机回报 NumLock 关闭时，模拟一次完整的 NumLock 按下 + 抬起，再等待 LED 更新
-        if (ledKnown && !numLock) {
+        // 主机回报 NumLock 关闭时，单次连接周期内最多尝试切换一次并等待 LED 更新；未确认则锁存退避，避免每字阻塞 800ms
+        if (ledKnown && !numLock && !numLockToggleFailed) {
             queue(0, HidKeys.KEY_NUM_LOCK, KEY_DOWN_MS, control)
             queue(0, 0, KEY_UP_MS, control)
             val deadline = SystemClock.elapsedRealtime() + 800L
             while (!numLock && SystemClock.elapsedRealtime() < deadline) {
                 control?.checkpoint()
                 delay(20)
+            }
+            if (!numLock) {
+                numLockToggleFailed = true
             }
         }
         if (ledKnown && !numLock && !gbkNumLockWarned) {
@@ -384,15 +410,6 @@ class TypingEngine(
         if (!lastWasAltCombo) return
         lastWasAltCombo = false
         delay(maxOf(scaled(KEY_UP_MS), 14L))
-    }
-
-    private fun sendRawKeyBestEffort(key: Int) {
-        runCatching {
-            val press = ByteArray(8)
-            press[2] = key.toByte()
-            send(press)
-            send(ByteArray(8))
-        }
     }
 
     /** 发送双键和弦 8 字节报告（modifier=0, key0=hiKey, key1=loKey） */
@@ -441,10 +458,18 @@ class TypingEngine(
             queue(0, 0, KEY_UP_MS, control)
             delay(6L)
         } finally {
-            // 急停或异常中断时尽力清键并补发收尾 F20，让电脑端钩子状态机立刻退出帧缓冲而非持续吞键
+            // 急停或异常中断时在 NonCancellable 下分步清键并补发收尾 F20（留 10ms 间隔防蓝牙 L2CAP 丢包）
             if (f19Sent && !f20Sent) {
-                releaseAll()
-                sendRawKeyBestEffort(HidKeys.KEY_F20)
+                withContext(NonCancellable) {
+                    releaseAll()
+                    delay(10L)
+                    runCatching {
+                        val press = ByteArray(8).apply { this[2] = HidKeys.KEY_F20.toByte() }
+                        send(press)
+                    }
+                    delay(10L)
+                    releaseAll()
+                }
             }
         }
     }

@@ -76,6 +76,7 @@ import com.hidble.phonekeyboard.clinical.SectionKeys
  */
 @Composable
 fun ExpandedBlockEditorScreen(
+    patientId: String,
     patientTitle: String,
     deptDiseaseLabel: String,
     block: PatientBlock,
@@ -98,7 +99,7 @@ fun ExpandedBlockEditorScreen(
     aiError: String?,
     canUndoAiPolish: Boolean,
     externalSyncVersion: Long = 0L,
-    onUpdateContent: (String) -> Unit,
+    onUpdateContent: (patientId: String, blockId: String, text: String) -> Unit,
     onRenameTitle: () -> Unit,
     onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
     onAiExternalRelay: ((currentDraft: String, qcItems: List<String>) -> Unit)? = null,
@@ -123,31 +124,30 @@ fun ExpandedBlockEditorScreen(
     var lastCommittedText by remember(block.id) { mutableStateOf(block.content) }
     val latestOnUpdateContent by rememberUpdatedState(onUpdateContent)
 
-    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增且目标命中当前块（或批量同步）时刷新，
-    // 防止后台批量 AI 修改其他分块时覆盖医生 200ms 防抖内的未落盘打字
-    LaunchedEffect(block.id, externalSyncVersion) {
-        if (externalSyncVersion > 0L && block.content != lastCommittedText && block.content != tfv.text) {
+    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增时刷新（不以 lastCommittedText 拦截撤销回原值）
+    LaunchedEffect(patientId, block.id, externalSyncVersion) {
+        if (externalSyncVersion > 0L && block.content != tfv.text) {
             tfv = TextFieldValue(text = block.content, selection = TextRange(block.content.length))
             lastCommittedText = block.content
         }
     }
 
-    // 200ms 防抖写回 Store，消除逐字全树重组；离开或触发 AI/发送前立即刷盘
-    LaunchedEffect(block.id, tfv.text) {
+    // 200ms 防抖写回 Store，消除逐字全树重组；离开或触发 AI/发送前立即刷盘，显式携带 patientId/block.id 防切块串写
+    LaunchedEffect(patientId, block.id, tfv.text) {
         val currentText = tfv.text
         if (currentText != lastCommittedText) {
             delay(200L)
             lastCommittedText = currentText
-            latestOnUpdateContent(currentText)
+            latestOnUpdateContent(patientId, block.id, currentText)
         }
     }
 
-    DisposableEffect(block.id) {
+    DisposableEffect(patientId, block.id) {
         onDispose {
             val pending = tfv.text
             if (pending != lastCommittedText) {
                 lastCommittedText = pending
-                latestOnUpdateContent(pending)
+                latestOnUpdateContent(patientId, block.id, pending)
             }
         }
     }
@@ -156,7 +156,7 @@ fun ExpandedBlockEditorScreen(
         val pending = tfv.text
         if (pending != lastCommittedText) {
             lastCommittedText = pending
-            latestOnUpdateContent(pending)
+            latestOnUpdateContent(patientId, block.id, pending)
         }
     }
 

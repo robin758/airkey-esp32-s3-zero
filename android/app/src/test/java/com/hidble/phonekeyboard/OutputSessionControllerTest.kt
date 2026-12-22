@@ -37,6 +37,8 @@ class OutputSessionControllerTest {
         assertEquals(14, stage1.size)
         assertTrue(stage1[1].contains("Airkey_Clipboard_Win.bat"))
         assertTrue(stage1[2].contains(validSha))
+        assertTrue(stage1[3].contains("ErrorActionPreference='Stop'"))
+        assertTrue(stage1.any { it.contains("Test-Path -LiteralPath") })
         assertEquals(listOf("0123456789abc", "-=[];,./xyz", "eof99"), stage2)
     }
 
@@ -72,7 +74,8 @@ class OutputSessionControllerTest {
         val (stage1, stage2) = ok!!
         assertEquals(2, stage1.size)
         assertTrue(stage1[0].contains("Airkey_Clipboard_Mac.command") && stage1[0].contains(validSha))
-        assertTrue(stage1[1].contains("python3 -c") && stage1[1].contains("<< 'eof99'"))
+        assertTrue(stage1[0].contains("/opt/homebrew/bin/python3") && stage1[0].contains("xcode-select -p"))
+        assertTrue(stage1[1].contains("\"\$P\" -c") && stage1[1].contains("takewhile") && !stage1[1].contains("assert "))
         assertEquals(listOf("0123456789abc", "-=[];,./xyz", "eof99"), stage2)
 
         val collision = OutputSessionController.buildMacHeredocAutoDeployPlan(

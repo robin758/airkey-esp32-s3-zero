@@ -88,7 +88,7 @@ fun QuickModeSpeedSheet(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
 
-    OrionModalSheet(onDismiss = onDismiss, scrollable = false) {
+    OrionModalSheet(onDismiss = onDismiss) {
         OrionSheetHeader(
             title = "快速切换输入参数",
             subtitle = "即时同步至 ESP32-S3-Zero 并写入 NVS 记忆",

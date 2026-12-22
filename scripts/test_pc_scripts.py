@@ -135,12 +135,16 @@ def test_mac_hook_logic(native: bool) -> None:
     bcrc = hns["crc16"](bomb_body)
     assert hns["dec"](bomb_body + bytes([(bcrc >> 8) & 0xFF, bcrc & 0xFF])) is None
 
-    # Fault frame isolation (two hi keys in a row -> swallow until F20 -> emit empty drop marker)
+    # Fault frame isolation (two hi keys in a row OR stray non-chord key -> swallow until F20 -> emit empty drop marker)
     fsm = hns["FSM"]()
     sw, _ = fsm.key(0x50, 50.0); assert sw
     sw, _ = fsm.key(inv[0], 50.001); assert sw
     sw, _ = fsm.key(inv[1], 50.002); assert sw
     sw, comp = fsm.key(0x5A, 50.003); assert sw and comp == b""
+
+    sw, _ = fsm.key(0x50, 60.0); assert sw
+    sw, _ = fsm.key(0x31, 60.001); assert sw and fsm.rx  # stray Space must be swallowed, not leak rest of frame
+    sw, comp = fsm.key(0x5A, 60.002); assert sw and comp == b""
 
     # Esc & 1.5s timeout safety valves
     sw, _ = fsm.key(0x50, 100.0); assert sw and fsm.rx
@@ -185,9 +189,12 @@ def test_assets_and_heredoc() -> None:
         raw = p.read_bytes()
         assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), f"{p} must be CRLF"
 
-    # Extract-only + live bash Heredoc from OutputSessionController.kt
+    # Extract-only (including PYTHONOPTIMIZE=2) + live bash/zsh blank-terminal simulation (including CapsLock uppercase EOF99)
     with tempfile.TemporaryDirectory() as td:
         tdp = pathlib.Path(td)
+        shells = [["bash", "-euo", "pipefail"]]
+        if pathlib.Path("/bin/zsh").exists():
+            shells.append(["/bin/zsh", "-euo", "pipefail"])
         for boot, target in (
             ("Deploy_Airkey_Mac.command", "Airkey_Clipboard_Mac.command"),
             ("Deploy_Airkey_Hook_Mac.command", "Airkey_Hook_Mac.command"),
@@ -196,30 +203,39 @@ def test_assets_and_heredoc() -> None:
             dst_boot = tdp / boot
             dst_boot.write_bytes(src_boot.read_bytes())
             os.chmod(dst_boot, 0o755)
-            subprocess.run([str(dst_boot), "--extract-only"], check=True)
+            env_opt = dict(os.environ, PYTHONOPTIMIZE="2")
+            subprocess.run([str(dst_boot), "--extract-only"], env=env_opt, check=True)
             assert (tdp / target).read_bytes() == (ROOT / "tools/macos" / target).read_bytes()
 
-            fake_home = tdp / ("home_" + target)
-            fake_home.mkdir()
-            heredoc = subprocess.check_output(
+            s1_path = tdp / f"{boot}.s1.sh"
+            s2_path = tdp / f"{boot}.s2.txt"
+            subprocess.run(
                 [
                     sys.executable,
                     str(ROOT / "scripts/extract_autodeploy_from_android.py"),
                     "--mac-boot",
                     str(src_boot),
-                    "--target-name",
-                    boot,
                     "--final-name",
                     target,
+                    "--out-stage1",
+                    str(s1_path),
+                    "--out-stage2",
+                    str(s2_path),
                     "--headless",
                 ],
-                text=True,
+                check=True,
             )
-            env = dict(os.environ, HOME=str(fake_home))
-            subprocess.run(["bash", "-euo", "pipefail"], input=heredoc, text=True, env=env, check=True)
-            assert (fake_home / "Downloads" / target).read_bytes() == (ROOT / "tools/macos" / target).read_bytes()
-            assert not (fake_home / "Downloads" / boot).exists()
-    print("[OK] Deploy-V3 Base44/LZMA extract-only, live Heredoc & ASCII/CRLF invariants passed!")
+            s2_normal = s2_path.read_text("ascii")
+            s2_caps = s2_normal.upper()  # Simulate CapsLock ON (EOF99 + uppercase B44)
+            for sh in shells:
+                for tag, s2_data in (("normal", s2_normal), ("caps", s2_caps)):
+                    fake_home = tdp / f"home_{pathlib.Path(sh[0]).name}_{tag}_{target}"
+                    fake_home.mkdir()
+                    env = dict(os.environ, HOME=str(fake_home), PYTHONOPTIMIZE="2")
+                    subprocess.run(sh + [str(s1_path)], input=s2_data, text=True, env=env, check=True)
+                    assert (fake_home / "Downloads" / target).read_bytes() == (ROOT / "tools/macos" / target).read_bytes()
+                    assert not (fake_home / "Downloads" / boot).exists()
+    print("[OK] Deploy-V3 Base44/LZMA extract-only, live bash/zsh CapsLock & PYTHONOPTIMIZE=2 invariants passed!")
 
 
 def main() -> int:

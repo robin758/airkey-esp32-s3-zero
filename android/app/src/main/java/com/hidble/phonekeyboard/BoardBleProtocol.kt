@@ -212,7 +212,7 @@ internal object BleStatusLineParser {
         data.startsWith("STATUS:FW=") -> BleStatusNotice.FirmwareVersion(
             version = data.substringAfter("STATUS:FW=").trim()
         )
-        data.startsWith("STATUS:CAPS=") -> BleStatusNotice.Caps(
+        data.startsWith("STATUS:CAPS=") || data.startsWith("STATUS:CLIP2=") -> BleStatusNotice.Caps(
             hasTextN = data.contains("TEXTN", ignoreCase = true),
             hasHook = data.contains("HOOK", ignoreCase = true),
             raw = data,
@@ -304,7 +304,7 @@ internal object BleStatusLineParser {
             }
         }
         val hasCapsField = data.contains("caps=", ignoreCase = true)
-        val hasTextN = data.contains("caps=TEXTN", ignoreCase = true)
+        val hasTextN = hasCapsField && data.contains("TEXTN", ignoreCase = true)
         val hasHook = hasCapsField && data.contains("HOOK", ignoreCase = true)
         val hasHookBinary = hasCapsField && data.contains("HOOKB", ignoreCase = true)
         val clip2Bytes = parseClip2Bytes(data)

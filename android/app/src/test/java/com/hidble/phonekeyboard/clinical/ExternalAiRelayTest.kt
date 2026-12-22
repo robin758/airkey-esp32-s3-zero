@@ -86,6 +86,13 @@ class ExternalAiRelayTest {
             "一、诊断评估\n初步诊断：社区获得性肺炎。\n沟通时间：___年___月___日    预估费用约___元",
             cleaned
         )
+
+        // 行首临床比较符号（>38.5℃、> 140/90 mmHg、>= 38℃）必须原样保留，绝不误判为 Markdown 引用
+        val clinicalThresholds = ">38.5℃持续2天\n> 140/90 mmHg\n>= 0.04 ng/mL\n> 备注：复查血常规"
+        assertEquals(
+            ">38.5℃持续2天\n> 140/90 mmHg\n>= 0.04 ng/mL\n备注：复查血常规",
+            ExternalAiRelayHelper.cleanExternalPlainReply(clinicalThresholds)
+        )
     }
 
     @Test

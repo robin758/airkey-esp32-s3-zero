@@ -63,12 +63,15 @@ jobs:
           node -e '
             const fs = require("fs");
             const html = fs.readFileSync("tools/web/clipboard-debug.html", "utf8");
+            const sm = html.match(/<script[^>]*>([\s\S]*?)<\/script>/);
+            if (!sm) throw new Error("<script> block not found");
+            new Function(sm[1]);
             const m = html.match(/function crc16Ccitt\(bytes\)\s*\{[\s\S]*?\n    \}/);
             if (!m) throw new Error("crc16Ccitt not found");
             const fn = new Function("bytes", m[0] + "\nreturn crc16Ccitt(bytes);");
             const got = fn(new TextEncoder().encode("123456789"));
             if (got !== 0x29B1) throw new Error("CRC mismatch: " + got.toString(16));
-            console.log("[OK] WebHID CRC16(123456789)=0x" + got.toString(16).toUpperCase());
+            console.log("[OK] WebHID full script syntax & CRC16(123456789)=0x" + got.toString(16).toUpperCase());
           '
 
   verify-windows-bat:

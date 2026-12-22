@@ -104,6 +104,7 @@ object KeyboardRuntime {
                     BluetoothProfile.STATE_DISCONNECTED -> {
                         connected = false
                         connectedDeviceName = null
+                        protocol?.resetHostLedState()
                         LogStore.append("电脑连接已断开")
                     }
                 }

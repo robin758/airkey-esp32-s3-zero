@@ -131,26 +131,32 @@ object AiPolishStore {
     const val DEFAULT_MODEL = "deepseek-chat"
     const val DEFAULT_SYSTEM_PROMPT = ""
 
-    private val promptData by lazy { com.hidble.phonekeyboard.ResourceJsonLoader.loadObject("ai_prompts.json") }
-    private val defaultPrompts by lazy { promptData.getJSONObject("defaults") }
+    private val promptData by lazy {
+        com.hidble.phonekeyboard.ResourceJsonLoader.loadObjectOrNull("ai_prompts.json") ?: JSONObject()
+    }
+    private val defaultPrompts by lazy { promptData.optJSONObject("defaults") ?: JSONObject() }
 
-    val DEFAULT_QUICK_POLISH_PROMPT: String get() = defaultPrompts.getString(KEY_QUICK_POLISH_PROMPT)
-    val DEFAULT_BLOCK_POLISH_PROMPT: String get() = defaultPrompts.getString(KEY_BLOCK_POLISH_PROMPT)
-    val DEFAULT_ADMISSION_SPLIT_PROMPT: String get() = defaultPrompts.getString(KEY_ADMISSION_SPLIT_PROMPT)
-    val DEFAULT_FIRST_COURSE_PROMPT: String get() = defaultPrompts.getString(KEY_FIRST_COURSE_PROMPT)
-    val DEFAULT_DX_BASIS_PROMPT: String get() = defaultPrompts.getString(KEY_DX_BASIS_PROMPT)
-    val DEFAULT_DDX_PROMPT: String get() = defaultPrompts.getString(KEY_DDX_PROMPT)
-    val DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT: String get() = defaultPrompts.getString(KEY_COURSE_ANALYSIS_PLAN_PROMPT)
-    val DEFAULT_ASSESS_COMM_PROMPT: String get() = defaultPrompts.getString(KEY_ASSESS_COMM_PROMPT)
-    val DEFAULT_DISCHARGE_COURSE_PROMPT: String get() = defaultPrompts.getString(KEY_DISCHARGE_COURSE_PROMPT)
+    val DEFAULT_QUICK_POLISH_PROMPT: String get() = defaultPrompts.optString(KEY_QUICK_POLISH_PROMPT)
+    val DEFAULT_BLOCK_POLISH_PROMPT: String get() = defaultPrompts.optString(KEY_BLOCK_POLISH_PROMPT)
+    val DEFAULT_ADMISSION_SPLIT_PROMPT: String get() = defaultPrompts.optString(KEY_ADMISSION_SPLIT_PROMPT)
+    val DEFAULT_FIRST_COURSE_PROMPT: String get() = defaultPrompts.optString(KEY_FIRST_COURSE_PROMPT)
+    val DEFAULT_DX_BASIS_PROMPT: String get() = defaultPrompts.optString(KEY_DX_BASIS_PROMPT)
+    val DEFAULT_DDX_PROMPT: String get() = defaultPrompts.optString(KEY_DDX_PROMPT)
+    val DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT: String get() = defaultPrompts.optString(KEY_COURSE_ANALYSIS_PLAN_PROMPT)
+    val DEFAULT_ASSESS_COMM_PROMPT: String get() = defaultPrompts.optString(KEY_ASSESS_COMM_PROMPT)
+    val DEFAULT_DISCHARGE_COURSE_PROMPT: String get() = defaultPrompts.optString(KEY_DISCHARGE_COURSE_PROMPT)
 
     private fun loadLegacyMigrationMap(key: String): Map<String, Pair<String, String>> {
-        val o = promptData.getJSONObject(key)
+        val o = promptData.optJSONObject(key) ?: return emptyMap()
         return buildMap {
             val it = o.keys()
             while (it.hasNext()) {
                 val k = it.next()
-                put(k, o.getString(k) to defaultPrompts.getString(k))
+                val oldVal = o.optString(k)
+                val newVal = defaultPrompts.optString(k)
+                if (oldVal.isNotEmpty() && newVal.isNotEmpty()) {
+                    put(k, oldVal to newVal)
+                }
             }
         }
     }
@@ -532,6 +538,30 @@ object AiPolishStore {
         }
     }
 
+    private sealed interface KeystoreLookup {
+        data class Found(val key: SecretKey) : KeystoreLookup
+        data object MissingOrInvalidated : KeystoreLookup
+        data object TransientError : KeystoreLookup
+    }
+
+    /** 只读查询既有 Keystore 密钥（专供解密路径使用，严禁删旧建新，杜绝瞬态异常毁掉合法密文） */
+    private fun getExistingKeystoreSecret(): KeystoreLookup {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            if (!ks.containsAlias(KEYSTORE_ALIAS)) {
+                return KeystoreLookup.MissingOrInvalidated
+            }
+            val key = ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey
+            if (key != null) KeystoreLookup.Found(key) else KeystoreLookup.TransientError
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            Log.w(TAG, "Keystore key permanently invalidated during read", e)
+            KeystoreLookup.MissingOrInvalidated
+        } catch (e: Exception) {
+            Log.w(TAG, "Transient keystore error while reading existing key", e)
+            KeystoreLookup.TransientError
+        }
+    }
+
     private fun decryptApiKey(stored: String, prefs: SharedPreferences? = null): String {
         if (stored.isEmpty()) {
             _hasPreservedEncryptedKey.value = false
@@ -549,11 +579,19 @@ object AiPolishStore {
             _keyStoreWarning.value = "已保存的 API Key 密文格式损坏，已清理，请重新输入并保存"
             return ""
         }
-        val key = getOrCreateKeystoreSecret()
-        if (key == null) {
-            _hasPreservedEncryptedKey.value = true
-            _keyStoreWarning.value = "系统安全密钥库暂时不可用，原 API Key 密文已保留，可点下方重试读取或重新输入"
-            return ""
+        val key = when (val lookup = getExistingKeystoreSecret()) {
+            is KeystoreLookup.Found -> lookup.key
+            KeystoreLookup.MissingOrInvalidated -> {
+                prefs?.edit()?.remove(KEY_API_KEY)?.apply()
+                _hasPreservedEncryptedKey.value = false
+                _keyStoreWarning.value = "系统安全密钥已失效或重置，已清理旧 API Key 密文，请重新输入并保存"
+                return ""
+            }
+            KeystoreLookup.TransientError -> {
+                _hasPreservedEncryptedKey.value = true
+                _keyStoreWarning.value = "系统安全密钥库暂时不可用，原 API Key 密文已保留，可点下方重试读取或重新输入"
+                return ""
+            }
         }
         return try {
             val iv = Base64.decode(body.substring(0, sep), Base64.NO_WRAP)

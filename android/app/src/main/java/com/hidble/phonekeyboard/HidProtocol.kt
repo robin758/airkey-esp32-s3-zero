@@ -10,6 +10,11 @@ class HidProtocol(private val engine: TypingEngine) {
         engine.onLedReport(led)
     }
 
+    /** 蓝牙断连时清空旧宿主机 LED 状态 */
+    fun resetHostLedState() {
+        engine.resetHostLedState()
+    }
+
     /** 输入文本 */
     suspend fun typeText(text: String) {
         engine.typeText(text)

@@ -20,15 +20,17 @@ object ClinicalTemplateCatalog {
     private val TRAILING_NOTE_IN_SNIPPET_REGEX =
         Regex("（(?:若有|若前文已提及|有异常阳性体征|未婚|异常阳性体征|外科/专科|如有)[^）]*）\\s*$")
 
-    private val data: JSONObject by lazy { ResourceJsonLoader.loadObject("clinical_templates.json") }
-    private val categoriesJson: JSONObject by lazy { data.getJSONObject("categories") }
+    private val data: JSONObject by lazy {
+        ResourceJsonLoader.loadObjectOrNull("clinical_templates.json") ?: JSONObject()
+    }
+    private val categoriesJson: JSONObject by lazy { data.optJSONObject("categories") ?: JSONObject() }
 
-    val HPI_GENERAL_CONDITION_TEMPLATE: String get() = data.getString("hpiGeneralConditionTemplate")
-    val CASE_SUMMARY_PE_TEMPLATE: String get() = data.getString("caseSummaryPeTemplate")
-    internal val LEGACY_DEFAULT_HPI_PROMPT: String get() = data.getString("legacyDefaultHpiPrompt")
-    val DEFAULT_HPI_PROMPT: String get() = data.getString("defaultHpiPrompt")
-    internal val LEGACY_DEFAULT_CASE_SUMMARY_PROMPT: String get() = data.getString("legacyDefaultCaseSummaryPrompt")
-    val DEFAULT_CASE_SUMMARY_PROMPT: String get() = data.getString("defaultCaseSummaryPrompt")
+    val HPI_GENERAL_CONDITION_TEMPLATE: String get() = data.optString("hpiGeneralConditionTemplate")
+    val CASE_SUMMARY_PE_TEMPLATE: String get() = data.optString("caseSummaryPeTemplate")
+    internal val LEGACY_DEFAULT_HPI_PROMPT: String get() = data.optString("legacyDefaultHpiPrompt")
+    val DEFAULT_HPI_PROMPT: String get() = data.optString("defaultHpiPrompt")
+    internal val LEGACY_DEFAULT_CASE_SUMMARY_PROMPT: String get() = data.optString("legacyDefaultCaseSummaryPrompt")
+    val DEFAULT_CASE_SUMMARY_PROMPT: String get() = data.optString("defaultCaseSummaryPrompt")
 
     internal fun isLegacyDefaultHpiPrompt(raw: String): Boolean =
         raw.trim() == LEGACY_DEFAULT_HPI_PROMPT

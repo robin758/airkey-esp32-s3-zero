@@ -160,7 +160,8 @@ object ExternalAiRelayHelper {
     private val OUTER_FENCE_REGEX = Regex("(?s)^```[a-zA-Z0-9_-]*[ \\t]*\\n(.*?)\\n```$")
     private val SINGLE_FENCE_REGEX = Regex("(?s)```[a-zA-Z0-9_-]*[ \\t]*\\n(.*?)\\n```")
     private val MD_HEADING_PREFIX_REGEX = Regex("(?m)^[ \\t]*#{1,6}[ \\t]+")
-    private val MD_QUOTE_PREFIX_REGEX = Regex("(?m)^[ \\t]*>[ \\t]?")
+    // 仅剥离典型 Markdown 引用前缀，保留行首临床数值阈值（如 >38.5℃、> 140/90 mmHg、>= 38℃）
+    private val MD_QUOTE_PREFIX_REGEX = Regex("(?m)^[ \\t]*>[ \\t]+(?![0-9=±+\\-.])")
     private val EXCESS_BLANK_LINES_REGEX = Regex("\\n{3,}")
 
     /** 归一化文本 SHA-256 指纹，用于精准区分「刚发出的提示词」与「外部 AI 新回复」 */

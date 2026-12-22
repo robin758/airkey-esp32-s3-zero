@@ -112,6 +112,15 @@ jobs:
             exit 1
           fi
 
+          # 强门禁校验：确保 5 份外置临床/宠物/离线部署 JSON 均已完整打入成品 APK，防止 R8/打包配置回归
+          APK_LISTING=$(unzip -l "$APK_SRC")
+          for res in ai_prompts.json clinical_templates.json devlog_digests.json offline_scripts.json pet_dialogues.json; do
+            if ! grep -Fq "airkey/$res" <<< "$APK_LISTING"; then
+              echo "ERROR: Missing bundled JSON resource airkey/$res in $APK_SRC" >&2
+              exit 1
+            fi
+          done
+
           APP_VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' android/app/build.gradle | head -n 1)
           if [[ -z "$APP_VERSION" ]]; then
             echo "ERROR: Could not parse versionName from android/app/build.gradle" >&2

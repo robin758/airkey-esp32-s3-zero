@@ -66,6 +66,8 @@ void nvs_save_prefs(void)
 
 void nvs_prefs_maybe_flush(void)
 {
+    /* 避让高速打字/钩子发送窗口，避免 SPI Flash Cache 暂停干扰 1000Hz 卡帧节奏 */
+    if (s_typing_active) return;
     bool should_flush = false;
     portENTER_CRITICAL(&s_state_spinlock);
     if (s_prefs_dirty &&

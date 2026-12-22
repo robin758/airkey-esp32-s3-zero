@@ -42,6 +42,7 @@ bool s_ascii_key_held = false;
 volatile bool s_num_lock_on = false;
 volatile bool s_num_lock_known = false;
 volatile bool s_num_lock_unknown_warned = false;
+volatile bool s_num_lock_toggle_failed = false;
 volatile bool s_caps_lock_on = false;
 volatile bool s_caps_lock_known = false;
 volatile bool s_last_was_alt_combo = false;
@@ -196,8 +197,14 @@ static void usb_keepalive_task(void *arg)
     TickType_t last_keepalive = xTaskGetTickCount();
 
     while (1) {
+        bool send_initial = false;
+        portENTER_CRITICAL(&s_state_spinlock);
         if (s_initial_status_pending && s_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
             s_initial_status_pending = false;
+            send_initial = true;
+        }
+        portEXIT_CRITICAL(&s_state_spinlock);
+        if (send_initial) {
             notify_status_paced("STATUS:READY");
             notify_caps_paced();
             notify_status_paced(tud_mounted() ? "STATUS:USB=1" : "STATUS:USB=0");
@@ -224,6 +231,7 @@ static void usb_keepalive_task(void *arg)
             if (!now_mounted) {
                 s_num_lock_known = false;
                 s_num_lock_unknown_warned = false;
+                s_num_lock_toggle_failed = false;
                 s_caps_lock_known = false;
                 s_caps_lock_on = false;
                 s_last_was_alt_combo = false;
@@ -244,10 +252,12 @@ static void usb_keepalive_task(void *arg)
                 }
                 portEXIT_CRITICAL(&s_state_spinlock);
             }
-            if (!now_mounted || saw_umount) {
+            if (!now_mounted) {
 #if ENABLE_BIDIRECTIONAL_HID
                 clip_clear_rx_on_usb_reset();
 #endif
+            }
+            if (!now_mounted || saw_umount) {
                 if (s_hid_mtx) {
                     xSemaphoreTake(s_hid_mtx, portMAX_DELAY);
                     s_key_down = false;
@@ -257,6 +267,10 @@ static void usb_keepalive_task(void *arg)
             }
             prev_mounted = now_mounted;
             last_keepalive = xTaskGetTickCount();
+            /* KVM 快速换机（<200ms 拔插）补发一次 USB=0，确保手机端清空旧宿主机 OS 记忆 */
+            if (saw_umount && now_mounted) {
+                notify_status_paced("STATUS:USB=0");
+            }
             notify_usb_state();
         }
 
@@ -439,7 +453,7 @@ static void handle_command(char *line)
         uint32_t cp = 0;
         if (!airkey_parse_uint_strict(uarg, ubase, &cp) || cp == 0 || cp > 0x10FFFFu ||
             (cp >= 0xD800u && cp <= 0xDFFFu)) {
-            notify_status("ERR:INVALID_CODEPOINT");
+            notify_status("ERR:BAD_CODEPOINT");
             return;
         }
         s_hid_failed = false;
@@ -511,7 +525,7 @@ static void handle_command(char *line)
         airkey_trim_trailing_spaces(arg);
         handle_clip_cap(arg);
 #else
-        notify_status("ERR:PASTE_UNSUPPORTED");
+        notify_status("ERR:NO_PASTE");
 #endif
     } else if (!strcasecmp(cmd, "PASTE_BEGIN")) {
 #if ENABLE_BIDIRECTIONAL_HID
@@ -527,10 +541,10 @@ static void handle_command(char *line)
 #if ENABLE_BIDIRECTIONAL_HID
         handle_paste_end();
 #else
-        notify_status("ERR:PASTE_UNSUPPORTED");
+        notify_status("ERR:NO_PASTE");
 #endif
     } else if (!strcasecmp(cmd, "DEBUG")) {
-        char dbuf[384];
+        static char dbuf[384];
         const char *os_str = host_os_label(s_detected_host_os);
 #if ENABLE_BIDIRECTIONAL_HID
         bool p_on = false;
@@ -678,6 +692,7 @@ static void data_task(void *arg)
             } else if (len > 0) {
                 line[len] = 0;
                 handle_command(line);
+                airkey_secure_zero(line, len);
                 len = 0;
             }
             continue;
@@ -739,10 +754,10 @@ void app_main(void)
     if (!s_rb_mtx || !s_rx_sem || !s_boot_btn_sem) { ESP_LOGE(TAG, "no mem for ring/button sync"); return; }
 
     /* 3) 先拉起消费者/急停/保活/双向/状态灯任务，再启动 BLE Host 避免早期回调竞态 */
-    if (xTaskCreate(data_task, "data_task", 4096, NULL, 5, NULL) != pdPASS) {
+    if (xTaskCreate(data_task, "data_task", 5120, NULL, 5, NULL) != pdPASS) {
         ESP_LOGE(TAG, "create data_task failed");
     }
-    if (xTaskCreate(safety_task, "safety_task", 3072, NULL, 6, NULL) != pdPASS) {
+    if (xTaskCreate(safety_task, "safety_task", 3584, NULL, 6, NULL) != pdPASS) {
         ESP_LOGE(TAG, "create safety_task failed");
     }
     if (xTaskCreate(usb_keepalive_task, "usb_keepalive", 5120, NULL, 4, &s_keepalive_task) != pdPASS) {

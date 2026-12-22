@@ -976,6 +976,7 @@ object ClinicalTemplateStore {
                 )
             }.onFailure {
                 Log.e(TAG, "Failed to save template tree", it)
+                _loadError.value = "模板库保存失败，请检查设备存储空间"
             }
         }
     }

@@ -7,7 +7,7 @@ for cand in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v pytho
   if [[ -z "$cand" || ! -x "$cand" ]]; then
     continue
   fi
-  if [[ "$cand" == "/usr/bin/python3" ]] && ! xcode-select -p >/dev/null 2>&1; then
+  if [[ "$cand" == "/usr/bin/python3" ]] && [[ "$(uname)" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
     continue
   fi
   PY_BIN="$cand"

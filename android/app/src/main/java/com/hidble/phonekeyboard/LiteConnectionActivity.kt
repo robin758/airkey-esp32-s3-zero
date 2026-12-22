@@ -93,6 +93,7 @@ data class ConnectionScanDevice(
 class LiteConnectionViewModel : ViewModel() {
     val discoveredMap = linkedMapOf<String, ConnectionScanDevice>()
     var devicesList by mutableStateOf<List<ConnectionScanDevice>>(emptyList())
+    var totalDiscoveredCount by mutableIntStateOf(0)
     var scanning by mutableStateOf(false)
     var connectingHint by mutableStateOf<String?>(null)
     var errorMessage by mutableStateOf<String?>(null)
@@ -117,6 +118,9 @@ class LiteConnectionActivity : ComponentActivity() {
     private var phoneConnectTimeoutRunnable: Runnable? = null
     private var pendingDeviceFlushRunnable: Runnable? = null
     private var lastDeviceFlushMs = 0L
+    private var firstFlushDone = false
+    private var myDeviceFoundCb: ((BluetoothDevice, Int, String?, Boolean) -> Unit)? = null
+    private var myScanStateCb: ((Boolean) -> Unit)? = null
 
     private val boardConnectionListener: (Boolean) -> Unit = { connected ->
         runOnUiThread {
@@ -265,7 +269,7 @@ class LiteConnectionActivity : ComponentActivity() {
                     connectingHint = vm.connectingHint,
                     errorMessage = vm.errorMessage,
                     devices = vm.devicesList,
-                    totalDiscoveredCount = vm.discoveredMap.size,
+                    totalDiscoveredCount = vm.totalDiscoveredCount,
                     receiveEnabled = PcClipboardStore.isReceiveEnabled(this@LiteConnectionActivity),
                     onBack = { finish() },
                     onToggleScan = { if (vm.scanning) stopUnifiedScan() else startUnifiedScan() },
@@ -309,18 +313,22 @@ class LiteConnectionActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         stopUnifiedScan()
         runCatching { unregisterReceiver(discoveryReceiver) }
-        boardManager.onDeviceFound = null
-        boardManager.onScanStateChanged = null
+        if (boardManager.onDeviceFound === myDeviceFoundCb) {
+            boardManager.onDeviceFound = null
+        }
+        if (boardManager.onScanStateChanged === myScanStateCb) {
+            boardManager.onScanStateChanged = null
+        }
         boardManager.removeConnectionListener(boardConnectionListener)
         boardManager.removeErrorListener(boardErrorListener)
         super.onDestroy()
     }
 
     private fun setupBoardCallbacks() {
-        boardManager.onDeviceFound = { device, rssi, name, hasBridgeService ->
+        val foundCb: (BluetoothDevice, Int, String?, Boolean) -> Unit = { device, rssi, name, hasBridgeService ->
             runOnUiThread { addDevice(device, name, rssi, hasBridgeService) }
         }
-        boardManager.onScanStateChanged = { bleScanning ->
+        val scanCb: (Boolean) -> Unit = { bleScanning ->
             runOnUiThread {
                 if (!bleScanning && vm.scanning) {
                     val classicActive = isClassicDiscoveringSafe()
@@ -331,6 +339,10 @@ class LiteConnectionActivity : ComponentActivity() {
                 }
             }
         }
+        myDeviceFoundCb = foundCb
+        myScanStateCb = scanCb
+        boardManager.onDeviceFound = foundCb
+        boardManager.onScanStateChanged = scanCb
         boardManager.addConnectionListener(boardConnectionListener)
         boardManager.addErrorListener(boardErrorListener)
     }
@@ -447,7 +459,7 @@ class LiteConnectionActivity : ComponentActivity() {
 
     private fun scheduleDeviceListFlush() {
         val now = SystemClock.elapsedRealtime()
-        if (vm.devicesList.isEmpty() || now - lastDeviceFlushMs >= DEVICE_LIST_THROTTLE_MS) {
+        if (!firstFlushDone || now - lastDeviceFlushMs >= DEVICE_LIST_THROTTLE_MS) {
             flushDeviceListNow()
             return
         }
@@ -464,7 +476,9 @@ class LiteConnectionActivity : ComponentActivity() {
     private fun flushDeviceListNow() {
         pendingDeviceFlushRunnable?.let { handler.removeCallbacks(it) }
         pendingDeviceFlushRunnable = null
+        firstFlushDone = true
         lastDeviceFlushMs = SystemClock.elapsedRealtime()
+        vm.totalDiscoveredCount = vm.discoveredMap.size
         val base = if (vm.showAllBluetooth) {
             vm.discoveredMap.values
         } else {
@@ -605,7 +619,9 @@ class LiteConnectionActivity : ComponentActivity() {
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
         }
-        ContextCompat.registerReceiver(this, discoveryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // BluetoothDevice.ACTION_FOUND / ACTION_BOND_STATE_CHANGED 由系统蓝牙进程(AID_BLUETOOTH)发送，
+        // 均为系统受保护广播；Android 13+ 必须使用 RECEIVER_EXPORTED，否则会被静默丢弃
+        ContextCompat.registerReceiver(this, discoveryReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
     }
 
     private fun requestBluetoothPermissions() {

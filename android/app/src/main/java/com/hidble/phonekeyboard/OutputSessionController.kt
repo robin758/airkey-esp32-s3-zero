@@ -82,7 +82,7 @@ class OutputSessionController(
                 "set \"D=%USERPROFILE%\\Downloads\"",
                 "set \"O=%D%\\$restoredFileName\"",
                 "set \"H=$sha256\"",
-                "set \"P=try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){\$b+=\$x.Trim().ToLower()};\"",
+                "set \"P=\$ErrorActionPreference='Stop';try{\$b='';while((\$x=[Console]::In.ReadLine()) -ne \$null -and \$x.Trim().ToLower() -ne 'eof99'){\$b+=\$x.Trim().ToLower()};\"",
                 "set \"P=%P%\$a='0123456789abcdefghijklmnopqrstuvwxyz-=[];,./';\$m=New-Object System.Collections.Generic.List[byte];\"",
                 "set \"P=%P%for(\$i=0;\$i -lt \$b.Length;){if(\$i+1 -ge \$b.Length){throw 'b44'};\$x=\$a.IndexOf(\$b[\$i++]);\$y=\$a.IndexOf(\$b[\$i++]);\"",
                 "set \"P=%P%if(\$x -lt 0 -or \$y -lt 0){throw 'b44'};if(\$i -lt \$b.Length){\$z=\$a.IndexOf(\$b[\$i++]);if(\$z -lt 0){throw 'b44'};\"",
@@ -90,7 +90,7 @@ class OutputSessionController(
                 "set \"P=%P%}else{\$v=\$x+\$y*44;if(\$v -gt 255){throw 'b44'};\$m.Add([byte]\$v)}};\"",
                 "set \"P=%P%\$ms=New-Object IO.MemoryStream(,\$m.ToArray());\$ds=New-Object IO.Compression.DeflateStream(\$ms,[IO.Compression.CompressionMode]0);\$os=New-Object IO.MemoryStream;\$ds.CopyTo(\$os);\$r=\$os.ToArray();\"",
                 "set \"P=%P%\$s=([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash(\$r)) -replace '-','').ToLower();\"",
-                "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path \$env:D)){md \$env:D|Out-Null};\"",
+                "set \"P=%P%if(\$s -ne \$env:H){throw 'SHA mismatch'};if(-not (Test-Path -LiteralPath \$env:D)){md \$env:D|Out-Null};\"",
                 "set \"P=%P%[IO.File]::WriteAllBytes(\$env:O,\$r);Write-Host ('[OK] '+\$env:O);Start-Process explorer ('/select,'+[char]34+\$env:O+[char]34)}catch{Write-Host ('[FAIL] '+\$_.Exception.Message);exit 1}\"",
                 "powershell -NoP -Ep Bypass -C \"%P%\""
             )
@@ -121,8 +121,8 @@ class OutputSessionController(
             if (b44Lines.any { it.trim().equals("eof99", ignoreCase = true) }) return null
 
             val stage1 = listOf(
-                "d=\"\$HOME/Downloads\"; o=\"\$d/$finalName\"; h=\"$sha256\"",
-                "mkdir -p \"\$d\" && python3 -c 'import hashlib,lzma,os,sys; a=\"0123456789abcdefghijklmnopqrstuvwxyz-=[];,./\"; s=\"\".join(sys.stdin.read().split()).lower(); assert len(s)%3!=1; m=bytearray(); [m.extend((a.index(s[i])+a.index(s[i+1])*44+(a.index(s[i+2])*1936 if i+2<len(s) else 0)).to_bytes(2 if i+2<len(s) else 1,\"big\")) for i in range(0,len(s),3)]; r=lzma.decompress(m); assert hashlib.sha256(r).hexdigest()==sys.argv[2],\"SHA mismatch\"; open(sys.argv[1],\"wb\").write(r); os.chmod(sys.argv[1],0o755); print(\"[OK]\",sys.argv[1])' \"\$o\" \"\$h\" << 'eof99' && open -R \"\$o\""
+                "d=\"\$HOME/Downloads\"; o=\"\$d/$finalName\"; h=\"$sha256\"; P=\"\"; for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 \"\$(command -v python3 2>/dev/null||true)\" /usr/bin/python3; do [ -x \"\$c\" ]||continue; [ \"\$c\" = \"/usr/bin/python3\" ]&&[ \"\$(uname)\" = \"Darwin\" ]&&! xcode-select -p >/dev/null 2>&1&&continue; P=\"\$c\"; break; done",
+                "[ -n \"\$P\" ] && \"\$P\" -c 'import hashlib,itertools,lzma,os,sys; a=\"0123456789abcdefghijklmnopqrstuvwxyz-=[];,./\"; s=\"\".join(itertools.takewhile(lambda t:t!=\"eof99\",(l.strip().lower() for l in iter(sys.stdin.readline,\"\")))); len(s)%3!=1 or sys.exit(\"b44\"); m=bytearray(); [m.extend((a.index(s[i])+a.index(s[i+1])*44+(a.index(s[i+2])*1936 if i+2<len(s) else 0)).to_bytes(2 if i+2<len(s) else 1,\"big\")) for i in range(0,len(s),3)]; r=lzma.decompress(m); hashlib.sha256(r).hexdigest()==sys.argv[2] or sys.exit(\"SHA mismatch\"); os.makedirs(os.path.dirname(sys.argv[1]),exist_ok=True); open(sys.argv[1],\"wb\").write(r); os.chmod(sys.argv[1],0o755); print(\"[OK]\",sys.argv[1])' \"\$o\" \"\$h\" && open -R \"\$o\""
             )
             val stage2 = buildList(b44Lines.size + 1) {
                 addAll(b44Lines)
@@ -153,23 +153,36 @@ class OutputSessionController(
     private var activeOutputIsBoard = false
     private var activeOutputIsOfflineDeploy = false
 
+    private var cachedOfflineScriptOptions: List<OfflineScriptOption>? = null
+
     fun buildOfflineScriptOptions(context: Context): List<OfflineScriptOption> {
-        val arr = ResourceJsonLoader.loadArray("offline_scripts.json")
-        return List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            val assetPath = o.getString("assetPath")
-            val stats = describeAssetStats(context, assetPath, o.getString("fallbackStats"))
-            OfflineScriptOption(
-                id = o.getString("id"),
-                title = o.getString("title"),
-                subtitle = stats + o.getString("subtitleSuffix"),
-                assetPath = assetPath,
-                targetFileName = o.getString("targetFileName"),
-                autoDeployMode = OfflineAutoDeployMode.valueOf(o.getString("autoDeployMode")),
-                restoredFileName = o.optString("restoredFileName").ifBlank { null },
-                steps = with(ResourceJsonLoader) { o.getJSONArray("steps").toStringList() }
-            )
+        cachedOfflineScriptOptions?.let { return it }
+        val arr = ResourceJsonLoader.loadArrayOrNull("offline_scripts.json") ?: return emptyList()
+        val parsed = buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val assetPath = o.optString("assetPath").ifBlank { continue }
+                val mode = runCatching {
+                    OfflineAutoDeployMode.valueOf(o.optString("autoDeployMode"))
+                }.getOrDefault(OfflineAutoDeployMode.NONE)
+                val stats = describeAssetStats(context, assetPath, o.optString("fallbackStats"))
+                val stepsArr = o.optJSONArray("steps")
+                add(
+                    OfflineScriptOption(
+                        id = o.optString("id"),
+                        title = o.optString("title"),
+                        subtitle = stats + o.optString("subtitleSuffix"),
+                        assetPath = assetPath,
+                        targetFileName = o.optString("targetFileName"),
+                        autoDeployMode = mode,
+                        restoredFileName = o.optString("restoredFileName").ifBlank { null },
+                        steps = if (stepsArr != null) with(ResourceJsonLoader) { stepsArr.toStringList() } else emptyList()
+                    )
+                )
+            }
         }
+        if (parsed.isNotEmpty()) cachedOfflineScriptOptions = parsed
+        return parsed
     }
 
     fun readAssetAscii(context: Context, assetPath: String): String? = runCatching {
@@ -228,19 +241,6 @@ class OutputSessionController(
         }
         if (!checkBoardUsbReadyForTyping(terminal, onToast)) return
 
-        val generation = ++outputGeneration
-        val control = TextOutputControl()
-        outputControl = control
-        activeOutputIsBoard = terminal.isBoard
-        activeOutputIsOfflineDeploy = false
-        gbkProbeActive = false
-        val targetDevice = when {
-            terminal.isBoard -> BoardLink.connectedName() ?: fallbackDeviceName
-            KeyboardRuntime.snapshot().connected -> KeyboardRuntime.snapshot().deviceName ?: fallbackDeviceName
-            else -> fallbackDeviceName
-        } ?: terminal.displayName
-        val total = text.codePointCount(0, text.length)
-        val utf8Bytes = text.toByteArray(Charsets.UTF_8).size
         val pasteChannelOnline = terminal.isBoard && instantPasteEnabled && BoardLink.isPcPasteReady()
         var canTryInstantPaste = false
         if (pasteChannelOnline) {
@@ -270,6 +270,20 @@ class OutputSessionController(
                 }
             }
         }
+
+        val generation = ++outputGeneration
+        val control = TextOutputControl()
+        outputControl = control
+        activeOutputIsBoard = terminal.isBoard
+        activeOutputIsOfflineDeploy = false
+        gbkProbeActive = false
+        val targetDevice = when {
+            terminal.isBoard -> BoardLink.connectedName() ?: fallbackDeviceName
+            KeyboardRuntime.snapshot().connected -> KeyboardRuntime.snapshot().deviceName ?: fallbackDeviceName
+            else -> fallbackDeviceName
+        } ?: terminal.displayName
+        val total = text.codePointCount(0, text.length)
+        val utf8Bytes = text.toByteArray(Charsets.UTF_8).size
         LogStore.append(
             LogChannel.BOARD_PC,
             LogLevel.INFO,
@@ -586,8 +600,8 @@ class OutputSessionController(
             return false
         }
         // 离线免手敲部署分阶段构造：
-        // - macOS 空白终端：2 行 python3 零 Shift Base32/Deflate Heredoc 接收器（8 档稳发）+ 纯小写 Base32 主体（10 档 1ms 滚键，约 8–12 秒落盘）；
-        // - Windows 空白 cmd：短 cmd set + PowerShell Base32/Deflate 接收器（8 档稳发）+ 2.8s 启动窗 + 纯小写零 Shift Base32 主体（10 档 1ms 滚键，约 14–17 秒落盘）。
+        // - macOS 空白终端：2 行 python3 零 Shift Base44/LZMA 接收器（8 档稳发）+ 400ms 启动窗 + 纯小写 Base44 主体（10 档 1ms 滚键，免疫 CapsLock）；
+        // - Windows 空白 cmd：短 cmd set + PowerShell Base44/Deflate 接收器（8 档稳发）+ 3.2s 启动窗 + 纯小写零 Shift Base44 主体（10 档 1ms 滚键）。
         val stage1Lines: List<String>
         val stage2Lines: List<String>
         val stagePauseMs: Long
@@ -601,7 +615,7 @@ class OutputSessionController(
                 }
                 stage1Lines = macPlan.first
                 stage2Lines = macPlan.second
-                stagePauseMs = 0L
+                stagePauseMs = 400L
             }
             OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
                 val winCmdPlan = buildWinCmdAutoDeployPlan(scriptLines, finalName)
@@ -707,7 +721,7 @@ class OutputSessionController(
                                 waited += 100L
                             }
                         }
-                        // 阶段 2（100% 零 Shift 小写 Base32）：切至用户满速档（默认 10 档）+ 1ms 滚键 + 450B 2-in-flight 零空等
+                        // 阶段 2（100% 零 Shift 小写 Base44）：切至用户满速档（默认 10 档）+ 1ms 滚键 + 450B 2-in-flight 零空等
                         board.ensureTypingConfigSynced(
                             speedLevel = stage2Speed,
                             unicodeMode = TypingEngine.MODE_GBK,

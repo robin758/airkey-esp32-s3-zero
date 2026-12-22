@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.14.0 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.0 Clip-V2&exit /b 0)
 chcp 65001 >nul
 setlocal
 set "F=%~f0"
@@ -11,7 +11,7 @@ $cs=@'
 using System;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.14.0",PT="Clip-V2";
+public const string VER="4.15.0",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
 public const int V1M=32768,MW=131072,MP=393216;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);
@@ -118,10 +118,10 @@ byte[] u=Encoding.UTF8.GetBytes(t);if(u.Length>MP){msg="Too large (>384KiB)";ret
 for(int at=0;at<2;at++){
 int ol,il;using(var h=Open(out ol,out il)){
 if(h==null){msg="No ESP32";return false;}
-bool fv2=false,pv2=false;int cap=V1M;
+bool fv2=false,pv2=false,pok=false;int cap=V1M;
 byte pid=Mid();byte[] pf=new byte[64];pf[0]=0xCA;pf[1]=0x10;pf[2]=pid;
-if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
-bool v2=fv2&&pv2;if(!v2&&u.Length>V1M){msg=!fv2?"Upgrade FW":"Upgrade App";return false;}
+if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){pok=true;byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
+bool v2=fv2&&pv2;if(!v2&&u.Length>V1M){msg=!pok?"Ping timeout":(!fv2?"Upgrade FW":"Upgrade App");return false;}
 byte[] w=u;byte sf=0;if(v2&&u.Length>=128){byte[] d=Def(u);if(d.Length>0&&d.Length<u.Length){w=d;sf=1;}}
 if(w.Length>cap){msg="Too large";return false;}
 if(pen&&w.Length>2048)Hello(h,ol,w.Length>V1M?(ushort)90:(ushort)60);
@@ -175,7 +175,7 @@ readonly NotifyIcon tr;readonly ToolStripMenuItem tg;int busy;volatile bool stop
 public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Size=new Size(0,0);Opacity=0;
 var cm=new ContextMenuStrip();
-var hd=new ToolStripMenuItem("Airkey Sync v"+H.VER+" ("+H.PT+")");hd.Click+=delegate{ThreadPool.QueueUserWorkItem(delegate{Tip("Airkey v"+H.VER,H.Ping(),ToolTipIcon.Info);});};
+var hd=new ToolStripMenuItem("Airkey Sync v"+H.VER+" ("+H.PT+")");hd.Click+=delegate{if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;ThreadPool.QueueUserWorkItem(delegate{try{Tip("Airkey v"+H.VER,H.Ping(),ToolTipIcon.Info);}catch(Exception ex){Tip("Airkey v"+H.VER,ex.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}});};
 tg=new ToolStripMenuItem("Paste ON"){CheckOnClick=true,Checked=true};tg.CheckedChanged+=delegate{pen=tg.Checked;tg.Text=pen?"Paste ON":"Paste OFF";};
 var sn=new ToolStripMenuItem("Send Clipboard");sn.Click+=delegate{SendNow();};
 var ex=new ToolStripMenuItem("Exit");ex.Click+=delegate{Close();};

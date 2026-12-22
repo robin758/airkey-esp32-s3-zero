@@ -233,4 +233,23 @@ class AiPolishClientTest {
             )
         )
     }
+
+    @Test
+    fun parseJsonBlockMapIgnoresStrayQuotesBeforeJsonObject() {
+        val raw = """
+            伤口约 3" 大小，已按病历规范整理如下：
+            {"chief_complaint": "发热伴咳嗽3天", "hpi": "患者3天前受凉后出现发热，最高体温>38.5℃。"}
+        """.trimIndent()
+        val parsed = AiResultParser.parseJsonBlockMap(
+            raw = raw,
+            keyTitlePairs = listOf("chief_complaint" to "主诉", "hpi" to "现病史")
+        )
+        assertEquals("发热伴咳嗽3天", parsed["chief_complaint"])
+        assertEquals("患者3天前受凉后出现发热，最高体温>38.5℃。", parsed["hpi"])
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun validateApiKeyHeaderRejectsNonAsciiCharacters() {
+        AiHttpTransport.validateApiKeyHeader("sk-test\u3000key")
+    }
 }

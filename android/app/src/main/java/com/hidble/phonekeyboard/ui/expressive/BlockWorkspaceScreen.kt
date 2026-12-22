@@ -119,7 +119,7 @@ fun BlockWorkspaceScreen(
     clipError: String?,
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
-    onUpdateAdmissionCapture: (String) -> Unit,
+    onUpdateAdmissionCapture: (patientId: String, raw: String) -> Unit,
     onPasteAdmissionCapture: () -> Unit,
     onTriggerAdmissionAiParse: () -> Unit,
     onTriggerAdmissionExternalAi: () -> Unit = {},
@@ -477,7 +477,7 @@ fun BlockWorkspaceScreen(
                         canUndo = canUndoBatchTag == "admission",
                         onCaptureChange = onUpdateAdmissionCapture,
                         onPaste = onPasteAdmissionCapture,
-                        onClear = { onUpdateAdmissionCapture("") },
+                        onClear = { onUpdateAdmissionCapture(patient.id, "") },
                         onTriggerParse = onTriggerAdmissionAiParse,
                         onTriggerExternalRelay = onTriggerAdmissionExternalAi,
                         onCancel = onCancelBatchAi,
@@ -841,7 +841,7 @@ private fun AdmissionUnifiedCaptureCard(
     otherAiBusy: Boolean,
     errorText: String?,
     canUndo: Boolean,
-    onCaptureChange: (String) -> Unit,
+    onCaptureChange: (patientId: String, raw: String) -> Unit,
     onPaste: () -> Unit,
     onClear: () -> Unit,
     onTriggerParse: () -> Unit,
@@ -873,7 +873,7 @@ private fun AdmissionUnifiedCaptureCard(
         if (current != lastCommittedCapture) {
             delay(200L)
             lastCommittedCapture = current
-            latestOnCaptureChange(current)
+            latestOnCaptureChange(patientId, current)
         }
     }
 
@@ -882,7 +882,7 @@ private fun AdmissionUnifiedCaptureCard(
             val pending = localCapture
             if (pending != lastCommittedCapture) {
                 lastCommittedCapture = pending
-                latestOnCaptureChange(pending)
+                latestOnCaptureChange(patientId, pending)
             }
         }
     }
@@ -891,7 +891,7 @@ private fun AdmissionUnifiedCaptureCard(
         val pending = localCapture
         if (pending != lastCommittedCapture) {
             lastCommittedCapture = pending
-            latestOnCaptureChange(pending)
+            latestOnCaptureChange(patientId, pending)
         }
     }
 

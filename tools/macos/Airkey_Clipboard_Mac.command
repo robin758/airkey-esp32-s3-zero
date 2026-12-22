@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,select,signal,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.14.0","Clip-V2"
+VER,PT="4.15.0","Clip-V2"
 VID,PID,UP,V1M,MW,MP=0x303A,0x4012,0xFF00,32768,131072,393216
 EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail",8:"Upgrade App"}
 FW="/System/Library/Frameworks/"
@@ -91,9 +91,14 @@ class IO:
   bind(c,[("CFRelease",[vp],None),("CFRetain",[vp],vp),("CFStringCreateWithCString",[vp,ct.c_char_p,u32],vp),("CFNumberCreate",[vp,lg,vp],vp),("CFDictionaryCreateMutable",[vp,lg,vp,vp],vp),("CFDictionarySetValue",[vp,vp,vp],None),("CFSetGetCount",[vp],lg),("CFSetGetValues",[vp,ct.POINTER(vp)],None),("CFRunLoopGetCurrent",[],vp),("CFRunLoopRunInMode",[vp,db,bl],i32)])
   bind(i,[("IOHIDManagerCreate",[vp,u32],vp),("IOHIDManagerSetDeviceMatching",[vp,vp],None),("IOHIDManagerOpen",[vp,u32],i32),("IOHIDManagerClose",[vp,u32],i32),("IOHIDManagerCopyDevices",[vp],vp),("IOHIDDeviceRegisterInputReportCallback",[vp,pu8,lg,CB,vp],None),("IOHIDDeviceScheduleWithRunLoop",[vp,vp,vp],None),("IOHIDDeviceUnscheduleFromRunLoop",[vp,vp,vp],None),("IOHIDDeviceSetReport",[vp,u32,lg,pu8,lg],i32)])
   s.kc=vp.in_dll(c,"kCFTypeDictionaryKeyCallBacks");s.vc=vp.in_dll(c,"kCFTypeDictionaryValueCallBacks");s.dm=vp.in_dll(c,"kCFRunLoopDefaultMode")
+_IO=None
+def get_io():
+ global _IO
+ if _IO is None:_IO=IO()
+ return _IO
 class Hid:
  _seq=0
- def __init__(s):s.io=IO();s.mg=s.dv=None;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in)
+ def __init__(s):s.io=get_io();s.mg=s.dv=None;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in)
  def _in(s,_c,_r,_s,_t,_i,p,l):
   if l>=64 and p:
    r=bytes(p[j] for j in range(64))
@@ -170,7 +175,7 @@ class Hid:
      if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
      fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
     v2=fv2 and pv2
-    if not v2 and len(u)>V1M:return False,("Upgrade FW" if not fv2 else "Upgrade App")
+    if not v2 and len(u)>V1M:return False,("Ping timeout" if not pr else ("Upgrade FW" if not fv2 else "Upgrade App"))
     w=u;sf=0
     if v2 and len(u)>=128:
      d=dfz(u)
@@ -201,7 +206,7 @@ def wclip(t):
  except:return False
 def ntf(ti,mg):
  def _r():
-  try:sp.run(["osascript","-e","on run a\ndisplay notification (item 2 of a) with title (item 1 of a)\nend run",ti,mg],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=5.0)
+  try:sp.run(["osascript","-e","on run a\ndisplay notification (item 2 of a) with title (item 1 of a)\nend run","--",ti,mg],stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=5.0)
   except:pass
  threading.Thread(target=_r,daemon=True).start()
 def axok():
@@ -213,7 +218,7 @@ def cmdc():
   bind(g,[("CGEventSourceFlagsState",[i32],u64),("CGEventSourceCreate",[i32],vp),("CGEventCreateKeyboardEvent",[vp,u16,bl],vp),("CGEventSetFlags",[vp,u64],None),("CGEventPost",[u32,vp],None)])
   f.CFRelease.argtypes=[vp];dl=time.monotonic()+0.35
   while time.monotonic()<dl and (g.CGEventSourceFlagsState(0)&0xC0000):time.sleep(0.015)
-  if g.CGEventSourceFlagsState(0)&0xC0000:return
+  if g.CGEventSourceFlagsState(0)&0xC0000:return False
   pv=rclip();sr=g.CGEventSourceCreate(-1) or g.CGEventSourceCreate(1)
   try:
    for dn in(True,False):
@@ -223,7 +228,8 @@ def cmdc():
    if sr:f.CFRelease(sr)
   pdl=time.monotonic()+0.28;time.sleep(0.06)
   while time.monotonic()<pdl and rclip()==pv:time.sleep(0.03)
- except:pass
+  return True
+ except:return False
 class HKID(ct.Structure):_fields_=[("s",u32),("i",u32)]
 class ETS(ct.Structure):_fields_=[("c",u32),("k",u32)]
 HCB=ct.CFUNCTYPE(i32,vp,vp,vp)
@@ -315,8 +321,11 @@ def main():
     ht=now
     if h:
      try:
-      if axok():cmdc()
-      ok,m=h.send(rclip(),True);asm.R();hb=time.monotonic();print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
+      if axok() and not cmdc():print("[HK] Release hotkey and retry",flush=True);ntf("Airkey","Release Ctrl+Opt+C and retry")
+      else:
+       ok,m=h.send(rclip(),True);asm.R()
+       if ok:hb=time.monotonic()
+       print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
      except Exception as e:
       print(f"[OFFLINE] {e}",flush=True);ntf("Airkey Offline",str(e))
       if h:h.close();h=None
@@ -327,9 +336,16 @@ def main():
     if not raw:break
     ln=raw.strip().lower()
     if ln in("q","quit"):break
-    if ln=="p":print(f"[PING] {h.ping() if h else 'Offline'}",flush=True)
+    if ln=="p":
+     if not h:print("[PING] Offline",flush=True)
+     else:
+      try:print(f"[PING] {h.ping()}",flush=True)
+      except Exception as e:print(f"[OFFLINE] {e}",flush=True);h.close();h=None
     elif ln=="s" and h:
-     try:print(h.send(rclip(),True)[1],flush=True);asm.R();hb=time.monotonic()
+     try:
+      ok,m=h.send(rclip(),True);asm.R()
+      if ok:hb=time.monotonic()
+      print(m,flush=True)
      except Exception as e:
       print(f"[OFFLINE] {e}",flush=True)
       if h:h.close();h=None

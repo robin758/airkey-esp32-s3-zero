@@ -79,6 +79,7 @@ jobs:
           /tmp/test_protocol_core
 
   build:
+    needs: [host-unit-tests]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -100,7 +101,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .ccache
-          key: esp-idf-v5.2.2-ccache-${{ matrix.profile }}-${{ inputs.board || 'zero_4mb' }}-${{ hashFiles('firmware/sdkconfig*.defaults') }}-${{ github.sha }}
+          key: esp-idf-v5.2.2-ccache-${{ matrix.profile }}-${{ inputs.board || 'zero_4mb' }}-${{ hashFiles('firmware/sdkconfig*.defaults', 'firmware/main/*.c', 'firmware/main/*.h') }}
           restore-keys: |
             esp-idf-v5.2.2-ccache-${{ matrix.profile }}-${{ inputs.board || 'zero_4mb' }}-${{ hashFiles('firmware/sdkconfig*.defaults') }}-
             esp-idf-v5.2.2-ccache-${{ matrix.profile }}-${{ inputs.board || 'zero_4mb' }}-

@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -305,29 +306,29 @@ bool airkey_b64_decode(const char *b64, uint8_t *out, size_t out_cap, size_t *ou
     for (const char *p = b64; *p; p++) {
         char c = *p;
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
-        if (finished) return false; /* '=' 填充后严禁出现任何非空白字符 */
+        if (finished) goto fail; /* '=' 填充后严禁出现任何非空白字符 */
         quad[qlen++] = c;
         if (qlen == 4) {
             int v0 = airkey_b64_char_val(quad[0]);
             int v1 = airkey_b64_char_val(quad[1]);
-            if (v0 < 0 || v1 < 0) return false;
+            if (v0 < 0 || v1 < 0) goto fail;
             if (quad[2] == '=') {
-                if (quad[3] != '=' || (v1 & 0x0F) != 0) return false;
-                if (pos >= out_cap) return false;
+                if (quad[3] != '=' || (v1 & 0x0F) != 0) goto fail;
+                if (pos >= out_cap) goto fail;
                 out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
                 finished = true;
             } else if (quad[3] == '=') {
                 int v2 = airkey_b64_char_val(quad[2]);
-                if (v2 < 0 || (v2 & 0x03) != 0) return false;
-                if (pos + 2u > out_cap) return false;
+                if (v2 < 0 || (v2 & 0x03) != 0) goto fail;
+                if (out_cap - pos < 2u) goto fail;
                 out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
                 out[pos++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));
                 finished = true;
             } else {
                 int v2 = airkey_b64_char_val(quad[2]);
                 int v3 = airkey_b64_char_val(quad[3]);
-                if (v2 < 0 || v3 < 0) return false;
-                if (pos + 3u > out_cap) return false;
+                if (v2 < 0 || v3 < 0) goto fail;
+                if (out_cap - pos < 3u) goto fail;
                 out[pos++] = (uint8_t)((v0 << 2) | (v1 >> 4));
                 out[pos++] = (uint8_t)(((v1 & 0x0F) << 4) | (v2 >> 2));
                 out[pos++] = (uint8_t)(((v2 & 0x03) << 6) | v3);
@@ -335,9 +336,13 @@ bool airkey_b64_decode(const char *b64, uint8_t *out, size_t out_cap, size_t *ou
             qlen = 0;
         }
     }
-    if (qlen != 0) return false; /* 非 4 字节整数倍长度拒绝 */
+    if (qlen != 0) goto fail; /* 非 4 字节整数倍长度拒绝 */
     *out_len = pos;
     return true;
+fail:
+    airkey_secure_zero(out, pos);
+    *out_len = 0u;
+    return false;
 }
 
 /* ---------- 命令行辅助 ---------- */
@@ -438,4 +443,25 @@ void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total
 bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_mask)
 {
     return (wire_len > (32u * 1024u)) || ((flags & deflate_mask) != 0u);
+}
+
+size_t airkey_format_clip2_low_mtu(uint16_t cap_kb, char *out, size_t out_cap)
+{
+    if (!out || out_cap == 0u) return 0u;
+    int n = snprintf(out, out_cap, "STATUS:CLIP2=%u", (unsigned)cap_kb);
+    if (n < 0) {
+        out[0] = '\0';
+        return 0u;
+    }
+    size_t written = (size_t)n;
+    return (written < out_cap) ? written : (out_cap - 1u);
+}
+
+void airkey_secure_zero(void *ptr, size_t len)
+{
+    if (!ptr || len == 0u) return;
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    while (len--) {
+        *p++ = 0u;
+    }
 }

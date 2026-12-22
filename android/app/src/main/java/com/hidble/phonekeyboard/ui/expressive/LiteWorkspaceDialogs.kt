@@ -80,7 +80,12 @@ fun LiteWorkspaceDialogsHost(
             pcPasteReady = boardState.pcPasteReady,
             pcHelperOs = boardState.pcHelperOs,
             boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false,
-            onSelectUnicodeMode = onSelectUnicodeMode,
+            onSelectUnicodeMode = { mode ->
+                if (effectiveDetectedOs == "WIN") {
+                    onRememberWinPreferredMode(mode)
+                }
+                onSelectUnicodeMode(mode)
+            },
             onChangeSpeed = onChangeSpeed,
             onToggleAutoSwitchEncoding = onToggleAutoSwitchEncoding,
             onToggleInstantPaste = onToggleInstantPaste,

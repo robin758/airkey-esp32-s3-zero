@@ -416,23 +416,29 @@ object PcClipboardStore {
         }
     }
 
+    private var draftWriteGen = 0L
+    private var historyWriteGen = 0L
+
     fun setMinimalDraft(context: Context, text: String) {
         val appContext = context.applicationContext
         val bounded = if (text.length > MAX_MINIMAL_DRAFT_CHARS) text.take(MAX_MINIMAL_DRAFT_CHARS) else text
-        synchronized(lock) {
+        val gen = synchronized(lock) {
             if (cachedMinimalDraft == bounded) return
             cachedMinimalDraft = bounded
+            ++draftWriteGen
         }
-        persistMinimalDraftAsync(appContext, bounded, clearLegacyKeyOnSuccess = true)
+        persistMinimalDraftAsync(appContext, bounded, clearLegacyKeyOnSuccess = true, gen = gen)
     }
 
     private fun persistMinimalDraftAsync(
         context: Context,
         draft: String,
-        clearLegacyKeyOnSuccess: Boolean
+        clearLegacyKeyOnSuccess: Boolean,
+        gen: Long = synchronized(lock) { ++draftWriteGen }
     ) {
         val appContext = context.applicationContext
         ioExecutor.execute {
+            if (gen < synchronized(lock) { draftWriteGen }) return@execute
             runCatching {
                 AtomicTextFileIo.writeUtf8(File(appContext.filesDir, MINIMAL_DRAFT_FILE_NAME), draft)
                 if (clearLegacyKeyOnSuccess) {
@@ -511,20 +517,21 @@ object PcClipboardStore {
 
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
-        val snapshot = synchronized(lock) {
+        val (snapshot, gen) = synchronized(lock) {
             history.removeAll { it.id == id }
-            history.toList()
+            history.toList() to ++historyWriteGen
         }
-        persistHistoryAsync(appContext, snapshot)
+        persistHistoryAsync(appContext, snapshot, gen = gen)
         notifyListeners()
     }
 
     fun clearHistory(context: Context) {
         val appContext = context.applicationContext
-        synchronized(lock) {
+        val gen = synchronized(lock) {
             history.clear()
+            ++historyWriteGen
         }
-        persistHistoryAsync(appContext, emptyList())
+        persistHistoryAsync(appContext, emptyList(), gen = gen)
         notifyListeners()
     }
 
@@ -716,6 +723,7 @@ object PcClipboardStore {
                 }
             }
             cm.setPrimaryClip(clip)
+            lastAutoCopiedFingerprint = com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper.computeTextFingerprint(text)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to write system clipboard", e)
@@ -827,6 +835,7 @@ object PcClipboardStore {
             null
         }
         if (raw.isNullOrBlank()) return
+        var parsedLegacyOk = false
         runCatching {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
@@ -844,16 +853,18 @@ object PcClipboardStore {
                     )
                 )
             }
+            parsedLegacyOk = true
         }
-        if (migratedFromLegacy) {
-            persistHistoryAsync(context, history.toList(), clearLegacyKeyOnSuccess = true)
+        if (migratedFromLegacy && parsedLegacyOk) {
+            persistHistoryAsync(context, history.toList(), clearLegacyKeyOnSuccess = true, gen = ++historyWriteGen)
         }
     }
 
     private fun persistHistoryAsync(
         context: Context,
         items: List<ReceivedClipboardItem>,
-        clearLegacyKeyOnSuccess: Boolean = false
+        clearLegacyKeyOnSuccess: Boolean = false,
+        gen: Long = synchronized(lock) { ++historyWriteGen }
     ) {
         val appContext = context.applicationContext
         val snapshot = ClipboardCodecV2.enforceHistoryByteBudget(
@@ -862,6 +873,7 @@ object PcClipboardStore {
             maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
         )
         ioExecutor.execute {
+            if (gen < synchronized(lock) { historyWriteGen }) return@execute
             runCatching {
                 val arr = JSONArray()
                 snapshot.forEach { item ->

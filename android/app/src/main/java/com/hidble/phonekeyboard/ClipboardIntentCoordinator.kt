@@ -97,9 +97,11 @@ internal object ClipboardIntentCoordinator {
         toastIfEmpty: Boolean,
         onToast: (String, Boolean) -> Unit
     ): String {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val clip = cm?.primaryClip
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        val text = runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cm?.primaryClip
+            clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        }.getOrDefault("")
         if (text.isBlank() && toastIfEmpty) {
             onToast("手机剪贴板为空", false)
         }
@@ -146,6 +148,7 @@ internal object ClipboardIntentCoordinator {
         onSyncStore: () -> Unit
     ) {
         if (intent == null) return
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val clipId = intent.getLongExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_ID, -1L)
         val nonce = intent.getStringExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
         if (clipId > 0L) {

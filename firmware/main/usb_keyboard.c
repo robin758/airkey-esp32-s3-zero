@@ -30,6 +30,12 @@ const speed_profile_t *cur_speed_profile(void)
     return &s_speed_profiles[idx];
 }
 
+static inline bool is_key_rolling_allowed(void)
+{
+    /* 1-4 档为医院老旧 HIS / RDP 稳健区，强制退回标准按-抬间隔，不受默认 KEY_ROLL=1 影响 */
+    return s_key_rolling && (s_speed >= 5u);
+}
+
 static inline void delay_after_synced_frame(uint32_t target_ms)
 {
     if (!s_stop_requested && target_ms > 1u) {
@@ -174,7 +180,7 @@ void hid_press_ascii(uint8_t modifier, uint8_t usage)
         return;
     }
     const speed_profile_t *prof = cur_speed_profile();
-    bool allow_roll = s_key_rolling && (s_speed >= 5u) &&
+    bool allow_roll = is_key_rolling_allowed() &&
                       (usage != KEY_RETURN) && (usage != KEY_TAB);
     if (allow_roll) {
         if (s_ascii_key_held) {
@@ -182,8 +188,11 @@ void hid_press_ascii(uint8_t modifier, uint8_t usage)
             bool same_key = (usage == s_prev_ascii_usage);
             if (mod_changed || same_key) {
                 if (!hid_send_report(0, NULL)) {
-                    s_hid_failed = true;
+                    (void)hid_send_report_ex(0, NULL, 250u);
+                    if (!s_stop_requested) s_hid_failed = true;
                     s_ascii_key_held = false;
+                    s_prev_ascii_usage = 0;
+                    s_prev_ascii_mod = 0;
                     return;
                 }
                 s_ascii_key_held = false;
@@ -201,8 +210,13 @@ void hid_press_ascii(uint8_t modifier, uint8_t usage)
         uint8_t keycode[6] = {0};
         keycode[0] = usage;
         if (!hid_send_report(modifier, keycode)) {
-            s_hid_failed = true;
+            if (s_ascii_key_held) {
+                (void)hid_send_report_ex(0, NULL, 250u);
+            }
+            if (!s_stop_requested) s_hid_failed = true;
             s_ascii_key_held = false;
+            s_prev_ascii_usage = 0;
+            s_prev_ascii_mod = 0;
             return;
         }
         mark_typing_led(220);
@@ -406,10 +420,10 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage, bool is_last)
     const speed_profile_t *prof = cur_speed_profile();
     bool same_as_prev = (prev_usage && *prev_usage == usage);
 
-    if (s_key_rolling) {
+    if (is_key_rolling_allowed()) {
         if (same_as_prev) {
             if (!hid_send_report(MOD_LALT, NULL)) {
-                s_hid_failed = true;
+                if (!s_stop_requested) s_hid_failed = true;
                 return false;
             }
             uint32_t same_rel_ms = (uint32_t)prof->key_up_ms + (s_speed >= 10u ? 1u : 2u);
@@ -419,7 +433,7 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage, bool is_last)
         uint8_t keycode[6] = {0};
         keycode[0] = usage;
         if (!hid_send_report(MOD_LALT, keycode)) {
-            s_hid_failed = true;
+            if (!s_stop_requested) s_hid_failed = true;
             return false;
         }
         mark_typing_led(250);
@@ -429,7 +443,7 @@ static bool alt_hold_key(uint8_t usage, uint8_t *prev_usage, bool is_last)
         }
         if (is_last) {
             if (!hid_send_report(MOD_LALT, NULL)) {
-                s_hid_failed = true;
+                if (!s_stop_requested) s_hid_failed = true;
                 return false;
             }
         }
@@ -520,7 +534,10 @@ static bool wait_for_num_lock_state(bool expected, uint32_t timeout_ms)
 static void ensure_num_lock_on(void)
 {
     if (s_stop_requested || s_hid_failed) return;
-    if (s_num_lock_known && s_num_lock_on) return;
+    if (s_num_lock_known && s_num_lock_on) {
+        s_num_lock_toggle_failed = false;
+        return;
+    }
     if (!s_num_lock_known) {
         if (!s_num_lock_unknown_warned) {
             s_num_lock_unknown_warned = true;
@@ -529,13 +546,19 @@ static void ensure_num_lock_on(void)
         }
         return;
     }
+    if (s_num_lock_toggle_failed) {
+        /* 本次 USB 挂载周期内已尝试切换但主机未确认 ON（如 Mac / 慢回传 KVM），停止重复盲按与 800ms 阻塞 */
+        return;
+    }
     ESP_LOGI(TAG, "Host reported NumLock OFF, toggling ON");
     hid_press(0, KEY_NUMLOCK);
     if (s_stop_requested || s_hid_failed) return;
     if (wait_for_num_lock_state(true, 800)) {
         ESP_LOGI(TAG, "NumLock confirmed ON");
     } else {
-        ESP_LOGW(TAG, "NumLock state did not confirm ON after single toggle");
+        s_num_lock_toggle_failed = true;
+        ESP_LOGW(TAG, "NumLock state did not confirm ON after single toggle; latching backoff");
+        notify_numlock_unknown();
     }
 }
 
@@ -586,28 +609,30 @@ void send_hook_raw_frame(const uint8_t *body, size_t len)
     flush_ascii_rollover();
     wait_after_alt_before_plain();
     if (s_stop_requested || s_hid_failed) {
-        memset(s_hook_raw_buf, 0, total);
+        airkey_secure_zero(s_hook_raw_buf, total);
         return;
     }
 
     const speed_profile_t *prof = cur_speed_profile();
+    const bool allow_roll = is_key_rolling_allowed();
     uint8_t kc_f19[6] = { KEY_F19, 0, 0, 0, 0, 0 };
     if (!hid_send_report(0, kc_f19)) {
-        s_hid_failed = true;
-        memset(s_hook_raw_buf, 0, total);
+        if (!s_stop_requested) s_hid_failed = true;
+        airkey_secure_zero(s_hook_raw_buf, total);
         return;
     }
     mark_typing_led(220);
     delay_after_synced_frame(prof->key_down_ms);
     if (!hid_send_report(0, NULL)) {
-        s_hid_failed = true;
-        memset(s_hook_raw_buf, 0, total);
+        if (!s_stop_requested) s_hid_failed = true;
+        airkey_secure_zero(s_hook_raw_buf, total);
+        if (s_stop_requested) hid_press_force_close_f20();
         return;
     }
     delay_after_synced_frame(prof->key_up_ms);
     if (s_stop_requested) {
         hid_press_force_close_f20();
-        memset(s_hook_raw_buf, 0, total);
+        airkey_secure_zero(s_hook_raw_buf, total);
         return;
     }
 
@@ -619,17 +644,17 @@ void send_hook_raw_frame(const uint8_t *body, size_t len)
         uint8_t u_lo = airkey_hook_lo_to_usage((uint8_t)(b & 0x0Fu));
         if (u_hi == 0u || u_lo == 0u) continue;
         uint8_t kc[6] = { u_hi, u_lo, 0, 0, 0, 0 };
-        if (s_key_rolling) {
+        if (allow_roll) {
             if (prev_hi != 0u && (u_hi == prev_hi || u_lo == prev_lo)) {
                 if (!hid_send_report(0, NULL)) {
-                    s_hid_failed = true;
+                    if (!s_stop_requested) s_hid_failed = true;
                     break;
                 }
                 delay_after_synced_frame(prof->key_up_ms);
                 if (s_stop_requested) break;
             }
             if (!hid_send_report(0, kc)) {
-                s_hid_failed = true;
+                if (!s_stop_requested) s_hid_failed = true;
                 break;
             }
             mark_typing_led(220);
@@ -638,33 +663,35 @@ void send_hook_raw_frame(const uint8_t *body, size_t len)
             prev_lo = u_lo;
         } else {
             if (!hid_send_report(0, kc)) {
-                s_hid_failed = true;
+                if (!s_stop_requested) s_hid_failed = true;
                 break;
             }
             mark_typing_led(220);
             delay_after_synced_frame(prof->key_down_ms);
             if (!hid_send_report(0, NULL)) {
-                s_hid_failed = true;
+                if (!s_stop_requested) s_hid_failed = true;
                 break;
             }
             delay_after_synced_frame(prof->key_up_ms);
         }
     }
 
-    memset(s_hook_raw_buf, 0, total);
-    if (s_hid_failed) {
-        (void)hid_send_report_ex(0, NULL, 250u);
-        return;
-    }
+    airkey_secure_zero(s_hook_raw_buf, total);
+    /* F19 已发出：若被急停打断必须优先松键并强发 F20 收尾，防止 PC 钩子 1.5s 吞键 */
     if (s_stop_requested) {
         (void)hid_send_report_ex(0, NULL, 80u);
         hid_press_force_close_f20();
         return;
     }
+    if (s_hid_failed) {
+        (void)hid_send_report_ex(0, NULL, 250u);
+        return;
+    }
 
-    if (s_key_rolling && prev_hi != 0u) {
+    if (allow_roll && prev_hi != 0u) {
         if (!hid_send_report(0, NULL)) {
-            s_hid_failed = true;
+            if (!s_stop_requested) s_hid_failed = true;
+            if (s_stop_requested) hid_press_force_close_f20();
             return;
         }
         delay_after_synced_frame(prof->key_up_ms);
@@ -676,12 +703,16 @@ void send_hook_raw_frame(const uint8_t *body, size_t len)
 
     uint8_t kc_f20[6] = { KEY_F20, 0, 0, 0, 0, 0 };
     if (!hid_send_report(0, kc_f20)) {
-        s_hid_failed = true;
+        if (s_stop_requested) {
+            hid_press_force_close_f20();
+        } else {
+            s_hid_failed = true;
+        }
         return;
     }
     delay_after_synced_frame(prof->key_down_ms);
     if (!hid_send_report(0, NULL)) {
-        s_hid_failed = true;
+        if (!s_stop_requested) s_hid_failed = true;
         return;
     }
     if (!s_stop_requested) {
@@ -693,6 +724,7 @@ void handle_hook_b64(const char *b64)
 {
     size_t decoded_len = 0u;
     if (!b64 || !airkey_b64_decode(b64, s_hook_raw_buf, HOOK_RAW_MAX_BYTES, &decoded_len) || decoded_len == 0u) {
+        airkey_secure_zero(s_hook_raw_buf, sizeof(s_hook_raw_buf));
         notify_status("ERR:HOOK_BAD_B64");
         return;
     }
@@ -784,7 +816,7 @@ void handle_text(const char *payload)
         if (chunk_len > 0 && !s_stop_requested && !s_hid_failed) {
             send_hook_raw_frame(s_hook_utf8_chunk, chunk_len);
         }
-        memset(s_hook_utf8_chunk, 0, sizeof(s_hook_utf8_chunk));
+        airkey_secure_zero(s_hook_utf8_chunk, sizeof(s_hook_utf8_chunk));
         flush_ascii_rollover();
         return;
     }
@@ -841,7 +873,7 @@ void handle_text_escaped(const char *payload)
         if (chunk_len > 0 && !s_stop_requested && !s_hid_failed) {
             send_hook_raw_frame(s_hook_utf8_chunk, chunk_len);
         }
-        memset(s_hook_utf8_chunk, 0, sizeof(s_hook_utf8_chunk));
+        airkey_secure_zero(s_hook_utf8_chunk, sizeof(s_hook_utf8_chunk));
         flush_ascii_rollover();
         return;
     }
@@ -978,6 +1010,7 @@ void tud_umount_cb(void)
     /* 快速换机 / KVM 总线复位（<200ms）即时清理旧主机 LED、OS 与助手租约，不等轮询 */
     s_num_lock_known = false;
     s_num_lock_unknown_warned = false;
+    s_num_lock_toggle_failed = false;
     s_caps_lock_known = false;
     s_caps_lock_on = false;
     s_last_was_alt_combo = false;
@@ -985,6 +1018,7 @@ void tud_umount_cb(void)
 #if ENABLE_BIDIRECTIONAL_HID
     pc_helper_clear_lease();
     raw_rsp_queue_reset();
+    clip_clear_rx_on_usb_reset();
 #endif
     s_usb_umount_seq++;
     mark_activity();
@@ -1055,12 +1089,15 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
         report_type == HID_REPORT_TYPE_OUTPUT &&
         buffer && bufsize > 0) {
         TickType_t now = xTaskGetTickCount();
-        bool num_on = (buffer[0] & 0x01u) != 0;
-        bool caps_on = (buffer[0] & 0x02u) != 0;
+        uint8_t led_bits = (report_id == 0 && bufsize >= 2u && buffer[0] == REPORT_ID_KEYBOARD)
+            ? buffer[1] : buffer[0];
+        bool num_on = (led_bits & 0x01u) != 0;
+        bool caps_on = (led_bits & 0x02u) != 0;
         uint32_t led_cnt = 0;
         uint8_t os_snap = HOST_OS_UNKNOWN;
         s_num_lock_on = num_on;
         s_num_lock_known = true;
+        if (num_on) s_num_lock_toggle_failed = false;
         s_caps_lock_on = caps_on;
         s_caps_lock_known = true;
         portENTER_CRITICAL(&s_state_spinlock);
@@ -1074,7 +1111,8 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
             bool early_init_led = s_usb_mount_valid &&
                                   !s_host_os_settle_logged &&
                                   ((int32_t)(now - s_usb_mount_tick) <= (int32_t)pdMS_TO_TICKS(HOST_OS_DETECT_SETTLE_MS));
-            if (num_on || (early_init_led && s_detected_host_os == HOST_OS_UNKNOWN)) {
+            /* 排除 macOS 亮 CapsLock 插入时发送的 {0x02}（caps_on=1, num_on=0），避免将 Mac 误判为 Windows */
+            if (num_on || (early_init_led && !caps_on && s_detected_host_os == HOST_OS_UNKNOWN)) {
                 s_detected_host_os = HOST_OS_WIN;
             }
         }

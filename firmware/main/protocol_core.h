@@ -71,6 +71,11 @@ void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total
                                  uint16_t crc16, uint16_t total_chunks, uint8_t flags);
 bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_mask);
 
+/** 低 MTU=23（单包 <= 20B）安全的 CLIP2 能力短报文格式化（"STATUS:CLIP2=<kb>"） */
+size_t airkey_format_clip2_low_mtu(uint16_t cap_kb, char *out, size_t out_cap);
+/** 防编译器优化的敏感内存擦除（用于病历文本/剪贴板/Base64 临时缓冲） */
+void airkey_secure_zero(void *ptr, size_t len);
+
 #ifdef __cplusplus
 }
 #endif

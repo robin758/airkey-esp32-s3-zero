@@ -56,6 +56,9 @@
 #if ENABLE_BIDIRECTIONAL_HID && (!defined(CFG_TUD_HID) || (CFG_TUD_HID < 2))
 #error "ENABLE_BIDIRECTIONAL_HID=1 requires CONFIG_TINYUSB_HID_COUNT>=2 (overlay sdkconfig.bidirectional_hid.defaults)"
 #endif
+#if ENABLE_BIDIRECTIONAL_HID && defined(CFG_TUD_HID_EP_BUFSIZE)
+_Static_assert(CFG_TUD_HID_EP_BUFSIZE >= 64u, "TinyUSB HID EP buffer must hold 64B Raw HID frames");
+#endif
 #ifndef BRIDGE_USB_VID
 #define BRIDGE_USB_VID 0x303A
 #endif
@@ -232,6 +235,7 @@ extern bool s_ascii_key_held;
 extern volatile bool s_num_lock_on;
 extern volatile bool s_num_lock_known;
 extern volatile bool s_num_lock_unknown_warned;
+extern volatile bool s_num_lock_toggle_failed;
 extern volatile bool s_caps_lock_on;
 extern volatile bool s_caps_lock_known;
 extern volatile bool s_last_was_alt_combo;

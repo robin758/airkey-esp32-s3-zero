@@ -74,6 +74,7 @@
             android:name=".LiteConnectionActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode|fontScale|locale"
             android:exported="false"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.Airkey" />
 
         <service

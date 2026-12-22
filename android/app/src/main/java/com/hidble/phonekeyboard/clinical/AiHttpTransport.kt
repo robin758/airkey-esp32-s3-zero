@@ -68,8 +68,8 @@ internal object AiHttpTransport {
         if (trimmed.isEmpty()) {
             throw IllegalStateException("请先填入 API Key")
         }
-        if (trimmed.any { it == '\r' || it == '\n' || it.code < 0x20 || it.code == 0x7F }) {
-            throw IllegalStateException("API Key 包含非法换行或控制字符，请重新粘贴")
+        if (trimmed.any { it.code !in 0x21..0x7E }) {
+            throw IllegalStateException("API Key 包含非法空白、换行或非 ASCII 字符，请重新粘贴")
         }
         return trimmed
     }
@@ -155,6 +155,7 @@ internal object AiHttpTransport {
                 val result = block(registerConn)
                 if (cancelled.get()) {
                     runCatching { connRef.getAndSet(null)?.disconnect() }
+                    throw CancellationException("AI HTTP request cancelled")
                 } else if (cont.isActive) {
                     cont.resume(result)
                 }

@@ -43,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -1004,7 +1005,10 @@ class LiteWorkspaceViewModel(
                     }
                 }
             } finally {
-                aiPolishing = false
+                if (aiPolishJob === currentCoroutineContext()[Job]) {
+                    aiPolishJob = null
+                    aiPolishing = false
+                }
             }
         }
     }
@@ -1234,7 +1238,8 @@ class LiteWorkspaceViewModel(
                         onToast("AI 已完成，但期间检测到您手改了正文，请确认是否替换", true)
                         return@onSuccess
                     }
-                    // 撤销快照记录写回瞬间的真实内容，防止偏差
+                    // 撤销快照记录写回瞬间的真实内容，防止偏差；同时作废重叠的整批撤销防回滚覆盖
+                    invalidateOverlappingBatchUndo(patientId, blockId)
                     preAiBackup = (patientId to blockId) to latestBlock.content
                     PatientNotesStore.updateBlock(
                         context = app,
@@ -1251,8 +1256,11 @@ class LiteWorkspaceViewModel(
                     }
                 }
             } finally {
-                aiPolishing = false
-                aiPolishTargetPatientId = null
+                if (aiPolishJob === currentCoroutineContext()[Job]) {
+                    aiPolishJob = null
+                    aiPolishing = false
+                    aiPolishTargetPatientId = null
+                }
             }
         }
     }
@@ -1906,7 +1914,10 @@ class LiteWorkspaceViewModel(
                     }
                 }
             } finally {
-                aiTestingConnection = false
+                if (aiTestJob === currentCoroutineContext()[Job]) {
+                    aiTestJob = null
+                    aiTestingConnection = false
+                }
             }
         }
     }
@@ -1938,7 +1949,10 @@ class LiteWorkspaceViewModel(
                     }
                 }
             } finally {
-                aiFetchingModels = false
+                if (aiFetchModelsJob === currentCoroutineContext()[Job]) {
+                    aiFetchModelsJob = null
+                    aiFetchingModels = false
+                }
             }
         }
     }

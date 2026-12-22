@@ -409,12 +409,14 @@ class BoardBleManager(private val context: Context) {
         } ?: device.address
         LogStore.startNewSession("连接开发板 $displayLabel (${device.address})")
         try {
-            val created = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            val created = synchronized(gattLock) {
+                device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+                    ?.also { gatt = it }
+            }
             if (created == null) {
                 failConnection("系统无法创建 BLE 连接")
                 return
             }
-            synchronized(gattLock) { gatt = created }
             handler.removeCallbacks(connectionTimeout)
             handler.postDelayed(connectionTimeout, CONNECTION_TIMEOUT_MS)
             Log.d(TAG, "Connecting to ${device.address}")
@@ -1166,8 +1168,9 @@ class BoardBleManager(private val context: Context) {
                 if (isPaused()) {
                     while (inFlight.isNotEmpty()) {
                         if (isCancelled()) throw CancellationException("Output stopped")
-                        val item = inFlight.removeFirst()
+                        val item = inFlight.first()
                         val resp = withTimeout(timeoutMs) { item.entry.deferred.await() }
+                        inFlight.removeFirst()
                         if (resp.startsWith("ERR")) error(resp)
                         onCommandAck(item.index)
                     }
@@ -1180,13 +1183,14 @@ class BoardBleManager(private val context: Context) {
                 }
 
                 if (inFlight.isNotEmpty()) {
-                    val item = inFlight.removeFirst()
+                    val item = inFlight.first()
                     val resp = try {
                         withTimeout(timeoutMs) { item.entry.deferred.await() }
                     } catch (e: TimeoutCancellationException) {
                         LogStore.append(LogChannel.PHONE_BOARD, LogLevel.ERROR, "等待开发板流水线响应超时 (${timeoutMs}ms)")
                         throw e
                     }
+                    inFlight.removeFirst()
                     if (resp.startsWith("ERR")) error(resp)
                     onCommandAck(item.index)
                     if (interBatchDelayMs > 0L && (nextSendIdx < commands.size || inFlight.isNotEmpty()) && !isCancelled()) {
@@ -1267,12 +1271,13 @@ class BoardBleManager(private val context: Context) {
             }
             currentMtu = mtu
             cancelAllPendingAcksLocked("Superseded")
+            val startStopEpoch = stopAckTracker.stopEpoch
             entry = PendingAck(
                 deferred = CompletableDeferred(),
                 filter = { resp ->
                     resp == "OK:PASTED" || resp == "OK:PASTED_MANUAL" || resp.startsWith("ERR")
                 },
-                epoch = stopAckTracker.stopEpoch
+                epoch = startStopEpoch
             )
             pendingCommandAcks.addLast(entry)
 
@@ -1338,10 +1343,10 @@ class BoardBleManager(private val context: Context) {
                             op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
                         }
                     }
-                    // 瞬发粘贴超时/取消时向固件下发 \nSTOP\n 同步中止在途 PASTE_END，杜绝降级打字时触发“粘贴+打字”双倍上屏或滞后 ERR 串包
+                    // 仅在非主动 stopOutput 取消（stopEpoch 未递增）时补发 \nSTOP\n，避免与急停重复发两次 STOP
                     val currentGatt = gatt
                     val characteristic = cmdCharacteristic
-                    if (ready && currentGatt != null && characteristic != null) {
+                    if (ready && stopAckTracker.stopEpoch == entry.epoch && currentGatt != null && characteristic != null) {
                         enqueueStopLocked(currentGatt, characteristic)
                         pumpNextGattOpLocked()
                     }
@@ -1683,21 +1688,20 @@ class BoardBleManager(private val context: Context) {
             var writtenCb: (() -> Unit)? = null
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
+                val finished = activeOp as? GattOp.WriteChar ?: return
+                if (characteristic.uuid != finished.characteristic.uuid) return
                 cancelActiveOpTimeoutLocked()
-                val finished = activeOp as? GattOp.WriteChar
                 gattOpBusy = false
                 activeOp = null
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     writeErr = true
-                    if (finished != null) {
-                        if (finished.isStopCommand) {
-                            stopAckTracker.onStopDispatchFailed()
-                        }
-                        dropRemainingChunksOfCommandLocked(finished.cmdId)
+                    if (finished.isStopCommand) {
+                        stopAckTracker.onStopDispatchFailed()
                     }
+                    dropRemainingChunksOfCommandLocked(finished.cmdId)
                     failAllPendingAcksLocked(IllegalStateException("特征值写入失败 (GATT status=$status)"))
                 } else {
-                    writtenCb = finished?.onWritten
+                    writtenCb = finished.onWritten
                 }
                 pumpNextGattOpLocked()
             }
@@ -1719,6 +1723,10 @@ class BoardBleManager(private val context: Context) {
             var triggerClipV2Handshake = false
             synchronized(gattLock) {
                 if (callbackGatt !== gatt) return
+                val finished = activeOp as? GattOp.WriteDesc ?: return
+                if (descriptor.uuid != finished.descriptor.uuid ||
+                    descriptor.characteristic?.uuid != finished.descriptor.characteristic?.uuid
+                ) return
                 cancelActiveOpTimeoutLocked()
                 val step = pendingSubscribeStep
                 pendingSubscribeStep = SUB_STEP_NONE
@@ -1794,7 +1802,7 @@ class BoardBleManager(private val context: Context) {
         if (uuid == NOTIFY_CHAR_UUID) {
             val rawData = raw.toString(Charsets.UTF_8)
             if (rawData.isEmpty()) return
-            var pendingKeyRollSync: Boolean? = null
+            var checkPendingKeyRollAfterLock = false
             var triggerClipV2Handshake = false
             var logEntry: Triple<LogChannel, LogLevel, String>? = null
             var resolvedData: String? = null
@@ -1842,10 +1850,7 @@ class BoardBleManager(private val context: Context) {
                         if (notice.hasTextN && !supportsTextEscaped) {
                             supportsTextEscaped = true
                             logEntry = Triple(LogChannel.BOARD_PC, LogLevel.OK, "硬件支持多行流式极速输入 (${notice.raw})")
-                            val pendingRoll = synchronized(configLock) { desiredKeyRolling }
-                            if (pendingRoll != null && syncedKeyRolling != pendingRoll) {
-                                pendingKeyRollSync = pendingRoll
-                            }
+                            checkPendingKeyRollAfterLock = true
                         }
                         notice.clipV2MaxWireBytes?.let { capBytes ->
                             boardClipV2MaxWireBytes = capBytes
@@ -1865,6 +1870,9 @@ class BoardBleManager(private val context: Context) {
                     is BleStatusNotice.HostOs -> {
                         val changed = detectedHostOs != notice.os
                         detectedHostOs = notice.os
+                        if (pcPasteReady && pcHelperOs == null && notice.os != null) {
+                            pcHelperOs = notice.os
+                        }
                         publishState()
                         if (changed && notice.os != null) {
                             val osLabel = if (notice.os == "MAC") "macOS" else "Windows"
@@ -1881,7 +1889,7 @@ class BoardBleManager(private val context: Context) {
                     }
                     is BleStatusNotice.PasteState -> {
                         if (notice.ready) {
-                            val nextV2 = notice.helperV2 ?: false
+                            val nextV2 = notice.helperV2 ?: if (pcPasteReady) pcHelperClipV2 else false
                             val changed = !pcPasteReady ||
                                 (notice.os != null && pcHelperOs != notice.os) ||
                                 pcHelperClipV2 != nextV2
@@ -1970,10 +1978,17 @@ class BoardBleManager(private val context: Context) {
                         cancelAllPendingAcksLocked("Board output stopped")
                     }
                 } else if (!data.startsWith("STATUS")) {
+                    // 存在未确认 STOP 时，旧命令残余的 OK/ERR 仅能匹配 STOP 前的旧代次，严禁误杀急停后的新命令
+                    val pendingStops = stopAckTracker.pendingStopAckCount
+                    val maxAllowedEpoch = if (pendingStops > 0) {
+                        stopAckTracker.stopEpoch - pendingStops
+                    } else {
+                        Long.MAX_VALUE
+                    }
                     val it = pendingCommandAcks.iterator()
                     while (it.hasNext()) {
                         val entry = it.next()
-                        if (entry.filter == null || entry.filter.invoke(data)) {
+                        if (entry.epoch <= maxAllowedEpoch && (entry.filter == null || entry.filter.invoke(data))) {
                             it.remove()
                             entry.deferred.complete(data)
                             break
@@ -1985,7 +2000,13 @@ class BoardBleManager(private val context: Context) {
             if (!validConn) return
             val finalData = resolvedData ?: return
             logEntry?.let { (ch, lv, msg) -> LogStore.append(ch, lv, msg) }
-            pendingKeyRollSync?.let { scheduleConfigSync(keyRollingEnabled = it) }
+            if (checkPendingKeyRollAfterLock) {
+                val pendingRoll = synchronized(configLock) {
+                    val d = desiredKeyRolling
+                    if (d != null && syncedKeyRolling != d) d else null
+                }
+                pendingRoll?.let { scheduleConfigSync(keyRollingEnabled = it) }
+            }
             if (triggerClipV2Handshake) {
                 scheduleClipCapV2Handshake()
             }

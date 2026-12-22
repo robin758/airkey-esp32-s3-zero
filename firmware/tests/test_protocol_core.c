@@ -162,6 +162,16 @@ static void test_base32_and_base64(void)
     assert(!airkey_b64_decode("====", dec, sizeof(dec), &dlen)); /* all padding rejected */
     assert(!airkey_b64_decode("QR==", dec, sizeof(dec), &dlen)); /* non-zero trailing pad bits rejected */
     assert(!airkey_b64_decode("QUJ=", dec, sizeof(dec), &dlen)); /* non-zero 2-bit pad rejected */
+
+    /* Failed decode must securely zero partially written output bytes ("Hello" = 5 bytes) */
+    memset(dec, 0xAA, sizeof(dec));
+    dlen = 99u;
+    assert(!airkey_b64_decode("SGVsbG8=!bad", dec, sizeof(dec), &dlen));
+    assert(dlen == 0u);
+    for (size_t i = 0; i < 5u; i++) {
+        assert(dec[i] == 0u);
+    }
+    assert(dec[5] == 0xAAu);
 }
 
 static void test_stop_and_trim(void)
@@ -289,6 +299,48 @@ static void test_hook_v3_chord(void)
     assert(airkey_hook_lo_to_usage(16u) == 0u);
 }
 
+static void test_low_mtu_20b_messages_and_secure_zero(void)
+{
+    /* All MTU=23 split status/error messages must fit strictly within 20B ATT payload */
+    char clip2[24];
+    size_t n128 = airkey_format_clip2_low_mtu(128u, clip2, sizeof(clip2));
+    assert(n128 == strlen("STATUS:CLIP2=128") && n128 <= 20u);
+    assert(strcmp(clip2, "STATUS:CLIP2=128") == 0);
+
+    size_t n65535 = airkey_format_clip2_low_mtu(65535u, clip2, sizeof(clip2));
+    assert(n65535 <= 20u && strcmp(clip2, "STATUS:CLIP2=65535") == 0);
+
+    const char *low_mtu_msgs[] = {
+        "STATUS:READY",
+        "STATUS:CAPS=TEXTN",
+        "STATUS:CAPS=HOOK3",
+        "STATUS:CAPS=HOOKB",
+        "STATUS:NUMLOCK=UNK",
+        "STATUS:USB=1",
+        "STATUS:OS=WIN",
+        "STATUS:PASTE=1",
+        "STATUS:PASTE_V=2",
+        "ERR:BAD_CODEPOINT",
+        "ERR:NO_PASTE",
+        "ERR:TEXT_TOO_LARGE",
+        "ERR:PASTE_OLD_HELPER",
+        "ERR:PASTE_TOO_LARGE",
+        "ERR:PASTE_NO_HELPER",
+        "OK:PASTED_MANUAL",
+        "OK:STOPPED",
+    };
+    for (size_t i = 0; i < sizeof(low_mtu_msgs) / sizeof(low_mtu_msgs[0]); i++) {
+        assert(strlen(low_mtu_msgs[i]) <= 20u);
+    }
+
+    uint8_t secret[16];
+    memset(secret, 0x5A, sizeof(secret));
+    airkey_secure_zero(secret, sizeof(secret));
+    for (size_t i = 0; i < sizeof(secret); i++) {
+        assert(secret[i] == 0u);
+    }
+}
+
 int main(void)
 {
     test_crc16();
@@ -301,6 +353,7 @@ int main(void)
     test_all_24_clinical_fallbacks();
     test_clipboard_v2_framing();
     test_hook_v3_chord();
+    test_low_mtu_20b_messages_and_secure_zero();
     printf("[OK] firmware protocol_core host unit tests passed!\n");
     return 0;
 }

@@ -74,8 +74,8 @@ def sync_gradle(data: dict, check_only: bool) -> list[str]:
     text = GRADLE_FILE.read_text(encoding="utf-8")
     want_vc = f'versionCode {int(data["androidVersionCode"])}'
     want_vn = f'versionName "{data["version"]}"'
-    m_vc = re.search(r"versionCode\s+(\d+)", text)
-    m_vn = re.search(r'versionName\s+"([^"]+)"', text)
+    m_vc = re.search(r"^\s*versionCode\s+(\d+)\b", text, flags=re.M)
+    m_vn = re.search(r'^\s*versionName\s+"([^"]+)"', text, flags=re.M)
     if not m_vc or not m_vn:
         return [f"{GRADLE_FILE.relative_to(ROOT)}: missing versionCode/versionName"]
     if check_only:
@@ -84,8 +84,8 @@ def sync_gradle(data: dict, check_only: bool) -> list[str]:
         if m_vn.group(1) != data["version"]:
             errs.append(f"build.gradle versionName={m_vn.group(1)} != {data['version']}")
         return errs
-    updated = re.sub(r"versionCode\s+\d+", want_vc, text, count=1)
-    updated = re.sub(r'versionName\s+"[^"]+"', want_vn, updated, count=1)
+    updated = re.sub(r"^(\s*)versionCode\s+\d+\b", rf"\g<1>{want_vc}", text, count=1, flags=re.M)
+    updated = re.sub(r'^(\s*)versionName\s+"[^"]+"', rf"\g<1>{want_vn}", updated, count=1, flags=re.M)
     if updated != text:
         GRADLE_FILE.write_text(updated, encoding="utf-8")
     return errs
@@ -165,6 +165,12 @@ def main() -> int:
     ap.add_argument("--no-assets", action="store_true", help="Skip regenerating Android offline assets")
     args = ap.parse_args()
 
+    if args.check and (args.sync or args.bump):
+        ap.error("--check cannot be combined with --sync or bump")
+    for proto_name, proto_val in (("clip", args.clip), ("hook", args.hook), ("deploy", args.deploy)):
+        if proto_val is not None and proto_val <= 0:
+            ap.error(f"--{proto_name} must be > 0")
+
     data = load_manifest()
 
     if args.bump:
@@ -177,6 +183,9 @@ def main() -> int:
             pat += 1
         data["version"] = f"{maj}.{min_}.{pat}"
         data["androidVersionCode"] = int(data["androidVersionCode"]) + 1
+        args.sync = True
+
+    if args.sync and any(v is not None for v in (args.clip, args.hook, args.deploy)):
         if args.clip is not None:
             data["protocols"]["clip"] = args.clip
         if args.hook is not None:
@@ -184,7 +193,8 @@ def main() -> int:
         if args.deploy is not None:
             data["protocols"]["deploy"] = args.deploy
         VERSION_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        args.sync = True
+    elif args.bump:
+        VERSION_FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     elif not args.check and not args.sync:
         p = data["protocols"]
         print(
@@ -193,7 +203,7 @@ def main() -> int:
         )
         return 0
 
-    check_only = bool(args.check and not args.sync)
+    check_only = bool(args.check)
     errs = []
     errs.extend(sync_gradle(data, check_only))
     errs.extend(sync_fw_header(data, check_only))
@@ -203,8 +213,13 @@ def main() -> int:
             print(f"[VERSION-MISMATCH] {e}", file=sys.stderr)
         return 1
 
-    if args.sync and not args.no_assets:
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "gen_android_bootstrap_assets.py")], check=True)
+    if not args.no_assets:
+        cmd = [sys.executable, str(ROOT / "scripts" / "gen_android_bootstrap_assets.py")]
+        if check_only:
+            cmd.append("--check")
+        res = subprocess.run(cmd)
+        if res.returncode != 0:
+            return res.returncode
 
     p = data["protocols"]
     mode = "OK" if check_only else "SYNCED"

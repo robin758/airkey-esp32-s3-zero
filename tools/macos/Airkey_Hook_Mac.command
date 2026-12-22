@@ -9,7 +9,7 @@ export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"HM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKHM###
 import ctypes as ct,fcntl,os,queue,signal,sys,tempfile,threading,time,zlib
-VER,PT="4.14.0","Hook-V3"
+VER,PT="4.15.0","Hook-V3"
 MAG=0x414B484B
 KM={k:i for i,k in enumerate((0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6,19,20,21,23,22,26))}
 FW="/System/Library/Frameworks/"
@@ -33,7 +33,7 @@ def dec(raw):
    dc=zlib.decompressobj(-15);o=dc.decompress(b[1:],65537)
    if len(o)>65536 or dc.unconsumed_tail:return None
    t=dc.flush()
-   if len(o)+len(t)>65536:return None
+   if len(o)+len(t)>65536 or not dc.eof:return None
    b=o+t
   except:return None
  try:return b.decode("utf-8","strict")
@@ -71,11 +71,11 @@ class FSM:
      if len(s.b)<2048:s.b.append((s.hi<<4)|s.lo);s.hi=-1;s.lo=-1
      else:s.bad=True
    return True,None
-  s.reset();return False,None
+  s.bad=True;s.ts=now;return True,None
 class Native:
  def __init__(s):
   a=s.a=ct.CDLL(FW+"ApplicationServices.framework/ApplicationServices");c=s.c=ct.CDLL(FW+"CoreFoundation.framework/CoreFoundation");pvp=ct.POINTER(vp)
-  bind(a,[("AXIsProcessTrusted",[],bl),("AXIsProcessTrustedWithOptions",[vp],bl),("CGEventTapCreate",[u32,u32,u32,u64,CB,vp],vp),("CGEventTapEnable",[vp,bl],None),("CGEventTapIsEnabled",[vp],bl),("CGEventGetIntegerValueField",[vp,u32],i64),("CGEventSetIntegerValueField",[vp,u32,i64],None),("CGEventSetFlags",[vp,u64],None),("CGEventSourceCreate",[i32],vp),("CGEventSourceSetUserData",[vp,i64],None),("CGEventCreateKeyboardEvent",[vp,u16,bl],vp),("CGEventKeyboardSetUnicodeString",[vp,ct.c_ulong,ct.POINTER(u16)],None),("CGEventPost",[u32,vp],None)])
+  bind(a,[("AXIsProcessTrusted",[],bl),("AXIsProcessTrustedWithOptions",[vp],bl),("CGEventTapCreate",[u32,u32,u32,u64,CB,vp],vp),("CGEventTapEnable",[vp,bl],None),("CGEventTapIsEnabled",[vp],bl),("CGEventGetFlags",[vp],u64),("CGEventGetIntegerValueField",[vp,u32],i64),("CGEventSetIntegerValueField",[vp,u32,i64],None),("CGEventSetFlags",[vp,u64],None),("CGEventSourceCreate",[i32],vp),("CGEventSourceSetUserData",[vp,i64],None),("CGEventCreateKeyboardEvent",[vp,u16,bl],vp),("CGEventKeyboardSetUnicodeString",[vp,ct.c_ulong,ct.POINTER(u16)],None),("CGEventPost",[u32,vp],None)])
   bind(c,[("CFDictionaryCreate",[vp,pvp,pvp,lg,vp,vp],vp),("CFRelease",[vp],None),("CFMachPortCreateRunLoopSource",[vp,vp,lg],vp),("CFMachPortIsValid",[vp],bl),("CFMachPortInvalidate",[vp],None),("CFRunLoopGetCurrent",[],vp),("CFRunLoopAddSource",[vp,vp,vp],None),("CFRunLoopRemoveSource",[vp,vp,vp],None),("CFRunLoopRunInMode",[vp,ct.c_double,bl],i32)])
   s.cm=vp.in_dll(c,"kCFRunLoopCommonModes").value;s.dm=vp.in_dll(c,"kCFRunLoopDefaultMode").value
   s.bt=vp.in_dll(c,"kCFBooleanTrue").value;s.axp=vp.in_dll(a,"kAXTrustedCheckOptionPrompt").value
@@ -131,7 +131,7 @@ def main():
   lk=os.fdopen(fd,"r+");fcntl.flock(lk,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except OSError:
   if lk:lk.close()
-  return 0
+  print(f"Airkey Hook v{VER} already running.",flush=True);return 0
  try:
   n=Native();fm=FSM();sw=set();q=queue.Queue(maxsize=256);st=threading.Event();tap=[None];dr=[0]
   for sg in(signal.SIGINT,signal.SIGTERM):signal.signal(sg,lambda *_:st.set())
@@ -147,6 +147,7 @@ def main():
      if tap[0]:n.a.CGEventTapEnable(tap[0],True)
      return ev
     if n.a.CGEventGetIntegerValueField(ev,42)==MAG:return ev
+    if n.a.CGEventGetFlags(ev)&0x1C0000:return ev
     kc=int(n.a.CGEventGetIntegerValueField(ev,9))
     if et==10:
      s,p=fm.key(kc,time.monotonic())
@@ -179,9 +180,10 @@ def main():
     except queue.Empty:continue
     if p is None:break
     tx=dec(p)
-    if tx:
-     try:n.inject(tx)
-     except Exception as e:print(e,file=sys.stderr)
+    if tx is not None:
+     if tx:
+      try:n.inject(tx)
+      except Exception as e:print(e,file=sys.stderr)
     else:dr[0]+=1;print(f"[DROP] CRC fail (total={dr[0]})",flush=True)
   th=threading.Thread(target=wk,daemon=True);th.start()
   print(f"Airkey macOS Hook v{VER} ({PT}) Ready. Ctrl+C to exit.",flush=True);hc=time.monotonic()

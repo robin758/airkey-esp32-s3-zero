@@ -36,14 +36,14 @@ data class DevlogDayDigest(
 /** Airkey 按日期开发摘要（从 resources/airkey/devlog_digests.json 离线加载，按日期倒序展示）。 */
 object AirkeyDevlogDigests {
     val entries: List<DevlogDayDigest> by lazy {
-        val arr = ResourceJsonLoader.loadArray("devlog_digests.json")
-        List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            DevlogDayDigest(
-                date = o.getString("date"),
-                headline = o.getString("headline"),
-                highlights = o.getJSONArray("highlights").toStringList()
-            )
+        val arr = ResourceJsonLoader.loadArrayOrNull("devlog_digests.json") ?: return@lazy emptyList()
+        buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val date = o.optString("date").ifBlank { continue }
+                val hl = o.optJSONArray("highlights")?.toStringList().orEmpty()
+                add(DevlogDayDigest(date = date, headline = o.optString("headline"), highlights = hl))
+            }
         }
     }
 }

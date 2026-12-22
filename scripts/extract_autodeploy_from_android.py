@@ -145,14 +145,12 @@ def build_win_plan(boot_path: pathlib.Path, restored_name: str, src: str) -> tup
     return stage1, stage2
 
 
-def build_mac_heredoc(
+def build_mac_plan(
     boot_path: pathlib.Path,
-    target_name: str,
     final_name: str,
     src: str,
     headless: bool,
-) -> str:
-    del target_name
+) -> tuple[list[str], list[str]]:
     raw_lines = boot_path.read_text("ascii").replace("\r\n", "\n").split("\n")
     h_line = next((ln for ln in raw_lines if ln.startswith('H="') and ln.endswith('"')), None)
     if not h_line:
@@ -176,11 +174,21 @@ def build_mac_heredoc(
     if headless:
         finder_suffix = ' && open -R "$o"'
         if not rendered[1].endswith(finder_suffix):
-            raise RuntimeError(f"Expected macOS Heredoc line 2 to end with {finder_suffix!r}, got: {rendered[1]!r}")
+            raise RuntimeError(f"Expected macOS stage1 line 2 to end with {finder_suffix!r}, got: {rendered[1]!r}")
         rendered[1] = rendered[1][: -len(finder_suffix)] + ' && test -f "$o"'
+    return rendered, b44_lines + [sentinel]
 
-    all_lines = rendered + b44_lines + [sentinel]
-    return "\n".join(all_lines) + "\n"
+
+def build_mac_heredoc(
+    boot_path: pathlib.Path,
+    target_name: str,
+    final_name: str,
+    src: str,
+    headless: bool,
+) -> str:
+    del target_name
+    s1, s2 = build_mac_plan(boot_path, final_name, src, headless)
+    return "\n".join(s1 + s2) + "\n"
 
 
 def run_check(src: str) -> None:
@@ -188,11 +196,15 @@ def run_check(src: str) -> None:
     assert len(win_tpl) == 14, f"Expected 14 Windows stage1 lines, got {len(win_tpl)}"
     assert any("$restoredFileName" in ln for ln in win_tpl), "Missing $restoredFileName in Windows stage1"
     assert any("$sha256" in ln for ln in win_tpl), "Missing $sha256 in Windows stage1"
+    assert any("Test-Path -LiteralPath" in ln for ln in win_tpl), "Missing -LiteralPath in Windows stage1"
     assert win_tpl[-1].startswith("powershell "), f"Unexpected final Windows stage1 line: {win_tpl[-1]}"
     assert win_eof == "eof99", f"Unexpected Windows EOF sentinel: {win_eof}"
 
     mac_hdr, mac_eof = extract_mac_heredoc_template(src)
     assert "$finalName" in mac_hdr[0] and "$sha256" in mac_hdr[0]
+    assert "/opt/homebrew/bin/python3" in mac_hdr[0] and "xcode-select -p" in mac_hdr[0]
+    assert "assert " not in mac_hdr[1], "macOS stage1 must not rely on assert for SHA-256 verification"
+    assert "takewhile" in mac_hdr[1], "macOS stage1 must use case-insensitive stdin takewhile for CapsLock immunity"
     assert mac_hdr[1].endswith(' && open -R "$o"')
     assert mac_eof == "eof99", f"Unexpected macOS EOF sentinel: {mac_eof}"
 
@@ -210,9 +222,11 @@ def run_check(src: str) -> None:
         ("Deploy_Airkey_Mac.command", "Airkey_Clipboard_Mac.command"),
         ("Deploy_Airkey_Hook_Mac.command", "Airkey_Hook_Mac.command"),
     ):
-        heredoc = build_mac_heredoc(ASSETS_DIR / boot_name, boot_name, final_name, src, headless=True)
-        assert heredoc.isascii(), f"Non-ASCII in macOS Heredoc for {boot_name}"
-        assert ' && test -f "$o"\n' in heredoc
+        s1, s2 = build_mac_plan(ASSETS_DIR / boot_name, final_name, src, headless=True)
+        assert all(ln.isascii() for ln in s1 + s2), f"Non-ASCII in macOS plan for {boot_name}"
+        assert s1[1].endswith(' && test -f "$o"')
+        assert s2[-1] == mac_eof and len(s2) > 5
+        assert all(all(c in b44_chars for c in ln) for ln in s2[:-1]), f"Non-zero-shift B44 in {boot_name}"
 
     print("[OK] OutputSessionController.kt zero-shift B44 auto-deploy templates parsed and verified against all 4 assets!")
 
@@ -245,9 +259,14 @@ def main() -> int:
         return 0
 
     if args.mac_boot:
-        if not (args.target_name and args.final_name):
-            parser.error("--mac-boot requires --target-name and --final-name")
-        sys.stdout.write(build_mac_heredoc(args.mac_boot, args.target_name, args.final_name, src, args.headless))
+        if not args.final_name:
+            parser.error("--mac-boot requires --final-name")
+        if args.out_stage1 and args.out_stage2:
+            s1, s2 = build_mac_plan(args.mac_boot, args.final_name, src, args.headless)
+            args.out_stage1.write_bytes(("\n".join(s1) + "\n").encode("ascii"))
+            args.out_stage2.write_bytes(("\n".join(s2) + "\n").encode("ascii"))
+        else:
+            sys.stdout.write(build_mac_heredoc(args.mac_boot, args.target_name or "", args.final_name, src, args.headless))
         return 0
 
     parser.print_help()

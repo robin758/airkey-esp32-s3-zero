@@ -107,8 +107,8 @@ void notify_caps_paced(void)
     char full_caps[64];
     snprintf(full_caps, sizeof(full_caps), "STATUS:CAPS=TEXTN,HOOK3,HOOKB,CLIP2=%u", cap_kb);
     if (cur_notify_max_payload() < strlen(full_caps)) {
-        char clip_cap[36];
-        snprintf(clip_cap, sizeof(clip_cap), "STATUS:CAPS=CLIP2=%u", cap_kb);
+        char clip_cap[24];
+        (void)airkey_format_clip2_low_mtu((uint16_t)cap_kb, clip_cap, sizeof(clip_cap));
         notify_status_paced("STATUS:CAPS=TEXTN");
         notify_status_paced("STATUS:CAPS=HOOK3");
         notify_status_paced("STATUS:CAPS=HOOKB");
@@ -197,10 +197,12 @@ static int gatt_cmd_access(uint16_t conn_handle, uint16_t attr_handle,
     mark_activity();
     bool at_line_start = rb_is_at_line_start();
     if (airkey_is_ble_stop_packet(s_gatt_rx_tmp, copied, at_line_start)) {
+        airkey_secure_zero(s_gatt_rx_tmp, copied);
         trigger_emergency_stop("BLE STOP");
         return 0;
     }
     size_t written = rb_push(s_gatt_rx_tmp, copied);
+    airkey_secure_zero(s_gatt_rx_tmp, copied);
     if (written > 0 && s_rx_sem) xSemaphoreGive(s_rx_sem);
     if (written < copied) notify_status("ERR:OVERFLOW");
     return 0;
@@ -250,6 +252,44 @@ static const struct ble_gatt_svc_def s_svcs[] = {
     { 0 }
 };
 
+/* 统一断连/控制器复位清场：加锁复位 BLE 状态并原子清空环形缓冲，防止断链后继续盲打 */
+static void ble_handle_link_down_cleanup(bool reset_all_conn, uint16_t disc_conn_handle)
+{
+    portENTER_CRITICAL(&s_state_spinlock);
+    if (reset_all_conn || disc_conn_handle == s_conn_handle) {
+        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    }
+    s_initial_status_pending = false;
+#if ENABLE_BIDIRECTIONAL_HID
+    s_conn_gen++;
+    s_clip_notify_en = false;
+    s_clip_indicate_en = false;
+    s_phone_clip_v2 = false;
+    s_ind_in_flight = false;
+    s_ind_status = BLE_HS_ENOTCONN;
+#endif
+    portEXIT_CRITICAL(&s_state_spinlock);
+
+    if (s_rb_mtx) {
+        xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
+        airkey_rb_clear(&s_rb_core);
+        s_rx_at_line_start = true;
+        s_disconnect_seq++;
+        s_stop_requested = true;
+        xSemaphoreGive(s_rb_mtx);
+    } else {
+        s_rx_at_line_start = true;
+        s_disconnect_seq++;
+        s_stop_requested = true;
+    }
+#if ENABLE_BIDIRECTIONAL_HID
+    if (s_ind_sem) xSemaphoreGive(s_ind_sem);
+    paste_wakeup_ack_on_stop();
+#endif
+    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
+    if (s_hid_tx_done_sem) xSemaphoreGive(s_hid_tx_done_sem);
+}
+
 /* ---------- GAP 事件回调与广播 ---------- */
 static int gap_event_cb(struct ble_gap_event *event, void *arg)
 {
@@ -273,39 +313,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        portENTER_CRITICAL(&s_state_spinlock);
-        if (event->disconnect.conn.conn_handle == s_conn_handle) {
-            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-        }
-        s_initial_status_pending = false;
-#if ENABLE_BIDIRECTIONAL_HID
-        s_conn_gen++;
-        s_clip_notify_en = false;
-        s_clip_indicate_en = false;
-        s_phone_clip_v2 = false;
-        s_ind_in_flight = false;
-        s_ind_status = BLE_HS_ENOTCONN;
-#endif
-        portEXIT_CRITICAL(&s_state_spinlock);
-        /* 断连立即原子清空未发环形缓冲并中止当前打字/粘贴，防止手机断开后板子盲打或半截命令串包 */
-        if (s_rb_mtx) {
-            xSemaphoreTake(s_rb_mtx, portMAX_DELAY);
-            airkey_rb_clear(&s_rb_core);
-            s_rx_at_line_start = true;
-            s_disconnect_seq++;
-            s_stop_requested = true;
-            xSemaphoreGive(s_rb_mtx);
-        } else {
-            s_rx_at_line_start = true;
-            s_disconnect_seq++;
-            s_stop_requested = true;
-        }
-#if ENABLE_BIDIRECTIONAL_HID
-        if (s_ind_sem) xSemaphoreGive(s_ind_sem);
-        paste_wakeup_ack_on_stop();
-#endif
-        if (s_rx_sem) xSemaphoreGive(s_rx_sem);
-        if (s_hid_tx_done_sem) xSemaphoreGive(s_hid_tx_done_sem);
+        ble_handle_link_down_cleanup(false, event->disconnect.conn.conn_handle);
         mark_activity();
         ESP_LOGI(TAG, "BLE disconnect reason=%d", event->disconnect.reason);
         start_advertising();
@@ -313,9 +321,11 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_SUBSCRIBE:
         mark_activity();
         if (event->subscribe.attr_handle == s_status_val_handle && event->subscribe.cur_notify) {
+            portENTER_CRITICAL(&s_state_spinlock);
             s_conn_handle = event->subscribe.conn_handle;
             /* 交由 usb_keepalive_task 节拍化顺序补发初始 STATUS，避免 GAP 回调中突击连发多包丢帧 */
             s_initial_status_pending = true;
+            portEXIT_CRITICAL(&s_state_spinlock);
             if (s_keepalive_task) {
                 xTaskNotifyGive(s_keepalive_task);
             }
@@ -339,12 +349,17 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
 #if ENABLE_BIDIRECTIONAL_HID
     case BLE_GAP_EVENT_NOTIFY_TX:
         if (event->notify_tx.indication &&
-            event->notify_tx.conn_handle == s_conn_handle &&
             event->notify_tx.attr_handle == s_clip_val_handle &&
             event->notify_tx.status != 0) {
-            s_ind_status = event->notify_tx.status;
-            s_ind_in_flight = false;
-            if (s_ind_sem) xSemaphoreGive(s_ind_sem);
+            bool matched = false;
+            portENTER_CRITICAL(&s_state_spinlock);
+            if (event->notify_tx.conn_handle == s_conn_handle && s_ind_in_flight) {
+                s_ind_status = event->notify_tx.status;
+                s_ind_in_flight = false;
+                matched = true;
+            }
+            portEXIT_CRITICAL(&s_state_spinlock);
+            if (matched && s_ind_sem) xSemaphoreGive(s_ind_sem);
         }
         break;
 #endif
@@ -411,19 +426,7 @@ static void on_sync(void)
 static void on_reset(int reason)
 {
     ESP_LOGW(TAG, "BLE reset, reason=%d", reason);
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-    s_initial_status_pending = false;
-    s_disconnect_seq++;
-    if (s_rx_sem) xSemaphoreGive(s_rx_sem);
-#if ENABLE_BIDIRECTIONAL_HID
-    s_conn_gen++;
-    s_clip_notify_en = false;
-    s_clip_indicate_en = false;
-    s_phone_clip_v2 = false;
-    s_ind_in_flight = false;
-    s_ind_status = BLE_HS_ENOTCONN;
-    if (s_ind_sem) xSemaphoreGive(s_ind_sem);
-#endif
+    ble_handle_link_down_cleanup(true, BLE_HS_CONN_HANDLE_NONE);
 }
 
 static void host_task(void *param)

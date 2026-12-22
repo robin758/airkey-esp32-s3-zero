@@ -1,11 +1,11 @@
 [
   {
     "date": "2026-12-22",
-    "headline": "纯键盘全链路 V3 满速 + 三端统一版本、单源极简脚本与构建 4× 提速",
+    "headline": "v4.15.0 全栈代码审阅 P0/P1 加固 + 纯键盘 V3 与构建 4× 提速",
     "highlights": [
-      "Windows GBK 免脚本默认拉满 10 档 + 滚键开 + 0–9 小键盘直出快通道（纯中文 ~92 字/秒、混排 120+ 字/秒）；翻译钩子升级 V3 双键 16×16 零序和弦 + Raw Deflate（千字约 0.7 秒）。",
-      "电脑端统一仅保留 4 份单源极简脚本（净减 ~230 KB 冗余代码，内置版本与 --version），离线部署升级 Deploy-V3（零 Shift Base44 + LZMA/Deflate9 + 200 列宽行），Mac 压至 ~6–11 秒、Win ~12–15 秒。",
-      "建立单真源 version.json + 一键 bump_version.py（固件主动上报 STATUS:FW 版本，PC 托盘直显版本）；Android 剥离 35 MB 图标全集与 AppCompat/Material XML，APK 瘦身超 60% 至 ~2.1 MB，云端构建提速 4×+，业务源码无损精简瘦身。"
+      "完成全栈深度审阅 P0/P1 闭环加固（v4.15.0）：修复超限拦截锁死输出、BLE 流水线超时错位与 STOP/GATT 竞态、Keystore 解密重建毁密文、切患者防串写、ContentPasteGo 图标修复、Android 13+ 蓝牙发现与临床数值 > 符号保护。",
+      "ESP32 固件修复低 MTU=23 下 CLIP2=128 截断、钩子 V3 急停强补 F20、Mac CapsLock 防误判与 NumLock 退避、1–4 档老 HIS 自动关滚键、BLE 复位清场、敏感缓冲防优化擦除、夜间息灯恢复与 NVS 避让打字。",
+      "PC 单源极简脚本修复 Mac 拔线 Ping 崩溃与修饰键未松误发、Win 托盘 Ping 互斥与 IME/杂键隔离、WebHID 离线提示与 Linux serve.sh；Deploy-V3 消除连字符断行行数再减 ~14% 且 macOS 免疫 CapsLock 与 PYTHONOPTIMIZE；补齐三端 CI 强门禁。"
     ]
   },
   {

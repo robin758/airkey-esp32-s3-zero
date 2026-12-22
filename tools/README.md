@@ -47,9 +47,7 @@
 4. 右键托盘图标可点击「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.14.0 (Clip-V2)`）；
-- `Airkey_Clipboard_Win.bat --ping`：命令行检测板子、手机连接状态与 V2 通道容量；
-- `Airkey_Clipboard_Win.bat --once`：单次发送当前剪贴板后退出；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.15.0 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate 与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
@@ -61,7 +59,7 @@
 3. **Mac → 手机（内置原生全局快捷键 `Control + Option + C`）**：
    - **免权限默认模式**：在任意软件先 `Cmd + C` 复制，再按 **`Control + Option + C`** 即可秒传到手机并弹右上角通知；
    - **可选 1 步直传**：若希望选中文字免按 `Cmd + C` 直接按 `Control + Option + C` 自动复制并发送，在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次当前终端 App 后重开脚本即可；
-   - 终端窗口内也支持输入 `s` 回车发送剪贴板、`p` 回车检测 ESP32/手机与 V2 通道状态、`w` 回车开关 `Cmd+C` 自动发送、`q` 回车退出（亦支持命令行 `--version`、`--once` 与「快捷指令」管道调用；完整回归自检运行 `python3 scripts/test_pc_scripts.py --macos-native`）。
+   - 终端窗口内也支持输入 `s` 回车发送剪贴板、`p` 回车检测 ESP32/手机与 V2 通道状态、`q` 回车退出（亦支持 `--version` 与「快捷指令」管道调用；完整回归自检运行 `python3 scripts/test_pc_scripts.py --macos-native`）。
 
 ---
 
@@ -80,14 +78,14 @@
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳电脑 USB 口，把 Windows 输入法切到 **纯英文状态**（任务栏右下角显示「英」或「ENG」）；
 2. **开空白黑框**：按键盘 **`Win + R`** 打开「运行」，输入 **`cmd`** 后按回车，弹出一个空白黑色命令提示符窗口（**什么命令都不用自己打，不用敲 `copy con` 也不用按 `Ctrl+Z`**）；
 3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `Windows 双向剪贴板助手`（需双向固件）或 `Windows 纯键盘翻译钩子`（任意固件适用），点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下黑框内部**激活光标（注意不要按住拖拽选中文字），随后放开鼠标键盘；
-4. **等待自动校验落盘**：手机先以 8 档稳发 11 行短接收命令并停顿约 **2.8 秒**等待老旧电脑拉起 PowerShell，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷并发送 `eof99` 结束；校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留任何临时文件），并自动弹出文件资源管理器高亮选中它；
+4. **等待自动校验落盘**：手机先以 8 档稳发 14 行短接收命令并停顿约 **3.2 秒**等待老旧电脑拉起 PowerShell，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷并发送 `eof99` 结束；校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留任何临时文件），并自动弹出文件资源管理器高亮选中它；
 5. **双击启动**：直接在弹出的资源管理器里**双击**该 `.bat` 文件即可静默驻留右下角托盘使用。
 
 ### 2. macOS 详细部署步骤（空白「终端」零手敲，约 7–11 秒）
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳 Mac USB 口，将输入法切换为 **英文 ABC**（屏幕右上角菜单栏显示「ABC」或「U.S.」）；
 2. **开空白终端**：按 **`Cmd + 空格`** 打开聚焦搜索，输入 **`终端`**（或 `Terminal`）按回车，打开一个空白终端窗口（**什么命令都不用自己打**）；
 3. **手机触发并聚焦**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `macOS 双向剪贴板助手` 或 `macOS 纯键盘翻译钩子`，点 **「3秒后开始输出」**；趁 3 秒倒计时用鼠标**单击一下空白终端窗口**让光标落进去，随后放开鼠标键盘；
-4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3` Base44+LZMA Heredoc 接收器，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷至 `eof99`，传输结束瞬间自动解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
+4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3`（自动探测 Homebrew / 系统 Python）Base44+LZMA 接收器，随后自动切 10 档零 Shift 1ms 滚键高速灌入 Base44 载荷至 `eof99`（大小写不敏感，免疫 CapsLock），传输结束瞬间才触盘解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
 5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
 
-> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.7 KB / 51 行、`Deploy_Airkey_Hook_Win.bat` 10.0 KB / 78 行、`Deploy_Airkey_Mac.command` 10.5 KB / 74 行、`Deploy_Airkey_Win.bat` 12.1 KB / 92 行）。
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.8 KB / 43 行、`Deploy_Airkey_Hook_Win.bat` 10.1 KB / 68 行、`Deploy_Airkey_Mac.command` 10.7 KB / 63 行、`Deploy_Airkey_Win.bat` 12.2 KB / 79 行）。
