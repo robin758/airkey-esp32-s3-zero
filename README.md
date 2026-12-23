@@ -106,5 +106,5 @@ Airkey 内置 9 大临床场景上下文拼装、去重与结构化 JSON 拆块�
 - [x] 完成 P0 + P1 单向键盘优化（空格修复、HID 互斥锁与超时看门狗、急停彻底化、换机重置 `NumLock/CapsLock`、`CapsLock` 自动大小写补偿、断线残片清理、USB 英文描述符解耦、GPIO21 RGB 状态灯、MAC 后 4 位命名、Windows GBK + macOS 十六进制双系统中文）
 - [x] 完成双向剪贴板回传全栈开发、Airkey（原 CareKey Lite Clinical，三层临床模板树 + 按日期病程 + 9 场景透明 AI 助手）、跨平台纯键盘翻译钩子（`UMOD:4`）、极简离线 ASCII 引导部署（~60% 瘦身 + 记事本防卡顿）及全栈深度审计加固
 - [x] 完成全栈架构与代码审查整改（Batches 1–6，含固件模块化与 C99 ASan/UBSan 单测、Android 6 组 JVM 单元测试、Keystore 自愈与 HTTPS/重定向收紧、防跳光标防抖编辑器、通知预览隐私开关、R8 精简与 CI 供应链 SHA 锁定）
-- [x] 完成 `v4.15.0` 全栈代码审阅 Batch A+B 加固并实机完成两块 ESP32-S3-Zero（`Airkey-B156`/`Airkey-C07E`）双向固件刷机、macOS `Airkey Dual HID` 枚举、128 KiB PSRAM `PING` 握手与 macOS 离线落盘验收；随后针对旧 Windows 10 `cmd` 队列拥堵实机反馈完成 **`v4.15.1` 零回显 `ReadKey($true)` + 9 档无滚键逐行单批同步 + 急停自动补发 `Esc`/`Ctrl+C`** 修复并完成云端三端 CI 构建与 `dist/` SHA-256 核验
-- [ ] 待在旧 Windows 10 上装机复测 `Airkey-Bidirectional-v4.15.1.apk` 空白 `cmd` 零回显落盘与部署中途急停退场，以及双向剪贴板 V2 10 万字级回环与 2 分钟夜间息灯实测
+- [x] 完成 `v4.15.0` 全栈代码审阅 Batch A+B 加固与 `v4.15.1` 老旧 Windows 10 空白 `cmd` 零回显防爆队列落盘/急停干净退场修复，三端云端 CI 全绿，并已完成两块 ESP32-S3-Zero（`Airkey-B156`/`Airkey-C07E`）双向固件实机刷机、macOS 枚举/`PING`/离线落盘及旧 Windows 10 空白 `cmd` 零回显一次 `[OK]` 落盘与双向脚本可用验收
+- [ ] 待日常顺手抽检部署中途急停退场、2 分钟夜间息灯及双向剪贴板 V2 10 万字级极端长文压缩回环实测

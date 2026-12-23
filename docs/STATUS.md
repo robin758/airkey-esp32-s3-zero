@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-23  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前活跃分支：**`fix/win10-cmd-zero-echo-v4.15.1`**（基于 `main` / Tag `v4.15.0`，已完成老旧 Windows 10 空白 `cmd` 零回显防爆队列落盘与急停干净退场修复并递增至 **`v4.15.1` / `versionCode 40071`**；与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
+> 当前主干分支：**`main`**（Tag **`v4.15.1`**，已 fast-forward 合入 `fix/win10-cmd-zero-echo-v4.15.1` 全部改动；与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建（**老旧 Win10 `cmd` 零回显防爆队列与急停收场修复 `v4.15.1` / `versionCode 40071`**，核心代码 Commit `ae2ddfe`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
+> 最近一次云端构建（**老旧 Win10 `cmd` 零回显防爆队列与急停收场修复 `v4.15.1` / `versionCode 40071`**，核心代码 Commit `ae2ddfe`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验，旧 Windows 10 实机离线落盘与双向脚本已验通过）：
 > - Airkey 双向临床版 APK + 13 组（84 项）JVM 单元测试 + **并行 `lint-lite` 零错误门禁** + APK 5 份 JSON 打包门禁（`com.airkey.app` **v4.15.1 / versionCode 40071**，Commit `ae2ddfe`）：Actions Run `51102881023`（**一次全绿**：`build-lite-apk` **1m41s** + 并行 `lint-lite` **3m02s**，产出单 DEX APK 7,046,509 B 并验证 5 份 `airkey/*.json` 与 4 份 253 行 Deploy-V3 资产完整入包）
 > - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `ae2ddfe`）：Actions Run `51102881322`（**一次全绿**：`host-unit-tests` **4s** + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s，仅版本号同步为 `4.15.1`，协议零改动，与已刷 `v4.15.0` 开发板完全兼容）
-> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘校验（Commit `ae2ddfe`）：Actions Run `51102881180`（Ubuntu **7s** + Windows PowerShell 5.1 **24s** 含新 19 行零回显 `ReadKey($true)` 接收器校验一次全绿；`macos-15` 高峰排队中，同源 `v4.15.1` 已于本机 macOS 实跑 `test_pc_scripts.py --macos-native` 全绿）
+> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘三平台校验（Commit `ae2ddfe`）：Actions Run `51102881180`（**三平台全绿**：Ubuntu **7s** + Windows PowerShell 5.1 **24s** 含新 19 行零回显 `ReadKey($true)` 接收器校验 + `macos-15` 原生 ctypes **9s**）
 
 ---
 
@@ -152,27 +152,22 @@
 ## 3. 当前验证状态（严禁虚报）
 
 - **已在本机、云端 CI 与部分真机验证**：
-  - **已实机验证（2026-12-22 晚）**：
+  - **已实机验证（2026-12-22 晚 ~ 12-23 晨）**：
     - 两块 Waveshare ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）均已完成 `v4.15.0` 双向固件烧录、`verify_flash` 回读校验通过、macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012)`、单源脚本免权限实机 Raw HID `PING` 握手通过（`FW_V2=True`、`128 KiB PSRAM`），且 **macOS 端实机测试通过**；
-    - 同期在旧 Windows 10 上实测发现 `v4.15.0` 10 档滚键离线 `cmd` 部署撑爆 `conhost` 队列导致假完成/无法急停/末尾 `[FAIL]`，据此落地 `v4.15.1` 方案 A 修复。
-  - **GitHub Actions 最新构建（`v4.15.1`，分支 `fix/win10-cmd-zero-echo-v4.15.1`，Commit `ae2ddfe`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
+    - 旧 Windows 10 实机复测 **`v4.15.1` APK（`Airkey-Bidirectional-v4.15.1.apk`）**：空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` 一次成功（输出 `[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 通过），落盘后的双向剪贴板脚本实机可用；
+  - **GitHub Actions 最新构建（`v4.15.1`，已合入 `main` 并打 Tag `v4.15.1`，核心代码 Commit `ae2ddfe`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
     - **Build Airkey Android APK**（Run `51102881023`）：**一次全绿（`build-lite-apk` 1m41s + 并行 `lint-lite` 3m02s）**——4 项 `--check` 门禁 + 13 组 84 项 JVM 单测 + `lint-lite` 零错误 + APK 5 份 `airkey/*.json` 门禁全过，产出 `Airkey-Bidirectional-v4.15.1.apk`（`versionCode 40071`，6.7 MB / 7,046,509 B，单 `classes.dex`，SHA-256 `9cfb815d3b967f88fe8704631a8cc0d48e71ec740768c7bd1243ec812317c5b4`）；
     - **Build ESP32-S3-Zero Firmware**（Run `51102881322`）：**一次全绿（`host-unit-tests` 4s + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s）**，产出 `Airkey-FW-v4.15.1-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `adc147e6a836d712f9681bd7104b4ffb4e912a3ec1900faef962a4169bcfe342`）与 `Airkey-FW-v4.15.1-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `181d7092909a703b550d0a9e8f395a8ca395ac991e49a04350ac6723c813fe32`）（固件逻辑与 `v4.15.0` 完全一致，仅同步版本号，已刷两块开发板免重刷）；
-    - **Verify PC Scripts**（Run `51102881180`）：`verify-cross-platform`（Ubuntu，7s）+ `verify-windows-bat`（Windows PowerShell 5.1，24s，实测通过新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器与逐字节落盘校验）均一次全绿；`verify-macos-native`（`macos-15`）截至文档同步时仍在 GitHub 排队中，同源 `v4.15.1` 已于本机 macOS 实跑 `python3 scripts/test_pc_scripts.py --macos-native` 13 项全绿通过。
+    - **Verify PC Scripts**（Run `51102881180`）：**三平台全绿**——`verify-cross-platform`（Ubuntu，7s）+ `verify-windows-bat`（Windows PowerShell 5.1，24s，实测通过新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器与逐字节落盘校验）+ `verify-macos-native`（`macos-15`，9s，原生 ctypes 与 `bash`/`zsh` CapsLock 自动落盘校验）。
 - **实测问题排查与已知环境限制**：
   - **GitHub Actions `macos-latest` 队列拥堵**：2026 年底 `macos-latest` 已切至 `macos-26`，高峰期易出现托管机掉线重排（8–12 分钟无响应）；已将 `verify-macos-native` 显式固化为稳定池 `macos-15`（实测 9 秒秒过）并排除 `!tools/**/*.md` 纯文档触发。
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子 V3（开启右键「粘贴加速」后千字约 0.7 秒秒贴，或平滑逐字护 HIS）**。
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件优先运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码）；② 纯键盘场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（十进制）`** 免脚本打字（现默认 10 档满速 + 滚键开 + `ASCII_ALT` + 数字 `KP_0..9` 直出）；③ 若 Windows 开启了 Beta UTF-8 (CP65001) 或使用 macOS，运行对应单源极简翻译钩子 V3（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，支持 Deploy-V3 零 Shift Base44 7–16 秒离线极速部署）并将手机切为 **`通用 · 钩子翻译`**，零误触、无视编码与中文输入法极速上屏。
-- **尚未验证（需真实硬件与旧 Windows 10 实机复测）**：
-  - **`v4.15.1` 新版 Android APK（`Airkey-Bidirectional-v4.15.1.apk`）尚未安装到手机并在那台旧 Windows 10 上复测**：重点待实测 ① **旧 Windows 10 空白 `cmd` 零回显离线落盘**（停顿 ~4.2s 后黑框出现 `[RX]` 并与手机进度 1:1 同步每行蹦 1 个 `.`，28–33 秒一次校验 `[OK]` 并弹出「下载」）；② **部署中途点手机「红色急停」**确认电脑约 0.1–0.2 秒内立刻停住且收到 `Esc` 排空残键输出 `[FAIL] Aborted` 退回干净 `cmd` 提示符；③ 2 分钟静置夜间息灯、钩子 V3 与双向剪贴板 V2 10 万字级长病历回环实测。
+- **尚未验证（后续日常使用顺手抽检即可）**：
+  - `v4.15.1` 离线部署中途点「红色急停」自动发 `Esc`/`Ctrl+C` 退场演练、PC 助手在线静置 2 分钟夜间自动息灯、双向剪贴板 V2 10 万字级（~288–384 KiB）长文压缩回环与钩子 V3 实机压测尚未单独专项实测。
 
 ---
 
-## 4. 下一步真机联调验收清单
+## 4. 下一步可选抽检清单
 
-1. **安装 `v4.15.1` APK 复测旧 Windows 10 离线落盘（免重刷两块 `v4.15.0` 开发板）**：
-   - 安装 `dist/airkey-bidirectional-apk/Airkey-Bidirectional-v4.15.1.apk`（`com.airkey.app` / `versionCode 40071`）；如新刷开发板可用 `dist/esp32-s3-zero-zero_4mb-bidirectional_hid-firmware/Airkey-FW-v4.15.1-zero_4mb-bidirectional_hid-merged.bin`；
-   - **三项重点实机验收**：
-     1. **旧 Windows 10 空白 `cmd` 零回显落盘**：默认 10 档（自动封顶 9 档无滚键）直接测 `Airkey_Clipboard_Win.bat` 离线落盘，观察是否 4.2s 后出现 `[RX]`、黑框 `.` 与手机进度严格同步、无卡慢并一次 `[OK]` 弹出「下载」文件夹；
-     2. **部署中途急停实测**：另开一次 `cmd` 部署在 30% 左右点击手机「红色急停」，验证电脑是否立即停止且自动退出 PowerShell 回到 `cmd` 提示符（不泄乱码）；
-     3. **日常双向剪贴板 V2 & 夜间息灯回归**：启动落盘的 `Airkey_Clipboard_Win.bat` 测 10 万字级秒贴、切窗防误贴（`OK:PASTED_MANUAL`）与静置 2 分钟 RGB 自动息灯。
+- 日常使用中顺手核验：① 离线部署中途点「红色急停」验证电脑接收器自动退出回黑框；② PC 助手在线静置 2 分钟观察 RGB 自动息灯；③ 10 万字级长病历双向剪贴板 V2 压缩回环与切窗防误贴（`OK:PASTED_MANUAL`）。

@@ -18,7 +18,9 @@
 - **云端 CI 验证与产物核验**：
   - `Build Airkey Android APK`（Commit `ae2ddfe`，Run `51102881023`）：**一次全绿**（`build-lite-apk` **1m41s** + 并行 `lint-lite` **3m02s**），13 组 84 项单测与 5 份 JSON APK 门禁全过，产出 `Airkey-Bidirectional-v4.15.1.apk`（`versionCode 40071`，7,046,509 B，SHA-256 `9cfb815d3b967f88fe8704631a8cc0d48e71ec740768c7bd1243ec812317c5b4`）；
   - `Build ESP32-S3-Zero Firmware`（Commit `ae2ddfe`，Run `51102881322`）：**一次全绿**（`host-unit-tests` **4s** + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s），产出 `Airkey-FW-v4.15.1-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `adc147e6a836d712f9681bd7104b4ffb4e912a3ec1900faef962a4169bcfe342`）与 `Airkey-FW-v4.15.1-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `181d7092909a703b550d0a9e8f395a8ca395ac991e49a04350ac6723c813fe32`）（固件与 `v4.15.0` 功能完全一致）；
-  - `Verify PC Scripts`（Commit `ae2ddfe`，Run `51102881180`）：Ubuntu 跨平台 **7s** + Windows PowerShell 5.1 **24s**（实测通过新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器与逐字节落盘校验）一次全绿；`macos-15` 高峰排队中（同源 `v4.15.1` 已于本机 macOS 实跑 `test_pc_scripts.py --macos-native` 13 项全绿）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`（注：`v4.15.1` APK 尚未在旧 Windows 10 真机复测）。
+  - `Verify PC Scripts`（Commit `ae2ddfe`，Run `51102881180`）：**三平台全绿**（Ubuntu 跨平台 **7s** + Windows PowerShell 5.1 **24s** 含新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器校验 + `macos-15` 原生 ctypes **9s**）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+- **真机验收结果（2026-12-23 晨）**：
+  - 安装 `Airkey-Bidirectional-v4.15.1.apk` 在原旧 Windows 10 电脑上实测空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` **一次通过**（`[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 校验通过）且落盘脚本实机可用；分支已 fast-forward 合入 `main` 并打附注标签 **`v4.15.1`**（部署中途急停退场、2 分钟夜间息灯与 10 万字级压测留待日常顺手抽检）。
 
 ---
 
