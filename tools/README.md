@@ -7,6 +7,8 @@
 | **双向剪贴板助手（首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）自动压缩双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键回传 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
 | **纯键盘翻译钩子 V3（跨平台极速抗 UTF-8）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 监听 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20` 无修饰键帧并直接注入 Unicode（千字约 0.7 秒）：**无视 Windows GBK/UTF-8、无需切 macOS 十六进制输入法、零快捷键误触、免受中文输入法干扰** | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
 
+> **Windows 运行环境与三层兜底**：两份 Windows `.bat` 脚本及离线落盘均依赖 **Windows 10/11 原生内置的 PowerShell 5.1 + .NET Framework 4.5+ / `csc.exe`**（均免管理员权限）。若遇到**未升级的 Win7 裸机 / XP、医院杀毒拦截 PowerShell/动态编译，或 USB 外设管控屏蔽自定义 HID**：优先换用不依赖自定义 HID 的 `Airkey_Hook_Win.bat`；若完全无法运行脚本，直接不跑任何脚本，使用双向/单向固件默认自动降级的 **`Windows · GBK（十进制）`** 纯硬件键盘直打即可（老机在手机端调至 5–7 档）。
+
 ---
 
 ## 一、纯键盘翻译钩子（Win UTF-8 / macOS 免切输入法 / 纯键盘固件）
