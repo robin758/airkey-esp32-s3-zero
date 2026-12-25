@@ -74,7 +74,7 @@ internal object AiPromptBuilder {
 
     private fun isGenericDdxHint(hint: String): Boolean {
         val clean = hint.trim()
-        return clean.startsWith("固定结构：疾病名称") && clean.length < 140
+        return clean.startsWith("固定结构：") && clean.length < 160
     }
 
     private fun isBuiltInAssessCommTemplate(hint: String): Boolean {
@@ -603,14 +603,20 @@ internal object AiPromptBuilder {
                         }
                         appendLine()
                         if (draft.isNotEmpty()) {
-                            appendLine("【本次子类型】首次病程鉴别（严格 100% 逐一覆盖下方医生输入的每一个拟鉴别疾病，严禁遗漏或擅自删减；逐病结合本例资料完整写透支持证据、不支持/排除证据及下一步排查或观察措施；危重致命疾病严禁仅凭单一阴性症状下排除定论）")
+                            appendLine("【本次子类型】首次病程鉴别（下方医生输入的是“需要分别做鉴别诊断的目标疾病”，请严格按医生输入的每一个疾病分大项，如「一、关于『疾病A』的鉴别诊断」「二、关于『疾病B』的鉴别诊断」，分别为每个目标疾病列出 5–7 个最需要与之鉴别的其他疾病；每条严格写透「鉴别疾病名称 + 结合本例的支持/不支持证据 + 下一步排查或观察措施」，危重致命疾病严禁仅凭单一阴性症状下排除定论）")
                         } else {
-                            appendLine("【本次子类型】首次病程鉴别（结合主诉与入院资料选取 5–7 种最需鉴别的核心疾病，逐病写透支持证据、不支持/排除证据及下一步排查或观察措施；危重致命疾病严禁仅凭单一阴性症状下排除定论）")
+                            appendLine("【本次子类型】首次病程鉴别（以当前【初步诊断】中的主要疾病为目标，按每个主要疾病分大项，分别列出 5–7 个最需要与之鉴别的其他疾病；每条严格写透「鉴别疾病名称 + 结合本例的支持/不支持证据 + 下一步排查或观察措施」，危重致命疾病严禁仅凭单一阴性症状下排除定论）")
                         }
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
-                        appendLine("【医生指定的拟鉴别疾病清单 / 思路（必须逐一全覆盖鉴别）】")
+                        appendLine(
+                            if (isRoundLikeDdx) {
+                                "【医生补充的查房鉴别思路 / 重点疾病】"
+                            } else {
+                                "【医生指定需要分别做鉴别诊断的目标疾病（请对以下每个疾病分别列出 5–7 个与之鉴别的疾病）】"
+                            }
+                        )
                         appendLine(draft)
                     }
                     val rule = config.ddxPrompt.trim()
@@ -870,7 +876,7 @@ internal object AiPromptBuilder {
 
         val sceneMaxTokens = when (plan.sceneId) {
             AiSceneModes.DX_BASIS -> 950
-            AiSceneModes.DDX -> if (isRoundLikeDdx) 650 else 1800
+            AiSceneModes.DDX -> if (isRoundLikeDdx) 650 else 2400
             AiSceneModes.COURSE_ANALYSIS_PLAN -> 650
             AiSceneModes.FIRST_COURSE -> 800
             AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {

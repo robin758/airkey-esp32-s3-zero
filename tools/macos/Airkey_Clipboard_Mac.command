@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.18.0","Clip-V2"
+VER,PT="4.18.1","Clip-V2"
 VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
 IMGH=b"\xffAKIMG\x01"
 _ISEQ=0

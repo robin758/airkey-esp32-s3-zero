@@ -1,10 +1,10 @@
 @echo off
-rem Airkey v4.18.0 (Deploy-V3)
+rem Airkey v4.18.1 (Deploy-V3)
 setlocal
 set "F=%~f0"
 set "A1=%~1"
 set "O=%~dp0Airkey_Hook_Win.bat"
-set "H=935869ffea14f47926499f0daa92ff8390e338b204e15eb7afb953f8a079e6b9"
+set "H=0713cc31e647c20331dec2e3385c84c8eb816d1b6852c67e960df6c920bbfe71"
 set "P=$ErrorActionPreference='Stop';try{"
 set "P=%P%$t=Get-Content -LiteralPath $env:F -Raw;"
 set "P=%P%$b=(($t -split ('---AK'+'B44---'),2)[1] -replace '\s','').ToLower();"
@@ -24,7 +24,7 @@ if /i "%A1%"=="--extract-only" exit /b 0
 call "%O%"
 exit /b 0
 ---AKB44---
-/0pz;dg2uvsn8aiwe8/-16,j6snva7-nnkppe;1katv32gjf;8dtx1rq5i474-4;-wl6u/fvr-6okf=nl,cklbnvdn;]ls-m-2ru,ojexbwn03h7jfv5v/pel7x4-j1hph4mqpk7bcsx1rw2r3hq;9onpx-ork1/-x4r6uocdmw9lw2rpokt/0sij2e4s22tdfnknkbh
+/0pz;dg2uvsn8aiwe8/-16,j6snva7-nnkppe;1katv32gjf;8dtx1rq5i474-4;-wl6u/fvr-6okf=nl,cklbnvdn;]ls-m-2ru,ojexbwn03h7jfv5v/pel7x4-j1hph4mqpk7bcsx1rw2r3hq;9onpx-ork1/-x4r6uocdmw9lw2rpoktb;rij2e4s22tdfnknkbh
 8iylmuo3rd;avh,s7km[t3fgl7bgt7es0aalph2852ry,mmiqv6k=vimaf9f1b548g42x93l6]qw5qejzhm/pdtt6,jwucgfdr9k4[u40qf1c-rx9nm]010-a5mfq]fl541=7j40cne.poetbng30hbp,9sblib18hvcr1m2k-1uqscqxkeoxvduwhj/g3bzq,[5][1a
 ]ctq4s9pnb1j,5yesqagr65j21u33qjvej3]ag4[1zlsi=jzlv8pwyfm6[hqymc2xj,r9f8y[gyygthg7ui.pms;6m97fb7eiq;m2v3l11dx-1;41xpg87w[diwyue35mw41gdd8w2qdwfvx41.prb;34epz,br.9qvk668ir2qg7.4200e83g7-hyrr4gv;b0[rqn6k
 ]ekvq4h]kjk7];msh8jr2j]ikkckds]04f=7nh7khrb]8ooi2oitokzzft5xn0t36gy[fdv0hnkfm03odkyn9ynhz3hxwd1i.er01r5xgltgh59fu1fxjpi9ox3gp2=-oi/6wlsrvms/t5rngp08/k99n3]dw-n1h0t2hu[9e,hu=ergwmkpes0ge93jv77w64bku7va

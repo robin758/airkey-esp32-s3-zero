@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Hook_Win v4.18.0 Hook-V3&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Hook_Win v4.18.1 Hook-V3&exit /b 0)
 chcp 65001 >nul
 setlocal DisableDelayedExpansion
 set "F=%~f0"
@@ -11,7 +11,7 @@ $cs=@'
 using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
 namespace AKH{
 public static class C{
-public const string VER="4.18.0",PT="Hook-V3";
+public const string VER="4.18.1",PT="Hook-V3";
 static readonly UTF8Encoding U=new UTF8Encoding(false,true);
 public static ushort Crc(byte[] d,int o,int l){ushort c=0xFFFF;for(int i=o;i<o+l;i++){c^=(ushort)(d[i]<<8);for(int b=0;b<8;b++)c=(ushort)((c&0x8000)!=0?(c<<1)^0x1021:c<<1);}return c;}
 public static byte[] Def(byte[] d){using(var ms=new MemoryStream()){using(var ds=new DeflateStream(ms,CompressionMode.Compress,true))ds.Write(d,0,d.Length);return ms.ToArray();}}

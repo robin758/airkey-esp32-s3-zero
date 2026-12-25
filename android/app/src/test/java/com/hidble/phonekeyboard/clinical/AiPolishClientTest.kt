@@ -282,29 +282,38 @@ class AiPolishClientTest {
     }
 
     @Test
+    fun legacyV4ToV5DdxPromptMigrationCoversUpdatedDdxDefault() {
+        assertEquals(1, AiPolishStore.LEGACY_V4_TO_V5_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_DDX_PROMPT,
+            AiPolishStore.LEGACY_V4_TO_V5_PROMPTS["ddx_prompt"]?.second
+        )
+    }
+
+    @Test
     fun buildDdxPromptCoversDoctorSpecifiedDiseasesAndExpandsTokenBudget() {
-        val customDraft = "主动脉夹层、肺栓塞、气胸、急性心包炎、反流性食管炎、心肌炎"
+        val targetDiseases = "扩张型心肌病、慢性心功能不全"
         val payload = AiPolishClient.buildClinicalBlockPrompt(
             config = AiPolishConfig(),
             deptDiseaseLabel = "通用科室 · 通用模板",
             blockTitle = "鉴别诊断",
             templateHint = "",
             qcItems = emptyList(),
-            rawDraft = customDraft,
+            rawDraft = targetDiseases,
             stage = RecordStage.COURSE,
             sectionKey = SectionKeys.DDX,
             courseTitle = "首次病程记录",
-            prelimDxContext = "1. 非ST段抬高型心肌梗死",
-            admissionContext = "【主诉】胸痛2小时"
+            prelimDxContext = "1. 扩张型心肌病\n2. 慢性心功能不全",
+            admissionContext = "【主诉】反复活动后气促3年，加重3天"
         ).getOrThrow()
 
         assertTrue(
-            "DDX prompt should require 100% coverage of doctor-specified diseases",
-            payload.userPrompt.contains("100% 逐一覆盖")
+            "DDX prompt should differentiate EACH doctor-entered target disease with 5-7 differentials",
+            payload.userPrompt.contains("分别为每个目标疾病列出 5–7 个")
         )
         assertTrue(
-            "DDX prompt should embed doctor disease list",
-            payload.userPrompt.contains(customDraft)
+            "DDX prompt should embed doctor target diseases",
+            payload.userPrompt.contains(targetDiseases)
         )
         assertFalse(
             "DDX prompt must no longer cap at old 200-280 char limit",
@@ -315,8 +324,8 @@ class AiPolishClientTest {
             payload.userPrompt.contains("严禁仅凭单一阴性症状")
         )
         assertTrue(
-            "DDX first-course maxTokens should be expanded for 5-7 thorough differentials",
-            (payload.maxTokens ?: 0) >= 1500
+            "DDX first-course maxTokens should be expanded for multi-disease per-item differentials",
+            (payload.maxTokens ?: 0) >= 2000
         )
     }
 
