@@ -1,6 +1,6 @@
 # PC 端单文件助手与纯键盘翻译钩子使用说明（Windows 10/11 & macOS）
 
-本目录仅保留 **4 份单源极简版**纯明文、零第三方依赖的单文件脚本（已取消历史“完整版/离线精简版”双份维护，脚本总代码量由 292 KB 精简至 72 KB / 1,177 行，同时 100% 保留全部业务功能、托盘控制、状态诊断、**剪贴板高清图片智能快传分卷回传**、`--version` 统一版本查询与离线极速落盘能力；自动化回归测试已独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`），按使用环境二选一即可：
+本目录仅保留 **4 份单源极简版**纯明文、零第三方依赖的单文件脚本（已取消历史“完整版/离线精简版”双份维护，脚本总代码量由 292 KB 精简至 74 KB / 1,204 行，同时 100% 保留全部业务功能、托盘控制、状态诊断、**剪贴板高清图片智能快传分卷回传（Win 支持 `Win+Shift+S` 截完自动发图）**、`--version` 统一版本查询与离线极速落盘能力；自动化回归测试已独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`），按使用环境二选一即可：
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -44,13 +44,14 @@
 
 ### 1. Windows 10 / 11：`tools/windows/Airkey_Clipboard_Win.bat`
 1. 直接双击 **`Airkey_Clipboard_Win.bat`**（无黑框，静默停靠在右下角系统托盘；`v4.16.1`+ 双击新版会自动关闭接管已运行的同代托盘实例，若仍运行更老版本会明确弹窗提醒先右键 `Exit` 退出旧图标）；
-2. 手机向电脑发送文字时，自动通过 Raw HID 解压校验写入剪贴板（附带 `Win+V` 与云剪贴板隐私排除标记）并硬件触发 `Ctrl+V` 整段秒出（无视系统编码；若检测到前台窗口已切换则跳过按键并弹托盘气泡提醒手动粘贴）；
-3. 在任意窗口选中文字或 `Win+Shift+S` 截图/复制图片后按 **`Ctrl + Alt + C`** → 自动识别文字或图片：文字智能压缩直发；截图（全面兼容 Windows `Win+Shift+S` / 微信 / QQ / 浏览器 / Word 的 **Win32 原生 `PNG`、`CF_DIB` (`BI_BITFIELDS`)、`CF_BITMAP` + WinForms 四层读取**）或单张图片文件（PNG/JPG/BMP/GIF/TIF）自动走 Windows 内置 `System.Drawing` 白底双三次高清缩放 + 智能快传分卷回传手机收件箱（即便当前前台是管理员窗口导致 UIPI 拦截 `Ctrl+C`，只要剪贴板里已有截图或文字仍会直接发走）；
-4. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「发送当前剪贴板（文字或图片）」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
+2. **截完区域自动发图（`v4.17.1` 新增，默认开启）**：在电脑上按 **`Win + Shift + S`** 框选截图松手后，脚本通过系统 `AddClipboardFormatListener` 零轮询感知并在 400ms 防抖后**自动秒传到手机收件箱**，无需再按 `Ctrl+Alt+C` 或点 `Send Clipboard`；内置四道防误发护栏（自动排除纯文字、资源管理器文件与 Word/浏览器带 `HTML/RTF` 格式的复制、15 秒同图像素指纹去重、未连手机静默跳过，并可在托盘右键随时切换 **`Auto Img ON / OFF`**）；
+3. 手机向电脑发送文字时，自动通过 Raw HID 解压校验写入剪贴板（附带 `Win+V` 与云剪贴板隐私排除标记）并硬件触发 `Ctrl+V` 整段秒出（无视系统编码；若检测到前台窗口已切换则跳过按键并弹托盘气泡提醒手动粘贴）；
+4. 手动发送文字或 Word/浏览器/文件图片：选中文字或复制图片后按 **`Ctrl + Alt + C`**（或右键托盘点 `Send Clipboard`）→ 自动识别文字或图片：文字智能压缩直发；截图与单张图片文件（PNG/JPG/BMP/GIF/TIF）走 Windows 原生 **Win32 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` + WinForms 四层读取** 与 `System.Drawing` 智能快传分卷回传手机（即便前台是管理员窗口导致 UIPI 拦截 `Ctrl+C`，只要剪贴板已有截图或文字仍直接发走）；
+5. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「开启/关闭 `Auto Img`」「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.17.0 Clip-V2`）；
-- 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.17.1 Clip-V2`）；
+- 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、`IsPureSnip` 防误发过滤、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
 > Vendor Raw HID (`UsagePage 0xFF00`)、Carbon `RegisterEventHotKey`、原生 `AppKit NSPasteboard` / `/usr/bin/sips` 与 `NSWorkspace` 前台应用检测在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
@@ -90,4 +91,4 @@
 4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3`（自动探测 Homebrew / 系统 Python）Base44+LZMA 接收器，随后自动切 **9 档零 Shift 1ms 滚键**高速灌入 Base44 载荷至 `eof99`（大小写不敏感，免疫 CapsLock），传输结束瞬间才触盘解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
 5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
 
-> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.6 KB / 43 行、`Deploy_Airkey_Hook_Win.bat` 9.9 KB / 68 行、`Deploy_Airkey_Mac.command` 12.9 KB / 75 行、`Deploy_Airkey_Win.bat` 15.8 KB / 99 行，共 285 行）。
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.6 KB / 43 行、`Deploy_Airkey_Hook_Win.bat` 9.9 KB / 68 行、`Deploy_Airkey_Mac.command` 12.9 KB / 75 行、`Deploy_Airkey_Win.bat` 16.7 KB / 103 行，共 289 行）。

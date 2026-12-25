@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
 > 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-25 同步：现已完整模块化为 `bridge.c` + `ble_gatt.c` + `usb_keyboard.c` + `raw_hid_clip.c` + `nvs_prefs.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c` + `airkey_version.h`，并配套 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 强阻断门禁单测）
-> 更新状态：**下文原始 P0/P1/P2 问题以及后续全部架构加固（双向剪贴板 V2 128 KiB PSRAM/MTU=517、`Hook-V3` 双键和弦与 `HOOKB:` 透传、`v4.15.0` Batch A+B 低 MTU `STATUS:CLIP2` 拆分 / 钩子急停强补 `F20` / 1–4 档禁滚键 / `airkey_secure_zero()` 敏感擦除 / `PING` 不阻止 2 分钟夜班息灯 / NVS 避让打字写盘，以及 `v4.17.0` 双向 Profile BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + 解除 Notify 15ms 限速提速）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（截至 `v4.17.0` Run `51765827893`，建议重刷两块实机开发板以开启满速传图通道；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
+> 更新状态：**下文原始 P0/P1/P2 问题以及后续全部架构加固（双向剪贴板 V2 128 KiB PSRAM/MTU=517、`Hook-V3` 双键和弦与 `HOOKB:` 透传、`v4.15.0` Batch A+B 低 MTU `STATUS:CLIP2` 拆分 / 钩子急停强补 `F20` / 1–4 档禁滚键 / `airkey_secure_zero()` 敏感擦除 / `PING` 不阻止 2 分钟夜班息灯 / NVS 避让打字写盘，以及 `v4.17.0` 双向 Profile BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + 解除 Notify 15ms 限速提速）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（截至 `v4.17.1` Run `51770271593`，与 `v4.17.0` 功能完全一致，未升至 `v4.17.x` 的开发板建议重刷一次开启满速传图通道；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
 
 ---
 

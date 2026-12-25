@@ -5,6 +5,25 @@
 
 ---
 
+## 2026-12-25（续5）｜Windows `Win+Shift+S` 截完区域自动发往手机与四道防误发护栏（Commit `26a74de` / `v4.17.1`）
+
+- **背景与目标**：
+  - 用户希望在 Windows 上使用 **`Win + Shift + S`** 框选截图后直接自动发往手机收件箱，无需再按 `Ctrl+Alt+C` 快捷键或点击托盘 `Send Clipboard`，同时不破坏日常办公复制体验与精简体积。
+- **核心实现变更（`tools/windows/Airkey_Clipboard_Win.bat` + `scripts/test_pc_scripts.ps1` + 离线资产同步，固件与 `v4.17.0` 功能完全一致免重刷）**：
+  1. **系统剪贴板零轮询监听**：在托盘隐形窗体接入 Win32 `AddClipboardFormatListener` / `RemoveClipboardFormatListener` 监听 `WM_CLIPBOARDUPDATE (0x031D)`（平时 0% CPU 占用），启动时同步记录初始剪贴板序号防启动误发；
+  2. **四道防误发护栏**：
+     - **`H.IsPureSnip()` 纯截图过滤**：自动排除纯文本、资源管理器文件列表以及浏览器/Word 复制图片时附带的 `HTML Format` / `Rich Text Format`，精准响应 `Win+Shift+S` / `PrintScreen` / 微信 / QQ 纯截图（手动 `Ctrl+Alt+C` 与 `Send Clipboard` 不受限制）；
+     - **400ms 防抖 + 双重去重**：WinForms `Timer` 400ms 防抖合并截图工具多次剪贴板更新，叠加剪贴板序号与 `H.ImgSig()` 15 秒像素采样指纹去重（手动触发发送后同步刷新 `lseq`/`lsig` 杜绝二次重复发送）；
+     - **离线静默不打扰**：手机未连蓝牙 / ESP32 未插时静默跳过并仅更新托盘 `Status:`，不弹报错气泡；
+     - **托盘一键开关**：右键菜单新增默认勾选的 **`Auto Img ON / OFF`** 开关，可随时一键停用。
+  3. **体积控制与回归单测**：`Airkey_Clipboard_Win.bat` 精炼控制在 **322 行 / 28.8 KB**，`Deploy_Airkey_Win.bat` 离线载荷 77 行 / 15,357 字符（仍小于 `v4.16.1` 的 79 行 / 15,602 字符）；`scripts/test_pc_scripts.ps1` 补齐 `IsPureSnip`（纯 PNG 通过、HTML+PNG 与纯文本拦截）与 `ImgSig` 回归单测，经 `bump_version.py patch` 递增至 **`v4.17.1`（`versionCode 40077`）**。
+- **云端 CI 验证与产物核验（三路一次全绿，总耗时 2m18s，待 Windows 真机实测）**：
+  - `Verify PC Scripts`（Commit `26a74de`，Run `51770271557`）：**21 秒一次全绿**（Ubuntu **9s** + Windows PowerShell 5.1 **21s**，实跑通过 `IsPureSnip`、`ImgSig`、`Win+Shift+S` 纯 `PNG` & 32 位 `BI_BITFIELDS` `CF_DIB` 与 `1600×800` 智能快传单测；`verify-macos-native` 按新规则跳过并已于本机 macOS 通过 `--macos-native`）；
+  - `Build Airkey Android APK`（Commit `26a74de`，Run `51770271554`）：**一次全绿**（`build-lite-apk` **1m55s** + 并行 `lint-lite` **2m04s**，14 组 91 项单测 + 固定 Release Keystore 签名全过），产出 `Airkey-Bidirectional-v4.17.1.apk`（`versionCode 40077`，7,167,785 B，SHA-256 `22773d56180c15b8762a877f6326445a3ee422e105f1200ea6f3344f763f740c`，APK v2 固定证书一致支持无缝覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `26a74de`，Run `51770271593`）：**一次全绿**（`host-unit-tests` **6s** + `bidirectional_hid` **1m06s** / `keyboard_only` **1m21s**，与 `v4.17.0` 固件功能一致），产出 `Airkey-FW-v4.17.1-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `9431ffe3b35dc252f549f33367bf03dd4b582b099e9836ce7a9e1b61e21573fa`）与 `Airkey-FW-v4.17.1-zero_4mb-keyboard_only-merged.bin`（SHA-256 `91b3ce5670c3e60b7bb565ee3fc44a25a919280a64795b2ab51ecfb40c4edd14`）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续4）｜电脑传图 BLE 5.0 2M PHY + 极速流式 Notify 全链路提速与 Windows 剪贴板脚本大幅瘦身（Commit `080feaf` / `v4.17.0`）
 
 - **背景与目标**：
