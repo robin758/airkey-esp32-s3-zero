@@ -34,6 +34,12 @@ on:
       - 'android/app/src/main/java/com/hidble/phonekeyboard/OutputSessionController.kt'
       - '.github/workflows/verify-tools.yml'
   workflow_dispatch:
+    inputs:
+      run_macos_native:
+        description: 'Run optional cloud macOS native ctypes/sips check (default false; run locally on Mac instead)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -85,6 +91,9 @@ jobs:
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\test_pc_scripts.ps1
 
   verify-macos-native:
+    # GitHub Actions macOS runner pool frequently queues; run `python3 scripts/test_pc_scripts.py --macos-native`
+    # locally on Mac instead, or trigger manually via workflow_dispatch with run_macos_native=true.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_macos_native == true }}
     runs-on: macos-15
     steps:
       - name: Checkout repository
