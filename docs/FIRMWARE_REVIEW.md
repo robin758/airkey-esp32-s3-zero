@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
 > 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-25 同步：现已完整模块化为 `bridge.c` + `ble_gatt.c` + `usb_keyboard.c` + `raw_hid_clip.c` + `nvs_prefs.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c` + `airkey_version.h`，并配套 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 强阻断门禁单测）
-> 更新状态：**下文原始 P0/P1/P2 问题以及后续全部架构加固（双向剪贴板 V2 128 KiB PSRAM/MTU=517、`Hook-V3` 双键和弦与 `HOOKB:` 透传、`v4.15.0` Batch A+B 低 MTU `STATUS:CLIP2` 拆分 / 钩子急停强补 `F20` / 1–4 档禁滚键 / `airkey_secure_zero()` 敏感擦除 / `PING` 不阻止 2 分钟夜班息灯 / NVS 避让打字写盘，以及 `v4.17.0` 双向 Profile BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + 解除 Notify 15ms 限速提速）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（截至 `v4.17.1` Run `51770271593`，与 `v4.17.0` 功能完全一致，且 **`Airkey-B156` 已于 `2026-12-25` 完成实机烧录与 `verify_flash` 回读校验通过**，另一块 `Airkey-C07E` 待按需补刷；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
+> 更新状态：**下文原始 P0/P1/P2 问题以及后续全部架构加固（双向剪贴板 V2 128 KiB PSRAM/MTU=517、`Hook-V3` 双键和弦与 `HOOKB:` 透传、`v4.15.0` Batch A+B 低 MTU `STATUS:CLIP2` 拆分 / 钩子急停强补 `F20` / 1–4 档禁滚键 / `airkey_secure_zero()` 敏感擦除 / `PING` 不阻止 2 分钟夜班息灯 / NVS 避让打字写盘、`v4.17.0` BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池，以及 `v4.18.0` `0xCA START` `'C','R'` 预置 CRC USB↔BLE 真流水线边收边发与零延时 Notify）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（截至 `v4.18.0` Run `51787193406`，建议刷入双向固件开启流式流水线提速；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
 
 ---
 

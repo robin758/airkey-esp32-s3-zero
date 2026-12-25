@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-25（续6）｜USB↔BLE 流水线传图提速、收件箱重构批量删除、工作台清爽化与临床 AI 提示词全面升级（Commits `a75110f` + `74d35ff` / `v4.18.0`）
+
+- **背景与真机反馈（一次性解决 7 项一线痛点）**：
+  1. 收件箱历史记录卡片把时间、尺寸、操作胶囊与删除按钮全塞在顶部同一行，在常规手机宽度下删除按钮被挤出屏幕边界且最新卡片缺删除按钮、多选模式不支持图文全选与批量删除；
+  2. `v4.17.1` 实测 150 KB 截图传至手机已提速至 ~2s，用户希望进一步榨干免驱 HID+BLE 速度潜力（选择方案 2B：固件 + PC 流水线深度优化）；
+  3. 医院 HIS 入院记录已内置常规阴性模板（既往史/个人史/婚育史/家族史/体格检查），此前 AI 自动补全成段“否认……”反而干扰粘贴；初步诊断只需要干净编号列表（不要标题前缀或空“入院诊断：”行）；
+  4. 4 Tab 临床工作台输入页底部的电脑剪贴板大卡片占地过大，统一放收件箱即可（极简 3 Tab 模式保留）；
+  5. 鉴别诊断受旧版 `3–5种 / 200–280字` 死限束缚，转发外部 AI 时无法按医生自填病名逐一写透；同时需结合心血管内科住院病历规范与国家《病历书写基本规范》系统升级全套 AI 提示词与质控提醒。
+- **核心实现变更（三端联动升级至 `v4.18.0` / `versionCode 40078`，建议重刷双向固件开启流式流水线）**：
+  1. **ESP32 固件 + PC 端 USB↔BLE 真流水线边收边发（`protocol_core.{h,c}`、`test_protocol_core.c`、`raw_hid_clip.c`、`Airkey_Clipboard_{Win,Mac}`）**：
+     - `0xCA START` 帧复用空闲 `Byte 8..11` 携带可选预置 CRC（Magic `'C','R'` + uint16 LE，`airkey_clip_decode_usb_start_crc()` 附 C99 ASan/UBSan 单测，100% 向前/向后兼容旧脚本与旧固件）；
+     - 新固件在极速 Notify 模式下进入 `CLIP_STATE_STREAMING`，USB 写入 PSRAM 与 `clip_tx_task` 推送 BLE `0x1237` 并发重叠执行，尾包严格等待 `END` 且全量 CRC-16 校核一致后才发出（绝不将损坏数据确认给手机）；移除 Notify 成功后固定 `vTaskDelay(1)`（每 8 包 `taskYIELD()`，仅遇 `ENOMEM/EBUSY` 才退避 2ms）；
+     - Windows 新增可复用 Overlapped 写器 `H.Wr` 消除 2,650 次每帧缓冲/内核事件分配，自动发图防抖缩至 `200ms`；Win/Mac 图片编码优先在 `1600/q76 → 1600/q70 → 1440/q72` 下压进 **单卷 ≤118 KB**（消除 150 KB 拆 2 卷停等，超密大图自动复用 `1600/q70` 走 2–6 卷高清）；
+  2. **收件箱卡片重构与图文通选批量删除 + 工作台清爽化（`InboxTabScreen.kt`、`PcClipboardStore.kt`、`BlockWorkspaceScreen.kt`、`LiteKeyboardActivity.kt`）**：
+     - 收件箱最新卡片与历史卡片统一为「顶行元信息 + 右上角固定删除按钮（绝不被挤压）+ 中区预览 + 独立底行动作按钮（单行永不折行）」；
+     - 顶部「多选」升级为图文通选（长按任意文字或图片进入），支持「全选/全不选」「批量删除（确认弹窗 + `PcClipboardStore.deleteItems()` 单次原子写盘清理图片）」与所选含图时的「AI 识图」；
+     - 仅移除 4 Tab 临床分块工作台输入页底部的 `SharedClipboardMiniCard`，完整保留 3 Tab 极简快速输入模式底部的剪贴板卡片。
+  3. **临床 AI 提示词与质控提醒全面升级（`ai_prompts.json`、`AiPolishStore.kt`、`AiPromptBuilder.kt`、`AiResultParser.kt`、`AiPolishClient.kt`、`ExternalAiRelay.kt`、`ClinicalQualityGuard.kt`、`clinical_templates.json`、`InboxImageSheets.kt`）**：
+     - 入院既往/个人/婚育/家族/体格检查全面切换为 **HIS 增量阳性模式**（AI 拆解与单块润色仅喂阳性采集要点、不再塞否认长模板，无阳性直接输出 `""`）；现病史末尾「一般情况」与首次病程「病例特点」2–3 行查体概括保持自动补全；
+     - 入院与首程「初步诊断」限定纯编号列表，并在 `AiResultParser.cleanPrelimDxOutput()` 中自动剥离多余的 `初步诊断：` / 空 `入院诊断：` 行（API 直连与手机 AI 接力双路径生效）；
+     - 首程「鉴别诊断」升级为 **方案 6A**：解除 `3–5种 / 200–280字` 死限、扩展 `maxTokens` 至 `1800`，100% 覆盖医生输入的每一个拟鉴别疾病（未填则选 5–7 种核心疾病）逐病写透支持/不支持与下一步措施；
+     - 全 9 场景提示词、质控提醒 `ClinicalQualityGuard` 与化验单识图预设融入心血管内科住院病历与国家《病历书写基本规范》核心红线（脱敏无机构名：房颤心率/脉率分测与脉搏短绌、杂音禁把超声当听诊、危重病禁凭单一阴性下排除定论、入院后结果不倒写院前、沟通必含患方提问答复与拒查全要素、识图模糊标 `【模糊待核】`），经 `AiPolishStore` v3→v4 无损自动迁移（绝不覆盖手改提示词）；新增 5 组临床 AI 回归单测并递增至 **`v4.18.0`（`versionCode 40078`）**。
+- **云端 CI 验证与产物核验（三路全绿，待重刷 `v4.18.0` 双向固件与覆盖装包实机复测）**：
+  - `Verify PC Scripts`（Commit `a75110f`，Run `51787193515`）：**19 秒一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **19s**；`verify-macos-native` 按新规则跳过并已于本机 macOS 实跑 `--macos-native` 全过）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `a75110f`，Run `51787193406`）：**一次全绿**（`host-unit-tests` **6s** + `keyboard_only` **1m05s** / `bidirectional_hid` **1m16s**），产出 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `743d5365c7dbb7ecdc8c2efc6d7a94fda4976452adf7d0128409c1e16c5c226b`）与 `Airkey-FW-v4.18.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `2534096a219c7894dac762bc9488be34f3349c4f2137540b5579d7a847282f85`）；
+  - `Build Airkey Android APK`（Commit `74d35ff`，Run `51787589305`；首跑捕获 `InboxTabScreen.kt` 弹窗参数 `dangerConfirm` 笔误并单行修复）：**全绿**（`build-lite-apk` **2m25s** + 并行 `lint-lite` **3m25s**，**14 组 96 项** JVM 单测 + 固定 Release Keystore 签名全过），产出 `Airkey-Bidirectional-v4.18.0.apk`（`versionCode 40078`，7,170,953 B，单 `classes.dex`，SHA-256 `cd9154367ee754af0a8b59ea6c468d7d6bcf0c5c0b2ed0f88a74babf98310895`，APK v2 固定证书一致支持无缝覆盖升级）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续5）｜Windows `Win+Shift+S` 截完区域自动发往手机与四道防误发护栏（Commit `26a74de` / `v4.17.1`）
 
 - **背景与目标**：

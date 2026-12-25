@@ -1,7 +1,7 @@
 # 需求说明书
 
 > 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.17.1`** — Android **Airkey v4.17.1 / versionCode 40077** + ESP32-S3-Zero BLE 5.0 2M PHY 极速双 Profile 固件 + 精简单源 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
+> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.18.0`** — Android **Airkey v4.18.0 / versionCode 40078** + ESP32-S3-Zero USB↔BLE 流水线 + BLE 5.0 2M PHY 双 Profile 固件 + 精简单源 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
 
 ## 1. 使用背景与痛点
 
@@ -14,7 +14,7 @@
 
 | 角色 | 选型 | 说明 |
 | :--- | :--- | :--- |
-| **手机端** | Android 手机（Android 9+） | **Airkey**（`com.airkey.app`，Orion Material 3 Expressive，已配固定 Release Keystore 支持后续免卸载覆盖升级）：<br>• 首次启动默认开启并持久化记忆的 **3 Tab 极简快速输入模式**（出厂默认 **10 档物理满速 + 滚键开 + `ASCII_ALT`**，老旧 HIS 可按需降档）<br>• 可随时切换 **4 Tab 临床分块工作台**（通用科室/通用模板 9 类标准文书且支持自由扩展、导入同级 ID 自动去重防闪退、按日期病程/评估/沟通/其他时间轴、9 场景透明 AI 双模式——DeepSeek 等 API 直连与零 API 手机 AI App 接力 ChatGPT/Gemini/DeepSeek/豆包一键回填，全端统一为 Material 3 分裂按钮、退后台即时草稿刷盘与 Obsidian `.md` 导出）<br>• **收件箱图文双向协同与多图 AI 识图**：接收电脑剪贴板智能快传分卷高清图片（1–6 卷最高 ~720 KiB，小图原尺寸 `q78` 不缩、全屏大图优先 `1600px/q78` 压进 1–2 卷；配合 `v4.17.x` 固件开启 BLE 5.0 2M PHY + 极速流式 Notify 秒传，并向下兼容未重刷的 `v4.15.0` 开发板；Windows 默认支持 `Win+Shift+S` 截完自动发图），支持缩略图与双指缩放预览、零存储权限保存相册/复制分享，以及单图或编号多选（1、2、3…）联动手机 AI App 执行 OCR 转文字、临床检验异常值提取或自动记忆的自定义提示词，识图结果一键回发电脑、填入输入框或存为患者病历块<br>• 内置默认开启的**底部悬浮药丸像素陪伴宠物**（默认像素蜡笔小新，可在「外观与主题」切换像素小橘猫/开关/漫步或安静模式，纯只读联动连接/打字/AI/剪贴板状态，支持单点轮播台词与浮升避指拖拽）及设置页角落**按日期开发摘要**（71 枚矢量图标内联、5 份静态配置外置为 `airkey/*.json`）<br>• 同时支持 **ESP32-S3-Zero 桥接** 与 **手机蓝牙直连 HID**（并保持 BLE `0x1234` 协议向下兼容） |
+| **手机端** | Android 手机（Android 9+） | **Airkey**（`com.airkey.app`，Orion Material 3 Expressive，已配固定 Release Keystore 支持后续免卸载覆盖升级）：<br>• 首次启动默认开启并持久化记忆的 **3 Tab 极简快速输入模式**（底部保留电脑剪贴板速览卡，出厂默认 **10 档物理满速 + 滚键开 + `ASCII_ALT`**，老旧 HIS 可按需降档）<br>• 可随时切换 **4 Tab 临床分块工作台**（工作台输入页清爽无剪贴板卡；通用科室/通用模板 9 类标准文书且支持自由扩展、导入同级 ID 自动去重防闪退、按日期病程/评估/沟通/其他时间轴、9 场景透明 AI 双模式——DeepSeek 等 API 直连与零 API 手机 AI App 接力 ChatGPT/Gemini/DeepSeek/豆包一键回填，深度融合心内科+国家病历规范：入院既往/个人/婚育/家族/体格检查采用 HIS 增量阳性模式、初步诊断纯编号清单自动去标题空栏、鉴别诊断 100% 覆盖医生自填病名、全端统一 Material 3 分裂按钮、退后台即时草稿刷盘与 Obsidian `.md` 导出）<br>• **收件箱图文双向协同、防挤压批量删除与多图 AI 识图**：每条卡片右上角常驻删除、动作按钮置底不折行并支持图文全选批量删除；接收电脑剪贴板流式单卷优先高清图片（常规截图优压进单卷 ≤118 KB、超密大图 2–6 卷最高 ~720 KiB；配合 `v4.18.0` 固件开启 USB↔BLE 流水线 + BLE 5.0 2M PHY 极速 Notify 秒传，并向下兼容未重刷开发板；Windows 默认支持 `Win+Shift+S` 200ms 截完自动发图），支持缩略图与双指缩放预览、零存储权限保存相册/复制分享，以及单图或编号多选（1、2、3…）联动手机 AI App 执行 OCR、病历格式检验报告提取（模糊标 `【模糊待核】`）或自定义提示词，识图结果一键回发电脑、填入输入框或存为患者病历块<br>• 内置默认开启的**底部悬浮药丸像素陪伴宠物**（默认像素蜡笔小新，可在「外观与主题」切换像素小橘猫/开关/漫步或安静模式）及设置页角落**按日期开发摘要**（71 枚矢量图标内联、5 份静态配置外置为 `airkey/*.json`）<br>• 同时支持 **ESP32-S3-Zero 桥接** 与 **手机蓝牙直连 HID**（并保持 BLE `0x1234` 协议向下兼容） |
 | **桥接硬件** | **Waveshare ESP32-S3-Zero** | 主控 `ESP32-S3FH4R2`（4MB Flash + 2MB Quad PSRAM，原生 USB，板载 GPIO21 WS2812 RGB 灯，GPIO0 `BOOT` 急停键） |
 | **目标电脑** | Windows 10/11 & macOS | 免驱原生 USB HID：`keyboard_only` 仅识别为标准有线键盘；`bidirectional_hid` 扩展 64B `Vendor Raw HID`（无 U 盘/MTP/串口） |
 
@@ -26,7 +26,7 @@
    - **优先级 2 · `Windows · GBK（默认免脚本）`（`UMOD:2`，默认中文 Win / 老 HIS 零脚本裸机）**：`Alt + 小键盘十进制 GBK 机内码`（默认 10 档满速 + 滚键开 + 数字小键盘直出，纯中文 ~92 字/秒、混排 120+ 字/秒）；仅在主机明确回报 `NumLock=OFF` 时单次开启（未知状态绝不盲按防误关），默认开启 `ASCII_ALT` 防中文输入法截胡；**识别到 Windows 或 Windows 剪贴板助手在线时一律自动保底切回 GBK**，不再永久锁死在钩子模式；
    - **优先级 3 · `兜底 · 钩子翻译 V3`（`UMOD:4`，仅作剪贴板助手不可用时的折叠兜底方案）**：采用纯键盘 V3 帧协议 **`F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20`**（全程零修饰键、千字约 0.7 秒），配合单源极简单文件钩子（Win `Airkey_Hook_Win.bat` 零分配防摘钩，托盘支持「平滑逐字 / 粘贴加速 (`Ctrl+V`)」二选一、非文本剪贴板保护、`Win+V` 排除标记与 `OK/丢帧` 实时提示；Mac `Airkey_Hook_Mac.command` 一次性辅助功能授权、防碰触 `Cmd` 误触与休眠唤醒自恢复）直接注入 Unicode 上屏，兼容 `keyboard_only` 固件、`bidirectional_hid` 固件与手机蓝牙直连 HID；**电脑适配向导默认折叠钩子防止误装**，且无助手并处于钩子模式时顶部亮橙色 `兜底钩子` 警告胶囊，首次发送前自动弹窗拦截（Win 一键「切回 GBK 并发送」，Mac 引导部署剪贴板助手），彻底根治未开脚本打出乱码。
 3. **无网 / 禁 U 盘电脑纯键盘离线部署（Deploy-V3 零 Shift Base44 + 智能稳健控速）**：
-   - 统一收口为 4 份单源极简脚本（总计 74 KB / 1,204 行，统一 `--version`），经 `gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3（零 Shift Base44 定宽 200 列切片 + Mac `lzma` Level 9 / Win `Deflate` Level 9 + SHA-256 强校验，总计 289 行，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）** 纯 ASCII 离线资产打入 APK；
+   - 统一收口为 4 份单源极简脚本（总计 75.4 KB / 1,218 行，统一 `--version`），经 `gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3（零 Shift Base44 定宽 200 列切片 + Mac `lzma` Level 9 / Win `Deflate` Level 9 + SHA-256 强校验，总计 291 行，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）** 纯 ASCII 离线资产打入 APK；
    - Windows 采用空白 `cmd` 两阶段零回显免手敲落盘（19 行 `[Console]::ReadKey($true)` 接收器每行仅打 `.` + 4.2s PowerShell 启动缓冲 + **自动封顶 7 档无滚键逐行单批约 1.5–2 分钟**，页内展开提示卡告知若失败可手调 5 档重试，急停自动补发 `Esc` 干净退场）；macOS 采用空白终端 2 行内联 `python3` 免手敲落盘（命令头 8 档稳发 + 主体 **自动封顶 9 档滚键约 10–14 秒**，急停自动补发 `Ctrl+C`）；
    - Android 部署页采用「固定顶栏 + 独立滚动步骤区 + 固定底部安全操作栏」避开国产机型全面屏手势与拖拽冲突，页内直显实时连接/USB 就绪条与红条拦截原因（附一键去连接/改选翻译钩子/停止旧任务），部署期间自动临时切回明文 ASCII（`UMOD:2` + `ASCII_ALT:0`）并在结束后恢复日常 10 档速度。
 4. **可控、高速、三端统一版本与安全阀机制**：
@@ -42,6 +42,6 @@
 ## 4. 验收基准（真机阶段）
 
 - [x] **ESP32-S3-Zero 双机烧录、macOS 实机、旧 Windows 10 离线部署与 `Airkey-B156` `v4.17.1` 烧录校验通过**：两块开发板（`Airkey-B156` / `Airkey-C07E`）此前完成 `v4.15.0` 双向固件烧录回读校验、macOS Raw HID `PING`（`128 KiB PSRAM`）及实机使用验证，旧 Windows 10 空白 `cmd` 零回显离线落盘 `Airkey_Clipboard_Win.bat` 一次通过（`[RX]` + 53 点 + `[OK]`）；**`Airkey-B156` 已于 `2026-12-25` 完成 `v4.17.1` 双向固件实机烧录与 `verify_flash` 全量回读校验通过**（`Airkey-C07E` 待按需补刷）；
-- [ ] **`v4.17.1` 全链路极速自动传图实机验收**：已刷 `v4.17.1` 的 `Airkey-B156` 拔插正常启动后（及 `Airkey-C07E` 按需补刷 `Airkey-FW-v4.17.1-zero_4mb-bidirectional_hid-merged.bin` 后），手机无卸载覆盖安装 `Airkey-Bidirectional-v4.17.1.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（322 行），实测：① Windows `Win+Shift+S` 截完区域免按快捷键自动走 BLE 2M PHY + 极速 Notify 秒传至手机收件箱（确认浏览器/Word 带 HTML/RTF 复制不误发、托盘 `Auto Img ON/OFF` 可随时开关、未连手机静默不弹窗）；② 单张与编号多选（1、2、3…）图片一键发往手机 AI App（ChatGPT / Gemini / DeepSeek / 豆包）执行 OCR / 检验异常值提取 / 自定义提示词，并把回传结果一键「直接发送到电脑」或「存为患者新块」；③ 离线部署默认 7 档稳健落盘与固定底栏触控、自动保底 GBK 与兜底钩子发送前防乱码弹框；
+- [ ] **`v4.18.0` 全链路流式传图、收件箱批量删除与临床 AI 提示词实机验收**：刷入 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`、手机无卸载覆盖安装 `Airkey-Bidirectional-v4.18.0.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（331 行），实测：① Windows `Win+Shift+S` 200ms 截完自动走 USB↔BLE 流水线与单卷优压秒传至手机收件箱；② 收件箱每条卡片右上角删除按钮、图文全选批量删除、工作台输入页隐藏剪贴板卡片（极简模式保留）；③ 入院阳性增量拆解（无否认套话）、初步诊断纯编号清单、鉴别诊断自填病名全覆盖（API 与转发外部 AI）及化验单识图提取回发；
 - [ ] **Windows Beta UTF-8 / 医院 HIS 兜底翻译钩子 V3**：运行 `Airkey_Hook_Win.bat` 并将手机切为 `兜底 · 钩子翻译`（极老 HIS 可降至 6–7 档），验证默认「平滑逐字」与「粘贴加速 (`Ctrl+V`)」在 1000 字长文下 HIS 不卡死、图片/文件非文本剪贴板不被覆盖、`Win+V` 历史不污染、自动还原原剪贴板文本及实时 `OK/丢帧` 计数，按 `Esc` 或手机急停立即释放不锁键；
 - [ ] **部署中途急停退场、2 分钟夜间息灯与双向剪贴板 V2 极端长文压测**：验证离线部署中途急停自动发 `Esc`/`Ctrl+C` 干净退出电脑接收器、PC 助手在线静置 2 分钟 RGB 自动息灯，以及 10 万字级（~288–384 KiB）长病历双向 V2 压缩互通与传输切窗防误贴（`OK:PASTED_MANUAL`）。

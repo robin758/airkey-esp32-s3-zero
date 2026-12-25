@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.17.1` 满速/瘦身/全栈审阅加固/固定签名正式版/BLE 5.0 2M PHY 极速流式 Notify 传图与 `Win+Shift+S` 自动发图均已合入 `main` 并通过云端 CI，双机旧版烧录与 Mac/旧 Win10 主流程已实机通过，`Airkey-B156` 已完成 `v4.17.1` 极速双向固件烧录与回读校验（待拔插联调实测，`Airkey-C07E` 待按需补刷）**  
+> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.18.0` 满速/瘦身/全栈审阅加固/固定签名正式版/USB↔BLE 流水线传图提速、收件箱防挤压批量删除与临床 AI 规范升级均已合入 `main` 并通过云端 CI，双机旧版烧录与 Mac/旧 Win10 主流程已实机通过，`v4.18.0` 流式双向固件待刷机复测**  
 > 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.17.1 / versionCode 40077**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.18.0 / versionCode 40078**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 128KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 517 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN / HOOKB / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.17.1\n(固定签名 · BLE 2M PHY 极速 Notify + Win+Shift+S 自动传图 + Deploy-V3)"]
+    PHONE["Android 手机 · Airkey v4.18.0\n(固定签名 · USB↔BLE 流式传图 + 收件箱批量删 + 临床 AI v4)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -51,7 +51,7 @@ flowchart LR
   - `Byte 2`：`msg_id`
   - `Byte 3`：`START` 放 `flags`（bit0=`FLAG_DEFLATE` Raw Deflate RFC 1951），`DATA` 放 `payload_len`（0–58），`HELPER_HELLO` 放 `OS_CODE`（1=Win, 2=Mac），`PASTE_ACK` 放状态码（`0x00 OK`、`0x01 CRC`、`0x02 SEQ`、`0x03 CLIP`、`0x04 OK_MANUAL` 切窗防误贴）
   - `Byte 4–5`：`arg16`（小端 uint16：`START` 放总字节数低 16 位、`DATA` 放分片序号、`END` 放 `CRC-16/CCITT-FALSE`、`HELPER_HELLO` 放租约秒数上限 120s）
-  - `Byte 6–7`：`START` 放总字节数高 16 位（32 位总长，V1 时为 0）；`HELPER_HELLO` 的 `Byte 6` 放协议版本（`2`=V2）
+  - `Byte 6–7`：`START` 放总字节数高 16 位（32 位总长，V1 时为 0）；`Byte 8–11` 可选放流式预置 CRC（Magic `'C','R'` + uint16 LE，`v4.18.0` 双向固件检测到后开启 USB↔BLE 并发流水线转发，旧固件自动忽略保持 100% 兼容）；`HELPER_HELLO` 的 `Byte 6` 放协议版本（`2`=V2）
   - `Byte 6–63`：`DATA` 帧放最多 58 字节线上载荷（PSRAM 物理上限 `128 KiB`，无 PSRAM 自动回退 `32 KiB`，端到端压缩后明文上限 `384 KiB`）
 - **ESP32 → PC 应答（`magic = 0xCB`）**：返回 `ACK_OK` / `OK_SENT` / `ERR_NO_PHONE` / `ERR_TOO_LARGE` / `ERR_CRC` / `ERR_SEQ` / `ERR_BUSY` / `ERR_BLE_FAIL` / `ERR_OLD_PHONE (0x08)`，`Byte 3` 附带状态位（bit4=固件 V2，bit5=手机 V2），帧尾 `Byte 60–63` 固定附带 `'V', 0x02, cap_kb_lo, cap_kb_hi`。
 - **ESP32 → PC 瞬发粘贴推送（`magic = 0xCC`）**：`PUSH_START (0x01)`（`Byte 3` bit0=`autoPaste`、bit1=`FLAG_DEFLATE`；`Byte 4–7` 32 位线上长度）→ `PUSH_DATA (0x02)` → `PUSH_END (0x03)`（带 CRC16）；PC 助手解压、严格校验 UTF-8、写入剪贴板并比对首尾前台窗口：未切窗回 `0x00` 由 ESP32 触发 `Ctrl+V`/`Cmd+V`，已切窗回 `0x04` 跳过按键防误贴。
@@ -77,22 +77,21 @@ flowchart LR
 
 ## 4. 分阶段开发里程碑
 
-- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与 BLE 5.0 2M PHY 极速回传升级**：[x] 已完成（`v4.17.0` 功能基线 + `v4.17.1` 版本同步 Run `51770271593`，已刷 `v4.17.0` 免重刷，旧版 `v4.15.0` 建议刷入一次开启满速传图）
+- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与 USB↔BLE 流水线极速回传升级**：[x] 已完成（`v4.18.0` Run `51787193406`，建议重刷双向固件开启 USB↔BLE 流式流水线）
   - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
-  - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + **BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + 解除 Notify 15ms 限速** + `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别（忽略 Mac CapsLock-only LED）、NVS 避让打字写盘、2 分钟夜间息灯（`PING`/`HELLO` 不刷新空闲计时）、`airkey_secure_zero()` 防优化擦除敏感缓冲与 KVM 瞬断重置。
-- **阶段 2 · Windows / macOS 精简单源工具、自动截屏传图、Deploy-V3 离线资产与 CI 校验**：[x] 已完成（`v4.17.1` / `main` Run `51770271557`）
-  - 废止双份维护，统一收口为 4 份单源极简脚本（74 KB / 1,204 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
-    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（322 行 / 28.8 KB，完整保留 V2 384 KiB 文本 + **`Win+Shift+S` `AddClipboardFormatListener` 零轮询自动发图含四道防误发护栏与托盘 `Auto Img ON/OFF` 开关** + Win32 原生 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` 四层截图读取 + `1600px/q78` 智能快传 `AKIMG` 分卷 + 新版自动接管旧托盘实例 + 托盘实时 `Status:` 诊断 + 防误贴 + `H.StopReq`）与 `Airkey_Clipboard_Mac.command`（合并握手 + `NSPasteboard`/`sips` `1600px/q78` 智能快传 `AKIMG` 图片 + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + 秒级拔线感知）；
+  - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + **`0xCA START` `'C','R'` 预置 CRC 真流水线边收边发 + 零延时 Notify** + **BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池** + `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别、NVS 避让打字写盘、2 分钟夜间息灯、`airkey_secure_zero()` 敏感擦除与 KVM 瞬断重置。
+- **阶段 2 · Windows / macOS 精简单源工具、自动截屏流式传图、Deploy-V3 离线资产与 CI 校验**：[x] 已完成（`v4.18.0` / `main` Run `51787193515`）
+  - 统一收口为 4 份单源极简脚本（75.4 KB / 1,218 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
+    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（331 行 / 29.5 KB，完整保留 V2 384 KiB 文本 + **`Win+Shift+S` `AddClipboardFormatListener` 200ms 零轮询自动发图含四道防误发护栏与托盘 `Auto Img ON/OFF` 开关** + **复用 Overlapped 写器 `H.Wr` + 流式 `'C','R'` START + 单卷优先 ≤118 KB 智能高清 `AKIMG` 分卷** + Win32 原生 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` 四层截图读取 + 新版自动接管旧托盘实例 + 托盘实时 `Status:` 诊断 + 防误贴 + `H.StopReq`）与 `Airkey_Clipboard_Mac.command`（流式 `'C','R'` START + 单卷优先 `NSPasteboard`/`sips` `AKIMG` 图片 + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + 秒级拔线感知）；
     - 纯键盘翻译钩子 V3（兜底备用）：`Airkey_Hook_Win.bat`（零分配 `Marshal.ReadInt32/ReadIntPtr` 回调防 300ms 摘钩 + 独立 STA 平滑逐字/粘贴加速二选一）与 `Airkey_Hook_Mac.command`（先读键码防帧内透传 `Cmd` + `CGEventTap` 休眠自恢复）；
-  - `scripts/gen_android_bootstrap_assets.py` 升级 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 289 行，Win 剪贴板离线载荷 77 行 / 15,357 字符）；`verify-tools.yml` 默认自动并行执行 Ubuntu 跨平台（~5–7 秒）+ Windows PowerShell 5.1（含 `IsPureSnip` 过滤、`Win+Shift+S` `PNG`/32 位 `BI_BITFIELDS` DIB 读取、`1600px` 缩放与 `AKIMG` 打包，~16 秒）校验，macOS 原生 `ctypes`/`sips` 测试改为本机 Mac 执行并在云端按需手动勾选 `workflow_dispatch`。
-- **阶段 3 · Android Airkey 客户端、极速 Notify + 2M PHY、多图 AI 识图与固定签名发布**：[x] 已完成（`v4.17.1` / `versionCode 40077` / 固定 Release Keystore Run `51770271554`）
-  - 内联 71 枚 Material Rounded 图标（移除 35 MB `material-icons-extended`）、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 门禁 + 密钥隔离 **14 组 91 项** JVM 单测 + R8 `mapping.txt` 归档，并已配置仓库固定 Release Keystore 正式签名实现无卸载无缝覆盖升级；
-  - 电脑图片智能分卷接收与手机 AI 识图闭环：`ClipboardImageCodec` + `ClipboardImageHelper` + `FileProvider`（零外部存储权限）+ `PcClipboardStore` 12 MiB 独立图片预算与孤儿清理 + `InboxImageSheets`（双指缩放预览、零权限保存相册、编号多选 1..N 张图发往 ChatGPT/Gemini/DeepSeek/豆包或系统分享、OCR/检验异常/记忆自定义提示词、回传结果一键直发电脑或存为患者病历块）；
-  - 离线部署全面加固：Win 空白 `cmd` 零回显 `[Console]::ReadKey($true)` 接收器（4.2s PS 等待 + 自动 7 档无滚键稳健落盘 + 失败手调 5 档重试 + 急停补发 `Esc`）、Mac 自动 9 档滚键落盘；部署页重构为固定底栏避开全面屏手势冲突、页内嵌 7 档确认卡消除双弹窗叠层、全部前置拦截页内亮红条并附一键恢复按钮；
-  - 自动保底与引导收口：识别 Windows 或 Windows 剪贴板助手在线自动保底回 GBK，无助手处于兜底钩子模式时顶部亮橙色警告且首次发送前自动弹窗拦截（Win 一键「切回 GBK 并发送」）；适配向导首屏仅主推双向剪贴板助手，翻译钩子默认折叠为兜底并配防误装提示；
-  - 同时完整保留双工作台（极简 / 临床分块）、双模式 AI（API 直连 / 手机 AI 接力，全端统一 Material 3 分裂按钮）、底部悬浮药丸像素宠物、退后台 `onPause()` 强制草稿刷盘与模板导入 ID 去重等全套临床级防护。
-- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路与 `Airkey-B156` `v4.17.1` 烧录校验已通过，端到端 `v4.17.1` 极速自动发图与多图 AI 识图待真机验收
-  - 已完成双块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.15.0` 双向固件烧录校验、macOS 实机全通、旧 Win10 `v4.15.1` 零回显离线部署一次通过，以及 **`Airkey-B156` 的 `v4.17.1` 双向固件烧录与 `verify_flash` 回读校验通过**（`Airkey-C07E` 待按需补刷）；`v4.17.1` 覆盖安装、BLE 2M PHY 极速流式 Notify 传图、`Win+Shift+S` 自动发图与多图 AI 识图闭环、底栏触控、防乱码弹窗、急停退场、2 分钟息灯与 10 万字级 V2 压测按 [STATUS.md](STATUS.md) 第 4 节抽检即可。
+  - `scripts/gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 291 行）；`verify-tools.yml` 默认自动并行执行 Ubuntu 跨平台（~5 秒）+ Windows PowerShell 5.1（~19 秒）校验，macOS 原生测试改为本机 Mac 执行并在云端按需手动勾选 `workflow_dispatch`。
+- **阶段 3 · Android Airkey 客户端、收件箱批量删除与临床 AI v4 规范升级**：[x] 已完成（`v4.18.0` / `versionCode 40078` / 固定 Release Keystore Run `51787589305`）
+  - 内联 71 枚 Material Rounded 图标、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 门禁 + 密钥隔离 **14 组 96 项** JVM 单测 + R8 `mapping.txt` 归档，固定 Release Keystore 正式签名支持无卸载无缝覆盖升级；
+  - 收件箱全面优化：每条图片/文字卡片右上角常驻删除按钮、底行独立动作条不折行、图文全选批量删除（`PcClipboardStore.deleteItems()`）与多选图片 AI 识图闭环；4 Tab 临床工作台输入页移除底部剪贴板大卡（3 Tab 极简模式保留）；
+  - 临床 AI 提示词 v4 与质控提醒升级（API 直连与手机 AI 接力共用 + v3→v4 无损迁移）：入院既往/个人/婚育/家族/体格检查走 HIS 增量阳性模式（现病史一般情况与首程病例特点 2–3 行查体保留）、初步诊断纯编号清单并自动清洗标题/空栏、首程鉴别诊断 100% 覆盖医生自填病名（未填选 5–7 病，`maxTokens=1800`）、深度融入心血管内科与国家病历书写红线（脱敏无机构名）；
+  - 同步保留完整离线部署 7 档稳健落盘（固定底栏 + 页内确认卡与诊断条）、自动保底 GBK、兜底钩子发前防乱码弹框、底部悬浮药丸像素宠物与双工作台能力。
+- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路与 `v4.17.1` 烧录（150 KB ~2s）已实机验证，`v4.18.0` 流式提速固件与临床 AI 升级待真机验收
+  - 已完成双块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.15.0` 双向固件烧录校验、`Airkey-B156` `v4.17.1` 烧录与 Windows 传图 ~2s 实测、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；`v4.18.0` 刷机流式提速、覆盖安装、收件箱单条/批量删除与新版临床 AI 提示词按 [STATUS.md](STATUS.md) 第 4 节抽检即可。
 
 ---
 
