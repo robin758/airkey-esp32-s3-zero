@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3、阶段 A/B 与双向剪贴板 V2 十二倍扩容（`v4.12.0` / `feat/clipboard-v2`）已全部完成并通过云端三端 CI，进入阶段 4 完整真机端到端验收**  
-> 更新日期：2026-12-21  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.12.0**）
+> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.15.3` 满速/瘦身/全栈审阅加固/固定签名正式版已全部合入 `main` 并通过三端云端 CI，双机烧录与 Mac/旧 Win10 主流程已实机通过**  
+> 更新日期：2026-12-25  
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.15.3 / versionCode 40073**；协议 `Clip-V2 / Hook-V3 / Deploy-V3`）
 
 ---
 
@@ -21,18 +21,18 @@
 
 ```mermaid
 flowchart LR
-    PC_CLIP["PC 双向剪贴板助手\n(Airkey_Clipboard_Win / Mac)"]
-    PC_HOOK["PC 纯键盘翻译钩子\n(Airkey_Hook_Win / Mac)"]
+    PC_CLIP["PC 双向剪贴板助手（默认首选）\n(Airkey_Clipboard_Win / Mac · Clip-V2)"]
+    PC_HOOK["PC 纯键盘翻译钩子（兜底备用）\n(Airkey_Hook_Win / Mac · Hook-V3)"]
     USB_RAW["USB 接口 1: Vendor Raw HID\n(64B 报文, 0xCA 回传 / 0xCC 瞬发粘贴)"]
-    USB_KB["USB 接口 0: 标准 HID 键盘\n(GBK 十进制 / UMOD:4 F19..F20 钩子帧)"]
-    ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 512KB PSRAM + NimBLE)"]
-    BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 分片 + CRC16 剪贴板回传)"]
-    BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN 2-in-Flight / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.12.0\n(Orion M3 Expressive · 剪贴板 V2 384KiB + AI 分裂按钮 + 像素宠物)"]
+    USB_KB["USB 接口 0: 标准 HID 键盘\n(GBK 10档滚键 / UMOD:4 Hook-V3 双键和弦)"]
+    ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 128KB PSRAM + NimBLE)"]
+    BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 517 分片 + CRC16 剪贴板回传)"]
+    BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN / HOOKB / PASTE_B64 / STOP)"]
+    PHONE["Android 手机 · Airkey v4.15.3\n(固定签名 · 剪贴板 V2 384KiB + 防乱码保底 + Deploy-V3)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
-    PHONE -->|"TEXTN / PASTE_B64 / STOP"| BLE_UP --> ESP
+    PHONE -->|"TEXTN / HOOKB / PASTE_B64 / STOP"| BLE_UP --> ESP
     ESP -->|"纯键盘 HID"| USB_KB --> PC_HOOK
 ```
 
@@ -57,37 +57,36 @@ flowchart LR
 - **ESP32 → PC 瞬发粘贴推送（`magic = 0xCC`）**：`PUSH_START (0x01)`（`Byte 3` bit0=`autoPaste`、bit1=`FLAG_DEFLATE`；`Byte 4–7` 32 位线上长度）→ `PUSH_DATA (0x02)` → `PUSH_END (0x03)`（带 CRC16）；PC 助手解压、严格校验 UTF-8、写入剪贴板并比对首尾前台窗口：未切窗回 `0x00` 由 ESP32 触发 `Ctrl+V`/`Cmd+V`，已切窗回 `0x04` 跳过按键防误贴。
 
 ### 3.2 BLE 通道（Service `0x1234`，Preferred MTU=517）
-- **`0x1235`（Write）**：`TEXT:`、`TEXTN:`（转义 `\n`/`\t`/`\\`，支持 2-in-Flight 流水线）、`KEY:`、`MOD:`、`UNI:`、`UMOD:2|4`、`SPEED:1..10`、`ASCII_ALT:0|1`、`KEY_ROLL:0|1`、`CLIP_CAP:2`（手机声明 V2 能力）、`PASTE_BEGIN/B64/END`（支持 `flags` bit1=`DEFLATE` 与按 MTU 动态分片）、`DEBUG`、`STOP`。
-- **`0x1236`（Notify）**：`OK`、`OK:PASTED`、`OK:PASTED_MANUAL`、`OK:STOPPED`、`ERR:*`、`DBG:*`，以及订阅后经 `usb_keepalive_task` 15ms 节拍补发的 `STATUS:READY`、`STATUS:CAPS=TEXTN,HOOK,CLIP2=%u`、`STATUS:USB=0|1`、`STATUS:OS=WIN|MAC`、`STATUS:PASTE=0|1[,OS=*][,V=2]`（均兼容低 MTU=23 拆分）。
+- **`0x1235`（Write）**：`TEXT:`、`TEXTN:`（转义 `\n`/`\t`/`\\`，支持 2-in-Flight 流水线）、`HOOKB:<base64>`（Hook V3 Raw Deflate 二进制帧透传）、`KEY:`、`MOD:`、`UNI:`、`UMOD:2|4`、`SPEED:1..10`、`ASCII_ALT:0|1`、`KEY_ROLL:0|1`、`CLIP_CAP:2`（手机声明 V2 能力）、`PASTE_BEGIN/B64/END`（支持 `flags` bit1=`DEFLATE` 与按 MTU 动态分片）、`DEBUG`、`STOP`。
+- **`0x1236`（Notify）**：`OK`、`OK:PASTED`、`OK:PASTED_MANUAL`、`OK:STOPPED`、`ERR:*`、`DBG:*`，以及订阅后经 `usb_keepalive_task` 15ms 节拍补发的 `STATUS:READY`、`STATUS:FW=X.Y.Z`、`STATUS:CAPS=TEXTN,HOOK3,HOOKB...`、`STATUS:CLIP2=%u`、`STATUS:USB=0|1`、`STATUS:OS=WIN|MAC`、`STATUS:PASTE=0|1[,OS=*][,V=2]`（均兼容低 MTU=23 拆分）。
 - **`0x1237`（Indicate 优先 / Notify 兼容）**：`0xC1` 10 字节头（`pkt[8]=flags`, `pkt[9]=len_byte2` 24 位总长）+ `0xC2` 按 `MTU - 7`（最高 505 B）分片推送至手机，手机端重组、CRC16 校验、流式 384 KiB 防炸弹解压与严格 UTF-8 解码入库。
 
-### 3.3 跨平台纯键盘翻译钩子协议（Airkey Hook Protocol v1，`UMOD:4`）
-- **适用范围**：`keyboard_only` 纯键盘固件、`bidirectional_hid` 固件与手机蓝牙直连 HID（`TypingEngine.kt`）全部统一实现。
-- **线缆帧格式**：`[F19 (0x6E)] + Base32_NoPad(UTF-8 字节 || CRC16-CCITT-FALSE 2B 大端) + [F20 (0x6F)]`
-  - 帧定界选用 `F19 / F20`（实测 macOS `HIToolbox/Events.h` 原生最高至 `kVK_F20 = 0x5A`，无 `F21..F24`；Windows 对应 `VK_F19 = 0x82`、`VK_F20 = 0x83`）；
-  - Base32 字符表采用 RFC 4648 小写无填充 `"abcdefghijklmnopqrstuvwxyz234567"`（32 个无 Shift 键，全程不发修饰键、不做 CapsLock 反转，彻底避免应用内快捷键误触与中英文输入法干扰）；
-  - 按 ≤ 48 UTF-8 字节在完整码点边界分帧，`\n` / `\t` 内嵌于 UTF-8 载荷由 PC 钩子分别转为物理 `Return` / `Tab`；
-  - PC 钩子回调仅 O(1) 入队，由后台独立线程执行 Unicode 注入（Win：`SendInput(KEYEVENTF_UNICODE)` + `dwExtraInfo=0x414B484B` 防回环；Mac：`CGEventKeyboardSetUnicodeString` ≤ 16 `UniChar` 防代理对拆分 + `kCGEventSourceUserData=0x414B484B`），并内置 `Esc` 与 `1.5s` 超时安全阀防锁键。
+### 3.3 跨平台纯键盘翻译钩子协议（Airkey Hook Protocol V3，`UMOD:4` — 兜底方案）
+- **定位与适用范围**：仅作双向剪贴板助手不可用时的**纯键盘兜底方案**，`keyboard_only` 纯键盘固件、`bidirectional_hid` 固件与手机蓝牙直连 HID（`TypingEngine.kt` + `HookCodecV3.kt`）全部统一实现；因纯单向 HID 物理上无法探测电脑端钩子脚本是否开启，Android 端已配「识别 Windows 自动保底 GBK + 顶部橙色兜底胶囊 + 首次发送前防乱码弹窗拦截」三重护栏。
+- **V3 线缆帧格式**：`[F19 (0x6E)] + 2-Key 16×16 零序双键和弦([0xFE + RawDeflate(UTF-8) | 原文] + CRC16-CCITT-FALSE 2B 大端) + [F20 (0x6F)]`
+  - 帧定界选用 `F19 / F20`（macOS 原生最高 `kVK_F20 = 0x5A`；Windows `VK_F19 = 0x82`、`VK_F20 = 0x83`）；
+  - 双键和弦将 32 个无修饰键分为 Bank H（`a..p`，高 4 bit）与 Bank L（`q..z, 2..7`，低 4 bit），1 份 USB 键盘报告同时传 1 完整字节且 100% 顺序无关，叠加手机端 `HookCodecV3` Raw Deflate 透明压缩与 `HOOKB:` 透传，972 字长文压进 ~0.71 秒（零修饰键、无视 CapsLock/输入法与 GBK/UTF-8）；
+  - PC 钩子回调零分配 O(1) 入队（Win 用 `Marshal.ReadInt32/ReadIntPtr` 防 300ms 静默摘钩，Mac 先读键码保护帧内不透传 `Cmd` 修饰键），由后台独立线程执行 64 KiB 防炸弹解压与 Unicode 注入（Win：`SendInput(KEYEVENTF_UNICODE)` 平滑逐字或可选 `Ctrl+V` 粘贴加速；Mac：`CGEventKeyboardSetUnicodeString` ≤ 20 `UniChar`/2ms 切片不拆代理对），并内置 `Esc` 与 `1.5s` 超时安全阀防锁键。
 
 ---
 
 ## 4. 分阶段开发里程碑
 
-- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、极速卡帧与剪贴板 V2**：[x] 已完成（最新 Commit `7bdd4cb` / Run `50782804196`）
-  - 双 Profile 矩阵云端编译（`keyboard_only` + `bidirectional_hid`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`），固件主逻辑已拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c`；
-  - 1000Hz `tud_hid_report_complete_cb` USB 帧同步、10 档精确节奏表、`TEXTN:`、实验性 `KEY_ROLL`、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + BLE `MTU=517` + 能力协商 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守硬件 OS 识别、NVS 断电记忆、2 分钟夜间息灯（`rgb_led` 墙钟相位 + 边沿唤醒与 `portMAX_DELAY` 休眠）、GPIO0 下降沿中断唤醒、BLE 断连清环停打、急停防误报、低 MTU=23 无损 `DBG+:`/`DBG:END` 分片、`tud_mount/umount` KVM 瞬断重置与防 24.85 天 tick 回绕。
-- **阶段 2 · Windows / macOS 单文件工具、剪贴板 V2 与翻译钩子**：[x] 已完成（最新 Commit `e2c355f` / Run `50782721079`）
-  - 双向剪贴板助手：`tools/windows/Airkey_Clipboard_Win.bat`（V2 Raw Deflate 384 KiB + Zip Bomb 防护 + `GetForegroundWindow` 切窗防误贴 + `AboveNormal` 独立 STA 线程免死锁 + `Win+V`/云剪贴板隐私排除 + Overlapped I/O `GCHandle` 钉住 + 32×32 GDI+ 托盘图标）与 `tools/macos/Airkey_Clipboard_Mac.command`（V2 `zlib` 384 KiB + Zip Bomb 防护 + 零权限 `NSWorkspace` 前台 PID 防误贴 + IOKit `CFRetain/CFRelease` + 原生 Carbon `RegisterEventHotKey` 全局 `Control+Option+C` 热键 + 私有事件源修饰键保护 + 60–90s 大文本续租 + 非阻塞单实例锁）；
-  - 纯键盘翻译钩子：`tools/windows/Airkey_Hook_Win.bat`（免管理员 `WH_KEYBOARD_LL` + 独立 STA 后台线程，托盘支持「平滑逐字 / 粘贴加速 (`Ctrl+V`)」互斥切换、物理修饰键冲突无感降级逐字、图片/文件非文本剪贴板保护、`Win+V` 排除标记与实时 `OK/丢帧` 提示）与 `tools/macos/Airkey_Hook_Mac.command`（`CGEventTap` + 自动辅助功能轮询 + 2s 休眠唤醒自恢复重建）；
-  - 4 份极简离线模板（`scripts/offline_templates/*_Lite.*`）+ `scripts/gen_android_bootstrap_assets.py` + `scripts/extract_autodeploy_from_android.py`，纯 ASCII 离线引导包保持 **5.6–10.2 KB（68–117 行）**，全路径兼容含 `!` 目录，CI 直接从 Android `OutputSessionController.kt` 源码提取落盘命令在 `windows-latest` 与 `macos-latest` 仿真落盘并验证 V1+V2 压缩与防炸弹。
-- **阶段 3 · Android Airkey（Orion Material 3 Expressive）客户端、双模式 AI、像素宠物与剪贴板 V2**：[x] 已完成（最新 Commit `6360d98` / Run `50783163634`）
-  - 默认极简快速输入模式（持久化记忆，默认 8 档速度 + 默认开启 `ASCII_ALT`；极简草稿迁至独立 `AtomicFile` 解除 32,000 字截断）+ 可切 4 Tab 临床分块工作台（精简通用科室/通用模板 9 类标准文书、病程/评估/沟通/其他 4 栏目按日期时间轴、9 场景透明 AI 配置与手改冲突保护、Obsidian `.md` 导出）；
-  - `ClipboardCodecV2` + `BoardBleManager` + `BoardBleProtocol`（MTU=517、384 KiB Raw Deflate、Zip Bomb 防护、严格 UTF-8、三端协商缺端升级提示、超限严禁静默降级打字、`OK:PASTED_MANUAL` 防误贴提示、收发实时进度条、2 MiB 历史总预算与 10 万字 `LazyColumn` 懒渲染）+ `SafStorageCoordinator` + `ClipboardIntentCoordinator` + 拆分的 `AiHttpTransport`/`AiPromptBuilder`/`AiResultParser`；11 组（75 项）纯 JVM 单测、`lintLite` 零错误强门禁与 R8 精简；
-  - 全栈更名 Airkey，编码极简为 2 项（`Windows · GBK` + `通用 · 钩子翻译`），设置页二级分类精简、仅首次 Win/Mac 电脑适配向导与设置页角落**按日期开发摘要抽屉**（`DevlogDigestSheet.kt`）上线；
-  - 新增纯只读观察的**底部悬浮药丸像素陪伴宠物**（`ui/pet/`：默认 `64×64` 像素蜡笔小新 + 可切 `32×32` 像素小橘猫，8 组工况联动动作、单次轻点顺序轮播台词与双行防截断气泡、手指拎起浮升 `56dp` 防拇指遮挡拖拽与松手弹性回落、`RESUMED` 生命周期与拖拽异常自动复位）；
-  - 新增**手机 AI App 一键接力模式**（`clinical/ExternalAiRelay.kt` + `ExternalAiRelaySheets.kt`：与 DeepSeek API 直连双模式共存，零 API 携 9 场景临床上下文唤起 ChatGPT / Gemini / DeepSeek App / 豆包，支持后台非守护异步持久化防丢、剪贴板元数据去重防 Android 12–15 弹窗误读、JSON 预览卡展开与系统分享一键解析回填），并将全端 AI 入口统一升级为 **Material 3 分裂按钮**；补齐入院现病史一般情况与首程查体概括模板，当前已递增至 **`v4.12.0`（`versionCode 40067`）**。
-- **阶段 4 · 端到端真机联调与验收**：[ ] 进行中（前序 `dfc2200` 固件已验证真机烧录与 macOS 握手；最新 `v4.12.0` 三端 V2 产物已拉回本机 `dist/` 并完成 SHA-256 校验，待重刷固件与装包实机验收）
-  - 按 [STATUS.md](STATUS.md) 第 4 节与 [REQUIREMENTS.md](REQUIREMENTS.md) 第 4 节清单，在 ESP32-S3-Zero 真机、Android 手机、老旧 Windows（GBK / Beta UTF-8 / HIS）与 macOS 上完成全链路实机验收。
+- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与全栈审阅加固**：[x] 已完成（`v4.15.0` 功能基线 + `v4.15.3` 版本号同步 Run `51745858549`，已刷 `v4.15.0` 开发板免重刷）
+  - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
+  - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + BLE `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别（忽略 Mac CapsLock-only LED）、NVS 避让打字写盘、2 分钟夜间息灯（`PING`/`HELLO` 不刷新空闲计时）、`airkey_secure_zero()` 防优化擦除敏感缓冲与 KVM 瞬断重置。
+- **阶段 2 · Windows / macOS 单源极简工具、Deploy-V3 离线资产与三平台 CI**：[x] 已完成（`v4.15.3` / Run `51745858534`）
+  - 废止双份维护，统一收口为 4 份单源极简脚本（60 KB / 1,002 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
+    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（V2 384 KiB + 防误贴 + 零字节系统图标 + `H.StopReq` 可取消大包与 `Monitor.TryEnter` 防退出死锁 + 大包后缩回 12s 租约）与 `Airkey_Clipboard_Mac.command`（V2 384 KiB + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + `IOHIDDeviceRegisterRemovalCallback` 秒级拔线感知 + 规范释放顺序）；
+    - 纯键盘翻译钩子 V3（兜底备用）：`Airkey_Hook_Win.bat`（零分配 `Marshal.ReadInt32/ReadIntPtr` 回调防 300ms 摘钩 + 独立 STA 平滑逐字/粘贴加速二选一）与 `Airkey_Hook_Mac.command`（先读键码防帧内透传 `Cmd` + `CGEventTap` 休眠自恢复）；
+  - `scripts/gen_android_bootstrap_assets.py` 升级 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 255 行），CI 拆分为 Ubuntu + Windows PS 5.1 + `macos-15` 三路并行校验（直接从 Android 源码提取落盘指令实测）。
+- **阶段 3 · Android Airkey 客户端、无损瘦身、交互加固与固定签名发布**：[x] 已完成（`v4.15.3` / `versionCode 40073` / 固定 Release Keystore Run `51748735374`）
+  - 内联 70 枚 Material Rounded 图标（移除 35 MB `material-icons-extended`）、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 门禁 + 密钥隔离 **13 组 87 项** JVM 单测 + R8 `mapping.txt` 归档，并已配置仓库固定 Release Keystore 正式签名实现后续无损覆盖升级；
+  - 离线部署全面加固：Win 空白 `cmd` 零回显 `[Console]::ReadKey($true)` 接收器（4.2s PS 等待 + 自动 7 档无滚键稳健落盘 + 失败手调 5 档重试 + 急停补发 `Esc`）、Mac 自动 9 档滚键落盘；部署页重构为固定底栏避开全面屏手势冲突、页内嵌 7 档确认卡消除双弹窗叠层、全部前置拦截页内亮红条并附一键恢复按钮；
+  - 自动保底与引导收口：识别 Windows 或 Windows 剪贴板助手在线自动保底回 GBK，无助手处于兜底钩子模式时顶部亮橙色警告且首次发送前自动弹窗拦截（Win 一键「切回 GBK 并发送」）；适配向导首屏仅主推双向剪贴板助手，翻译钩子默认折叠为兜底并配防误装提示；
+  - 同时完整保留双工作台（极简 / 临床分块）、双模式 AI（API 直连 / 手机 AI 接力，全端统一 Material 3 分裂按钮）、底部悬浮药丸像素宠物、退后台 `onPause()` 强制草稿刷盘与模板导入 ID 去重等全套临床级防护。
+- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路已实机通过，剩余极端项日常顺手抽检
+  - 已完成双块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.15.0` 双向固件烧录校验、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；`v4.15.3` 固定签名版装机与后续覆盖升级、底栏触控、防乱码弹窗、急停退场、2 分钟息灯与 10 万字级 V2 压测按 [STATUS.md](STATUS.md) 第 4 节日常抽检即可。
 
 ---
 
@@ -95,8 +94,9 @@ flowchart LR
 
 | 风险点 | 原因 | 应对策略 |
 | :--- | :--- | :--- |
-| Windows Beta UTF-8 导致 GBK 全问号 `?` / 旧十六进制快捷键乱跳 | CP65001 不解析双字节 GBK Alt 码；Win Hex 的 `Alt+A~F` 会误触浏览器/Office 快捷键 | 彻底废弃十六进制模式，改用 **瞬发粘贴**（首选）或 **`UMOD:4` 纯键盘翻译钩子**（全程无修饰键零误触） |
-| 老旧 Windows 离线部署中途卡顿或建文件繁琐 | 经典 Win32 记事本在高频灌字下易重绘阻塞，手敲 `copy con` 易出错 | 离线包保持 8.1–8.7 KB + Android 升级为「空白 `cmd` 两阶段免手敲落盘」（先发 12 行接收器停顿 3.2s 等 PowerShell 冷启动，再传 Base64 校验直接落盘「下载」并弹出资源管理器定位，兼容含 `!` 路径） |
-| 目标电脑管控拦截第 2 个 USB 接口 | 极严端点管控仅放行纯标准键盘 | 严守 `keyboard_only` 单接口基线（仍完整支持 GBK 与纯键盘翻译钩子） |
-| macOS 钩子需要辅助功能权限 | `CGEventTap` 拦截全局键码受系统 TCC 保护 | `Airkey_Hook_Mac.command` 首次自动弹窗并轮询授权，勾选终端后自动启动；双向剪贴板脚本（Vendor Raw HID）则免辅助功能权限 |
-| Android 后台静默写剪贴板受限 | Android 10+ 隐私策略限制后台读写剪贴板 | 前台自动写入系统剪贴板 + 后台发带按 ID 传递的一键复制隐私通知 + App 收件箱保留 20 条原子持久化历史 |
+| 未装或关闭脚本时忘切 GBK 导致打出乱码 | 纯键盘翻译钩子走单向 HID 物理上无法探测脚本是否开启；旧逻辑曾永久记住 Win 钩子或连 Mac 后强切钩子 | 识别 Windows 或 Win 剪贴板助手在线一律自动保底回 `Windows · GBK`；Mac 助手在线不强切钩子；无助手处于钩子模式时顶部亮橙色警告，首次发送前弹窗拦住并支持一键「切回 GBK 并发送」；向导默认折叠钩子防误装 |
+| 部分安卓机型离线部署点击「3秒后开始输出」无反应 | 底部按钮随长说明滚动落入全面屏手势区被吞触控、双弹窗 Z 轴叠层遮挡、国产 ROM 屏蔽 Toast 致静默拦截 | 底部操作栏固定不滚动 + 原生稳定按钮、Win 7 档提示改为底栏内嵌确认卡、全部前置拦截页内亮红条并附一键修复入口、自动清残留试打与遮挡全屏页 |
+| 跨版本 APK 覆盖安装报「签名不同 (-7)」 | 未配固定签名密钥时 GitHub Actions 每次生成临时随机 Debug Keystore | 仓库已配置 4 项 `ANDROID_KEYSTORE_*` 固定 Release Keystore 私密变量（30 年有效期），首次卸载旧临时签名版装入 `v4.15.3` 固定签名版后，后续升版永久免卸载覆盖升级 |
+| 老旧 Windows 离线部署队列溢出或记事本卡顿 | 传统 `conhost.exe` 逐字 GDI 绘字慢，高速滚键灌爆消息队列导致假完成与 `[FAIL]` | 升级空白 `cmd` 19 行零回显 `ReadKey($true)` 接收器（每行仅打 `.`）+ 4.2s PS 等待 + 自动 7 档无滚键逐行单批（老机失败可手调 5 档重试）+ 急停自动补发 `Esc` 排空残键 |
+| Windows Beta UTF-8 导致 GBK 全问号 `?` / 目标电脑管控第 2 USB 接口 | CP65001 不解析 GBK Alt 码；极严管控仅放行纯标准键盘 | 日常**默认首选**双向剪贴板助手 V2（绕过编码、免权限）；无法使用剪贴板助手时展开兜底方案 `UMOD:4` 纯键盘翻译钩子 V3（严守 `keyboard_only` 单接口基线） |
+| macOS 钩子需要辅助功能权限 / Android 后台剪贴板受限 | `CGEventTap` 受系统 TCC 保护；Android 10+ 限制后台写剪贴板 | Mac 日常首选**免辅助功能权限**的双向剪贴板助手；Android 前台自动写剪贴板 + 后台按 ID 传递一键复制隐私通知 + 收件箱原子持久化 20 条历史 |

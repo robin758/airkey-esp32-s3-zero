@@ -1,7 +1,7 @@
 # 原版固件代码审计与优化建议清单
 
-> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-08 同步：现已进一步模块化拆分为 `bridge.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c`，并新增 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 门禁单测）
-> 更新状态：**P0（第 1–2 项）、P1（第 3–5 项）、P2（第 6–8 项）、2026-12-07 全栈深度审查整改及 2026-12-08 Phase 1+2 深度加固（`host-unit-tests` 强门禁阻塞构建、环形缓冲批量 `memcpy`、行首 `STOP` 严检、原子 `s_stop_seq` 与钩子急停补发 `F20`、低 MTU=23 通知拆分、`tud_mount/umount` KVM 重置、24.85 天 tick 回绕修复、GPIO0 下降沿中断唤醒与 `rgb_led` 任务通知休眠等）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（最新固件 Commit `dfc2200` / Run `47873596786`，`bidirectional_hid` 已刷入真机 ESP32-S3-Zero 并完成 `-- verify OK` 与 macOS `Airkey Dual HID` / `--ping` 握手验证；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
+> 审计对象：`firmware/main/bridge.c`、`firmware/sdkconfig.defaults`（2026-12-25 同步：现已完整模块化为 `bridge.c` + `ble_gatt.c` + `usb_keyboard.c` + `raw_hid_clip.c` + `nvs_prefs.c` + `protocol_core.c` + `rgb_led.c` + `gbk_table.c` + `airkey_version.h`，并配套 `firmware/tests/test_protocol_core.c` 主机 C99 ASan/UBSan 强阻断门禁单测）
+> 更新状态：**下文原始 P0/P1/P2 问题以及后续全部架构加固（双向剪贴板 V2 128 KiB PSRAM/MTU=517、`Hook-V3` 双键和弦与 `HOOKB:` 透传、`v4.15.0` Batch A+B 低 MTU `STATUS:CLIP2` 拆分 / 钩子急停强补 `F20` / 1–4 档禁滚键 / `airkey_secure_zero()` 敏感擦除 / `PING` 不阻止 2 分钟夜班息灯 / NVS 避让打字写盘等）均已落地并通过 GitHub Actions `espressif/idf:v5.2.2` 云端编译与 C99 ASan/UBSan 单测**（截至 `v4.15.3` Run `51745858549`，固件协议与功能与已刷入两块实机 `Airkey-B156`/`Airkey-C07E` 的 `v4.15.0` 100% 一致免重刷；完整进展详见 [DEVLOG.md](DEVLOG.md) 与 [STATUS.md](STATUS.md)）。
 
 ---
 
