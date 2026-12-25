@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.15.3` 满速/瘦身/全栈审阅加固/固定签名正式版已全部合入 `main` 并通过三端云端 CI，双机烧录与 Mac/旧 Win10 主流程已实机通过**  
+> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.16.0` 满速/瘦身/全栈审阅加固/固定签名正式版/高清剪贴板图片回传与多图 AI 识图均已合入 `main` 并通过云端 CI，双机烧录与 Mac/旧 Win10 主流程已实机通过**  
 > 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.15.3 / versionCode 40073**；协议 `Clip-V2 / Hook-V3 / Deploy-V3`）
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.16.0 / versionCode 40074**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + 零固件改动 `AKIMG` 图片分卷）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 128KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 517 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN / HOOKB / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.15.3\n(固定签名 · 剪贴板 V2 384KiB + 防乱码保底 + Deploy-V3)"]
+    PHONE["Android 手机 · Airkey v4.16.0\n(固定签名 · 文本 V2 384KiB + AKIMG 高清图片/多图AI识图 + Deploy-V3)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -59,7 +59,12 @@ flowchart LR
 ### 3.2 BLE 通道（Service `0x1234`，Preferred MTU=517）
 - **`0x1235`（Write）**：`TEXT:`、`TEXTN:`（转义 `\n`/`\t`/`\\`，支持 2-in-Flight 流水线）、`HOOKB:<base64>`（Hook V3 Raw Deflate 二进制帧透传）、`KEY:`、`MOD:`、`UNI:`、`UMOD:2|4`、`SPEED:1..10`、`ASCII_ALT:0|1`、`KEY_ROLL:0|1`、`CLIP_CAP:2`（手机声明 V2 能力）、`PASTE_BEGIN/B64/END`（支持 `flags` bit1=`DEFLATE` 与按 MTU 动态分片）、`DEBUG`、`STOP`。
 - **`0x1236`（Notify）**：`OK`、`OK:PASTED`、`OK:PASTED_MANUAL`、`OK:STOPPED`、`ERR:*`、`DBG:*`，以及订阅后经 `usb_keepalive_task` 15ms 节拍补发的 `STATUS:READY`、`STATUS:FW=X.Y.Z`、`STATUS:CAPS=TEXTN,HOOK3,HOOKB...`、`STATUS:CLIP2=%u`、`STATUS:USB=0|1`、`STATUS:OS=WIN|MAC`、`STATUS:PASTE=0|1[,OS=*][,V=2]`（均兼容低 MTU=23 拆分）。
-- **`0x1237`（Indicate 优先 / Notify 兼容）**：`0xC1` 10 字节头（`pkt[8]=flags`, `pkt[9]=len_byte2` 24 位总长）+ `0xC2` 按 `MTU - 7`（最高 505 B）分片推送至手机，手机端重组、CRC16 校验、流式 384 KiB 防炸弹解压与严格 UTF-8 解码入库。
+- **`0x1237`（Indicate 优先 / Notify 兼容）**：`0xC1` 10 字节头（`pkt[8]=flags`, `pkt[9]=len_byte2` 24 位总长）+ `0xC2` 按 `MTU - 7`（最高 505 B）分片推送至手机，手机端重组、CRC16 校验：若 `flags=0` 且载荷以 18 字节 `\xffAKIMG\x01` 开头则路由至 **`ClipboardImageCodec.ImagePartAssembler`**（按 1–6 卷重组完整 JPEG、校验整图 CRC-16 与 SOI/EOI 并以 `AtomicFile` 落盘，60s 超时自清，独立 12 MiB 图片预算）；其余走文本流式 384 KiB 防炸弹解压与严格 UTF-8 解码入库。
+
+### 3.2.1 零固件改动 `AKIMG` 电脑剪贴板高清图片自动分卷协议（`v4.16.0`）
+- **复用原理**：已烧录的 `v4.15.0` 固件 `raw_hid_clip.c` 对 `0xCA` 载荷（`flags=0`，≤128 KiB）按不透明二进制字节转发并校整卷 CRC-16。因合法 UTF-8 文本数学上绝不可能以字节 `0xFF` 开头，上层在每卷头部封装 18 字节固定帧头 `\xffAKIMG\x01` + `imgId(2B)` + `partIdx(1B)` + `partCount(1..6, 1B)` + `width(2B)` + `height(2B)` + `totalLen(4B)` + `totalCrc16(2B)` + JPEG 分片（单卷有效载荷 ≤`120 KiB`，总图最高 ~`720 KiB`），实现 **0 固件改动、免重刷开发板**。
+- **零选项智能清晰度梯级**：PC 端（Win 原生 `System.Drawing` 白底双三次缩放 / Mac 原生 `NSPasteboard` + `/usr/bin/sips`）对截图或单张图片文件按 `2048/q86 → 2048/q78 → 1600/q75 → 1440/q68 → 1280/q60 → 1024/q52` 自动择优编码并落入 1–6 卷，单卷小图约 1–2 秒、高清长图多卷自动续租发送，用户无需做任何画质选择。
+- **手机端零存储权限闭环**：借助 `FileProvider`（`clipboard_images/`）与 Android 10+ `MediaStore`（Android 9 回退系统分享），零外部存储权限实现收件箱缩略图/双指缩放预览、复制图片、保存至 `Pictures/Airkey` 以及单/多选图片附带提示词 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` 直发手机 AI App 识图并回填。
 
 ### 3.3 跨平台纯键盘翻译钩子协议（Airkey Hook Protocol V3，`UMOD:4` — 兜底方案）
 - **定位与适用范围**：仅作双向剪贴板助手不可用时的**纯键盘兜底方案**，`keyboard_only` 纯键盘固件、`bidirectional_hid` 固件与手机蓝牙直连 HID（`TypingEngine.kt` + `HookCodecV3.kt`）全部统一实现；因纯单向 HID 物理上无法探测电脑端钩子脚本是否开启，Android 端已配「识别 Windows 自动保底 GBK + 顶部橙色兜底胶囊 + 首次发送前防乱码弹窗拦截」三重护栏。
@@ -72,21 +77,22 @@ flowchart LR
 
 ## 4. 分阶段开发里程碑
 
-- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与全栈审阅加固**：[x] 已完成（`v4.15.0` 功能基线 + `v4.15.3` 版本号同步 Run `51745858549`，已刷 `v4.15.0` 开发板免重刷）
+- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与全栈审阅加固**：[x] 已完成（`v4.15.0` 功能基线 + `v4.16.0` 版本号同步 Run `51753364406`，已刷 `v4.15.0` 开发板免重刷）
   - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
   - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + BLE `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别（忽略 Mac CapsLock-only LED）、NVS 避让打字写盘、2 分钟夜间息灯（`PING`/`HELLO` 不刷新空闲计时）、`airkey_secure_zero()` 防优化擦除敏感缓冲与 KVM 瞬断重置。
-- **阶段 2 · Windows / macOS 单源极简工具、Deploy-V3 离线资产与三平台 CI**：[x] 已完成（`v4.15.3` / Run `51745858534`）
-  - 废止双份维护，统一收口为 4 份单源极简脚本（60 KB / 1,002 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
-    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（V2 384 KiB + 防误贴 + 零字节系统图标 + `H.StopReq` 可取消大包与 `Monitor.TryEnter` 防退出死锁 + 大包后缩回 12s 租约）与 `Airkey_Clipboard_Mac.command`（V2 384 KiB + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + `IOHIDDeviceRegisterRemovalCallback` 秒级拔线感知 + 规范释放顺序）；
+- **阶段 2 · Windows / macOS 单源极简工具、图片智能分卷、Deploy-V3 离线资产与三平台 CI**：[x] 已完成（`v4.16.0`）
+  - 废止双份维护，统一收口为 4 份单源极简脚本（71 KB / 1,224 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
+    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（V2 384 KiB 文本 + 原生 `System.Drawing` 高清智能分卷 `AKIMG` 图片 + 防误贴 + 零字节系统图标 + `H.StopReq` 可取消大包与 `Monitor.TryEnter` 防退出死锁 + 大包后缩回 12s 租约）与 `Airkey_Clipboard_Mac.command`（V2 384 KiB 文本 + 原生 `NSPasteboard`/`sips` 高清智能分卷 `AKIMG` 图片 + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + `IOHIDDeviceRegisterRemovalCallback` 秒级拔线感知 + 规范释放顺序）；
     - 纯键盘翻译钩子 V3（兜底备用）：`Airkey_Hook_Win.bat`（零分配 `Marshal.ReadInt32/ReadIntPtr` 回调防 300ms 摘钩 + 独立 STA 平滑逐字/粘贴加速二选一）与 `Airkey_Hook_Mac.command`（先读键码防帧内透传 `Cmd` + `CGEventTap` 休眠自恢复）；
-  - `scripts/gen_android_bootstrap_assets.py` 升级 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 255 行），CI 拆分为 Ubuntu + Windows PS 5.1 + `macos-15` 三路并行校验（直接从 Android 源码提取落盘指令实测）。
-- **阶段 3 · Android Airkey 客户端、无损瘦身、交互加固与固定签名发布**：[x] 已完成（`v4.15.3` / `versionCode 40073` / 固定 Release Keystore Run `51748735374`）
-  - 内联 70 枚 Material Rounded 图标（移除 35 MB `material-icons-extended`）、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 门禁 + 密钥隔离 **13 组 87 项** JVM 单测 + R8 `mapping.txt` 归档，并已配置仓库固定 Release Keystore 正式签名实现后续无损覆盖升级；
+  - `scripts/gen_android_bootstrap_assets.py` 升级 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 278 行），CI 拆分为 Ubuntu + Windows PS 5.1 + `macos-15` 三路并行校验（直接从 Android 源码提取落盘指令并覆盖 Win/Mac 高清图片缩放与 `AKIMG` 打包实测）。
+- **阶段 3 · Android Airkey 客户端、无损瘦身、交互加固、多图 AI 识图与固定签名发布**：[x] 已完成（`v4.16.0` / `versionCode 40074` / 固定 Release Keystore Run `51753364359`）
+  - 内联 71 枚 Material Rounded 图标（移除 35 MB `material-icons-extended`）、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 门禁 + 密钥隔离 **14 组 91 项** JVM 单测 + R8 `mapping.txt` 归档，并已配置仓库固定 Release Keystore 正式签名实现无卸载无缝覆盖升级；
+  - 电脑图片智能分卷接收与手机 AI 识图闭环：`ClipboardImageCodec` + `ClipboardImageHelper` + `FileProvider`（零外部存储权限）+ `PcClipboardStore` 12 MiB 独立图片预算与孤儿清理 + `InboxImageSheets`（双指缩放预览、零权限保存相册、编号多选 1..N 张图发往 ChatGPT/Gemini/DeepSeek/豆包或系统分享、OCR/检验异常/记忆自定义提示词、回传结果一键直发电脑或存为患者病历块）；
   - 离线部署全面加固：Win 空白 `cmd` 零回显 `[Console]::ReadKey($true)` 接收器（4.2s PS 等待 + 自动 7 档无滚键稳健落盘 + 失败手调 5 档重试 + 急停补发 `Esc`）、Mac 自动 9 档滚键落盘；部署页重构为固定底栏避开全面屏手势冲突、页内嵌 7 档确认卡消除双弹窗叠层、全部前置拦截页内亮红条并附一键恢复按钮；
   - 自动保底与引导收口：识别 Windows 或 Windows 剪贴板助手在线自动保底回 GBK，无助手处于兜底钩子模式时顶部亮橙色警告且首次发送前自动弹窗拦截（Win 一键「切回 GBK 并发送」）；适配向导首屏仅主推双向剪贴板助手，翻译钩子默认折叠为兜底并配防误装提示；
   - 同时完整保留双工作台（极简 / 临床分块）、双模式 AI（API 直连 / 手机 AI 接力，全端统一 Material 3 分裂按钮）、底部悬浮药丸像素宠物、退后台 `onPause()` 强制草稿刷盘与模板导入 ID 去重等全套临床级防护。
-- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路已实机通过，剩余极端项日常顺手抽检
-  - 已完成双块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.15.0` 双向固件烧录校验、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；`v4.15.3` 固定签名版装机与后续覆盖升级、底栏触控、防乱码弹窗、急停退场、2 分钟息灯与 10 万字级 V2 压测按 [STATUS.md](STATUS.md) 第 4 节日常抽检即可。
+- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路已实机通过，`v4.16.0` 图文回传与多图 AI 识图待真机验收
+  - 已完成双块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.15.0` 双向固件烧录校验、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；`v4.16.0` 覆盖安装、电脑截图/多图回传与手机 AI 识图闭环、底栏触控、防乱码弹窗、急停退场、2 分钟息灯与 10 万字级 V2 压测按 [STATUS.md](STATUS.md) 第 4 节抽检即可。
 
 ---
 

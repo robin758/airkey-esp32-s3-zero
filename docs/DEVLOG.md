@@ -5,6 +5,30 @@
 
 ---
 
+## 2026-12-25（续2）｜电脑剪贴板高清图片智能自动分卷回传（免改固件）与收件箱多图联动手机 AI 识图（Commit `4736e26` / `v4.16.0`）
+
+- **背景与目标**：
+  - 用户希望把电脑剪贴板里的图片（如检验报告/检查截图或复制的图片文件）也能顺畅传到手机上，且采用 **“智能自动分卷：默认高清且快传、免手动选画质”** 体验，并直接打通手机 AI App 接力，支持单张或多选多张图片执行识图转文字、检验提取或自定义提示词；同时要求**不改动已刷机两块 ESP32-S3-Zero（`v4.15.0`）固件逻辑与协议**，免重刷开发板。
+- **核心实现变更（PC 剪贴板助手 + Android 端，固件仅同步版本号 `4.16.0`、协议与功能零改动）**：
+  1. **零固件改动 `AKIMG` 智能多卷二进制协议（`ClipboardImageCodec.kt`、`ClipboardImageCodecTest.kt`）**：
+     - 透明复用已烧录 `v4.15.0` 固件的 128 KiB PSRAM Raw HID V2 → BLE `0x1237` 通道（固件对 `flags=0` 载荷按不透明字节转发并做单卷 CRC-16 校验）。因合法 UTF-8 文本首字节绝不可能是 `0xFF`，上层在每卷封装 18 字节固定帧头 `\xffAKIMG\x01` + `imgId(2B)` + `partIdx(1B)` + `partCount(1..6, 1B)` + `width(2B)` + `height(2B)` + `totalLen(4B)` + `totalCrc16(2B)` + JPEG 分片（每卷有效载荷 ≤`120 KiB`，总图最高 ~`720 KiB`）；
+     - `ImagePartAssembler` 支持乱序到达、重复卷去重、60 秒超时自清理，以及拼接后整图 CRC-16 与 JPEG SOI/EOI 双重校验。
+  2. **Windows / macOS 双向剪贴板助手零依赖高清自适应编码与自动分卷（`Airkey_Clipboard_Win.bat`、`Airkey_Clipboard_Mac.command` + 重打 4 份 Deploy-V3 资产）**：
+     - 保持零画质开关、零第三方依赖：触发 `Ctrl+Alt+C` / `Control+Option+C` 或托盘/终端发送时自动判断剪贴板是文字还是图片（同时支持截图位图与单张常见图片文件复制）；
+     - Windows 通过 .NET 内置 `System.Drawing` 白底双三次缩放，macOS 通过原生 `AppKit NSPasteboard`（`public.png` / `public.tiff` / `public.jpeg` / `NSFilenamesPboardType`）+ `/usr/bin/sips`，统一按 `2048/q86 → 2048/q78 → 1600/q75 → 1440/q68 → 1280/q60 → 1024/q52` 清晰度梯级择优压缩至 1–6 卷并在传输中自动 `Hello(90/60)` 续租；
+     - 同步通过 `gen_android_bootstrap_assets.py` 重生成 4 份 Deploy-V3 资产（`Deploy_Airkey_Win.bat` 92 行 / `Deploy_Airkey_Mac.command` 75 行，总计 278 行）。
+  3. **Android 零存储权限图片接收、预览与多选 AI 识图闭环（`file_paths.xml`、`AndroidManifest.xml`、`ClipboardImageHelper.kt`、`ClipboardCodecV2.kt`、`PcClipboardStore.kt`、`ClipboardIntentCoordinator.kt`、`ExternalAiRelay.kt`、`AirkeyIcons.kt`、`InboxImageSheets.kt`、`InboxTabScreen.kt`、`ExternalAiRelaySheets.kt`、`ExpressiveComponents.kt`、`LiteWorkspaceViewModel.kt`、`LiteWorkspaceDialogs.kt`、`LiteKeyboardActivity.kt`）**：
+     - **零外部存储权限闭环**：新增 `FileProvider`（`clipboard_images/`）与 `<queries>` `image/*` 声明；`PcClipboardStore` 扩展图片元数据与独立 `12 MiB` 图片磁盘总预算（与 2 MiB 文本预算隔离），图片正文走 `AtomicFile` 原子落盘并自动清理孤儿 `.jpg`，通知与前台/后台均支持图片提醒与跳转详情；
+     - **高清预览与收件箱多选**：新增第 71 枚内联矢量图标 `AirkeyIcons.Image`；收件箱卡片与极简/工作台迷你卡片直接展示图片缩略图、分辨率/大小与多卷接收进度条；点开 `InboxImageDetailSheet` 支持双指缩放/双击还原、复制图片 URI、零权限保存至系统相册 `Pictures/Airkey`（Android 10+ `MediaStore`，Android 9 自动回退系统分享）、分享原图与「AI 识图」；顶部新增「多选识图」并支持长按图片卡片按点击顺序标号（`1, 2, 3…`）排序多选；
+     - **多图联动手机 AI 识图与一键回发**：新增 `ExternalAiRelayTarget.VisionExtract(imageCount, imageIds)` 与持久化记忆的自定义识图提示词；`VisionAiRelaySheet` 展示有序已选图片预览条、3 组快捷预设（**精准 OCR 转文字 / 提取检验检查异常值 / 自定义提示词**）与手机 AI App 2×2 面板（ChatGPT / Gemini / DeepSeek App / 豆包 + 系统分享），发往外部 AI 时同时携带 1~N 张图片 `FileProvider` URI（`ACTION_SEND` / `ACTION_SEND_MULTIPLE` + `ClipData` 授读权限）并写入提示词到剪贴板兜底；复制或分享 AI 识图结果回到 Airkey 时，回传预览弹框新增 **「直接发送到电脑」** 与 **「存为患者新块」**（并保留「填入输入框」）。
+  4. **单测与版本同步**：通过 `python3 scripts/bump_version.py minor` 统一三端版本至 **`v4.16.0`（`versionCode 40074`）**，新增 `ClipboardImageCodecTest.kt`（4 项）、扩充 `ExternalAiRelayTest.kt`（VisionExtract 序列化测试）与 `AirkeyIconsTest.kt`（71 枚图标视口校验），并在 `scripts/test_pc_scripts.py` / `scripts/test_pc_scripts.ps1` 补齐 Win `System.Drawing` 与 Mac `sips` 2400→2048px 高清缩放及 `AKIMG` 多卷回归测试；Android 单测增至 **14 组 91 项**。
+- **云端 CI 验证与产物核验（核心产物一次全绿，待真机实测）**：
+  - `Build Airkey Android APK`（Commit `4736e26`，Run `51753364359`）：**一次全绿**（`build-lite-apk` **2m14s** + 并行 `lint-lite` **3m25s**，14 组 91 项单测 + APK 全资产门禁 + R8 mapping 归档 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.16.0.apk`（`versionCode 40074`，7,166,085 B，单 `classes.dex`，SHA-256 `b3e5f8e70a72a52d1c5d4dc6cd6c09368e0d7004b130c34f4f0856643d38271d`，APK v2 证书指纹实测与固定签名 `v4.15.3` 一致，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `4736e26`，Run `51753364406`）：**一次全绿**（`host-unit-tests` **10s** + `bidirectional_hid` **1m16s** / `keyboard_only` **1m17s**，仅版本号同步为 `4.16.0`，已刷 `v4.15.0` 开发板免重刷），产出 `Airkey-FW-v4.16.0-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `07bd1e24e929790a62a80d8abaac27c92d270e500f370c2812b7565543b051e6`）与 `Airkey-FW-v4.16.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `3ce6c40e7087cef7e084aed8e4903c34825a588ec639fc5e5c152f1fcbb89b00`）；
+  - `Verify PC Scripts`（Commit `4736e26`，Run `51753364482`）：`verify-cross-platform`（Ubuntu **7s**）+ `verify-windows-bat`（Windows PowerShell 5.1 **19s**，含 C# `System.Drawing` 2400→2048px 自适应 JPEG + `AKIMG` 多卷测试）**云端一次全绿**；`verify-macos-native`（GitHub `macos-15` 托管池排队延迟期间）已在本机 macOS 实跑同等 `python3 scripts/test_pc_scripts.py --macos-native`（含原生 `/usr/bin/sips` 2400→2048px + `AKIMG` 打包）全部通过；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续）｜离线部署按键失灵根治、自动保底 Windows GBK 防乱码守护与剪贴板默认首选（Commits `0cdc546` + `4362e1c` / `v4.15.3`）
 
 - **背景与真机反馈**：
