@@ -211,7 +211,10 @@ object AiPolishClient {
             maxTokens = payload.maxTokens,
             readTimeoutMs = AiHttpTransport.READ_TIMEOUT_MS,
             expectJsonObject = false
-        ).map { cleanPlainAiText(it) }
+        ).map { raw ->
+            val cleaned = cleanPlainAiText(raw)
+            if (sectionKey == SectionKeys.PRELIM_DX) AiResultParser.cleanPrelimDxOutput(cleaned) else cleaned
+        }
     }
 
     fun buildAdmissionSplitPrompt(

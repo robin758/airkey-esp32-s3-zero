@@ -424,6 +424,16 @@ void airkey_clip_encode_usb_len32(uint8_t *frame, size_t frame_cap, uint32_t tot
     }
 }
 
+bool airkey_clip_decode_usb_start_crc(const uint8_t *raw, size_t len, uint16_t *crc_out)
+{
+    if (!raw || len < 12u) return false;
+    if (raw[8] != 0x43u || raw[9] != 0x52u) return false; /* Magic 'C', 'R' */
+    if (crc_out) {
+        *crc_out = (uint16_t)raw[10] | ((uint16_t)raw[11] << 8);
+    }
+    return true;
+}
+
 void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total_len,
                                  uint16_t crc16, uint16_t total_chunks, uint8_t flags)
 {

@@ -260,7 +260,18 @@ static void test_clipboard_v2_framing(void)
     assert(airkey_clip_requires_v2(1024u, 0x03u, 0x02u));
     assert(!airkey_clip_requires_v2(1024u, 0x01u, 0x02u));
 
-    /* 3. BLE 0xC1 START header: 10 bytes, V1 has pkt[8..9]==0, V2 packs flags + byte2 */
+    /* 3. Optional streaming START CRC magic 'C','R' (backward-compatible with V1/V2 scripts) */
+    uint16_t parsed_crc = 0u;
+    assert(!airkey_clip_decode_usb_start_crc(usb_frame, sizeof(usb_frame), &parsed_crc));
+    usb_frame[8] = 'C';
+    usb_frame[9] = 'R';
+    usb_frame[10] = 0x34u;
+    usb_frame[11] = 0x12u;
+    assert(airkey_clip_decode_usb_start_crc(usb_frame, sizeof(usb_frame), &parsed_crc));
+    assert(parsed_crc == 0x1234u);
+    assert(!airkey_clip_decode_usb_start_crc(usb_frame, 11u, &parsed_crc));
+
+    /* 4. BLE 0xC1 START header: 10 bytes, V1 has pkt[8..9]==0, V2 packs flags + byte2 */
     uint8_t ble_v1[10];
     airkey_clip_build_ble_start(ble_v1, 7u, 12345u, 0xBEEFu, 52u, 0x00u);
     assert(ble_v1[0] == 0xC1u && ble_v1[1] == 7u);

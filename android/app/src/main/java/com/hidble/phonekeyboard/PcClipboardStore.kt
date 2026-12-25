@@ -550,6 +550,27 @@ object PcClipboardStore {
         notifyListeners()
     }
 
+    fun deleteItems(context: Context, ids: Collection<Long>): Int {
+        val idSet = ids.toSet()
+        if (idSet.isEmpty()) return 0
+        val appContext = context.applicationContext
+        val (removedCount, snapshot, gen) = synchronized(lock) {
+            val before = history.size
+            history.removeAll { it.id in idSet }
+            val removed = before - history.size
+            if (removed <= 0) {
+                Triple(0, emptyList(), historyWriteGen)
+            } else {
+                Triple(removed, history.toList(), ++historyWriteGen)
+            }
+        }
+        if (removedCount > 0) {
+            persistHistoryAsync(appContext, snapshot, gen = gen)
+            notifyListeners()
+        }
+        return removedCount
+    }
+
     fun clearHistory(context: Context) {
         val appContext = context.applicationContext
         val gen = synchronized(lock) {

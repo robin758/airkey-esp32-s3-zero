@@ -9,7 +9,7 @@ export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"HM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKHM###
 import ctypes as ct,fcntl,os,queue,signal,sys,tempfile,threading,time,zlib
-VER,PT="4.17.1","Hook-V3"
+VER,PT="4.18.0","Hook-V3"
 MAG=0x414B484B
 KM={k:i for i,k in enumerate((0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6,19,20,21,23,22,26))}
 FW="/System/Library/Frameworks/"

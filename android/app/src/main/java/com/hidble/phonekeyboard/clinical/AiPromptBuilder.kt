@@ -74,7 +74,7 @@ internal object AiPromptBuilder {
 
     private fun isGenericDdxHint(hint: String): Boolean {
         val clean = hint.trim()
-        return clean.startsWith("固定结构：疾病名称") && clean.length < 90
+        return clean.startsWith("固定结构：疾病名称") && clean.length < 140
     }
 
     private fun isBuiltInAssessCommTemplate(hint: String): Boolean {
@@ -84,7 +84,25 @@ internal object AiPromptBuilder {
             clean.startsWith("沟通时间：___年___月___日")
     }
 
+    /** HIS 已内置正常阴性模板的入院分块：仅向 AI 传入精简的阳性采集要点，不喂常规否认长模板 */
+    internal fun positiveOnlyFocusHintFor(sectionKey: String): String? = when (sectionKey) {
+        SectionKeys.PAST_HISTORY ->
+            "仅提炼阳性史：慢性病（病程、具体药名、剂量、频次、控制效果）、传染病、手术外伤、输血史、过敏药物/食物及反应；无阳性则输出 \"\"，严禁补写否认项。"
+        SectionKeys.PERSONAL_HISTORY ->
+            "仅提炼阳性史：吸烟/饮酒具体量及年限（及是否戒除）、疫区/职业毒物接触史；无阳性则输出 \"\"，严禁补写否认项。"
+        SectionKeys.MARRIAGE_HISTORY ->
+            "仅提炼需改写的婚育异常或女性月经/绝经年龄（初潮、经期/周期、末次月经或绝经年龄）；无特殊需改写项则输出 \"\"。"
+        SectionKeys.FAMILY_HISTORY ->
+            "仅提炼阳性史：直系亲属明确疾病/死因、早发心血管病、猝死、遗传病史；无阳性则输出 \"\"，严禁补写否认项。"
+        SectionKeys.PE ->
+            "仅提炼实测生命体征（SpO₂注吸氧/未吸氧；房颤须分写心率与脉率并体现脉搏短绌）与阳性/异常体征（水肿部位对称性程度、啰音部位性质范围、杂音部位时相强度性质传导，危重禁写步入病房）；严禁补写全身常规阴性查体，无实测及阳性则输出 \"\"。"
+        else -> null
+    }
+
     fun compactTemplateHintForAdmissionSplit(target: AdmissionTargetBlock): String {
+        if (target.isTemplateStandardized) {
+            positiveOnlyFocusHintFor(target.sectionKey)?.let { return it }
+        }
         val raw = target.templateHint.trim()
         if (raw.isEmpty()) return ""
         return if (target.isTemplateStandardized) {
@@ -120,6 +138,12 @@ internal object AiPromptBuilder {
         draft: String,
         sectionKey: String
     ): String {
+        // 入院 5 块（既往/个人/婚育/家族/体格检查）单块润色时走 HIS 增量阳性要点，避免内置“常规模板：否认…”误导 AI 补齐否认句
+        if (sectionKey in ClinicalTemplateCatalog.STANDARDIZED_ADMISSION_KEYS &&
+            (templateHint.contains("常规模板") || templateHint.contains("全科标准常规模板"))
+        ) {
+            positiveOnlyFocusHintFor(sectionKey)?.let { return it }
+        }
         val raw = templateHint.trim()
         if (raw.isEmpty() || isUiGuidanceOnlyHint(raw)) return ""
         if (draft.isNotEmpty() && raw.length > 220 && sectionKey in PREFILLED_LONG_TEMPLATE_KEYS) {
@@ -179,29 +203,29 @@ internal object AiPromptBuilder {
         """.trimIndent()
 
         AssessCommSubType.ADMIT_COMM -> """
-入院首次谈话结构（约220–350字，未提项留「___」）：
+入院首次谈话结构（约240–360字，未提项留「___」）：
 首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
 1. 病情告知：目前主要症状体征、初步诊断、待查项目及疾病固有进展/危重风险；
-2. 诊疗方案及风险：核心护理检查与治疗方案、预期获益、主要风险及替代（有创另签知情同意书）；
+2. 诊疗方案及风险：核心护理检查与治疗方案、预期效果、主要风险及替代方案（有创另签知情同意书）；
 3. 费用说明：预估住院费用约___元，随病情天数及耗材动态调整，医保按政策核算、自费提前告知；
-4. 患方意见：患方理解并同意配合治疗，双方签署确认。
+4. 患方提问、答复及意见：记录患方核心提问/关切与医师答复，患方表示理解同意配合治疗，双方签署确认。
         """.trimIndent()
 
         AssessCommSubType.MID_COMM -> """
-病程中沟通结构（约120–220字，直奔核心，未提项留「___」）：
+病程中沟通结构（约130–230字，直奔核心，未提项留「___」）：
 首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
-1. 新结果意义或病情变化/拒绝暂缓事项（具体检查结果、变化表现或患方拒查项目及原因）；
+1. 新结果临床意义或病情变化/拒绝暂缓事项（拒查/暂缓须写明具体项目及原因）；
 2. 后续处置/调整方案、主要风险或拒查后果与替代措施（有创另签知情同意书）；
-3. 费用变化说明及患方理解确认、双方签署。
+3. 费用变化说明、患方意见与后续安排，双方签署确认。
         """.trimIndent()
 
         AssessCommSubType.DISCHARGE_COMM -> """
-出院前沟通结构（约220–350字，未提项留「___」）：
+出院前沟通结构（约240–360字，未提项留「___」）：
 首行：沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】
-1. 出院评估告知：症状体征平稳、关键指标改善、达出院标准准予出院；
-2. 诊疗经过与出院带药核对：简要诊疗与逐药核对用法，强调不可擅停漏服及观察不良反应；
-3. 居家生活监测与复诊：饮食戒烟作息活动、居家指标监测、出院后___周门诊复诊复查及待回报告追踪；
-4. 急症警示与患方意见：危重不适立即急诊/120，患方理解同意出院，双方签署确认。
+1. 出院评估告知：目前症状体征平稳、关键指标改善、达出院标准准予出院；
+2. 诊疗经过与出院带药核对：简要诊疗并逐药核对名称/剂量/用法，强调不可自行漏服或停药及观察不良反应；
+3. 居家生活监测与复诊：饮食戒烟作息活动、居家核心指标（血压/心率/体重/血脂/血糖等）监测、出院后___周门诊复诊复查及待回报告追踪；
+4. 急症警示与患方意见：危重不适立即急诊/120，患方理解同意出院安排，双方签署确认。
         """.trimIndent()
     }
 
@@ -554,7 +578,7 @@ internal object AiPromptBuilder {
                             appendLine(currentCourseFindings.trim())
                         }
                         appendLine()
-                        appendLine("【本次子类型】查房递进鉴别（约80–150字：结合今日新证据写出已排除、聚焦或待排项，严禁照搬首程清单）")
+                        appendLine("【本次子类型】查房递进鉴别（主治结合新增结果缩小范围，主任分析仍未解决的问题并定后续方案；仅更新支持度变化与下一步检查，严禁机械照搬首程）")
                     } else {
                         if (plan.useFirstCourse && hasFirstCourse) {
                             appendLine()
@@ -578,11 +602,15 @@ internal object AiPromptBuilder {
                             appendLine(cleanHint)
                         }
                         appendLine()
-                        appendLine("【本次子类型】首次病程鉴别（3–5种核心鉴别疾病，每病1–2句，总计约200–280字）")
+                        if (draft.isNotEmpty()) {
+                            appendLine("【本次子类型】首次病程鉴别（严格 100% 逐一覆盖下方医生输入的每一个拟鉴别疾病，严禁遗漏或擅自删减；逐病结合本例资料完整写透支持证据、不支持/排除证据及下一步排查或观察措施；危重致命疾病严禁仅凭单一阴性症状下排除定论）")
+                        } else {
+                            appendLine("【本次子类型】首次病程鉴别（结合主诉与入院资料选取 5–7 种最需鉴别的核心疾病，逐病写透支持证据、不支持/排除证据及下一步排查或观察措施；危重致命疾病严禁仅凭单一阴性症状下排除定论）")
+                        }
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
-                        appendLine("【医生口述拟鉴别疾病 / 思路】")
+                        appendLine("【医生指定的拟鉴别疾病清单 / 思路（必须逐一全覆盖鉴别）】")
                         appendLine(draft)
                     }
                     val rule = config.ddxPrompt.trim()
@@ -841,14 +869,14 @@ internal object AiPromptBuilder {
         }
 
         val sceneMaxTokens = when (plan.sceneId) {
-            AiSceneModes.DX_BASIS -> 800
-            AiSceneModes.DDX -> if (isRoundLikeDdx) 400 else 650
-            AiSceneModes.COURSE_ANALYSIS_PLAN -> 550
-            AiSceneModes.FIRST_COURSE -> 700
+            AiSceneModes.DX_BASIS -> 950
+            AiSceneModes.DDX -> if (isRoundLikeDdx) 650 else 1800
+            AiSceneModes.COURSE_ANALYSIS_PLAN -> 650
+            AiSceneModes.FIRST_COURSE -> 800
             AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
-                AssessCommSubType.MID_COMM -> 500
-                AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 700
-                else -> 750
+                AssessCommSubType.MID_COMM -> 550
+                AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 750
+                else -> 800
             }
             AiSceneModes.DISCHARGE_COURSE -> 1100
             else -> if (draft.isNotEmpty()) (draft.length * 2).coerceIn(600, 1400) else 900
@@ -882,13 +910,13 @@ internal object AiPromptBuilder {
             appendLine("【医生一次性采集的原始病史与查体记录】")
             appendLine(capture)
             appendLine()
-            appendLine("【目标分块清单与各块规范/常规模板】")
+            appendLine("【目标分块清单与各块规范要点】")
             targets.forEachIndexed { idx, t ->
-                val modeTag = if (t.isTemplateStandardized) "【模板特异性前置块】" else "【忠实提炼块】"
+                val modeTag = if (t.isTemplateStandardized) "【HIS增量阳性块·仅提阳性项，无阳性输出\"\"，严禁补写否认模板】" else "【忠实提炼块】"
                 appendLine("${idx + 1}. key=\"${t.sectionKey}\" 名称=「${t.title}」 $modeTag")
                 val compactHint = compactTemplateHintForAdmissionSplit(t)
                 if (compactHint.isNotBlank()) {
-                    val label = if (t.isTemplateStandardized) "常规模板" else "书写要点"
+                    val label = if (t.isTemplateStandardized) "阳性提炼要点" else "书写要点"
                     appendLine("   $label：$compactHint")
                 }
             }

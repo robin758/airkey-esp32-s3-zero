@@ -186,6 +186,153 @@ class AiPolishClientTest {
     }
 
     @Test
+    fun legacyV3ToV4PromptMigrationCoversAllNineDefaultPrompts() {
+        assertEquals(9, AiPolishStore.LEGACY_V3_TO_V4_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
+            AiPolishStore.LEGACY_V3_TO_V4_PROMPTS["admission_split_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_DDX_PROMPT,
+            AiPolishStore.LEGACY_V3_TO_V4_PROMPTS["ddx_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+            AiPolishStore.LEGACY_V3_TO_V4_PROMPTS["first_course_prompt"]?.second
+        )
+    }
+
+    @Test
+    fun admissionSplitAndBlockPolishUsePositiveOnlyHintsForHisTemplateBlocks() {
+        val pastTarget = AdmissionTargetBlock(
+            sectionKey = SectionKeys.PAST_HISTORY,
+            title = "既往史",
+            templateHint = "常规模板：既往一般健康状况良好。否认高血压、糖尿病、冠心病。",
+            isTemplateStandardized = true
+        )
+        val peTarget = AdmissionTargetBlock(
+            sectionKey = SectionKeys.PE,
+            title = "体格检查",
+            templateHint = "全科标准常规模板：头颅无畸形，双肺呼吸音清。",
+            isTemplateStandardized = true
+        )
+        val payload = AiPolishClient.buildAdmissionSplitPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            rawCapture = "既往高血压10年，口服氨氯地平5mg每日1次。",
+            targets = listOf(pastTarget, peTarget)
+        ).getOrThrow()
+
+        assertFalse(
+            "Admission split must not feed negative boilerplate templates to AI",
+            payload.userPrompt.contains("否认高血压、糖尿病")
+        )
+        assertFalse(
+            "Admission split must not feed normal full-body PE boilerplate to AI",
+            payload.userPrompt.contains("头颅无畸形")
+        )
+        assertTrue(
+            "Admission split should explicitly mark positive-only incremental blocks",
+            payload.userPrompt.contains("HIS增量阳性块")
+        )
+        assertTrue(
+            "PE positive-only hint should include AF heart rate / pulse rate red line",
+            payload.userPrompt.contains("脉搏短绌")
+        )
+
+        val singleBlockPayload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "既往史",
+            templateHint = "常规模板：既往一般健康状况良好。否认高血压、糖尿病、冠心病。",
+            qcItems = ClinicalQualityGuard.checklistFor(SectionKeys.PAST_HISTORY)?.items.orEmpty(),
+            rawDraft = "高血压10年，吃氨氯地平每天5毫克",
+            stage = RecordStage.ADMISSION,
+            sectionKey = SectionKeys.PAST_HISTORY
+        ).getOrThrow()
+        assertFalse(
+            "Single-block polish of past history must not inject negative denial template",
+            singleBlockPayload.userPrompt.contains("否认高血压、糖尿病")
+        )
+    }
+
+    @Test
+    fun cleanPrelimDxOutputStripsHeaderPrefixesAndBlankAdmissionDxLines() {
+        val dirty = """
+            初步诊断：
+            1. 急性非ST段抬高型心肌梗死
+            2. 原发性高血压3级
+            入院诊断：
+            入院诊断：___
+        """.trimIndent()
+        assertEquals(
+            "1. 急性非ST段抬高型心肌梗死\n2. 原发性高血压3级",
+            AiResultParser.cleanPrelimDxOutput(dirty)
+        )
+
+        val inlinePrefixed = "初步诊断：1. 慢性心力衰竭急性加重\n2. 心房颤动"
+        assertEquals(
+            "1. 慢性心力衰竭急性加重\n2. 心房颤动",
+            AiResultParser.cleanPrelimDxOutput(inlinePrefixed)
+        )
+
+        val json = """{"prelim_dx": "初步诊断：\n1. 急性冠脉综合征\n入院诊断："}"""
+        val parsed = AiResultParser.parseJsonBlockMap(json, listOf(SectionKeys.PRELIM_DX to "初步诊断"))
+        assertEquals("1. 急性冠脉综合征", parsed[SectionKeys.PRELIM_DX])
+    }
+
+    @Test
+    fun buildDdxPromptCoversDoctorSpecifiedDiseasesAndExpandsTokenBudget() {
+        val customDraft = "主动脉夹层、肺栓塞、气胸、急性心包炎、反流性食管炎、心肌炎"
+        val payload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "鉴别诊断",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = customDraft,
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.DDX,
+            courseTitle = "首次病程记录",
+            prelimDxContext = "1. 非ST段抬高型心肌梗死",
+            admissionContext = "【主诉】胸痛2小时"
+        ).getOrThrow()
+
+        assertTrue(
+            "DDX prompt should require 100% coverage of doctor-specified diseases",
+            payload.userPrompt.contains("100% 逐一覆盖")
+        )
+        assertTrue(
+            "DDX prompt should embed doctor disease list",
+            payload.userPrompt.contains(customDraft)
+        )
+        assertFalse(
+            "DDX prompt must no longer cap at old 200-280 char limit",
+            payload.userPrompt.contains("200–280字")
+        )
+        assertTrue(
+            "DDX prompt should forbid ruling out high-risk disease by single negative symptom",
+            payload.userPrompt.contains("严禁仅凭单一阴性症状")
+        )
+        assertTrue(
+            "DDX first-course maxTokens should be expanded for 5-7 thorough differentials",
+            (payload.maxTokens ?: 0) >= 1500
+        )
+    }
+
+    @Test
+    fun clinicalQualityGuardCoversCardiologyAndNationalRedLines() {
+        val peItems = ClinicalQualityGuard.checklistFor(SectionKeys.PE)?.items.orEmpty().joinToString("\n")
+        assertTrue("PE checklist should warn AF HR vs pulse rate", peItems.contains("脉搏短绌"))
+        assertTrue("PE checklist should forbid copying echo as auscultation", peItems.contains("超声"))
+        val ddxItems = ClinicalQualityGuard.checklistFor(SectionKeys.DDX)?.items.orEmpty().joinToString("\n")
+        assertTrue("DDX checklist should warn against ruling out high-risk diseases by single negative symptom", ddxItems.contains("主动脉夹层"))
+        assertTrue("Personal history checklist should exist", ClinicalQualityGuard.checklistFor(SectionKeys.PERSONAL_HISTORY) != null)
+        assertTrue("Family history checklist should exist", ClinicalQualityGuard.checklistFor(SectionKeys.FAMILY_HISTORY) != null)
+        assertTrue("Prelim Dx checklist should exist", ClinicalQualityGuard.checklistFor(SectionKeys.PRELIM_DX) != null)
+    }
+
+    @Test
     fun apiKeySaveActionPreservesExistingCiphertextOnKeystoreTransientError() {
         assertEquals(
             AiPolishStore.ApiKeySaveAction.PRESERVE_EXISTING,

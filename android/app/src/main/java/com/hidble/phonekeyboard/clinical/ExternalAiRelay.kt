@@ -278,8 +278,25 @@ object ExternalAiRelayHelper {
                 )
             }
 
+            is ExternalAiRelayTarget.SingleBlock -> {
+                val plain = cleanExternalPlainReply(rawReply)
+                val finalPlain = if (t.blockTitle.contains("初步诊断")) {
+                    AiResultParser.cleanPrelimDxOutput(plain)
+                } else {
+                    plain
+                }
+                ExternalAiReturnPreview(
+                    relay = relay,
+                    rawReply = rawReply,
+                    cleanedPlainText = finalPlain,
+                    parsedBlockMap = emptyMap(),
+                    blockKeyToTitle = emptyMap(),
+                    sourceLabel = sourceLabel,
+                    replyFingerprint = fp
+                )
+            }
+
             is ExternalAiRelayTarget.QuickInput,
-            is ExternalAiRelayTarget.SingleBlock,
             is ExternalAiRelayTarget.VisionExtract -> {
                 ExternalAiReturnPreview(
                     relay = relay,

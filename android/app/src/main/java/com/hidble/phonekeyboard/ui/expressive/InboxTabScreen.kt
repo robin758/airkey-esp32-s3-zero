@@ -69,6 +69,7 @@ fun InboxTabScreen(
     onSaveImageToGallery: (ReceivedClipboardItem) -> Unit = {},
     onStartVisionAiRelay: (List<ReceivedClipboardItem>) -> Unit = {},
     onDeleteItem: (ReceivedClipboardItem) -> Unit,
+    onDeleteItems: (List<ReceivedClipboardItem>) -> Unit = {},
     onInspectItem: (ReceivedClipboardItem) -> Unit,
     onClearAll: () -> Unit,
     onOpenSettings: () -> Unit
@@ -80,30 +81,51 @@ fun InboxTabScreen(
 
     val imageItems = remember(items) { items.filter { it.isImage } }
     var multiSelectMode by remember { mutableStateOf(false) }
-    var selectedImageIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var selectedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
-    // 列表变动时剔除已删除图片 ID；若无图片则自动退出多选模式
-    LaunchedEffect(imageItems) {
-        val validIds = imageItems.map { it.id }.toSet()
-        selectedImageIds = selectedImageIds.filter { it in validIds }
-        if (imageItems.isEmpty()) {
+    // 列表变动时剔除已删除 ID；列表清空则自动退出多选模式
+    LaunchedEffect(items) {
+        val validIds = items.map { it.id }.toSet()
+        selectedIds = selectedIds.filter { it in validIds }
+        if (items.isEmpty()) {
             multiSelectMode = false
+            showBatchDeleteConfirm = false
         }
     }
 
-    fun toggleImageSelection(item: ReceivedClipboardItem) {
-        if (!item.isImage) return
+    fun toggleItemSelection(item: ReceivedClipboardItem) {
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        selectedImageIds = if (item.id in selectedImageIds) {
-            selectedImageIds - item.id
+        selectedIds = if (item.id in selectedIds) {
+            selectedIds - item.id
         } else {
-            selectedImageIds + item.id
+            selectedIds + item.id
         }
     }
 
-    val selectedImagesOrdered = remember(selectedImageIds, imageItems) {
-        val byId = imageItems.associateBy { it.id }
-        selectedImageIds.mapNotNull { byId[it] }
+    val selectedItemsOrdered = remember(selectedIds, items) {
+        val byId = items.associateBy { it.id }
+        selectedIds.mapNotNull { byId[it] }
+    }
+    val selectedImagesOrdered = remember(selectedItemsOrdered) {
+        selectedItemsOrdered.filter { it.isImage }
+    }
+
+    if (showBatchDeleteConfirm && selectedItemsOrdered.isNotEmpty()) {
+        OrionConfirmDialog(
+            title = "批量删除记录",
+            message = "确定要删除已勾选的 ${selectedItemsOrdered.size} 条剪贴板记录吗？删除后无法恢复。",
+            confirmLabel = "删除 (${selectedItemsOrdered.size})",
+            danger = true,
+            onConfirm = {
+                val chosen = selectedItemsOrdered
+                showBatchDeleteConfirm = false
+                multiSelectMode = false
+                selectedIds = emptyList()
+                onDeleteItems(chosen)
+            },
+            onDismiss = { showBatchDeleteConfirm = false }
+        )
     }
 
     LazyColumn(
@@ -135,24 +157,24 @@ fun InboxTabScreen(
                     Text(
                         text = when {
                             items.isEmpty() -> "电脑回传的文字与截图图片都会自动收录在这里"
-                            imageItems.isNotEmpty() -> "共收录 ${items.size} 条（含 ${imageItems.size} 张图，长按图片可多选识图）"
-                            else -> "共收录 ${items.size} 条（最多保留最近 20 条）"
+                            imageItems.isNotEmpty() -> "共收录 ${items.size} 条（含 ${imageItems.size} 张图，长按可多选删改或识图）"
+                            else -> "共收录 ${items.size} 条（长按可多选批量删除）"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp)
                     )
                 }
-                if (imageItems.isNotEmpty()) {
+                if (items.isNotEmpty()) {
                     Surface(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             if (multiSelectMode) {
                                 multiSelectMode = false
-                                selectedImageIds = emptyList()
+                                selectedIds = emptyList()
                             } else {
                                 multiSelectMode = true
-                                selectedImageIds = listOf(imageItems.first().id)
+                                selectedIds = listOf(items.first().id)
                             }
                         },
                         shape = CircleShape,
@@ -163,14 +185,14 @@ fun InboxTabScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (multiSelectMode) AirkeyIcons.Close else AirkeyIcons.AutoAwesome,
+                                imageVector = if (multiSelectMode) AirkeyIcons.Close else AirkeyIcons.Check,
                                 contentDescription = null,
                                 tint = if (multiSelectMode) cs.onPrimary else cs.onSecondaryContainer,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (multiSelectMode) "取消选择" else "多选识图",
+                                text = if (multiSelectMode) "取消选择" else "多选",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = if (multiSelectMode) cs.onPrimary else cs.onSecondaryContainer
                             )
@@ -192,9 +214,10 @@ fun InboxTabScreen(
             }
         }
 
-        // 1.5 多选图片 AI 识图快捷操作条
+        // 1.5 图文通用多选操作条（全选 / 批量删除 / 图片批量 AI 识图）
         if (multiSelectMode) {
             item(key = "multi_select_bar") {
+                val allSelected = selectedIds.size == items.size && items.isNotEmpty()
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
@@ -205,21 +228,22 @@ fun InboxTabScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = AirkeyIcons.AutoAwesome,
+                                imageVector = AirkeyIcons.Check,
                                 contentDescription = null,
                                 tint = cs.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (selectedImagesOrdered.isEmpty()) {
-                                    "点击下方图片卡片勾选（按勾选顺序发送）"
-                                } else {
-                                    "已选 ${selectedImagesOrdered.size} / ${imageItems.size} 张图片"
+                                text = when {
+                                    selectedItemsOrdered.isEmpty() -> "点击下方任意卡片勾选"
+                                    selectedImagesOrdered.isNotEmpty() ->
+                                        "已选 ${selectedItemsOrdered.size} / ${items.size} 条（含 ${selectedImagesOrdered.size} 张图）"
+                                    else -> "已选 ${selectedItemsOrdered.size} / ${items.size} 条"
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = cs.onPrimaryContainer,
@@ -228,39 +252,83 @@ fun InboxTabScreen(
                             Surface(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedImageIds = if (selectedImageIds.size == imageItems.size) {
+                                    selectedIds = if (allSelected) {
                                         emptyList()
                                     } else {
-                                        imageItems.map { it.id }
+                                        items.map { it.id }
                                     }
                                 },
                                 shape = CircleShape,
                                 color = cs.surfaceContainerLowest.copy(alpha = 0.9f)
                             ) {
                                 Text(
-                                    text = if (selectedImageIds.size == imageItems.size) "全不选" else "全选图片",
+                                    text = if (allSelected) "全不选" else "全选",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = cs.primary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
-                        OrionActionButton(
-                            text = if (selectedImagesOrdered.isEmpty()) {
-                                "请先勾选至少 1 张图片"
-                            } else {
-                                "发给手机 AI 识图提取（${selectedImagesOrdered.size} 张）"
-                            },
-                            icon = AirkeyIcons.AutoAwesome,
-                            enabled = selectedImagesOrdered.isNotEmpty(),
-                            onClick = {
-                                val chosen = selectedImagesOrdered
-                                multiSelectMode = false
-                                selectedImageIds = emptyList()
-                                onStartVisionAiRelay(chosen)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (selectedItemsOrdered.isNotEmpty()) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        showBatchDeleteConfirm = true
+                                    }
+                                },
+                                enabled = selectedItemsOrdered.isNotEmpty(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selectedItemsOrdered.isNotEmpty()) {
+                                    cs.errorContainer
+                                } else {
+                                    cs.surfaceContainerHighest.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = AirkeyIcons.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = if (selectedItemsOrdered.isNotEmpty()) cs.onErrorContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (selectedItemsOrdered.isEmpty()) {
+                                            "批量删除"
+                                        } else {
+                                            "删除 (${selectedItemsOrdered.size})"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selectedItemsOrdered.isNotEmpty()) cs.onErrorContainer else cs.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (selectedImagesOrdered.isNotEmpty()) {
+                                OrionActionButton(
+                                    text = "AI 识图 (${selectedImagesOrdered.size})",
+                                    icon = AirkeyIcons.AutoAwesome,
+                                    onClick = {
+                                        val chosen = selectedImagesOrdered
+                                        multiSelectMode = false
+                                        selectedIds = emptyList()
+                                        onStartVisionAiRelay(chosen)
+                                    },
+                                    modifier = Modifier.weight(1.2f)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -273,7 +341,7 @@ fun InboxTabScreen(
                     AirkeyIcons.SyncAlt,
                     ExpressiveAccents.Safe,
                     if (autoCopyEnabled) "双向通道就绪 · 自动写入手机剪贴板" else "双向通道就绪 · 仅存入收件箱",
-                    "Windows 按 Ctrl+Alt+C · macOS 按 Control+Option+C 即刻传文字或高清截图"
+                    "Win 截屏 Win+Shift+S 自动发图 / Ctrl+Alt+C · Mac 按 Control+Option+C"
                 )
                 !receiveEnabled -> QuadInboxBanner(
                     AirkeyIcons.LinkOff,
@@ -404,7 +472,7 @@ fun InboxTabScreen(
         } else {
             // 最新一条高亮卡片
             val latest = items.first()
-            val latestOrder = selectedImageIds.indexOf(latest.id).let { if (it >= 0) it + 1 else null }
+            val latestOrder = selectedIds.indexOf(latest.id).let { if (it >= 0) it + 1 else null }
             item(key = "hero_${latest.id}") {
                 Surface(
                     modifier = Modifier
@@ -412,17 +480,15 @@ fun InboxTabScreen(
                         .clip(RoundedCornerShape(28.dp))
                         .combinedClickable(
                             onClick = {
-                                if (multiSelectMode && latest.isImage) {
-                                    toggleImageSelection(latest)
+                                if (multiSelectMode) {
+                                    toggleItemSelection(latest)
                                 } else {
                                     onInspectItem(latest)
                                 }
                             },
                             onLongClick = {
-                                if (latest.isImage) {
-                                    multiSelectMode = true
-                                    toggleImageSelection(latest)
-                                }
+                                multiSelectMode = true
+                                toggleItemSelection(latest)
                             }
                         ),
                     shape = RoundedCornerShape(28.dp),
@@ -438,8 +504,11 @@ fun InboxTabScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (multiSelectMode && latest.isImage) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (multiSelectMode) {
                                 SelectionOrderBadge(orderNumber = latestOrder)
                                 Spacer(Modifier.width(8.dp))
                             }
@@ -451,25 +520,37 @@ fun InboxTabScreen(
                                     text = if (latest.isImage) "最新图片" else "最新一条",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = cs.onPrimary,
+                                    maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = formatClipTime(latest.timestampMs, timeFormat),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onPrimaryContainer.copy(alpha = 0.78f)
-                            )
-                            Spacer(Modifier.weight(1f))
-                            Text(
-                                text = if (latest.isImage) {
-                                    formatImageMeta(latest)
-                                } else {
-                                    "${latest.text.length} 字"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onPrimaryContainer
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = formatClipTime(latest.timestampMs, timeFormat),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onPrimaryContainer.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (latest.isImage) formatImageMeta(latest) else "${latest.text.length} 字",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!multiSelectMode) {
+                                Spacer(Modifier.width(6.dp))
+                                InboxDeleteIconButton(
+                                    tint = cs.onPrimaryContainer.copy(alpha = 0.8f),
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onDeleteItem(latest)
+                                    }
+                                )
+                            }
                         }
 
                         if (latest.isImage) {
@@ -486,19 +567,22 @@ fun InboxTabScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    OrionActionButton(
-                                        text = "AI 识图",
+                                    CompactPillAction(
+                                        label = "AI 识图",
                                         icon = AirkeyIcons.AutoAwesome,
-                                        onClick = { onStartVisionAiRelay(listOf(latest)) },
+                                        emphasized = true,
                                         modifier = Modifier.weight(1.1f)
-                                    )
-                                    OrionActionButton(
-                                        text = "复制图片",
+                                    ) { onStartVisionAiRelay(listOf(latest)) }
+                                    CompactPillAction(
+                                        label = "存相册",
+                                        icon = AirkeyIcons.FileDownload,
+                                        modifier = Modifier.weight(1f)
+                                    ) { onSaveImageToGallery(latest) }
+                                    CompactPillAction(
+                                        label = "复制",
                                         icon = AirkeyIcons.ContentCopy,
-                                        tonal = true,
-                                        onClick = { onCopyItem(latest) },
-                                        modifier = Modifier.weight(0.95f)
-                                    )
+                                        modifier = Modifier.weight(0.9f)
+                                    ) { onCopyItem(latest) }
                                 }
                             }
                         } else {
@@ -518,23 +602,25 @@ fun InboxTabScreen(
                                     .padding(12.dp)
                             )
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OrionActionButton(
-                                    text = "复制",
-                                    icon = AirkeyIcons.ContentCopy,
-                                    onClick = { onCopyItem(latest) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OrionActionButton(
-                                    text = if (minimalMode) "填入输入" else "存为新块",
-                                    icon = AirkeyIcons.EditNote,
-                                    tonal = true,
-                                    onClick = { onFillItem(latest) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                            if (!multiSelectMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OrionActionButton(
+                                        text = "复制",
+                                        icon = AirkeyIcons.ContentCopy,
+                                        onClick = { onCopyItem(latest) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OrionActionButton(
+                                        text = if (minimalMode) "填入输入" else "存为新块",
+                                        icon = AirkeyIcons.EditNote,
+                                        tonal = true,
+                                        onClick = { onFillItem(latest) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -554,24 +640,22 @@ fun InboxTabScreen(
                 val rest = items.drop(1)
                 itemsIndexed(rest, key = { _, it -> it.id }) { index, item ->
                     val cardShape = segmentedCardShape(index, rest.lastIndex, outerCorner = 26.dp)
-                    val selOrder = selectedImageIds.indexOf(item.id).let { if (it >= 0) it + 1 else null }
+                    val selOrder = selectedIds.indexOf(item.id).let { if (it >= 0) it + 1 else null }
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(cardShape)
                             .combinedClickable(
                                 onClick = {
-                                    if (multiSelectMode && item.isImage) {
-                                        toggleImageSelection(item)
+                                    if (multiSelectMode) {
+                                        toggleItemSelection(item)
                                     } else {
                                         onInspectItem(item)
                                     }
                                 },
                                 onLongClick = {
-                                    if (item.isImage) {
-                                        multiSelectMode = true
-                                        toggleImageSelection(item)
-                                    }
+                                    multiSelectMode = true
+                                    toggleItemSelection(item)
                                 }
                             ),
                         shape = cardShape,
@@ -581,54 +665,46 @@ fun InboxTabScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (multiSelectMode && item.isImage) {
+                            // 顶行仅放元信息 + 右上角固定删除按钮，避免任何屏幕分辨率下被动作按钮挤出
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (multiSelectMode) {
                                     SelectionOrderBadge(orderNumber = selOrder)
                                     Spacer(Modifier.width(8.dp))
                                 }
-                                Text(
-                                    text = formatClipTime(item.timestampMs, timeFormat),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = cs.primary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (item.isImage) formatImageMeta(item) else "${item.text.length} 字",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSurfaceVariant
-                                )
-                                Spacer(Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = formatClipTime(item.timestampMs, timeFormat),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = cs.primary,
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (item.isImage) formatImageMeta(item) else "${item.text.length} 字",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (!multiSelectMode) {
-                                    if (item.isImage) {
-                                        CompactPillAction("识图", AirkeyIcons.AutoAwesome) { onStartVisionAiRelay(listOf(item)) }
-                                        Spacer(Modifier.width(6.dp))
-                                        CompactPillAction("存相册", AirkeyIcons.FileDownload) { onSaveImageToGallery(item) }
-                                    } else {
-                                        CompactPillAction("复制", AirkeyIcons.ContentCopy) { onCopyItem(item) }
-                                        Spacer(Modifier.width(6.dp))
-                                        CompactPillAction(if (minimalMode) "填入" else "存新块", AirkeyIcons.EditNote) { onFillItem(item) }
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onDeleteItem(item)
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = AirkeyIcons.DeleteOutline,
-                                            contentDescription = "删除",
-                                            tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    InboxDeleteIconButton(
+                                        tint = cs.onSurfaceVariant.copy(alpha = 0.78f),
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onDeleteItem(item)
+                                        }
+                                    )
                                 }
                             }
                             if (item.isImage) {
@@ -652,11 +728,70 @@ fun InboxTabScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            if (!multiSelectMode) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (item.isImage) {
+                                        CompactPillAction(
+                                            label = "AI 识图",
+                                            icon = AirkeyIcons.AutoAwesome,
+                                            emphasized = true,
+                                            modifier = Modifier.weight(1.1f)
+                                        ) { onStartVisionAiRelay(listOf(item)) }
+                                        CompactPillAction(
+                                            label = "存相册",
+                                            icon = AirkeyIcons.FileDownload,
+                                            modifier = Modifier.weight(1f)
+                                        ) { onSaveImageToGallery(item) }
+                                        CompactPillAction(
+                                            label = "复制",
+                                            icon = AirkeyIcons.ContentCopy,
+                                            modifier = Modifier.weight(0.9f)
+                                        ) { onCopyItem(item) }
+                                    } else {
+                                        CompactPillAction(
+                                            label = "复制",
+                                            icon = AirkeyIcons.ContentCopy,
+                                            emphasized = true,
+                                            modifier = Modifier.weight(1f)
+                                        ) { onCopyItem(item) }
+                                        CompactPillAction(
+                                            label = if (minimalMode) "填入输入" else "存为新块",
+                                            icon = AirkeyIcons.EditNote,
+                                            modifier = Modifier.weight(1f)
+                                        ) { onFillItem(item) }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InboxDeleteIconButton(
+    tint: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = AirkeyIcons.DeleteOutline,
+            contentDescription = "删除",
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }
 
@@ -694,24 +829,37 @@ private fun formatImageMeta(item: ReceivedClipboardItem): String {
 private fun CompactPillAction(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    emphasized: Boolean = false,
     onClick: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val cs = MaterialTheme.colorScheme
+    val bg = if (emphasized) cs.secondaryContainer else cs.surfaceContainerHigh
+    val fg = if (emphasized) cs.onSecondaryContainer else cs.onSurface
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(CircleShape)
-            .background(cs.surfaceContainerHigh)
+            .background(bg)
             .clickable {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             }
-            .padding(horizontal = 9.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, tint = cs.primary, modifier = Modifier.size(13.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurface)
+        Icon(icon, null, tint = if (emphasized) cs.primary else cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

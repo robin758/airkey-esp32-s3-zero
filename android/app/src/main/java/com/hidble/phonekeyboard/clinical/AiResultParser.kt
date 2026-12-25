@@ -13,6 +13,24 @@ internal object AiResultParser {
 
     private val THINK_BLOCK_REGEX = Regex("(?is)<think>.*?</think>\\s*")
     private val FENCED_JSON_REGEX = Regex("(?is)```(?:json)?\\s*(\\{.*?\\})\\s*```")
+    private val PRELIM_DX_HEADER_ONLY_REGEX = Regex("^(?:初步诊断|入院诊断|目前诊断|出院诊断)\\s*[:：]\\s*(?:[_—\\-–\\s]|【待核对】|（.*?）|\\(.*?\\))*$")
+    private val PRELIM_DX_INLINE_PREFIX_REGEX = Regex("^(?:初步诊断|入院诊断)\\s*[:：]\\s*")
+
+    /** 清洗「初步诊断」输出：剔除 AI 多余生成的“初步诊断：/入院诊断：”前缀行及空壳栏位，只保留纯净诊断清单 */
+    fun cleanPrelimDxOutput(raw: String): String {
+        val lines = raw.replace("\r\n", "\n").lines()
+        val kept = ArrayList<String>(lines.size)
+        for (line in lines) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            if (PRELIM_DX_HEADER_ONLY_REGEX.matches(t)) continue
+            val stripped = if (kept.isEmpty()) PRELIM_DX_INLINE_PREFIX_REGEX.replaceFirst(t, "").trim() else t
+            if (stripped.isNotEmpty()) {
+                kept += stripped
+            }
+        }
+        return kept.joinToString("\n").trim()
+    }
 
     fun stripThinkingTags(raw: String): String {
         var text = THINK_BLOCK_REGEX.replace(raw, "").trim()
@@ -126,7 +144,11 @@ internal object AiResultParser {
                 }.trim()
                 if (value.isNotEmpty()) {
                     val targetKey = key.ifBlank { title }
-                    mapped[targetKey] = stripSimpleMarkdown(value)
+                    val clean = stripSimpleMarkdown(value)
+                    val finalVal = if (targetKey == SectionKeys.PRELIM_DX) cleanPrelimDxOutput(clean) else clean
+                    if (finalVal.isNotEmpty()) {
+                        mapped[targetKey] = finalVal
+                    }
                 }
             }
             if (mapped.size > bestMap.size) {

@@ -4,7 +4,7 @@
 #ifndef AIRKEY_VERSION_H
 #define AIRKEY_VERSION_H
 
-#define AIRKEY_FW_VERSION       "4.17.1"
+#define AIRKEY_FW_VERSION       "4.18.0"
 #define AIRKEY_CLIP_PROTO_VER   2u
 #define AIRKEY_HOOK_PROTO_VER   3u
 #define AIRKEY_DEPLOY_PROTO_VER 3u

@@ -67,6 +67,8 @@ size_t airkey_debug_next_chunk(const char *body, size_t offset, size_t max_body_
 /** 双向剪贴板 V2 帧编解码（与 V1 32 KiB 帧格式逐字节兼容） */
 uint32_t airkey_clip_decode_usb_len32(const uint8_t *raw, size_t len);
 void airkey_clip_encode_usb_len32(uint8_t *frame, size_t frame_cap, uint32_t total_len);
+/** 从 0xCA START 帧 Byte 8..11 解析可选流式预置 CRC（Magic 'C','R' + uint16 LE）；无标记返回 false */
+bool airkey_clip_decode_usb_start_crc(const uint8_t *raw, size_t len, uint16_t *crc_out);
 void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total_len,
                                  uint16_t crc16, uint16_t total_chunks, uint8_t flags);
 bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_mask);

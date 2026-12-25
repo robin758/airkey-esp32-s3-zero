@@ -527,9 +527,6 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         aiBatchErrorTag = scopedErrTag,
                                         aiBatchErrorMessage = scopedErrMsg,
                                         canUndoBatchTag = scopedUndoTag,
-                                        latestClip = latestClip,
-                                        totalClipCount = clipboardItems.size,
-                                        clipError = clipboardLastError,
                                         bottomPadding = dockBottomPadding,
                                         onSelectStage = {
                                             vm.selectedWorkspaceStage = it
@@ -697,11 +694,6 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         },
                                         onTogglePause = { vm.outputController.togglePauseOutput() },
                                         onEmergencyStop = { vm.outputController.stopOutput("已急停，所有按键已松开") },
-                                        onOpenInbox = { switchToTab(LiteTabs.INBOX) },
-                                        onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
-                                        onImportLatestClipAsBlock = {
-                                            latestClip?.let { importClipboardTextAsNewBlock(it.text) }
-                                        },
                                         showFirstUsePcGuide = showFirstUsePcGuide,
                                         detectedHostOs = effectiveDetectedOs,
                                         onOpenPcGuide = {
@@ -772,6 +764,15 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     onDeleteItem = {
                                         PcClipboardStore.deleteItem(this@LiteKeyboardActivity, it.id)
                                         showToast("已删除记录", false)
+                                    },
+                                    onDeleteItems = { chosen ->
+                                        val removed = PcClipboardStore.deleteItems(
+                                            this@LiteKeyboardActivity,
+                                            chosen.map { it.id }
+                                        )
+                                        if (removed > 0) {
+                                            showToast("已删除 $removed 条记录", false)
+                                        }
                                     },
                                     onInspectItem = { vm.inspectingClipItem = it },
                                     onClearAll = { vm.showClearInboxConfirm = true },

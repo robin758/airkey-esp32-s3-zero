@@ -127,6 +127,7 @@ object AiPolishStore {
     private const val KEY_PROMPT_EMPTY_MIGRATED = "prompt_empty_default_migrated_v1"
     private const val KEY_PROMPT_CONCISE_MIGRATED_V2 = "prompt_concise_v2_migrated"
     private const val KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3 = "prompt_clinical_template_v3_migrated"
+    private const val KEY_PROMPT_CARDIO_STD_MIGRATED_V4 = "prompt_cardio_std_v4_migrated"
 
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
@@ -167,9 +168,14 @@ object AiPolishStore {
         loadLegacyMigrationMap("legacyV1")
     }
 
-    /** v2 旧版默认提示词对照表：用于无感升级至 v3（补齐现病史一般情况与首程查体概括规则），绝不覆盖用户手改内容 */
+    /** v2 旧版默认提示词对照表：用于无感升级至 v3/最新默认，绝不覆盖用户手改内容 */
     internal val LEGACY_V2_TO_V3_PROMPTS: Map<String, Pair<String, String>> by lazy {
         loadLegacyMigrationMap("legacyV2")
+    }
+
+    /** v3 旧版默认提示词对照表：用于无感升级至 v4（HIS 增量阳性模式 + 纯编号诊断 + 鉴别 6A + 心内科/国家规范红线），绝不覆盖用户手改内容 */
+    internal val LEGACY_V3_TO_V4_PROMPTS: Map<String, Pair<String, String>> by lazy {
+        loadLegacyMigrationMap("legacyV3")
     }
 
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
@@ -308,6 +314,20 @@ object AiPolishStore {
                     }
                 }
                 editor.putBoolean(KEY_PROMPT_CLINICAL_TEMPLATE_MIGRATED_V3, true).apply()
+            }
+
+            if (!prefs.getBoolean(KEY_PROMPT_CARDIO_STD_MIGRATED_V4, false)) {
+                val editor = prefs.edit()
+                LEGACY_V3_TO_V4_PROMPTS.forEach { (prefKey, pair) ->
+                    val (oldDefault, newDefault) = pair
+                    if (prefs.contains(prefKey)) {
+                        val stored = prefs.getString(prefKey, "").orEmpty().trim()
+                        if (stored == oldDefault.trim()) {
+                            editor.putString(prefKey, newDefault)
+                        }
+                    }
+                }
+                editor.putBoolean(KEY_PROMPT_CARDIO_STD_MIGRATED_V4, true).apply()
             }
 
             fun readScenePrompt(key: String, defaultValue: String): String =

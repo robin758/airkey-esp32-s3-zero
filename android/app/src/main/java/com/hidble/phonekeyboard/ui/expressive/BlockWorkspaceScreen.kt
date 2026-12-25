@@ -71,7 +71,6 @@ import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
-import com.hidble.phonekeyboard.ReceivedClipboardItem
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -118,9 +117,6 @@ fun BlockWorkspaceScreen(
     aiBatchErrorTag: String?,
     aiBatchErrorMessage: String?,
     canUndoBatchTag: String?,
-    latestClip: ReceivedClipboardItem?,
-    totalClipCount: Int,
-    clipError: String?,
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
     onUpdateAdmissionCapture: (patientId: String, raw: String) -> Unit,
@@ -156,9 +152,6 @@ fun BlockWorkspaceScreen(
     onSendBatchBlocks: (RecordStage?) -> Unit,
     onTogglePause: () -> Unit,
     onEmergencyStop: () -> Unit,
-    onOpenInbox: () -> Unit,
-    onCopyLatestClip: () -> Unit,
-    onImportLatestClipAsBlock: () -> Unit,
     showFirstUsePcGuide: Boolean = false,
     detectedHostOs: String? = null,
     onOpenPcGuide: () -> Unit = {},
@@ -786,22 +779,6 @@ fun BlockWorkspaceScreen(
                     )
                 }
             }
-        }
-
-        // 7. 电脑剪贴板速览卡（点「存为新块」直接导入到当前患者）
-        item(key = "latest_clip") {
-            SharedClipboardMiniCard(
-                boardState = boardState,
-                receiveEnabled = receiveEnabled,
-                autoCopyEnabled = autoCopyEnabled,
-                latest = latestClip,
-                totalCount = totalClipCount,
-                errorText = clipError,
-                secondaryActionLabel = "存为新块",
-                onCardClick = onOpenInbox,
-                onCopy = onCopyLatestClip,
-                onSecondaryAction = onImportLatestClipAsBlock
-            )
         }
     }
 }

@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.17.1","Clip-V2"
+VER,PT="4.18.0","Clip-V2"
 VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
 IMGH=b"\xffAKIMG\x01"
 _ISEQ=0
@@ -53,8 +53,10 @@ def mkf(cmd,mid,a=0,pl=b"",meta=None):
  b=bytearray(64);b[0]=0xCA;b[1]=cmd&255;b[2]=mid&255;b[3]=(len(pl) if meta is None else meta)&255;b[4]=a&255;b[5]=(a>>8)&255
  if pl:b[6:6+len(pl)]=pl
  return bytes(b)
-def mks(mid,ln,fl=0):
- b=bytearray(64);b[0]=0xCA;b[1]=1;b[2]=mid&255;b[3]=fl&255;b[4]=ln&255;b[5]=(ln>>8)&255;b[6]=(ln>>16)&255;b[7]=(ln>>24)&255;return bytes(b)
+def mks(mid,ln,fl=0,crc=None):
+ b=bytearray(64);b[0]=0xCA;b[1]=1;b[2]=mid&255;b[3]=fl&255;b[4]=ln&255;b[5]=(ln>>8)&255;b[6]=(ln>>16)&255;b[7]=(ln>>24)&255
+ if crc is not None:b[8]=67;b[9]=82;b[10]=crc&255;b[11]=(crc>>8)&255
+ return bytes(b)
 def fcap(r):
  if r and len(r)>=64 and r[60]==0x56 and r[61]==2:
   kb=r[62]|(r[63]<<8)
@@ -180,7 +182,7 @@ class Hid:
   fl=pr[3];return f"Phone:{'ON' if fl&1 else 'OFF'} Clip:{'ON' if fl&2 else 'OFF'} V2:{'YES' if (fl&48)==48 else 'NO'} Cap:{fcap(pr)//1024}KB"
  def _send_wire(s,w,sf):
   for at in range(2):
-   s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf));sr=s.rsp(mid,2.0)
+   s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf,c));sr=s.rsp(mid,2.0)
    if not sr:return False,"No ACK"
    if sr[1]!=0:
     if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
@@ -295,15 +297,18 @@ def enc_img(raw,ext_name,max_bytes):
   src=os.path.join(td,"in"+(ext_name or ".png"));dst=os.path.join(td,"out.jpg")
   open(src,"wb").write(raw);sw,sh=_sips_wh(src)
   if sw<=0 or sh<=0:return None,0,0
-  best=None;bw=sw;bh=sh
-  for idx,(edge,q) in enumerate(((1600,78),(1600,70),(1440,68),(1280,62),(1024,54))):
+  best=fb=None;bw=fw=sw;bh=fh=sh;p1,p2,p3=min(max_bytes,120832),min(max_bytes,245760),min(max_bytes,368640)
+  for idx,(edge,q) in enumerate(((1600,76),(1600,70),(1440,72),(1440,66),(1280,60),(1024,54))):
    cmd=["/usr/bin/sips"]
    if max(sw,sh)>edge:cmd+=["-Z",str(edge)]
    cmd+=["-s","format","jpeg","-s","formatOptions",str(q),src,"-o",dst]
    sp.run(cmd,capture_output=True,check=True,timeout=15.0)
    jpg=open(dst,"rb").read();dw,dh=_sips_wh(dst);best,bw,bh=jpg,dw,dh
-   lim=min(max_bytes,245760 if idx<2 else (368640 if idx==2 else max_bytes))
-   if len(jpg)<=lim:return jpg,dw,dh
+   if idx<=2:
+    if len(jpg)<=p1:return jpg,dw,dh
+    if idx==1 and len(jpg)<=p2:fb,fw,fh=jpg,dw,dh
+    if idx==2 and fb is not None:return fb,fw,fh
+   elif len(jpg)<=(p3 if idx==3 else max_bytes):return jpg,dw,dh
   return best,bw,bh
 def pack_img(jpg,w,h,part_cap):
  global _ISEQ
