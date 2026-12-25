@@ -1,7 +1,7 @@
 # 需求说明书
 
 > 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.18.0`** — Android **Airkey v4.18.0 / versionCode 40078** + ESP32-S3-Zero USB↔BLE 流水线 + BLE 5.0 2M PHY 双 Profile 固件 + 精简单源 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
+> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.18.1`** — Android **Airkey v4.18.1 / versionCode 40079** + ESP32-S3-Zero USB↔BLE 流水线 + BLE 5.0 2M PHY 双 Profile 固件 + 精简单源 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
 
 ## 1. 使用背景与痛点
 
@@ -42,6 +42,6 @@
 ## 4. 验收基准（真机阶段）
 
 - [x] **ESP32-S3-Zero 双机 `v4.18.0` 烧录校验、macOS 实机与旧 Windows 10 离线部署通过**：两块开发板（`Airkey-B156` / `Airkey-C07E`）均已完成最新 **`v4.18.0` 双向流式固件实机烧录与 `verify_flash` 全量回读校验通过**；此前已完成 macOS Raw HID `PING`（`128 KiB PSRAM`）全通、旧 Windows 10 空白 `cmd` 零回显离线落盘 `Airkey_Clipboard_Win.bat` 一次通过（`[RX]` + 53 点 + `[OK]`）及 `v4.17.1` Windows 150 KB 传图 ~2s 实测；
-- [ ] **`v4.18.0` 全链路流式传图、收件箱批量删除与临床 AI 提示词实机验收**：已刷 `v4.18.0` 的 `Airkey-B156` / `Airkey-C07E` 拔插正常启动后，配合手机无卸载覆盖安装 `Airkey-Bidirectional-v4.18.0.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（331 行），实测：① Windows `Win+Shift+S` 200ms 截完自动走 USB↔BLE 流水线与单卷优压秒传至手机收件箱；② 收件箱每条卡片右上角删除按钮、图文全选批量删除、工作台输入页隐藏剪贴板卡片（极简模式保留）；③ 入院阳性增量拆解（无否认套话）、初步诊断纯编号清单、鉴别诊断自填病名全覆盖（API 与转发外部 AI）及化验单识图提取回发；
+- [ ] **`v4.18.1` 全链路流式传图、收件箱批量删除与临床 AI 提示词实机验收**：已刷 `v4.18.0` 的 `Airkey-B156` / `Airkey-C07E`（与 `v4.18.1` 功能一致免重刷）拔插正常启动后，配合手机无卸载覆盖安装 `Airkey-Bidirectional-v4.18.1.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（331 行），实测：① Windows `Win+Shift+S` 200ms 截完自动走 USB↔BLE 流水线与单卷优压秒传至手机收件箱；② 收件箱每条卡片右上角删除按钮、图文全选批量删除、工作台输入页隐藏剪贴板卡片（极简模式保留）；③ 入院阳性增量拆解（无否认套话）、初步诊断纯编号清单、首程鉴别按每个目标疾病分大项分别展开 5–7 个鉴别疾病及化验单识图提取回发；
 - [ ] **Windows Beta UTF-8 / 医院 HIS 兜底翻译钩子 V3**：运行 `Airkey_Hook_Win.bat` 并将手机切为 `兜底 · 钩子翻译`（极老 HIS 可降至 6–7 档），验证默认「平滑逐字」与「粘贴加速 (`Ctrl+V`)」在 1000 字长文下 HIS 不卡死、图片/文件非文本剪贴板不被覆盖、`Win+V` 历史不污染、自动还原原剪贴板文本及实时 `OK/丢帧` 计数，按 `Esc` 或手机急停立即释放不锁键；
 - [ ] **部署中途急停退场、2 分钟夜间息灯与双向剪贴板 V2 极端长文压测**：验证离线部署中途急停自动发 `Esc`/`Ctrl+C` 干净退出电脑接收器、PC 助手在线静置 2 分钟 RGB 自动息灯，以及 10 万字级（~288–384 KiB）长病历双向 V2 压缩互通与传输切窗防误贴（`OK:PASTED_MANUAL`）。

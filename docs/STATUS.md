@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-25  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前主干分支：**`main`**（Tag **`v4.18.0`**，Commits `a75110f` + `74d35ff`；**USB↔BLE 真流水线边收边发传图提速 + 收件箱卡片重构与图文通选批量删除 + 工作台清爽化 + 临床 AI 提示词/质控全面升级**；需重刷 `v4.18.0` 双向固件以开启 USB↔BLE 流式流水线提速）  
+> 当前主干分支：**`main`**（Tag **`v4.18.1`**，Commit `86028ef`；修正首次病程「鉴别诊断」为按医生输入的每个目标疾病分大项分别列出 5–7 个核心鉴别疾病，API `maxTokens` 扩至 `2400`，附 v4→v5 无损迁移；固件与 PC 脚本功能与 `v4.18.0` 100% 一致，两块已刷 `v4.18.0` 开发板免重刷）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建（**USB↔BLE 流水线传图提速 + 收件箱批量删除 + 心内科/国家病历规范 AI 提示词升级 `v4.18.0` / `versionCode 40078`**，核心代码 Commits `a75110f` + `74d35ff`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK v2 固定签名证书核验）：
-> - Airkey 双向临床版 APK + **14 组（96 项）** JVM 单元测试（密钥完全隔离）+ **并行 `lint-lite` 零错误门禁** + APK 全资产打包门禁 + R8 `mapping.txt` 归档 + **固定 Release Keystore 正式签名**（`com.airkey.app` **v4.18.0 / versionCode 40078**）：Actions Run `51787589305`（`build-lite-apk` **2m25s** + 并行 `lint-lite` **3m25s**，产出单 DEX 固定签名 APK 7,170,953 B，可直接免卸载覆盖固定签名 `v4.15.3`–`v4.17.1` 升级）
-> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `a75110f`）：Actions Run `51787193406`（**一次全绿**：`host-unit-tests` **6s** + `keyboard_only` **1m05s** / `bidirectional_hid` **1m16s**；新增 `0xCA START` 预置 `'C','R'` CRC 的 USB↔BLE 真流水线边收边发并移除 Notify 1ms 固定延时，建议刷入开发板以启用满速传图流水线）
-> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘校验（Commit `a75110f`）：Actions Run `51787193515`（Ubuntu **5s** + Windows PowerShell 5.1 **19s**，**19 秒一次全绿**；`verify-macos-native` 按新规则跳过并已于本机 macOS 实跑 `--macos-native` 全部通过）
+> 最近一次云端构建（**首程鉴别按目标疾病分大项分别展开 5–7 项 `v4.18.1` / `versionCode 40079`**，核心代码 Commit `86028ef`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK v2 固定签名证书核验）：
+> - Airkey 双向临床版 APK + **14 组（97 项）** JVM 单元测试（密钥完全隔离）+ **并行 `lint-lite` 零错误门禁** + APK 全资产打包门禁 + R8 `mapping.txt` 归档 + **固定 Release Keystore 正式签名**（`com.airkey.app` **v4.18.1 / versionCode 40079**）：Actions Run `51792427948`（**一次全绿**：`build-lite-apk` **2m02s** + 并行 `lint-lite` **2m38s**，产出单 DEX 固定签名 APK 7,187,697 B，可直接免卸载覆盖固定签名 `v4.15.3`–`v4.18.0` 升级）
+> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `86028ef`）：Actions Run `51792427992`（**一次全绿**；功能与 `v4.18.0` 100% 一致，已刷 `v4.18.0` 双板免重刷）
+> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘校验（Commit `86028ef`）：Actions Run `51792427969`（**一次全绿**；`verify-macos-native` 按新规则跳过并已于本机 macOS 实跑 `--macos-native` 全过）
 
 ---
 
@@ -183,7 +183,7 @@
       - **临床 AI 提示词与质控提醒全面升级（`ai_prompts.json`、`AiPolishStore.kt`、`AiPromptBuilder.kt`、`AiResultParser.kt`、`AiPolishClient.kt`、`ExternalAiRelay.kt`、`ClinicalQualityGuard.kt`、`clinical_templates.json`、`InboxImageSheets.kt`，API 直连与手机 AI 接力共用 + v3→v4 无损自动迁移）**：
         - **HIS 增量阳性模式**：入院「既往史 / 个人史 / 婚育史 / 家族史 / 体格检查」在入院大框拆解与单块润色中改为仅提炼阳性/异常/需修改项（不再向 AI 灌入常规否认长模板，无阳性直接输出 `""`，绝不把成段“否认……”塞进 HIS 预设模板）；**现病史末尾「一般情况」** 与 **首次病程「病例特点」2–3 行查体概括** 仍保持自动补全；
         - **初步诊断纯编号清单**：入院与首程初步诊断仅输出编号诊断清单，`AiResultParser.cleanPrelimDxOutput()` 自动剥离 AI 多余生成的 `初步诊断：` / 空 `入院诊断：` 行；
-        - **鉴别诊断 6A 深度展开**：解除首程鉴别 `3–5种 / 200–280字 / maxTokens=650` 死限（`maxTokens` 扩至 `1800`），严格 100% 逐一覆盖医生输入的每一个拟鉴别疾病（未填则选 5–7 种核心疾病）并逐病写透支持/不支持与下一步排查，查房延续主治/主任三级递进；
+        - **鉴别诊断按目标疾病分大项分别展开（`v4.18.1`，Commit `86028ef`）**：明确医生在首程鉴别框中填写的是「待分别做鉴别诊断的目标疾病」（例如输入 `扩张型心肌病、慢性心功能不全`），无论 API 直连还是转发手机外部 AI，均按每个目标疾病分大项分别列出 **5–7 个**最需要与之鉴别的其他疾病（留空则按【初步诊断】主要疾病分别展开），每条写透支持/不支持与下一步排查且危重病严禁凭单一阴性排除；API `maxTokens` 扩至 `2400`，`AiPolishStore` 新增 v4→v5 无损迁移，新增单测使 Android 总单测增至 **14 组 97 项**并递增至 **`v4.18.1`（`versionCode 40079`）**；
         - **融合心血管内科住院病历与国家《病历书写基本规范》高频红线**（脱敏、无机构名）：融入房颤心率/脉率分测与脉搏短绌、杂音禁把超声结论当听诊、SpO₂ 注明吸氧、危重致命疾病（主动脉夹层/肺栓塞/恶性心律失常等）严禁仅凭单一阴性症状下排除定论、入院后结果禁倒写院前、医患沟通必含患方提问答复四要素及拒查项全要素、识图化验预设规范化（模糊标 `【模糊待核】`）；新增 5 组临床 AI 回归单测（Android 总单测增至 **14 组 96 项**）并递增至 **`v4.18.0`（`versionCode 40078`）**。
 
 ---
@@ -195,10 +195,10 @@
     - `2026-12-25 晚`：两块标准版 Waveshare ESP32-S3-Zero（**`Airkey-B156`**、**`Airkey-C07E`**，4MB Flash / 2MB Quad PSRAM，revision `v0.2`）均已通过 `./scripts/flash_zero.sh` 完成最新 **`Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`**（829,920 B，SHA-256 `743d5365...c5c226b`，含 USB↔BLE 真流水线边收边发 + 零延时 BLE 5.0 2M PHY Notify）实机烧录（4.1s / 4.0s）与 `verify_flash` 全量回读校验通过（`-- verify OK (digest matched)`）；此前 `Airkey-B156` 亦完成 `v4.17.1` Windows 真机实测确认 `150 KB` 截图传至手机已由早期 20–30s 降至约 `2s`；`v4.18.0` 双板拔插启动后的流式提速、收件箱批量删除与新版临床 AI 端到端联调待实测；
     - 两块 Waveshare ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）此前均已完成 `v4.15.0` 双向固件烧录、`verify_flash` 回读校验通过、macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012)`、单源脚本免权限实机 Raw HID `PING` 握手通过（`FW_V2=True`、`128 KiB PSRAM`），且 **macOS 端实机测试通过**；
     - 旧 Windows 10 实机复测 **`v4.15.1` APK（`Airkey-Bidirectional-v4.15.1.apk`）**：空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` 一次成功（输出 `[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 通过），落盘后的双向剪贴板脚本实机可用；
-  - **GitHub Actions 最新构建（`v4.18.0`，主干 `main` Tag `v4.18.0`，核心代码 Commits `a75110f` + `74d35ff`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
-    - **Build Airkey Android APK**（固定 Release Keystore 正式签名，Run `51787589305`）：**全绿（`build-lite-apk` 2m25s + 并行 `lint-lite` 3m25s）**——4 项 `--check` 门禁 + 密钥隔离的 **14 组 96 项** JVM 单测 + `lint-lite` 零错误 + APK 全资产门禁（5 份 JSON + 4 份 291 行 Deploy-V3 资产 + 2 份宠物精灵图）+ R8 `mapping.txt` 归档全过，产出 `Airkey-Bidirectional-v4.18.0.apk`（`versionCode 40078`，6.8 MB / 7,170,953 B，单 `classes.dex`，SHA-256 `cd9154367ee754af0a8b59ea6c468d7d6bcf0c5c0b2ed0f88a74babf98310895`，APK v2 签名区块实测核验与固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖 `v4.15.3`–`v4.17.1` 升级）；
-    - **Build ESP32-S3-Zero Firmware**（Run `51787193406`）：**一次全绿（`host-unit-tests` 6s + `keyboard_only` 1m05s / `bidirectional_hid` 1m16s）**，产出 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `743d5365c7dbb7ecdc8c2efc6d7a94fda4976452adf7d0128409c1e16c5c226b`，含 USB↔BLE 真流水线边收边发 + 零延时 Notify + BLE 5.0 2M PHY + 251B DLE，建议刷入开发板开启满速流式传图）与 `Airkey-FW-v4.18.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `2534096a219c7894dac762bc9488be34f3349c4f2137540b5579d7a847282f85`）；
-    - **Verify PC Scripts**（Run `51787193515`）：**19 秒一次全绿**——Ubuntu 跨平台 **5s** + Windows PowerShell 5.1 **19s**（含 `H.Wr` 复用写器、流式 START CRC、200ms 防抖、单卷优先 `EncImg`、`IsPureSnip` / `ImgSig` 与 `Win+Shift+S` 四层读取回归）；`verify-macos-native` 按新规则跳过并已在本机 macOS 实跑 `--macos-native` 全部通过。
+  - **GitHub Actions 最新构建（`v4.18.1`，主干 `main` Tag `v4.18.1`，核心代码 Commit `86028ef`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
+    - **Build Airkey Android APK**（固定 Release Keystore 正式签名，Run `51792427948`）：**一次全绿（`build-lite-apk` 2m02s + 并行 `lint-lite` 2m38s）**——4 项 `--check` 门禁 + 密钥隔离的 **14 组 97 项** JVM 单测 + `lint-lite` 零错误 + APK 全资产门禁 + R8 `mapping.txt` 归档全过，产出 `Airkey-Bidirectional-v4.18.1.apk`（`versionCode 40079`，6.9 MB / 7,187,697 B，单 `classes.dex`，SHA-256 `a12470f80e065ca20e6e127fe8e20a25d9b16d59143b6342d76cf0decd4a0c53`，APK v2 签名区块实测核验与固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖 `v4.15.3`–`v4.18.0` 升级）；
+    - **Build ESP32-S3-Zero Firmware**（Run `51792427992`）：**一次全绿**，产出 `Airkey-FW-v4.18.1-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `4d00e53a33ead3f97146207b6a2ceb742908fd6e929882136ca7811a2db6affb`，功能与已刷入双板的 `v4.18.0` 100% 一致，免重刷）与 `Airkey-FW-v4.18.1-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `11a10ad97994df917f4d677cb50d6bd90a29283ec59c54a213cf3c47f2c792f8`）；
+    - **Verify PC Scripts**（Run `51792427969`）：**一次全绿**（Ubuntu + Windows PowerShell 5.1 全过；`verify-macos-native` 按新规则跳过并已在本机 macOS 实跑 `--macos-native` 全过）。
 - **实测问题排查与已知环境限制**：
   - **GitHub Actions macOS 托管机队列紧缺**：为避免 `macos-15` 排队阻塞整体 CI，`verify-tools.yml` 已调整为 push/PR 默认仅自动运行 Ubuntu 跨平台校验（含 Mac 脚本逻辑/Base44/LZMA，~7 秒）+ Windows PowerShell 5.1 校验（~19 秒）；macOS 原生 `ctypes`/`sips` 校验默认改为本机 Mac 执行 `python3 scripts/test_pc_scripts.py --macos-native`，云端 `verify-macos-native` 仅在手动 `workflow_dispatch` 勾选 `run_macos_native=true` 时按需触发。
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子 V3（开启右键「粘贴加速」后千字约 0.7 秒秒贴，或平滑逐字护 HIS）**。

@@ -50,7 +50,7 @@
 5. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「开启/关闭 `Auto Img`」「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.18.0 Clip-V2`）；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.18.1 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、`IsPureSnip` 防误发过滤、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
