@@ -492,10 +492,10 @@ class BoardBleManager(private val context: Context) {
             if (enabled) {
                 if (!currentGatt.setCharacteristicNotification(clip, true)) return false
                 val props = clip.properties
-                val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-                    BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-                } else {
+                val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
                     BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                } else {
+                    BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
                 }
                 enqueueGattOpLocked(
                     GattOp.WriteDesc(currentGatt, descriptor, cccdValue, SUB_STEP_CLIPBOARD_TOGGLE_ON)
@@ -1564,6 +1564,13 @@ class BoardBleManager(private val context: Context) {
                 Log.d(TAG, "Connected, requesting high priority + MTU")
                 synchronized(gattLock) { servicesDiscoveryStarted = false }
                 runCatching { callbackGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH) }
+                runCatching {
+                    callbackGatt.setPreferredPhy(
+                        BluetoothDevice.PHY_LE_2M_MASK,
+                        BluetoothDevice.PHY_LE_2M_MASK,
+                        BluetoothDevice.PHY_OPTION_NO_PREFERRED
+                    )
+                }
                 LogStore.append(LogChannel.PHONE_BOARD, LogLevel.OK, "BLE GATT 已连通，启用高速连接间隔并请求 MTU=517")
                 if (callbackGatt.requestMtu(517)) {
                     handler.removeCallbacks(mtuFallbackRunnable)
@@ -2052,10 +2059,10 @@ class BoardBleManager(private val context: Context) {
             return
         }
         val props = clip.properties
-        val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0) {
-            BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-        } else {
+        val cccdValue = if ((props and BluetoothGattCharacteristic.PROPERTY_NOTIFY) != 0) {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        } else {
+            BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
         }
         enqueueGattOpLocked(GattOp.WriteDesc(targetGatt, descriptor, cccdValue, SUB_STEP_CLIPBOARD))
     }

@@ -112,7 +112,7 @@ def test_mac_clipboard_logic(native: bool) -> None:
 
         big_jpg, bw, bh = ns["enc_img"](_mk_png(2400, 1200), ".png", ns["IMGP"] * ns["IMGMX"])
         assert big_jpg is not None and big_jpg[:2] == b"\xff\xd8" and big_jpg[-2:] == b"\xff\xd9"
-        assert max(bw, bh) == 2048 and min(bw, bh) == 1024 and len(big_jpg) <= ns["IMGP"] * ns["IMGMX"]
+        assert 1024 <= max(bw, bh) <= 1600 and bw == bh * 2 and len(big_jpg) <= ns["IMGP"] * ns["IMGMX"]
 
         out = subprocess.check_output([str(p), "--version"], text=True).strip()
         assert ns["VER"] in out and ns["PT"] in out, f"Unexpected --version: {out}"

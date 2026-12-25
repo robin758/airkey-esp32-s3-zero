@@ -885,10 +885,10 @@ static bool clip_ble_send_packet(uint16_t conn, uint32_t conn_gen, const uint8_t
     }
 
     if (use_ntf) {
-        for (int attempt = 0; attempt < 6; attempt++) {
+        for (int attempt = 0; attempt < 50; attempt++) {
             struct os_mbuf *om = ble_hs_mbuf_from_flat(pkt, len);
             if (!om) {
-                vTaskDelay(pdMS_TO_TICKS(20));
+                vTaskDelay(pdMS_TO_TICKS(4));
                 continue;
             }
             portENTER_CRITICAL(&s_state_spinlock);
@@ -900,14 +900,15 @@ static bool clip_ble_send_packet(uint16_t conn, uint32_t conn_gen, const uint8_t
             }
             int rc = ble_gatts_notify_custom(conn, s_clip_val_handle, om);
             if (rc == 0) {
-                vTaskDelay(pdMS_TO_TICKS(15));
+                /* 极速流式 Notify：解除旧版 15ms 固定限速，依赖 NimBLE ACL/mbuf 背压 + 1ms 轻量让权跑满 BLE 2M PHY */
+                vTaskDelay(pdMS_TO_TICKS(1));
                 portENTER_CRITICAL(&s_state_spinlock);
                 bool still_same = (s_conn_handle == conn && s_conn_gen == conn_gen);
                 portEXIT_CRITICAL(&s_state_spinlock);
                 return still_same;
             }
             if (rc == BLE_HS_ENOMEM || rc == BLE_HS_EBUSY) {
-                vTaskDelay(pdMS_TO_TICKS(25));
+                vTaskDelay(pdMS_TO_TICKS(4));
                 continue;
             }
             ESP_LOGW(TAG, "ble_gatts_notify_custom failed rc=%d", rc);
@@ -1010,6 +1011,11 @@ static void clip_tx_task(void *arg)
             if (ok) {
                 sent += (uint32_t)chunk_len;
             }
+        }
+
+        if (ok && ntf_en && !ind_en) {
+            /* 极速流式 Notify 尾包发送后留 4ms 排空控制队列，避免紧接下一分卷压满手机端回调 */
+            vTaskDelay(pdMS_TO_TICKS(4));
         }
 
         /* 必须先擦除敏感缓冲并切回 IDLE，再发 USB 响应，避免 PC 紧接连发误报 BLE_BUSY */

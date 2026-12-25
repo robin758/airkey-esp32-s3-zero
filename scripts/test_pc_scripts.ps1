@@ -101,7 +101,7 @@ try {
     try { $g.Clear([System.Drawing.Color]::White); $g.DrawRectangle([System.Drawing.Pens]::Black, 40, 40, 2320, 1120) } finally { $g.Dispose() }
     [int]$ow = 0; [int]$oh = 0
     $jpg = [AKC.H]::EncImg($bmp, [AKC.H]::IMGP * [AKC.H]::IMGMX, [ref]$ow, [ref]$oh)
-    if ($ow -ne 2048 -or $oh -ne 1024 -or $jpg.Length -lt 100 -or $jpg[0] -ne 0xFF -or $jpg[1] -ne 0xD8 -or $jpg[$jpg.Length - 2] -ne 0xFF -or $jpg[$jpg.Length - 1] -ne 0xD9) {
+    if ($ow -ne 1600 -or $oh -ne 800 -or $jpg.Length -lt 100 -or $jpg[0] -ne 0xFF -or $jpg[1] -ne 0xD8 -or $jpg[$jpg.Length - 2] -ne 0xFF -or $jpg[$jpg.Length - 1] -ne 0xD9) {
       throw "AKC EncImg failed (${ow}x${oh}, len=$($jpg.Length))"
     }
     $pcap = [Math]::Max(2048, [int][Math]::Ceiling($jpg.Length / 3.0))

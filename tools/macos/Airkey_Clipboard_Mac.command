@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.16.1","Clip-V2"
+VER,PT="4.17.0","Clip-V2"
 VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
 IMGH=b"\xffAKIMG\x01"
 _ISEQ=0
@@ -192,17 +192,21 @@ class Hid:
    if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
    return False,EM.get(fr[1],f"Err {fr[1]}")
   return False,"Fail"
+ def _caps(s):
+  s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
+  if pr:
+   fl=pr[3]
+   if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp"),False,False,V1M
+   fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
+  return True,bool(pr),fv2,pv2,cap
  def send(s,t,renew=False):
   if not t:return False,"Empty"
   u=t.encode("utf-8")
   if len(u)>MP:return False,"Too large (>384KiB)"
   ext=False
   try:
-   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
-   if pr:
-    fl=pr[3]
-    if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
-    fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
+   ok0,pr,fv2,pv2,cap=s._caps()
+   if not ok0:return False,pr
    v2=fv2 and pv2
    if not v2 and len(u)>V1M:return False,("Ping timeout" if not pr else ("Upgrade FW" if not fv2 else "Upgrade App"))
    w=u;sf=0
@@ -224,12 +228,9 @@ class Hid:
   if not raw:return False,"Empty"
   ext=False
   try:
-   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
-   if pr:
-    fl=pr[3]
-    if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
-    fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
-   v2=fv2 and pv2;pcap=min(IMGP,cap-64) if v2 else (V1M-64)
+   ok0,pr,fv2,pv2,cap=s._caps()
+   if not ok0:return False,pr
+   pcap=min(IMGP,cap-64) if (fv2 and pv2 and pr) else (V1M-64)
    jpg,ow,oh=enc_img(raw,ext_name,pcap*IMGMX)
    if not jpg or len(jpg)>pcap*IMGMX:return False,"Image too large"
    parts=pack_img(jpg,ow,oh,pcap)
@@ -241,7 +242,7 @@ class Hid:
      try:s.hello(60)
      except:pass
     ok,err=s._send_wire(pk,0)
-    if not ok:return False,(f"Part {idx+1}/{len(parts)}: {err}" if len(parts)>1 else err)
+    if not ok:return False,(f"P{idx+1}/{len(parts)}:{err}" if len(parts)>1 else err)
    kb=(len(jpg)+512)//1024;pt=f" ({len(parts)}p)" if len(parts)>1 else ""
    return True,f"IMG {ow}x{oh} {kb}KB{pt}"
   finally:
@@ -295,13 +296,14 @@ def enc_img(raw,ext_name,max_bytes):
   open(src,"wb").write(raw);sw,sh=_sips_wh(src)
   if sw<=0 or sh<=0:return None,0,0
   best=None;bw=sw;bh=sh
-  for edge,q in((2048,86),(2048,78),(1600,75),(1440,68),(1280,60),(1024,52)):
+  for idx,(edge,q) in enumerate(((1600,78),(1600,70),(1440,68),(1280,62),(1024,54))):
    cmd=["/usr/bin/sips"]
    if max(sw,sh)>edge:cmd+=["-Z",str(edge)]
    cmd+=["-s","format","jpeg","-s","formatOptions",str(q),src,"-o",dst]
    sp.run(cmd,capture_output=True,check=True,timeout=15.0)
    jpg=open(dst,"rb").read();dw,dh=_sips_wh(dst);best,bw,bh=jpg,dw,dh
-   if len(jpg)<=max_bytes:return jpg,dw,dh
+   lim=min(max_bytes,245760 if idx<2 else (368640 if idx==2 else max_bytes))
+   if len(jpg)<=lim:return jpg,dw,dh
   return best,bw,bh
 def pack_img(jpg,w,h,part_cap):
  global _ISEQ

@@ -299,19 +299,49 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         ESP_LOGI(TAG, "BLE connect status=%d handle=%d", event->connect.status, event->connect.conn_handle);
         mark_activity();
         if (event->connect.status == 0) {
+            uint16_t ch = event->connect.conn_handle;
             portENTER_CRITICAL(&s_state_spinlock);
 #if ENABLE_BIDIRECTIONAL_HID
             s_conn_gen++;
             s_ind_in_flight = false;
 #endif
-            s_conn_handle = event->connect.conn_handle;
+            s_conn_handle = ch;
             portEXIT_CRITICAL(&s_state_spinlock);
             rb_set_line_start(true);
             s_num_lock_unknown_warned = false;
+#if ENABLE_BIDIRECTIONAL_HID
+            /* 双向模式主动协商 BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔（旧手机不支持会自动兼容忽略） */
+            (void)ble_gap_set_data_len(ch, 251u, 2120u);
+#ifdef BLE_GAP_LE_PHY_2M_MASK
+            (void)ble_gap_set_prefered_le_phy(ch, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
+                                              BLE_GAP_LE_PHY_CODED_ANY);
+#endif
+            struct ble_gap_upd_params upd = {
+                .itvl_min = 6u,
+                .itvl_max = 12u,
+                .latency = 0u,
+                .supervision_timeout = 400u,
+                .min_ce_len = 0u,
+                .max_ce_len = 0u,
+            };
+            (void)ble_gap_update_params(ch, &upd);
+#endif
         } else {
             start_advertising();
         }
         break;
+#if ENABLE_BIDIRECTIONAL_HID
+    case BLE_GAP_EVENT_MTU:
+        ESP_LOGI(TAG, "BLE MTU updated: handle=%u mtu=%u",
+                 (unsigned)event->mtu.conn_handle, (unsigned)event->mtu.value);
+        break;
+    case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE:
+        ESP_LOGI(TAG, "BLE PHY updated: status=%d tx=%u rx=%u",
+                 event->phy_updated.status,
+                 (unsigned)event->phy_updated.tx_phy,
+                 (unsigned)event->phy_updated.rx_phy);
+        break;
+#endif
     case BLE_GAP_EVENT_DISCONNECT:
         ble_handle_link_down_cleanup(false, event->disconnect.conn.conn_handle);
         mark_activity();
