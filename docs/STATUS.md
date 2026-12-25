@@ -2,12 +2,12 @@
 
 > 更新日期：2026-12-25  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前主干分支：**`main`**（Tag **`v4.15.2`**，已 fast-forward 合入 `fix/offline-speed-and-p0-v4.15.2` 全部改动；ESP32 固件功能/协议零改动，与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
+> 当前主干分支：**`main`**（Tag **`v4.15.3`**，已 fast-forward 合入 `fix/deploy-btn-and-gbk-guard-v4.15.3` 全部改动；ESP32 固件功能/协议零改动，与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建（**离线脚本 Win 7 档+确认弹窗 / Mac 9 档策略与全栈 8 项 P0 稳定性加固 `v4.15.2` / `versionCode 40072`**，核心代码 Commit `48c445d` + `fbf6b6f`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
-> - Airkey 双向临床版 APK + 13 组（87 项）JVM 单元测试（密钥完全隔离）+ **并行 `lint-lite` 零错误门禁** + APK 全资产打包门禁 + R8 `mapping.txt` 归档（`com.airkey.app` **v4.15.2 / versionCode 40072**，Commit `fbf6b6f`）：Actions Run `51737361619`（**全绿**：`build-lite-apk` **2m16s** + 并行 `lint-lite` **3m07s**，产出单 DEX APK 7,014,725 B 并验证 5 份 `airkey/*.json`、4 份 255 行 Deploy-V3 资产与 2 份宠物精灵图完整入包）
-> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `48c445d`）：Actions Run `51737057882`（**一次全绿**：`host-unit-tests` **4s** + `bidirectional_hid` 1m20s / `keyboard_only` 1m07s，仅版本号同步为 `4.15.2`，协议与功能零改动，已刷 `v4.15.0` 两块开发板免重刷）
-> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘三平台校验（Commit `48c445d`）：Actions Run `51737057851`（**三平台全绿**：Ubuntu **5s** + Windows PowerShell 5.1 **16s** 含零分配 Hook 回调与退出无死锁剪贴板助手编译实测 + `macos-15` 原生 ctypes **10s** 含 `IOHIDDeviceRegisterRemovalCallback` 校验）
+> 最近一次云端构建（**修复离线部署点击无反应 + 自动保底 Windows GBK 防乱码守护 + 剪贴板助手默认首选/钩子折叠兜底 `v4.15.3` / `versionCode 40073`**，核心代码 Commit `0cdc546` + `4362e1c`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
+> - Airkey 双向临床版 APK + 13 组（87 项）JVM 单元测试（密钥完全隔离）+ **并行 `lint-lite` 零错误门禁** + APK 全资产打包门禁 + R8 `mapping.txt` 归档（`com.airkey.app` **v4.15.3 / versionCode 40073**，Commit `4362e1c`）：Actions Run `51746757783`（**全绿**：`build-lite-apk` **2m31s** + 并行 `lint-lite` **3m17s**，产出单 DEX APK 7,047,649 B 并验证 5 份 `airkey/*.json`、4 份 255 行 Deploy-V3 资产与 2 份宠物精灵图完整入包）
+> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `0cdc546`）：Actions Run `51745858549`（**一次全绿**：`host-unit-tests` **6s** + `bidirectional_hid` 1m03s / `keyboard_only` 1m11s，仅版本号同步为 `4.15.3`，协议与功能零改动，已刷 `v4.15.0` 两块开发板免重刷）
+> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘三平台校验（Commit `0cdc546`）：Actions Run `51745858534`（**三平台全绿**：Ubuntu **7s** + Windows PowerShell 5.1 **19s** + `macos-15` 原生 ctypes **7s**）
 
 ---
 
@@ -152,6 +152,11 @@
       - **Android 传输、编辑器、模板与剪贴板高危加固**：修复急停双发 `STOP` 叠加固件合并或丢包致 `pendingStopAckCount` 永久锁死（`BleStopAckTracker` 合并计数 + `1500ms` 自愈窗，所有取消入口先 `stopOutput` 后 `cancel`）、`BoardBleManager.configScope` 切 `Dispatchers.Default` + `CoroutineStart.LAZY` 根除僵尸 `configSyncJob` 并补齐 `BoardLink.invalidateConfigSync()`、瞬发粘贴提前 `ERR:*` 彻底清场；`LiteWorkspaceViewModel` 以精准目标 `BlockExternalSyncEvent` 替代全局 `Long` 消除 `StateFlow` 帧差与跨块回滚，并为分块编辑器/入院采集框接入 `ON_PAUSE` 与 `onPause()` 强制草稿刷盘 + `PcClipboardStore`/`ClinicalTemplateStore` `500ms` 退后台刷盘；`ClinicalTemplateStore` 导入强制四层同级 ID 去重防 Compose 闪退且 v1 专病备份不再凭空注入 `dept_general`；`PcClipboardStore.onBlePacket` 在持锁内递增 `historyWriteGen` 根除清空后重启复活；
       - **4 份 PC 单源脚本与 CI 供应链加固**：`Airkey_Hook_Mac.command` 先读键码保护 `F19/F20/fm.rx/sw` 杜绝碰触 `Cmd` 触发 `Cmd+Q/W`；`Airkey_Hook_Win.bat` 回调改零分配 `Marshal.ReadInt32/ReadIntPtr` 且移除回调内 `Drop()/BeginInvoke`（交后台线程处理）并限频托盘更新防 300ms 静默摘钩；`Airkey_Clipboard_Mac.command` 修正 `Hid.close()` 释放顺序、注册 `IOHIDDeviceRegisterRemovalCallback` 秒级感知拔线、改用 `ct.string_at` 并缩回大包后 12s 租约；`Airkey_Clipboard_Win.bat` 增 `H.StopReq` 可取消大包传输、`Monitor.TryEnter` 防退出死锁与大包后自动缩回 12s 租约，两份 `.bat` 均改 `setlocal DisableDelayedExpansion` 且互斥锁前置；`build-android.yml` 彻底隔离单测与签名密钥、拦截部分密钥缺失防静默降级、补全 APK 全资产校验并归档 R8 `mapping.txt`（`proguard-rules.pro` 保留 `SourceFile,LineNumberTable`）；Android 单测扩至 **13 组 87 项**并递增至 **`v4.15.2`（`versionCode 40072`）**。
 
+    - **离线部署按键失灵修复 + 自动保底 Windows GBK 防乱码守护 + 剪贴板默认首选/钩子折叠兜底（Commits `0cdc546` + `4362e1c` / `v4.15.3`，免重刷固件）**：
+      - **彻底修复部分安卓机型离线部署点「3秒后开始输出」无反应**：重构 `PcSetupWizardSheet.SingleScriptDeployView` 为「固定顶栏 + 独立滚动说明区 + 固定底部安全操作栏（`navigationBarsPadding()` + 原生 `Button`/`FilledTonalButton`）」避开全面屏手势区与滑动拖拽冲突；移除叠在 `ModalBottomSheet` 上的第二系统弹窗 `OrionConfirmDialog`，改为底部栏内嵌 Windows 7 档确认卡并配 `BackHandler`；`OutputSessionController.launchOfflineScriptDeploy()` 新增 `onBlocked` 回调并自动先清残留 `gbkProbeActive`，全部 7 处前置拦截统一在页内亮红条并附一键「去连接设备 / 改选翻译钩子 / 停止旧任务」，同时开始倒计时时收起 AI 设置/日志/模板选择全屏遮挡页；
+      - **自动保底切回 Windows GBK + 3 层防乱码守护**：取消 Windows 永久记忆 `MODE_HOOK` 偏好，识别 Windows 或检测到 Windows 双向剪贴板助手在线时一律自动保底回 `Windows · GBK`；Mac 双向剪贴板助手在线时跳过强切兜底钩子；主界面 `TopDualLinkBar` 实时区分绿色 `瞬发·X档` / `GBK·X档` / 橙色警告 `兜底钩子·X档`；在 `LiteKeyboardActivity.startOutputWithText()` 加入会话级发送前拦截（`PendingHookFallbackSend`），无助手且处于兜底钩子模式首次发送前弹窗拦住（Win/未知系统提供一键「切回 GBK 并发送」，Mac 提供「部署剪贴板助手」，真用钩子可点「已开钩子，继续」且本次连接内免重复打扰）；
+      - **确立双向剪贴板助手为默认首选、将翻译钩子收为兜底防误装**：Win/Mac 适配向导首屏仅主推双向剪贴板助手，翻译钩子默认折叠进 `HookFallbackDisclosureBar`（仅手机直连蓝牙或单向固件自动展开）；设置页堵掉直达钩子部署的旧入口改入统一向导；在支持双向固件的设备上点进钩子部署页时顶部亮防误装提醒与一键「改用推荐的双向剪贴板助手 →」；全部 4 份脚本列表拆分为「官方默认推荐」与「兜底备用」两组，速切面板与设置页统一明确标注「Windows · GBK（默认免脚本）」与「兜底 · 钩子翻译（需手动开钩子脚本）」；递增至 **`v4.15.3`（`versionCode 40073`）**。
+
 ---
 
 ## 3. 当前验证状态（严禁虚报）
@@ -160,10 +165,10 @@
   - **已实机验证（2026-12-22 晚 ~ 12-23 晨）**：
     - 两块 Waveshare ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）均已完成 `v4.15.0` 双向固件烧录、`verify_flash` 回读校验通过、macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012)`、单源脚本免权限实机 Raw HID `PING` 握手通过（`FW_V2=True`、`128 KiB PSRAM`），且 **macOS 端实机测试通过**；
     - 旧 Windows 10 实机复测 **`v4.15.1` APK（`Airkey-Bidirectional-v4.15.1.apk`）**：空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` 一次成功（输出 `[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 通过），落盘后的双向剪贴板脚本实机可用；
-  - **GitHub Actions 最新构建（`v4.15.2`，已合入 `main` 并打 Tag `v4.15.2`，核心代码 Commit `48c445d` + `fbf6b6f`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
-    - **Build Airkey Android APK**（Run `51737361619`）：**全绿（`build-lite-apk` 2m16s + 并行 `lint-lite` 3m07s）**——4 项 `--check` 门禁 + 密钥隔离的 13 组 87 项 JVM 单测 + `lint-lite` 零错误 + APK 全资产门禁（5 份 JSON + 4 份 255 行 Deploy-V3 资产 + 2 份宠物精灵图）+ R8 `mapping.txt` 归档全过，产出 `Airkey-Bidirectional-v4.15.2.apk`（`versionCode 40072`，6.7 MB / 7,014,725 B，单 `classes.dex`，SHA-256 `6ad10e9398b42ea0607be4ef150e2c21b7cc9798ad9078f1a0bd8781f31ea1ef`）；
-    - **Build ESP32-S3-Zero Firmware**（Run `51737057882`）：**一次全绿（`host-unit-tests` 4s + `bidirectional_hid` 1m20s / `keyboard_only` 1m07s）**，产出 `Airkey-FW-v4.15.2-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `c1a92434528452d5be5f6d9cd3723d6fa988327134596dd07802b4bacc9fcb0e`）与 `Airkey-FW-v4.15.2-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `4d1ed21e04e585d239faa2182e0d54cafe525fc6c076d30c74d02dfb0d530995`）（固件逻辑与 `v4.15.0` 完全一致，仅同步版本号，已刷两块开发板免重刷）；
-    - **Verify PC Scripts**（Run `51737057851`）：**三平台全绿**——`verify-cross-platform`（Ubuntu，5s）+ `verify-windows-bat`（Windows PowerShell 5.1，16s，编译并实测加固后的剪贴板/零分配钩子与空 `cmd` 落盘）+ `verify-macos-native`（`macos-15`，10s，原生 ctypes 含 `IOHIDDeviceRegisterRemovalCallback` 与 `bash`/`zsh` CapsLock 校验）。
+  - **GitHub Actions 最新构建（`v4.15.3`，已合入 `main` 并打 Tag `v4.15.3`，核心代码 Commit `0cdc546` + `4362e1c`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
+    - **Build Airkey Android APK**（Run `51746757783`）：**全绿（`build-lite-apk` 2m31s + 并行 `lint-lite` 3m17s）**——4 项 `--check` 门禁 + 密钥隔离的 13 组 87 项 JVM 单测 + `lint-lite` 零错误 + APK 全资产门禁（5 份 JSON + 4 份 255 行 Deploy-V3 资产 + 2 份宠物精灵图）+ R8 `mapping.txt` 归档全过，产出 `Airkey-Bidirectional-v4.15.3.apk`（`versionCode 40073`，6.7 MB / 7,047,649 B，单 `classes.dex`，SHA-256 `b0fc2a8d1367e33e8ed29727994d748520cdad78ab15ffb5b3ab975ebe722020`）；
+    - **Build ESP32-S3-Zero Firmware**（Run `51745858549`）：**一次全绿（`host-unit-tests` 6s + `bidirectional_hid` 1m03s / `keyboard_only` 1m11s）**，产出 `Airkey-FW-v4.15.3-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `0b45977381ff71a5e031f43bb3812698afc586f8687a1fdcd426a3807c687731`）与 `Airkey-FW-v4.15.3-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `085e8f48110cf710f55cd93367fa668ff43df025bb3cd7b26ba6181072c4f91e`）（固件逻辑与 `v4.15.0` 完全一致，仅同步版本号，已刷两块开发板免重刷）；
+    - **Verify PC Scripts**（Run `51745858534`）：**三平台全绿**——`verify-cross-platform`（Ubuntu，7s）+ `verify-windows-bat`（Windows PowerShell 5.1，19s）+ `verify-macos-native`（`macos-15`，7s）。
 - **实测问题排查与已知环境限制**：
   - **GitHub Actions `macos-latest` 队列拥堵**：2026 年底 `macos-latest` 已切至 `macos-26`，高峰期易出现托管机掉线重排（8–12 分钟无响应）；已将 `verify-macos-native` 显式固化为稳定池 `macos-15`（实测 9 秒秒过）并排除 `!tools/**/*.md` 纯文档触发。
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子 V3（开启右键「粘贴加速」后千字约 0.7 秒秒贴，或平滑逐字护 HIS）**。

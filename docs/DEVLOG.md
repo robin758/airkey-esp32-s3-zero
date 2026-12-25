@@ -5,6 +5,33 @@
 
 ---
 
+## 2026-12-25（续）｜离线部署按键失灵根治、自动保底 Windows GBK 防乱码守护与剪贴板默认首选（Commits `0cdc546` + `4362e1c` / `v4.15.3`）
+
+- **背景与真机反馈**：
+  1. 部分安卓机型在离线脚本部署页点击「3秒后开始输出」时界面完全无反应、电脑也不开始输出，仿佛按键失灵；
+  2. 未安装任何脚本或电脑端脚本关闭后，若 App 仍停留在「钩子翻译」模式，发字会直接打出大量乱码（因钩子 V3 走纯单向 HID 键盘，物理上无法探测电脑钩子脚本是否开启，且旧逻辑会永久记住 Windows 的钩子偏好或在连过 Mac 后强切钩子）；
+  3. 日常体验上双向剪贴板助手更稳更快且有在线心跳，纯键盘翻译钩子应明确收为兜底方案，防止用户误装。
+- **核心实现变更（纯 Android 端改造，ESP32 固件功能/协议零改动，免重刷已刷机开发板）**：
+  1. **根治「3秒后开始输出」无反应（`PcSetupWizardSheet.kt`、`OutputSessionController.kt`、`LiteWorkspaceDialogs.kt`、`LiteKeyboardActivity.kt`）**：
+     - 将 `SingleScriptDeployView` 重构为「固定顶栏 + 独立滚动中间步骤区 + 固定底部安全操作栏（`navigationBarsPadding()` + 原生 `Button`/`FilledTonalButton`）」，彻底避开全面屏手势区及 `ModalBottomSheet` 滚动/拖拽手势吞点击；
+     - 取消叠在 `ModalBottomSheet` 之上的第二系统确认窗 `OrionConfirmDialog`（杜绝部分国产 ROM 双弹窗 Z 轴遮挡），改为在固定底栏内联展开 Windows 7 档传输确认卡并配 `BackHandler`；
+     - `launchOfflineScriptDeploy()` 新增 `onBlocked` 回调并自动先行清理残留 `gbkProbeActive`；7 处前置拦截全部在按钮上方亮红条写明原因并附一键「去连接设备 / 改选翻译钩子 / 停止旧任务」，顶部同步显示实时连接/USB 就绪条；启动倒计时时一并收起 AI 设置、日志与模板选择全屏遮挡页。
+  2. **自动保底切回 Windows GBK + 3 层防乱码守护（`LiteKeyboardActivity.kt`、`LiteWorkspaceViewModel.kt`、`LiteWorkspaceDialogs.kt`、`ExpressiveComponents.kt`）**：
+     - **自动保底 GBK**：取消将 Windows 永久记忆为 `MODE_HOOK` 的旧逻辑，识别 Windows 或检测到 Windows 双向剪贴板助手在线时均自动把底层备用编码稳回 `Windows · GBK`（关掉助手或换插裸机无缝退回 GBK 不乱码）；连 Mac 时若双向剪贴板助手已在线则跳过强切兜底钩子；
+     - **发送前防乱码拦一道**：新增 `PendingHookFallbackSend` 与会话级 `hookFallbackConfirmedThisSession`（断连/USB 拔出/切回 GBK 自动重置），当无剪贴板助手在线且底层仍停留在兜底钩子模式时，首次发送前弹窗拦截（不输出任何乱码）：Windows/未知系统提供一键「切回 GBK 并发送」，Mac 提供「部署剪贴板助手」，确认在用钩子可点「已开钩子，继续」且本次会话不再打扰；
+     - **顶部模式胶囊醒目区分**：`TopDualLinkBar` 接入 `pcPasteActive`，剪贴板助手在线显示绿色 `瞬发·X档`，普通裸机显示 `GBK·X档`，无助手且处于钩子模式时亮橙色警告图标 + `兜底钩子·X档`。
+  3. **默认主推双向剪贴板助手、将钩子收为兜底防误装（`PcSetupWizardSheet.kt`、`SettingsTabScreen.kt`、`ExpressiveSheets.kt`）**：
+     - Win/Mac 适配向导首屏只主推 1 张大卡「双向剪贴板助手」，纯键盘翻译钩子默认收进底部折叠条 `HookFallbackDisclosureBar`（仅手机直连蓝牙或旧单向固件不可用剪贴板助手时自动展开）；
+     - 堵掉设置页直达钩子部署页的旧快捷入口，统一改入电脑适配向导；在支持双向剪贴板助手的设备上点进钩子部署页时，顶部亮出防误装提醒并附一键「改用推荐的双向剪贴板助手 →」；
+     - 「全部 4 份脚本」拆分为「官方默认推荐 · 双向剪贴板助手」与「兜底备用 · 纯键盘翻译钩子」两组；速切抽屉与设置页模式名统一为 `Windows · GBK（默认免脚本）` 与 `兜底 · 钩子翻译（需手动开钩子脚本）`。
+- **CI 踩坑与验证结果（三路全绿，待真机实测复验）**：
+  - 首推 Commit `0cdc546` 时 Kotlin 编译与 `lint-lite`（2m27s）均一次通过，但 `AiSplitAndDevlogTest` 拦截了 `devlog_digests.json` 中两条同日 `2026-12-25` 摘要（单测强制要求日期严格递减）；合并为单条 `2026-12-25` 摘要（Commit `4362e1c`）后重新触发 Android CI 全绿：
+  - `Build Airkey Android APK`（Commit `4362e1c`，Run `51746757783`）：**全绿**（`build-lite-apk` **2m31s** + 并行 `lint-lite` **3m17s**，13 组 87 项单测 + APK 全资产门禁 + R8 mapping 归档全过），产出 `Airkey-Bidirectional-v4.15.3.apk`（`versionCode 40073`，7,047,649 B，单 `classes.dex`，SHA-256 `b0fc2a8d1367e33e8ed29727994d748520cdad78ab15ffb5b3ab975ebe722020`）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `0cdc546`，Run `51745858549`）：**一次全绿**（`host-unit-tests` **6s** + `bidirectional_hid` 1m03s / `keyboard_only` 1m11s，仅同步版本号 `4.15.3`，免重刷开发板），产出 `Airkey-FW-v4.15.3-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `0b45977381ff71a5e031f43bb3812698afc586f8687a1fdcd426a3807c687731`）与 `Airkey-FW-v4.15.3-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `085e8f48110cf710f55cd93367fa668ff43df025bb3cd7b26ba6181072c4f91e`）；
+  - `Verify PC Scripts`（Commit `0cdc546`，Run `51745858534`）：**三平台全绿**（Ubuntu **7s** + Windows PowerShell 5.1 **19s** + `macos-15` **7s**）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25｜离线脚本智能降档提示（Win 7 档 / Mac 9 档）与全栈审阅 P0 闭环加固（Commits `48c445d` + `fbf6b6f` / `v4.15.2`）
 
 - **背景与目标**：

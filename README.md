@@ -51,8 +51,8 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 ## 云端编译与烧录（无需本地装 ESP-IDF / Android SDK）
 
 1. 在 GitHub 仓库的 **Actions** 中下载最新构建产物：
-   - **Build ESP32-S3-Zero Firmware**：按 `version.json` 动态产出 `Airkey-FW-v<version>-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `Airkey-FW-v<version>-zero_4mb-bidirectional_hid-merged.bin`（双向版，当前 `v4.15.2`；C99 ASan/UBSan 门禁保护，命中 ESP-IDF `ccache` 后单次编译打包仅约 15–18 秒）；
-   - **Build Airkey Android APK**：按 `version.json` 动态产出 `Airkey-Bidirectional-v<version>.apk`（当前 `v4.15.2` / `versionCode 40072`，包名 `com.airkey.app`；内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库/AppCompat/MDC，单测与签名密钥隔离 + 并行 `lint-lite` 门禁，覆盖 **13 组 87 项 JVM 单测**、APK 全资产打包门禁与 R8 `mapping.txt` 归档；包含 **Deploy-V3 零 Shift Base44 + LZMA9/Deflate9 离线部署（255 行，Mac 自动 9 档 ~10–14 秒 / Win 空白 `cmd` 零回显自动 7 档稳健落盘约 1.5–2 分钟，点开始先弹确认提示且失败可手动调至 5 档重试，支持急停自动 `Esc` 干净退出，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）**、**纯键盘全链路 V3 物理满速（日常默认 10 档 + 滚键开，GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒、钩子 V3 双键和弦+压缩千字 ~0.7 秒）**、**双向剪贴板 V2（384 KiB 明文上限 / 约 13 万汉字、BLE MTU=517、切窗防误贴保护）**、极简/临床双工作台、**DeepSeek API 直连 / 手机 AI App 一键接力双模式**、底部悬浮药丸像素宠物、Orion Material 3 Expressive 6 套双色主题与全套临床文书模板，同时兼容单向与双向固件）。
+   - **Build ESP32-S3-Zero Firmware**：按 `version.json` 动态产出 `Airkey-FW-v<version>-zero_4mb-keyboard_only-merged.bin`（纯单向）与 `Airkey-FW-v<version>-zero_4mb-bidirectional_hid-merged.bin`（双向版，当前 `v4.15.3`；C99 ASan/UBSan 门禁保护，命中 ESP-IDF `ccache` 后单次编译打包仅约 15–18 秒）；
+   - **Build Airkey Android APK**：按 `version.json` 动态产出 `Airkey-Bidirectional-v<version>.apk`（当前 `v4.15.3` / `versionCode 40073`，包名 `com.airkey.app`；内联 70 枚官方 Material Rounded 矢量图标移除 35 MB 图标库/AppCompat/MDC，单测与签名密钥隔离 + 并行 `lint-lite` 门禁，覆盖 **13 组 87 项 JVM 单测**、APK 全资产打包门禁与 R8 `mapping.txt` 归档；包含 **Deploy-V3 零 Shift Base44 + LZMA9/Deflate9 离线部署（固定底栏防手势冲突 + 页内嵌确认卡与前置诊断条，255 行，Mac 自动 9 档 ~10–14 秒 / Win 空白 `cmd` 零回显自动 7 档稳健落盘约 1.5–2 分钟，失败可手动调至 5 档重试，支持急停自动 `Esc` 干净退出，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）**、**自动保底 Windows GBK 与兜底钩子发送前防乱码守护**、**纯键盘全链路 V3 物理满速（日常默认 10 档 + 滚键开，GBK ~92 纯汉字/秒、数字小键盘直出混排 120+ 字/秒、钩子 V3 双键和弦+压缩千字 ~0.7 秒）**、**双向剪贴板 V2（官方默认首选，384 KiB 明文上限 / 约 13 万汉字、BLE MTU=517、切窗防误贴保护）**、极简/临床双工作台、**DeepSeek API 直连 / 手机 AI App 一键接力双模式**、底部悬浮药丸像素宠物、Orion Material 3 Expressive 6 套双色主题与全套临床文书模板，同时兼容单向与双向固件）。
 2. 将 Waveshare ESP32-S3-Zero 进入下载模式：**按住 `BOOT` 键不放 → 点按一下 `RESET` 键 → 松开 `BOOT` 键**。
 3. 选择以下任一方式刷入合并固件（烧录地址均为 **`0x0`**）：
    - **浏览器免安装刷机**：用 Chrome / Edge 打开 [Espressif ESP Tool JS](https://espressif.github.io/esptool-js/)，连接开发板串口，地址填 `0x0`，选择对应 `*-merged.bin` 点击 Program。
@@ -66,13 +66,13 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
 | :--- | :--- | :--- | :--- | :--- |
 | **① 双向瞬发粘贴（首选）** | `bidirectional_hid` 固件 | 运行剪贴板助手：`Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command` | **无需关心编码**（助手在线自动走秒贴） | 约 0.2s 整段秒出，无视 GBK/UTF-8 与输入法；支持 `Ctrl+Alt+C` / `Control+Option+C` 回传剪贴板 |
 | **② Windows 默认 GBK 裸机（老 HIS）** | 任意固件 / 手机蓝牙直连 | **零脚本、免配置** | **`Windows · GBK（十进制）`** | 即插即用；默认 10 档满速 + 滚键开 + 数字小键盘直出（纯中文 ~92 字/秒、混排 120+ 字/秒），老 HIS 可调低档位 |
-| **③ Windows 开了 Beta UTF-8 或 HIS 屏蔽 Alt 码** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Win.bat`（V3 免管理员驻留托盘） | **`通用 · 钩子翻译`** | 纯键盘 **V3 双键 16×16 零序和弦 + Raw Deflate**（千字约 0.7 秒），**零快捷键误触**；右键可切「平滑逐字 / 粘贴加速 (`Ctrl+V`)」并查看 `OK/丢帧` |
-| **④ macOS 纯键盘（不开剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Mac.command`（V3 首次勾选终端「辅助功能」） | **`通用 · 钩子翻译`** | **无需切换「Unicode 十六进制输入法」**，保持日常简体拼音千字约 0.7 秒极速直出 |
+| **③ 兜底：Windows 开了 Beta UTF-8 或 HIS 屏蔽 Alt 码（且无法用剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Win.bat`（V3 免管理员驻留托盘） | **`兜底 · 钩子翻译`** | 纯键盘 **V3 双键 16×16 零序和弦 + Raw Deflate**（千字约 0.7 秒），**零快捷键误触**；右键可切「平滑逐字 / 粘贴加速 (`Ctrl+V`)」并查看 `OK/丢帧`（仅作剪贴板助手不可用时的兜底） |
+| **④ 兜底：macOS 纯键盘（无法开剪贴板助手）** | 任意固件（含 `keyboard_only`）/ 手机蓝牙直连 | 双击运行 `Airkey_Hook_Mac.command`（V3 首次勾选终端「辅助功能」） | **`兜底 · 钩子翻译`** | **无需切换「Unicode 十六进制输入法」**，保持日常简体拼音千字约 0.7 秒极速直出（Mac 日常首选仍推荐免权限双向剪贴板助手） |
 | **⑤ 无网 / 禁 U 盘电脑部署脚本** | ESP32-S3-Zero（任意固件）或手机直连蓝牙（仅翻译钩子） | 切英文输入法；**Win 开空白 `cmd` / Mac 开空白「终端」（全程 0 手敲命令）** | 设置 → **「离线部署电脑脚本」** | 内置 4 份 **Deploy-V3 零 Shift Base44（Mac LZMA9 / Win Deflate9，免疫 CapsLock）** 离线部署包：**Mac 自动 9 档 ~10–14 秒 / Win 空白 `cmd` 零回显自动 7 档稳健落盘约 1.5–2 分钟（点击开始先弹确认提示，若失败手动调至 5 档重试，每行打 `.` 同步且支持急停自动 `Esc` 干净退场；日常 GBK 仍维持 10 档）**，自动校验 SHA-256 落盘「下载」并弹窗定位，详情见 [tools/README.md](tools/README.md) |
 
 > **Windows 环境前提与三层降级规则**：
 > - **系统要求**：Windows 离线部署与脚本运行依赖系统自带的 **PowerShell 5.1 + .NET Framework 4.5+ / `csc.exe`**（Windows 10/11 均原生内置、免管理员权限）；**未升级 .NET 4.5+ 的 Win7 裸机、XP，或被医院杀毒/AppLocker 禁止运行 PowerShell/动态编译的电脑**无法运行脚本。
-> - **自动降级**：刷入 `bidirectional_hid` 固件后，电脑运行剪贴板助手即自动走 **① 双向瞬发粘贴**；若电脑未运行助手、拔插到受限/Win7 电脑或瞬发超时，App **默认自动无感降级为纯键盘硬件打字**（Windows 默认 **② `Windows · GBK` 免脚本直打**，零软件依赖；单次超 32 KiB 除外，防误触拦截不自动逐字敲）。需改用 **③ 翻译钩子 V3** 时，离线部署完成后会自动切换，插回无脚本电脑在底部快捷抽屉点回 `Windows · GBK` 即可。
+> - **自动降级与防乱码守护**：刷入 `bidirectional_hid` 固件后，电脑运行剪贴板助手即自动走 **① 双向瞬发粘贴**；若电脑未运行助手、拔插到受限/Win7 电脑或瞬发超时，App **默认自动保底切回 ② `Windows · GBK` 免脚本直打**（零软件依赖；单次超 32 KiB 除外，防误触拦截不自动逐字敲）。仅在剪贴板助手不可用时才需展开使用兜底方案 **③/④ 翻译钩子 V3**：未检测到剪贴板助手且停留在兜底钩子模式时，顶部胶囊亮橙色警告，首次发送前自动弹窗拦截并提供一键「切回 GBK 并发送」，彻底防止忘开脚本打出乱码。
 
 ## 临床 AI 双模式（API 直连 / 手机 AI App 一键接力）
 

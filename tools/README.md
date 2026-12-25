@@ -4,8 +4,8 @@
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
-| **双向剪贴板助手（首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）自动压缩双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键回传 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
-| **纯键盘翻译钩子 V3（跨平台极速抗 UTF-8）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 监听 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20` 无修饰键帧并直接注入 Unicode（千字约 0.7 秒）：**无视 Windows GBK/UTF-8、无需切 macOS 十六进制输入法、零快捷键误触、免受中文输入法干扰** | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
+| **双向剪贴板助手（官方默认首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）自动压缩双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键回传；自带在线心跳，关闭后 Windows 自动保底回 GBK 不乱码 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
+| **纯键盘翻译钩子 V3（兜底备用）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 仅作双向剪贴板助手不可用时的纯键盘兜底方案：监听 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20` 无修饰键帧并注入 Unicode（千字约 0.7 秒；电脑未开脚本会输出乱码） | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
 
 > **Windows 运行环境与三层兜底**：两份 Windows `.bat` 脚本及离线落盘均依赖 **Windows 10/11 原生内置的 PowerShell 5.1 + .NET Framework 4.5+ / `csc.exe`**（均免管理员权限）。若遇到**未升级的 Win7 裸机 / XP、医院杀毒拦截 PowerShell/动态编译，或 USB 外设管控屏蔽自定义 HID**：优先换用不依赖自定义 HID 的 `Airkey_Hook_Win.bat`；若完全无法运行脚本，直接不跑任何脚本，使用双向/单向固件默认自动降级的 **`Windows · GBK（十进制）`** 纯硬件键盘直打即可（老机在手机端调至 5–7 档）。
 
@@ -49,7 +49,7 @@
 4. 右键托盘图标可点击「发送当前剪贴板」「检测 ESP32 与手机状态」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.15.2 Clip-V2`）；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.15.3 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate 与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
@@ -79,7 +79,7 @@
 ### 1. Windows 10 / 11 详细部署步骤（空白 `cmd` 零手敲零回显，自动 7 档约 1.5–2 分钟）
 1. **切英文输入法**：确认 ESP32-S3-Zero 已插稳电脑 USB 口，把 Windows 输入法切到 **纯英文状态**（任务栏右下角显示「英」或「ENG」）；
 2. **开空白黑框**：按键盘 **`Win + R`** 打开「运行」，输入 **`cmd`** 后按回车，弹出一个空白黑色命令提示符窗口（**什么命令都不用自己打，不用敲 `copy con` 也不用按 `Ctrl+Z`**）；
-3. **手机触发并确认提示**：在手机 Airkey App 进入 设置 →「离线部署电脑脚本」，选择 `Windows 双向剪贴板助手`（需双向固件）或 `Windows 纯键盘翻译钩子`（任意固件适用），点 **「3秒后开始输出」** 并在弹出的 7 档传输提示框点击「知道了，3秒后开始」；趁 3 秒倒计时用鼠标**单击一下黑框内部**激活光标（注意不要按住拖拽选中文字），随后放开鼠标键盘；
+3. **手机触发并确认提示**：在手机 Airkey App 进入 设置 →「电脑适配向导与脚本部署」，默认主推 `Windows 双向剪贴板助手`（需双向固件；若不可用可展开底部兜底方案选 `Windows 纯键盘翻译钩子`），点固定在底部的 **「3秒后开始输出」** 并在页内展开的 7 档提示卡点击「知道了，3秒后开始」；趁 3 秒倒计时用鼠标**单击一下黑框内部**激活光标（注意不要按住拖拽选中文字），随后放开鼠标键盘；
 4. **等待零回显同步落盘**：手机自动以 **7 档无滚键**稳发 19 行短接收命令并停顿约 **4.2 秒**等待电脑拉起 PowerShell（黑框出现 `[RX]` 即就绪），随后继续以 **7 档无滚键逐行单批**零回显发送 Base44 载荷（黑框每收完一行打一个 `.`，与手机进度 1:1 同步，老机同样稳健；若极老机器仍报 `[FAIL]`，请手动将打字速度调至 **5 档**后重试；中途点击手机「红色急停」会自动补发 `Esc` 排空残键并干净退回 `cmd`）；发完 `eof99` 校验 SHA-256 通过后直接生成 `%USERPROFILE%\Downloads\Airkey_Clipboard_Win.bat`（或 `Airkey_Hook_Win.bat`，不留临时文件），并自动弹出文件资源管理器高亮选中它；
 5. **双击启动**：直接在弹出的资源管理器里**双击**该 `.bat` 文件即可静默驻留右下角托盘使用（传输完成后 App 自动恢复日常 10 档 GBK 速度）。
 
