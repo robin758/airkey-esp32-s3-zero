@@ -2165,6 +2165,7 @@ object BoardLink {
     fun setUnicodeMode(mode: Int) { manager?.takeIf { it.isConnected() }?.setUnicodeMode(mode) }
     fun setAsciiAltInGbk(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setAsciiAltInGbk(enabled) }
     fun setKeyRolling(enabled: Boolean) { manager?.takeIf { it.isConnected() }?.setKeyRolling(enabled) }
+    fun invalidateConfigSync() { manager?.invalidateConfigSync() }
     fun syncAllSettings(
         speedLevel: Int,
         unicodeMode: Int,
