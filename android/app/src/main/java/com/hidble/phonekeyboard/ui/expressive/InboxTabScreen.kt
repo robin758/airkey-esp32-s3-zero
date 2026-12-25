@@ -116,7 +116,7 @@ fun InboxTabScreen(
             title = "批量删除记录",
             message = "确定要删除已勾选的 ${selectedItemsOrdered.size} 条剪贴板记录吗？删除后无法恢复。",
             confirmLabel = "删除 (${selectedItemsOrdered.size})",
-            danger = true,
+            dangerConfirm = true,
             onConfirm = {
                 val chosen = selectedItemsOrdered
                 showBatchDeleteConfirm = false
