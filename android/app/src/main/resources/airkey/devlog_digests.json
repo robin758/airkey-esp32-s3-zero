@@ -1,10 +1,10 @@
 [
   {
     "date": "2026-12-25",
-    "headline": "v4.17.0 电脑传图 BLE 5.0 2M PHY 极速 Notify 提速 + 剪贴板脚本大幅瘦身 + 多图 AI 识图",
+    "headline": "v4.17.1 Win+Shift+S 截完自动发图 + BLE 5.0 2M PHY 极速传图 + 脚本瘦身与多图 AI 识图",
     "highlights": [
-      "电脑传图至手机全链路极速提速（v4.17.0，需重刷 ESP32-S3-Zero 双向固件）：ESP32 固件新增 BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔与 520B NimBLE 大缓冲池，解除 Notify 15ms 限速；Android 0x1237 优先走极速 Notify 并同步请求 2M PHY；Win/Mac 图片默认智能高清快传（局部小图原尺寸不缩，大图 1600px/q78 优先 1–2 卷），传图耗时较此前大幅缩减 4–8 倍。",
-      "极致精简 Windows 离线剪贴板助手脚本并保留全量功能（v4.16.1 / v4.17.0）：合并文字/图片公共握手与发送通道，保留 Win32 原生 PNG/CF_DIB (BI_BITFIELDS)/CF_BITMAP + WinForms 四层 Win+Shift+S 截图读取、新版自动接管旧托盘与 Status 状态诊断，大幅压降离线打字字符并维持稳健的默认 7 档离线部署。",
+      "新增 Windows Win+Shift+S 截完区域自动发往手机（v4.17.1，免再按 Ctrl+Alt+C 或点 Send Clipboard）：借助系统 AddClipboardFormatListener 零轮询监听剪贴板，自动排除文字/文件与浏览器/Word 的 HTML/RTF 复制，叠加 400ms 防抖、15 秒同图像素指纹去重、未连接静默跳过与托盘一键 Auto Img ON/OFF 开关（不重刷 v4.17.0 固件）。",
+      "电脑传图至手机全链路极速提速（v4.17.0，需刷 v4.17.0+ ESP32-S3-Zero 双向固件）：固件新增 BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔与 520B NimBLE 大缓冲池，解除 Notify 15ms 限速；Android 0x1237 优先走极速 Notify 并同步请求 2M PHY；Win/Mac 图片默认智能高清快传（局部小图原尺寸不缩，大图 1600px/q78 优先 1–2 卷），Win 脚本精简至 ~312 行并维持稳健默认 7 档离线部署。",
       "收件箱联动「手机 AI 接力识图」（v4.16.0）与离线部署防乱码加固（v4.15.3）：支持单/多选多张电脑截图一键唤起 ChatGPT / Gemini / DeepSeek / 豆包识图并回填发回电脑或存为病历块；修复离线部署按键无反应、识别 Windows 自动保底 GBK、接入固定 Release Keystore 实现后续免卸载无缝覆盖升级。"
     ]
   },

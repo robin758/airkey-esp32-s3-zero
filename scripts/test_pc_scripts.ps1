@@ -151,16 +151,27 @@ try {
     $dobj = New-Object System.Windows.Forms.DataObject
     $dobj.SetData("PNG", $false, $pngStream)
     [System.Windows.Forms.Clipboard]::SetDataObject($dobj, $true)
+    if (-not [AKC.H]::IsPureSnip()) { throw "AKC IsPureSnip must be true for PNG-only screenshot" }
     $got = [AKC.H]::GetClipImg()
     try {
       if ($null -eq $got -or $got.Width -ne 48 -or $got.Height -ne 32) { throw "AKC GetClipImg failed on PNG-only clipboard format" }
+      if ([AKC.H]::ImgSig($got) -eq 0) { throw "AKC ImgSig returned 0" }
     } finally { if ($null -ne $got) { $got.Dispose() } }
+
+    # Verify browser/Word HTML+PNG copy and plain text are excluded from auto-send
+    $dobjHtml = New-Object System.Windows.Forms.DataObject
+    $dobjHtml.SetData("PNG", $false, (New-Object System.IO.MemoryStream(, $msPng.ToArray())))
+    $dobjHtml.SetData("HTML Format", $false, "<html><body><img/></body></html>")
+    [System.Windows.Forms.Clipboard]::SetDataObject($dobjHtml, $true)
+    if ([AKC.H]::IsPureSnip()) { throw "AKC IsPureSnip must reject HTML+PNG browser/Word copy" }
+    [System.Windows.Forms.Clipboard]::SetText("Airkey plain text")
+    if ([AKC.H]::IsPureSnip()) { throw "AKC IsPureSnip must reject plain text" }
   } finally {
     try { [System.Windows.Forms.Clipboard]::Clear() } catch {}
     if ($null -ne $pngStream) { $pngStream.Dispose() }
     $msPng.Dispose(); $srcPng.Dispose()
   }
-  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb + HD AKIMG + Win+Shift+S PNG/BI_BITFIELDS DIB!"
+  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb + HD AKIMG + Win+Shift+S PNG/BI_BITFIELDS + Auto-Snip filter!"
 
   # 5. Compile & runtime-test Airkey_Hook_Win.bat C# core
   $hookRaw = Get-Content -LiteralPath (Join-Path $root "tools\windows\Airkey_Hook_Win.bat") -Raw -Encoding UTF8
