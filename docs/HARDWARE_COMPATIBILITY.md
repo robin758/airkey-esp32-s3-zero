@@ -1,6 +1,6 @@
 # 硬件兼容性与双 App 协议核查报告
 
-> **历史文档说明（2026-12-25 同步）**：下文保留了早期迁移自 `carekey-suite` 基线时的原始核查记录。截至当前 **`v4.16.0`**（`main` 主干；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3` + 免改固件 `AKIMG` 高清图片分卷，固件功能与协议和已烧录真机的 `v4.15.0` 完全一致免重刷），项目已演进为统一 **Airkey** 客户端（包名 `com.airkey.app`，已配固定 Release Keystore 正式签名）与 ESP32-S3-Zero 模块化双 Profile 固件，并已在两块实机标准版 `ESP32-S3FH4R2`（`Airkey-B156` / `Airkey-C07E`，4MB Flash / 2MB Quad PSRAM）完成烧录回读校验与 macOS `Airkey Dual HID` (`0x303A:0x4012`) `128 KiB PSRAM` Raw HID V2 握手实测：
+> **历史文档说明（2026-12-25 同步）**：下文保留了早期迁移自 `carekey-suite` 基线时的原始核查记录。截至当前 **`v4.16.1`**（`main` 主干；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3` + 免改固件 `AKIMG` 高清图片分卷，固件功能与协议和已烧录真机的 `v4.15.0` 完全一致免重刷），项目已演进为统一 **Airkey** 客户端（包名 `com.airkey.app`，已配固定 Release Keystore 正式签名）与 ESP32-S3-Zero 模块化双 Profile 固件，并已在两块实机标准版 `ESP32-S3FH4R2`（`Airkey-B156` / `Airkey-C07E`，4MB Flash / 2MB Quad PSRAM）完成烧录回读校验与 macOS `Airkey Dual HID` (`0x303A:0x4012`) `128 KiB PSRAM` Raw HID V2 握手实测：
 > - **BLE 广播名与版本同步**：`Airkey-<MAC后4位>`（App 扫描仍兼容旧名 `CareKey` / `ESP32` / `键盘终端`），统一 `version.json` 驱动 `STATUS:FW=X.Y.Z`；
 > - **GATT 特征与 V2 图文双扩容**：`0x1237`（Indicate 优先 / 兼容 Notify）支持 `MTU=517` + 128 KiB PSRAM 分级缓冲 + 端到端 Raw Deflate 384 KiB 文本双向同步，并免改固件透传 PC 剪贴板 `AKIMG` 1–6 卷高清 JPEG 图片（最高 ~720 KiB，与已刷 `v4.15.0` 固件 100% 兼容），低 MTU=23 自动拆分 `STATUS:CLIP2` 等状态通知；
 > - **USB 双 Profile**：`keyboard_only`（纯单向标准键盘）与 `bidirectional_hid`（独立 VID/PID `0x303A:0x4012`，接口 0 键盘 + 接口 1 64B Vendor Raw HID，含 `tud_mount/umount` KVM 瞬断快速重置）；

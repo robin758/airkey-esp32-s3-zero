@@ -1,7 +1,7 @@
 # 需求说明书
 
 > 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.16.0`** — Android **Airkey v4.16.0 / versionCode 40074** + ESP32-S3-Zero 双 Profile 固件 + 单源极简 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
+> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.16.1`** — Android **Airkey v4.16.1 / versionCode 40075** + ESP32-S3-Zero 双 Profile 固件 + 单源极简 PC 脚本；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
 
 ## 1. 使用背景与痛点
 
@@ -26,7 +26,7 @@
    - **优先级 2 · `Windows · GBK（默认免脚本）`（`UMOD:2`，默认中文 Win / 老 HIS 零脚本裸机）**：`Alt + 小键盘十进制 GBK 机内码`（默认 10 档满速 + 滚键开 + 数字小键盘直出，纯中文 ~92 字/秒、混排 120+ 字/秒）；仅在主机明确回报 `NumLock=OFF` 时单次开启（未知状态绝不盲按防误关），默认开启 `ASCII_ALT` 防中文输入法截胡；**识别到 Windows 或 Windows 剪贴板助手在线时一律自动保底切回 GBK**，不再永久锁死在钩子模式；
    - **优先级 3 · `兜底 · 钩子翻译 V3`（`UMOD:4`，仅作剪贴板助手不可用时的折叠兜底方案）**：采用纯键盘 V3 帧协议 **`F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20`**（全程零修饰键、千字约 0.7 秒），配合单源极简单文件钩子（Win `Airkey_Hook_Win.bat` 零分配防摘钩，托盘支持「平滑逐字 / 粘贴加速 (`Ctrl+V`)」二选一、非文本剪贴板保护、`Win+V` 排除标记与 `OK/丢帧` 实时提示；Mac `Airkey_Hook_Mac.command` 一次性辅助功能授权、防碰触 `Cmd` 误触与休眠唤醒自恢复）直接注入 Unicode 上屏，兼容 `keyboard_only` 固件、`bidirectional_hid` 固件与手机蓝牙直连 HID；**电脑适配向导默认折叠钩子防止误装**，且无助手并处于钩子模式时顶部亮橙色 `兜底钩子` 警告胶囊，首次发送前自动弹窗拦截（Win 一键「切回 GBK 并发送」，Mac 引导部署剪贴板助手），彻底根治未开脚本打出乱码。
 3. **无网 / 禁 U 盘电脑纯键盘离线部署（Deploy-V3 零 Shift Base44 + 智能稳健控速）**：
-   - 统一收口为 4 份单源极简脚本（总计 71 KB / 1,224 行，统一 `--version`），经 `gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3（零 Shift Base44 定宽 200 列切片 + Mac `lzma` Level 9 / Win `Deflate` Level 9 + SHA-256 强校验，总计 278 行，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）** 纯 ASCII 离线资产打入 APK；
+   - 统一收口为 4 份单源极简脚本（总计 77 KB / 1,317 行，统一 `--version`），经 `gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3（零 Shift Base44 定宽 200 列切片 + Mac `lzma` Level 9 / Win `Deflate` Level 9 + SHA-256 强校验，总计 291 行，100% 免疫 CapsLock 与 `PYTHONOPTIMIZE`）** 纯 ASCII 离线资产打入 APK；
    - Windows 采用空白 `cmd` 两阶段零回显免手敲落盘（19 行 `[Console]::ReadKey($true)` 接收器每行仅打 `.` + 4.2s PowerShell 启动缓冲 + **自动封顶 7 档无滚键逐行单批约 1.5–2 分钟**，页内展开提示卡告知若失败可手调 5 档重试，急停自动补发 `Esc` 干净退场）；macOS 采用空白终端 2 行内联 `python3` 免手敲落盘（命令头 8 档稳发 + 主体 **自动封顶 9 档滚键约 10–14 秒**，急停自动补发 `Ctrl+C`）；
    - Android 部署页采用「固定顶栏 + 独立滚动步骤区 + 固定底部安全操作栏」避开国产机型全面屏手势与拖拽冲突，页内直显实时连接/USB 就绪条与红条拦截原因（附一键去连接/改选翻译钩子/停止旧任务），部署期间自动临时切回明文 ASCII（`UMOD:2` + `ASCII_ALT:0`）并在结束后恢复日常 10 档速度。
 4. **可控、高速、三端统一版本与安全阀机制**：
@@ -42,6 +42,6 @@
 ## 4. 验收基准（真机阶段）
 
 - [x] **ESP32-S3-Zero 双机烧录、macOS 实机与旧 Windows 10 离线部署实机通过（`v4.15.0` 固件 + `v4.15.1` APK）**：两块开发板（`Airkey-B156` / `Airkey-C07E`）完成双向固件烧录回读校验、macOS Raw HID `PING`（`128 KiB PSRAM`）及实机使用验证；旧 Windows 10 空白 `cmd` 零回显离线落盘 `Airkey_Clipboard_Win.bat` 一次通过（`[RX]` + 53 点 + `[OK]`）且落盘脚本实机可用；
-- [ ] **Android `v4.16.0` 固定签名版实机验收**：在已装固定签名 `v4.15.3` 的手机上直接无卸载覆盖安装 `Airkey-Bidirectional-v4.16.0.apk`（老临时签名版需先卸载一次），并更新电脑端 `Airkey_Clipboard_Win.bat` / `Airkey_Clipboard_Mac.command`（免重刷 `v4.15.0` 开发板），实测：① Windows / macOS 截图或复制单张图片按 `Ctrl+Alt+C` / `Control+Option+C` 自动高清分卷回传至手机收件箱（查看进度条、双指缩放预览、零权限保存相册与复制图片）；② 单张与编号多选（1、2、3…）图片一键发往手机 AI App（ChatGPT / Gemini / DeepSeek / 豆包）执行 OCR / 检验异常值提取 / 自定义提示词，并把回传结果一键「直接发送到电脑」或「存为患者新块」；③ 离线部署固定底栏触控、Win 7 档页内确认卡、自动保底 GBK 与兜底钩子发送前防乱码弹框；
+- [ ] **Android `v4.16.1` 固定签名版 + Windows `Win+Shift+S` 截图实机复测**：覆盖安装固定签名 `Airkey-Bidirectional-v4.16.1.apk` 并替换为新版 `Airkey_Clipboard_Win.bat`（双击时若旧托盘未退会明确弹窗提示先右键 `Exit`，免重刷 `v4.15.0` 开发板），实测：① Windows `Win+Shift+S` 截图（即便 `Win+V` 为空）按 `Ctrl+Alt+C` 或托盘 `Send Clipboard` 自动高清分卷回传至手机收件箱（查看托盘 `Status:` 状态行、手机进度条、双指缩放预览、零权限保存相册与复制图片）；② 单张与编号多选（1、2、3…）图片一键发往手机 AI App（ChatGPT / Gemini / DeepSeek / 豆包）执行 OCR / 检验异常值提取 / 自定义提示词，并把回传结果一键「直接发送到电脑」或「存为患者新块」；③ 离线部署固定底栏触控、Win 7 档页内确认卡、自动保底 GBK 与兜底钩子发送前防乱码弹框；
 - [ ] **Windows Beta UTF-8 / 医院 HIS 兜底翻译钩子 V3**：运行 `Airkey_Hook_Win.bat` 并将手机切为 `兜底 · 钩子翻译`（极老 HIS 可降至 6–7 档），验证默认「平滑逐字」与「粘贴加速 (`Ctrl+V`)」在 1000 字长文下 HIS 不卡死、图片/文件非文本剪贴板不被覆盖、`Win+V` 历史不污染、自动还原原剪贴板文本及实时 `OK/丢帧` 计数，按 `Esc` 或手机急停立即释放不锁键；
 - [ ] **部署中途急停退场、2 分钟夜间息灯与双向剪贴板 V2 极端长文压测**：验证离线部署中途急停自动发 `Esc`/`Ctrl+C` 干净退出电脑接收器、PC 助手在线静置 2 分钟 RGB 自动息灯，以及 10 万字级（~288–384 KiB）长病历双向 V2 压缩互通与传输切窗防误贴（`OK:PASTED_MANUAL`）。

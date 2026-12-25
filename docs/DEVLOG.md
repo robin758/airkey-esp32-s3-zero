@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-25（续3）｜Windows `Win+Shift+S` 五层截图读取加固、旧托盘实例自动接管与托盘状态诊断（Commit `27a3cfe` / `v4.16.1`）
+
+- **真机实测问题反馈与根因**：
+  - 用户在 Windows 上实测 `Win+Shift+S` 截图后，`Win+V` 剪贴板历史显示为空，但 Word 中可直接粘贴出图片；点托盘 `Send Clipboard` 手机未收到，按 `Ctrl+Alt+C` 也没反应。
+  - 逐层排查定位 3 项根因：
+    1. **`.NET WinForms Clipboard.GetImage()` 对 `Win+Shift+S` 截图存在兼容缺口**：Windows 截图工具常写入 `PNG` 注册格式、32 位 `CF_DIB (BI_BITFIELDS)` 或 `CF_DIBV5`（>4 MB 时 `Win+V` 会自动忽略，但 Word 会直接读取），旧版 `GetClipImg()` 仅调 `Clipboard.GetImage()` 且异常被静默吞掉返回 `null`；
+    2. **旧托盘脚本静默占位**：若右下角仍运行着旧版 `Airkey_Clipboard_Win.bat`，双击新版会因 `Local\AirkeyClipboardTrayMutex` 已存在而静默 `exit 0`，导致实际触发的仍是无传图能力的老版本；
+    3. **系统通知关闭时无可视化诊断 + 管理员窗口 UIPI 误拦截**：Windows 勿扰模式下 `ShowBalloonTip` 不可见且托盘菜单缺少状态行；前台为管理员窗口时 `Ctrl+Alt+C` 遇 UIPI 拦截 `Ctrl+C` 即提前返回，未能直接发走剪贴板里已有的截图。
+- **核心实现变更（`tools/windows/Airkey_Clipboard_Win.bat` + `scripts/test_pc_scripts.ps1` + 4 份 Deploy-V3 资产同步，ESP32 固件功能/协议零改动免重刷）**：
+  1. **五层截图读取链**：新增 Win32 原生 `OpenClipboard` / `GetClipboardData` 读取（`PNG` / `image/png` → `CF_DIB (8)` 完整构造 14B `BITMAPFILEHEADER` 与 32 位 `BI_BITFIELDS` 12B / `BI_ALPHABITFIELDS` 16B 掩码 → `CF_BITMAP (2)` `Image.FromHbitmap` → `CF_DIBV5 (17)`），随后回退 WinForms `IDataObject` 流（`PNG`/`image/png`/`JFIF`/`image/jpeg`/`Dib`）、`Clipboard.GetImage()` 与单张图片文件（扩展支持 `.gif/.tif/.tiff`）；统一克隆为脱离句柄的 `24bppRgb` 白底位图，且避免仅含空白字符的文本掩盖图片；
+  2. **自动接管旧托盘实例**：新增命名事件 `Local\AirkeyClipboardStopEvt`，双击新版自动发信号优雅关闭旧 `v4.16.1`+ 托盘实例并无缝接管；若遇到不监听该事件的更老版本（`<= v4.16.0`）仍占锁，明确弹出 `MessageBox` 提醒先右键旧托盘图标 `Exit` 再重开；
+  3. **托盘实时状态与 UIPI 兜底**：托盘菜单新增只读 `Status:` 状态行并同步刷新悬停提示（`Empty` 时输出 Win32 格式编号 `cf:...` 便于秒定原因）；`Ctrl+Alt+C` 遇管理员窗口 UIPI 拦截时若剪贴板已有截图/文字仍直接发送；
+  4. **回归单测与版本同步**：在 `scripts/test_pc_scripts.ps1` 新增 32 位 `BI_BITFIELDS` `CF_DIB` 解码单测与纯 `PNG` 剪贴板（无 `CF_BITMAP`）STA 读取单测，经 `bump_version.py patch` 递增至 **`v4.16.1`（`versionCode 40075`）**并同步重打 `Deploy_Airkey_Win.bat`（105 行，纯 ASCII + CRLF）。
+- **云端 CI 验证与产物核验（三路一次全绿，总耗时 2m45s，待 Windows 真机复测）**：
+  - `Verify PC Scripts`（Commit `27a3cfe`，Run `51757198178`）：**16 秒一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **16s**，实跑通过 `Win+Shift+S` 纯 `PNG` 剪贴板与 32 位 `BI_BITFIELDS` `CF_DIB` 单测；`verify-macos-native` 按新规则跳过并已于本机 macOS 通过 `--macos-native`）；
+  - `Build Airkey Android APK`（Commit `27a3cfe`，Run `51757198177`）：**一次全绿**（`build-lite-apk` **1m33s** + 并行 `lint-lite` **2m16s**，14 组 91 项单测 + 固定 Release Keystore 签名全过），产出 `Airkey-Bidirectional-v4.16.1.apk`（`versionCode 40075`，7,167,989 B，SHA-256 `546c55773878f0240388499920ad3911b32697613ead19a212e82a5057b0ca5f`，APK v2 固定证书一致支持无缝覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `27a3cfe`，Run `51757198197`）：**一次全绿**（`host-unit-tests` **7s** + `bidirectional_hid` **1m06s** / `keyboard_only` **1m04s**，仅版本号同步为 `4.16.1`，免重刷已刷 `v4.15.0` 开发板），产出 `Airkey-FW-v4.16.1-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `e7521a8d91a0de726ff5b0f3c7604ab84d33c4e96a2212debe185e75f6d187eb`）与 `Airkey-FW-v4.16.1-zero_4mb-keyboard_only-merged.bin`（SHA-256 `3fb3212a3835e5073f3350e04370dc40ec1edbc02a882725598e7cb7e73b4245`）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续2）｜电脑剪贴板高清图片智能自动分卷回传（免改固件）与收件箱多图联动手机 AI 识图（Commit `4736e26` / `v4.16.0`）
 
 - **背景与目标**：
