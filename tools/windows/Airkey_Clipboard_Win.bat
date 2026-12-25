@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.16.0 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.16.1 Clip-V2&exit /b 0)
 chcp 65001 >nul
 setlocal DisableDelayedExpansion
 set "F=%~f0"
@@ -11,7 +11,7 @@ $cs=@'
 using System;using System.Diagnostics;using System.Drawing;using System.Drawing.Drawing2D;using System.Drawing.Imaging;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.16.0",PT="Clip-V2";
+public const string VER="4.16.1",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
 public const int V1M=32768,MW=131072,MP=393216,IMGP=122880,IMGMX=6;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);
@@ -38,25 +38,102 @@ static int seq,iseq;static readonly object olk=new object();
 [DllImport("kernel32.dll")]static extern bool CancelIoEx(SafeFileHandle h,IntPtr ov);
 [DllImport("kernel32.dll")]static extern uint WaitForSingleObject(IntPtr h,uint ms);
 [DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll",SetLastError=true)]static extern bool OpenClipboard(IntPtr h);
+[DllImport("user32.dll")]static extern bool CloseClipboard();
+[DllImport("user32.dll",CharSet=CharSet.Auto)]static extern uint RegisterClipboardFormat(string n);
+[DllImport("user32.dll")]static extern IntPtr GetClipboardData(uint f);
+[DllImport("user32.dll")]static extern uint EnumClipboardFormats(uint f);
+[DllImport("kernel32.dll")]static extern IntPtr GlobalLock(IntPtr h);
+[DllImport("kernel32.dll")]static extern bool GlobalUnlock(IntPtr h);
+[DllImport("kernel32.dll")]static extern UIntPtr GlobalSize(IntPtr h);
 public static byte[] Def(byte[] r){using(var ms=new MemoryStream()){using(var ds=new DeflateStream(ms,CompressionMode.Compress,true))ds.Write(r,0,r.Length);return ms.ToArray();}}
 public static byte[] Inf(byte[] c,int mx){if(c==null||c.Length==0)throw new InvalidDataException();using(var s=new MemoryStream(c))using(var d=new DeflateStream(s,CompressionMode.Decompress))using(var o=new MemoryStream()){byte[] b=new byte[4096];int t=0,n;while((n=d.Read(b,0,b.Length))>0){t+=n;if(t>mx)throw new InvalidDataException();o.Write(b,0,n);}if(t==0)throw new InvalidDataException();return o.ToArray();}}
 static int Cap(byte[] r){if(r!=null&&r.Length>=64&&r[60]==0x56&&r[61]==2){int kb=r[62]|(r[63]<<8);if(kb>=32)return Math.Min(kb*1024,MW);}return V1M;}
 public static string GetClip(){for(int i=0;i<6;i++){try{return Clipboard.ContainsText()?Clipboard.GetText():"";}catch{Thread.Sleep(25);}}return "";}
-public static Image GetClipImg(){
-for(int i=0;i<6;i++){
+static Bitmap Clone24(Image src){
+if(src==null||src.Width<=0||src.Height<=0)return null;
+Bitmap bm=new Bitmap(src.Width,src.Height,PixelFormat.Format24bppRgb);
+try{using(var g=Graphics.FromImage(bm)){g.Clear(Color.White);g.DrawImage(src,0,0,src.Width,src.Height);}return bm;}
+catch{bm.Dispose();throw;}
+}
+static Bitmap BytesToBmp(byte[] b){if(b==null||b.Length<16)return null;using(var ms=new MemoryStream(b,false))using(var im=Image.FromStream(ms,false,true)){return Clone24(im);}}
+static byte[] ReadWin32Mem(IntPtr hm){
+if(hm==IntPtr.Zero)return null;
+ulong sz=GlobalSize(hm).ToUInt64();if(sz<16UL||sz>67108864UL)return null;
+IntPtr p=GlobalLock(hm);if(p==IntPtr.Zero)return null;
+try{byte[] b=new byte[(int)sz];Marshal.Copy(p,b,0,b.Length);return b;}finally{GlobalUnlock(hm);}
+}
+public static Bitmap DibToBmp(byte[] dib){
+if(dib==null||dib.Length<40)return null;
+int bs=BitConverter.ToInt32(dib,0);if(bs<40||bs>dib.Length)return null;
+int w=BitConverter.ToInt32(dib,4),h=BitConverter.ToInt32(dib,8);
+if(w<=0||w>32768||h==0||Math.Abs((long)h)>32768L)return null;
+ushort bpp=BitConverter.ToUInt16(dib,14);int comp=BitConverter.ToInt32(dib,16),cu=BitConverter.ToInt32(dib,32);
+int pal=0;
+if(cu>0&&cu<=65536)pal=cu*4;
+else if(bpp>0&&bpp<=8)pal=(1<<bpp)*4;
+else if(bs==40&&comp==3)pal=12;
+else if(bs==40&&comp==6)pal=16;
+int off=14+bs+pal;if(off<54||off>=14+dib.Length)return null;
+byte[] bmp=new byte[14+dib.Length];bmp[0]=0x42;bmp[1]=0x4D;
+int fs=bmp.Length;bmp[2]=(byte)(fs&255);bmp[3]=(byte)((fs>>8)&255);bmp[4]=(byte)((fs>>16)&255);bmp[5]=(byte)((fs>>24)&255);
+bmp[10]=(byte)(off&255);bmp[11]=(byte)((off>>8)&255);bmp[12]=(byte)((off>>16)&255);bmp[13]=(byte)((off>>24)&255);
+Buffer.BlockCopy(dib,0,bmp,14,dib.Length);return BytesToBmp(bmp);
+}
+static Bitmap GetClipImgWin32(){
+if(!OpenClipboard(IntPtr.Zero))return null;
+byte[] png=null,dib=null,dib5=null;Bitmap hb=null;
 try{
-if(Clipboard.ContainsImage()){using(var im=Clipboard.GetImage()){if(im!=null)return new Bitmap(im);}}
+uint pf=RegisterClipboardFormat("PNG");if(pf!=0)png=ReadWin32Mem(GetClipboardData(pf));
+if(png==null){uint pf2=RegisterClipboardFormat("image/png");if(pf2!=0)png=ReadWin32Mem(GetClipboardData(pf2));}
+if(png==null)dib=ReadWin32Mem(GetClipboardData(8u));
+if(png==null&&dib==null){IntPtr hbm=GetClipboardData(2u);if(hbm!=IntPtr.Zero){try{using(var ti=Image.FromHbitmap(hbm)){hb=Clone24(ti);}}catch{}}}
+if(png==null&&dib==null&&hb==null)dib5=ReadWin32Mem(GetClipboardData(17u));
+}finally{CloseClipboard();}
+if(png!=null){try{var bm=BytesToBmp(png);if(bm!=null)return bm;}catch{}}
+if(dib!=null){try{var bm=DibToBmp(dib);if(bm!=null)return bm;}catch{}}
+if(hb!=null)return hb;
+if(dib5!=null){try{var bm=DibToBmp(dib5);if(bm!=null)return bm;}catch{}}
+return null;
+}
+static byte[] ObjToBytes(object o){
+if(o is byte[])return (byte[])o;
+var ms=o as MemoryStream;if(ms!=null)return ms.ToArray();
+var st=o as Stream;if(st!=null){using(var cp=new MemoryStream()){byte[] b=new byte[8192];int n;if(st.CanSeek)st.Position=0;while((n=st.Read(b,0,b.Length))>0)cp.Write(b,0,n);return cp.ToArray();}}
+return null;
+}
+public static string ClipDiag(){
+for(int i=0;i<3;i++){
+if(OpenClipboard(IntPtr.Zero)){
+try{var sb=new StringBuilder();uint f=0;int c=0;while((f=EnumClipboardFormats(f))!=0&&c<8){if(c>0)sb.Append(',');sb.Append(f);c++;}return c==0?"none":"cf:"+sb.ToString();}
+finally{CloseClipboard();}
+}Thread.Sleep(20);
+}return "locked";
+}
+public static Image GetClipImg(){
+string[] fmts=new string[]{"PNG","image/png","JFIF","image/jpeg"};
+for(int i=0;i<8;i++){
+try{
+var w32=GetClipImgWin32();if(w32!=null)return w32;
+var dobj=Clipboard.GetDataObject();
+if(dobj!=null){
+for(int fi=0;fi<fmts.Length;fi++){
+if(dobj.GetDataPresent(fmts[fi])){try{var b=ObjToBytes(dobj.GetData(fmts[fi]));var bm=BytesToBmp(b);if(bm!=null)return bm;}catch{}}
+}
+if(dobj.GetDataPresent(DataFormats.Dib)){try{var b=ObjToBytes(dobj.GetData(DataFormats.Dib));var bm=DibToBmp(b);if(bm!=null)return bm;}catch{}}
+}
+if(Clipboard.ContainsImage()){try{using(var im=Clipboard.GetImage()){var bm=Clone24(im);if(bm!=null)return bm;}}catch{}}
 if(Clipboard.ContainsFileDropList()){
 var fl=Clipboard.GetFileDropList();
 if(fl!=null&&fl.Count==1){
 string p=fl[0];string e=Path.GetExtension(p).ToLowerInvariant();
-if((e==".png"||e==".jpg"||e==".jpeg"||e==".bmp")&&File.Exists(p)&&new FileInfo(p).Length<=26214400L){
-using(var fs=File.OpenRead(p))using(var im=Image.FromStream(fs,false,true)){return new Bitmap(im);}
+if((e==".png"||e==".jpg"||e==".jpeg"||e==".bmp"||e==".gif"||e==".tif"||e==".tiff")&&File.Exists(p)&&new FileInfo(p).Length<=26214400L){
+using(var fs=File.OpenRead(p))using(var im=Image.FromStream(fs,false,true)){return Clone24(im);}
 }
 }
 }
-return null;
-}catch{Thread.Sleep(25);}
+if(i<2)Thread.Sleep(30);else return null;
+}catch{Thread.Sleep(30);}
 }return null;
 }
 public static byte[] EncImg(Image src,int maxBytes,out int ow,out int oh){
@@ -263,24 +340,30 @@ public sealed class W:Form{
 [DllImport("user32.dll")]static extern uint MapVirtualKey(uint c,uint m);
 [DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint n,INP[] p,int cb);
 static INP Ki(ushort vk,bool up){INP i=new INP();i.t=1;i.u.k.v=vk;i.u.k.s=(ushort)(MapVirtualKey(vk,0)&255);i.u.k.f=up?2u:0u;return i;}
-readonly NotifyIcon tr;readonly ToolStripMenuItem tg;int busy;volatile bool stop,pen=true;Thread th;
+readonly NotifyIcon tr;readonly ToolStripMenuItem tg,st;EventWaitHandle sev;RegisteredWaitHandle rwh;int busy;volatile bool stop,pen=true;Thread th;
 public W(){
 ShowInTaskbar=false;WindowState=FormWindowState.Minimized;FormBorderStyle=FormBorderStyle.FixedToolWindow;Size=new Size(0,0);Opacity=0;
 var cm=new ContextMenuStrip();
 var hd=new ToolStripMenuItem("Airkey Sync v"+H.VER+" ("+H.PT+")");hd.Click+=delegate{if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;ThreadPool.QueueUserWorkItem(delegate{try{Tip("Airkey v"+H.VER,H.Ping(),ToolTipIcon.Info);}catch(Exception er){Tip("Airkey v"+H.VER,er.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}});};
+st=new ToolStripMenuItem("Status: Ready"){Enabled=false};
 tg=new ToolStripMenuItem("Paste ON"){CheckOnClick=true,Checked=true};tg.CheckedChanged+=delegate{pen=tg.Checked;tg.Text=pen?"Paste ON":"Paste OFF";};
 var sn=new ToolStripMenuItem("Send Clipboard");sn.Click+=delegate{SendNow();};
 var ex=new ToolStripMenuItem("Exit");ex.Click+=delegate{Close();};
-cm.Items.AddRange(new ToolStripItem[]{hd,new ToolStripSeparator(),tg,sn,ex});
+cm.Items.AddRange(new ToolStripItem[]{hd,st,new ToolStripSeparator(),tg,sn,ex});
 tr=new NotifyIcon{Icon=SystemIcons.Application,Text="Airkey Sync v"+H.VER+" (Ctrl+Alt+C)",ContextMenuStrip=cm,Visible=true};
 }
 protected override void OnHandleCreated(EventArgs e){
-base.OnHandleCreated(e);bool hk=RegisterHotKey(Handle,1,0x4003u,0x43u);
+base.OnHandleCreated(e);
+try{sev=new EventWaitHandle(false,EventResetMode.ManualReset,"Local\\AirkeyClipboardStopEvt");sev.Reset();rwh=ThreadPool.RegisterWaitForSingleObject(sev,delegate{if(!stop&&!IsDisposed){try{BeginInvoke(new Action(Close));}catch{}}},null,-1,true);}catch{}
+bool hk=RegisterHotKey(Handle,1,0x4003u,0x43u);
 th=new Thread(Loop){IsBackground=true,Priority=ThreadPriority.AboveNormal};th.SetApartmentState(ApartmentState.STA);th.Start();
 if(!hk)Tip("Airkey Sync","Ctrl+Alt+C busy; use tray menu",ToolTipIcon.Warning);
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
-H.StopReq=true;stop=true;UnregisterHotKey(Handle,1);if(th!=null){try{th.Join(1200);}catch{}th=null;}
+H.StopReq=true;stop=true;UnregisterHotKey(Handle,1);
+if(rwh!=null){try{rwh.Unregister(null);}catch{}rwh=null;}
+if(sev!=null){try{sev.Dispose();}catch{}sev=null;}
+if(th!=null){try{th.Join(1200);}catch{}th=null;}
 try{int ol,il;using(var h=H.Open(out ol,out il)){if(h!=null)H.Hello(h,ol,0);}}catch{}
 tr.Visible=false;var c=tr.ContextMenuStrip;tr.ContextMenuStrip=null;if(c!=null)c.Dispose();tr.Dispose();base.OnFormClosing(e);
 }
@@ -309,9 +392,9 @@ if(!stop)Thread.Sleep(800);
 }
 }
 protected override void WndProc(ref Message m){if(m.Msg==0x0312&&m.WParam.ToInt32()==1)CopySend();base.WndProc(ref m);}
-void Tip(string t,string s,ToolTipIcon i){if(stop||IsDisposed)return;try{if(IsHandleCreated)BeginInvoke(new Action(delegate{if(stop||IsDisposed)return;tr.BalloonTipTitle=t;tr.BalloonTipText=string.IsNullOrEmpty(s)?" ":s;tr.BalloonTipIcon=i;tr.ShowBalloonTip(1500);}));}catch{}}
+void Tip(string t,string s,ToolTipIcon i){if(stop||IsDisposed)return;try{if(IsHandleCreated)BeginInvoke(new Action(delegate{if(stop||IsDisposed)return;string msg=string.IsNullOrEmpty(s)?" ":s;string stxt=t+": "+msg;st.Text=stxt.Length>72?stxt.Substring(0,72):stxt;string htxt="Airkey v"+H.VER+" | "+msg;tr.Text=htxt.Length>63?htxt.Substring(0,63):htxt;tr.BalloonTipTitle=t;tr.BalloonTipText=msg;tr.BalloonTipIcon=i;tr.ShowBalloonTip(1500);}));}catch{}}
 void CopySend(){
-if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
+if(Interlocked.CompareExchange(ref busy,1,0)!=0){Tip("Airkey Sync","Busy sending...",ToolTipIcon.Info);return;}
 var wk=new Thread(new ThreadStart(delegate{
 try{
 for(int w=0;w<400&&(((GetAsyncKeyState(0x12)&0x8000)!=0)||((GetAsyncKeyState(0x11)&0x8000)!=0));w+=20)Thread.Sleep(20);
@@ -320,24 +403,34 @@ if((GetAsyncKeyState(0xA4)&0x8000)!=0||(GetAsyncKeyState(0xA5)&0x8000)!=0){SendI
 uint sq=GetClipboardSequenceNumber();
 uint d1=SendInput(2,new INP[]{Ki(0x11,false),Ki(0x43,false)},cb);Thread.Sleep(25);
 uint d2=SendInput(2,new INP[]{Ki(0x43,true),Ki(0x11,true)},cb);
-if(d1<2||d2<2){Tip("UIPI Blocked","Admin window: copy then tray Send.",ToolTipIcon.Warning);return;}
-for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);
-string tx=H.GetClip();string msg;bool ok;
-if(!string.IsNullOrEmpty(tx)){ok=H.Send(tx,pen,out msg);}
-else{using(var im=H.GetClipImg()){if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else{ok=false;msg="Empty";}}}
+bool uipi=(d1<2||d2<2);
+if(!uipi){for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);}
+string tx=H.GetClip();bool hasTx=!string.IsNullOrEmpty(tx)&&tx.Trim().Length>0;string msg;bool ok;
+if(hasTx){ok=H.Send(tx,pen,out msg);}
+else{using(var im=H.GetClipImg()){if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else if(!string.IsNullOrEmpty(tx)){ok=H.Send(tx,pen,out msg);}else{ok=false;msg=uipi?"UIPI Blocked (copy first)":"Empty ("+H.ClipDiag()+")";}}}
 Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
 }catch(Exception ex){Tip("Airkey Fail",ex.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}
 })){IsBackground=true};wk.SetApartmentState(ApartmentState.STA);wk.Start();
 }
 void SendNow(){
-if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
-string tx=H.GetClip();Image im=string.IsNullOrEmpty(tx)?H.GetClipImg():null;
-ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok;if(!string.IsNullOrEmpty(tx))ok=H.Send(tx,pen,out msg);else if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else{ok=false;msg="Empty";}Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch(Exception ex){Tip("Airkey Fail",ex.Message,ToolTipIcon.Error);}finally{if(im!=null)im.Dispose();Interlocked.Exchange(ref busy,0);}});
+if(Interlocked.CompareExchange(ref busy,1,0)!=0){Tip("Airkey Sync","Busy sending...",ToolTipIcon.Info);return;}
+string tx=H.GetClip();bool hasTx=!string.IsNullOrEmpty(tx)&&tx.Trim().Length>0;
+Image im=hasTx?null:H.GetClipImg();
+string diag=(!hasTx&&im==null&&string.IsNullOrEmpty(tx))?H.ClipDiag():"";
+ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok;if(hasTx)ok=H.Send(tx,pen,out msg);else if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else if(!string.IsNullOrEmpty(tx))ok=H.Send(tx,pen,out msg);else{ok=false;msg="Empty ("+diag+")";}Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch(Exception ex){Tip("Airkey Fail",ex.Message,ToolTipIcon.Error);}finally{if(im!=null)im.Dispose();Interlocked.Exchange(ref busy,0);}});
 }
 }
 }
 '@
-$n=$false;$mx=New-Object System.Threading.Mutex($true,"Local\AirkeyClipboardTrayMutex",[ref]$n);if(-not $n){exit 0}
+$n=$false;$mx=New-Object System.Threading.Mutex($true,"Local\AirkeyClipboardTrayMutex",[ref]$n)
+if(-not $n){
+try{$ev=[System.Threading.EventWaitHandle]::OpenExisting("Local\AirkeyClipboardStopEvt");$ev.Set()|Out-Null;$ev.Dispose()}catch{}
+$n=$false;try{$n=$mx.WaitOne(2500)}catch [System.Threading.AbandonedMutexException]{$n=$true}
+if(-not $n){
+try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("An older Airkey Sync is still running in the system tray.`nPlease right-click the old tray icon -> Exit, then run this new script again.","Airkey Sync",0,48)|Out-Null}catch{}
+$mx.Dispose();exit 0
+}
+}
 try{
 try{if($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage"){throw "PS Restricted"};Add-Type -TypeDefinition $cs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")}catch{try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("Airkey init failed: "+$_.Exception.Message,"Airkey Sync",0,16)|Out-Null}catch{};exit 2}
 [System.Windows.Forms.Application]::EnableVisualStyles();[System.Windows.Forms.Application]::Run((New-Object AKC.W))

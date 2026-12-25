@@ -120,7 +120,47 @@ try {
     if ($rebuiltImg.Length -ne $jpg.Length) { throw "AKC AKIMG rebuilt length mismatch" }
     for ($bi = 0; $bi -lt $jpg.Length; $bi++) { if ($rebuiltImg[$bi] -ne $jpg[$bi]) { throw "AKC AKIMG byte mismatch at $bi" } }
   } finally { $bmp.Dispose() }
-  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb + HD AKIMG multi-part!"
+
+  # Verify Win+Shift+S style 32bpp BI_BITFIELDS CF_DIB decoding & PNG-only clipboard extraction
+  $dibW = 16; $dibH = 8
+  $dibBytes = New-Object byte[] (40 + 12 + ($dibW * $dibH * 4))
+  [Array]::Copy([BitConverter]::GetBytes([int]40), 0, $dibBytes, 0, 4)
+  [Array]::Copy([BitConverter]::GetBytes([int]$dibW), 0, $dibBytes, 4, 4)
+  [Array]::Copy([BitConverter]::GetBytes([int]$dibH), 0, $dibBytes, 8, 4)
+  [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $dibBytes, 12, 2)
+  [Array]::Copy([BitConverter]::GetBytes([uint16]32), 0, $dibBytes, 14, 2)
+  [Array]::Copy([BitConverter]::GetBytes([int]3), 0, $dibBytes, 16, 4) # BI_BITFIELDS
+  [Array]::Copy([BitConverter]::GetBytes([uint32]0x00FF0000), 0, $dibBytes, 40, 4)
+  [Array]::Copy([BitConverter]::GetBytes([uint32]0x0000FF00), 0, $dibBytes, 44, 4)
+  [Array]::Copy([BitConverter]::GetBytes([uint32]0x000000FF), 0, $dibBytes, 48, 4)
+  $dibImg = [AKC.H]::DibToBmp($dibBytes)
+  try {
+    if ($null -eq $dibImg -or $dibImg.Width -ne $dibW -or $dibImg.Height -ne $dibH) { throw "AKC DibToBmp BI_BITFIELDS failed" }
+  } finally { if ($null -ne $dibImg) { $dibImg.Dispose() } }
+
+  # Verify PNG-only clipboard format (no CF_BITMAP), matching Win+Shift+S / Office
+  if ([System.Threading.Thread]::CurrentThread.GetApartmentState() -ne [System.Threading.ApartmentState]::STA) {
+    throw "Expected STA apartment state in PowerShell 5.1"
+  }
+  $srcPng = New-Object System.Drawing.Bitmap(48, 32)
+  $msPng = New-Object System.IO.MemoryStream
+  $pngStream = $null
+  try {
+    $srcPng.Save($msPng, [System.Drawing.Imaging.ImageFormat]::Png)
+    $pngStream = New-Object System.IO.MemoryStream(, $msPng.ToArray())
+    $dobj = New-Object System.Windows.Forms.DataObject
+    $dobj.SetData("PNG", $false, $pngStream)
+    [System.Windows.Forms.Clipboard]::SetDataObject($dobj, $true)
+    $got = [AKC.H]::GetClipImg()
+    try {
+      if ($null -eq $got -or $got.Width -ne 48 -or $got.Height -ne 32) { throw "AKC GetClipImg failed on PNG-only clipboard format" }
+    } finally { if ($null -ne $got) { $got.Dispose() } }
+  } finally {
+    try { [System.Windows.Forms.Clipboard]::Clear() } catch {}
+    if ($null -ne $pngStream) { $pngStream.Dispose() }
+    $msPng.Dispose(); $srcPng.Dispose()
+  }
+  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb + HD AKIMG + Win+Shift+S PNG/BI_BITFIELDS DIB!"
 
   # 5. Compile & runtime-test Airkey_Hook_Win.bat C# core
   $hookRaw = Get-Content -LiteralPath (Join-Path $root "tools\windows\Airkey_Hook_Win.bat") -Raw -Encoding UTF8
