@@ -21,6 +21,8 @@
   - `Verify PC Scripts`（Commit `26a74de`，Run `51770271557`）：**21 秒一次全绿**（Ubuntu **9s** + Windows PowerShell 5.1 **21s**，实跑通过 `IsPureSnip`、`ImgSig`、`Win+Shift+S` 纯 `PNG` & 32 位 `BI_BITFIELDS` `CF_DIB` 与 `1600×800` 智能快传单测；`verify-macos-native` 按新规则跳过并已于本机 macOS 通过 `--macos-native`）；
   - `Build Airkey Android APK`（Commit `26a74de`，Run `51770271554`）：**一次全绿**（`build-lite-apk` **1m55s** + 并行 `lint-lite` **2m04s**，14 组 91 项单测 + 固定 Release Keystore 签名全过），产出 `Airkey-Bidirectional-v4.17.1.apk`（`versionCode 40077`，7,167,785 B，SHA-256 `22773d56180c15b8762a877f6326445a3ee422e105f1200ea6f3344f763f740c`，APK v2 固定证书一致支持无缝覆盖升级）；
   - `Build ESP32-S3-Zero Firmware`（Commit `26a74de`，Run `51770271593`）：**一次全绿**（`host-unit-tests` **6s** + `bidirectional_hid` **1m06s** / `keyboard_only` **1m21s**，与 `v4.17.0` 固件功能一致），产出 `Airkey-FW-v4.17.1-zero_4mb-bidirectional_hid-merged.bin`（SHA-256 `9431ffe3b35dc252f549f33367bf03dd4b582b099e9836ce7a9e1b61e21573fa`）与 `Airkey-FW-v4.17.1-zero_4mb-keyboard_only-merged.bin`（SHA-256 `91b3ce5670c3e60b7bb565ee3fc44a25a919280a64795b2ab51ecfb40c4edd14`）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+- **实机烧录与校验记录（2026-12-25 晚）**：
+  - 通过 `./scripts/flash_zero.sh` 在 macOS 上对开发板 **`Airkey-B156`**（标准版 `ESP32-S3FH4R2`，Embedded Flash 4MB / Embedded PSRAM 2MB，revision `v0.2`）完成 `Airkey-FW-v4.17.1-zero_4mb-bidirectional_hid-merged.bin` 实机烧录（4.1s 写入 827,824 B）与 `verify_flash` 全量回读校验（`-- verify OK (digest matched)`）；设备手动进入下载模式后 RTS 复位仍停留在 USB-Serial/JTAG 口，需拔插一次 USB 或按板载 `RESET` 键切入正常 HID 运行态。另一块开发板 `Airkey-C07E` 暂未补刷，`v4.17.1` BLE 2M PHY 极速传图与 `Win+Shift+S` 自动发图端到端联调待实测。
 
 ---
 
