@@ -8,10 +8,12 @@ done
 export AKS="$(cd "$(dirname "$0")"&&pwd)/$(basename "$0")"
 exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().split("\n###AK"+"CM###\n",1)[1];exec(compile(s,p,"exec"),{"__name__":"__main__","__file__":p})' "$@"
 ###AKCM###
-import ctypes as ct,fcntl,os,select,signal,subprocess as sp,sys,tempfile,threading,time,zlib
+import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.15.3","Clip-V2"
-VID,PID,UP,V1M,MW,MP=0x303A,0x4012,0xFF00,32768,131072,393216
+VER,PT="4.16.0","Clip-V2"
+VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
+IMGH=b"\xffAKIMG\x01"
+_ISEQ=0
 EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail",8:"Upgrade App"}
 FW="/System/Library/Frameworks/"
 vp,lg,u32,i32,ul,bl,u64,u16,db=ct.c_void_p,ct.c_long,ct.c_uint32,ct.c_int32,ct.c_ulong,ct.c_bool,ct.c_uint64,ct.c_uint16,ct.c_double
@@ -176,45 +178,148 @@ class Hid:
   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5)
   if not pr:return "No RSP"
   fl=pr[3];return f"Phone:{'ON' if fl&1 else 'OFF'} Clip:{'ON' if fl&2 else 'OFF'} V2:{'YES' if (fl&48)==48 else 'NO'} Cap:{fcap(pr)//1024}KB"
+ def _send_wire(s,w,sf):
+  for at in range(2):
+   s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf));sr=s.rsp(mid,2.0)
+   if not sr:return False,"No ACK"
+   if sr[1]!=0:
+    if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+    return False,EM.get(sr[1],f"Err {sr[1]}")
+   for sq,off in enumerate(range(0,len(w),58)):s.wf(mkf(2,mid,sq,w[off:off+58]))
+   s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(90.0,max(12.0,12.0+len(w)/1000.0)))
+   if not fr:return False,"Timeout"
+   if fr[1]==1:return True,""
+   if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+   return False,EM.get(fr[1],f"Err {fr[1]}")
+  return False,"Fail"
  def send(s,t,renew=False):
   if not t:return False,"Empty"
   u=t.encode("utf-8")
   if len(u)>MP:return False,"Too large (>384KiB)"
   ext=False
   try:
-   for at in range(2):
-    s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
-    if pr:
-     fl=pr[3]
-     if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
-     fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
-    v2=fv2 and pv2
-    if not v2 and len(u)>V1M:return False,("Ping timeout" if not pr else ("Upgrade FW" if not fv2 else "Upgrade App"))
-    w=u;sf=0
-    if v2 and len(u)>=128:
-     d=dfz(u)
-     if d and len(d)<len(u):w=d;sf=1
-    if len(w)>cap:return False,"Too large"
-    if renew and len(w)>2048:
-     try:s.hello(90 if len(w)>V1M else 60);ext=True
-     except:pass
-    s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf));sr=s.rsp(mid,2.0)
-    if not sr:return False,"No ACK"
-    if sr[1]!=0:
-     if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-     return False,EM.get(sr[1],f"Err {sr[1]}")
-    for sq,off in enumerate(range(0,len(w),58)):s.wf(mkf(2,mid,sq,w[off:off+58]))
-    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(90.0,max(12.0,12.0+len(w)/1000.0)))
-    if not fr:return False,"Timeout"
-    if fr[1]==1:return True,f"OK {len(t)}"
-    if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
-    return False,EM.get(fr[1],f"Err {fr[1]}")
-   return False,"Fail"
+   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
+   if pr:
+    fl=pr[3]
+    if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
+    fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
+   v2=fv2 and pv2
+   if not v2 and len(u)>V1M:return False,("Ping timeout" if not pr else ("Upgrade FW" if not fv2 else "Upgrade App"))
+   w=u;sf=0
+   if v2 and len(u)>=128:
+    d=dfz(u)
+    if d and len(d)<len(u):w=d;sf=1
+   if len(w)>cap:return False,"Too large"
+   if renew and len(w)>2048:
+    try:s.hello(90 if len(w)>V1M else 60);ext=True
+    except:pass
+   ok,err=s._send_wire(w,sf)
+   return (True,f"OK {len(t)}") if ok else (False,err)
   finally:
    s.pq.clear()
    if ext and not s.rm:
     try:s.hello(12)
     except:pass
+ def send_img(s,raw,ext_name,renew=False):
+  if not raw:return False,"Empty"
+  ext=False
+  try:
+   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
+   if pr:
+    fl=pr[3]
+    if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp")
+    fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
+   v2=fv2 and pv2;pcap=min(IMGP,cap-64) if v2 else (V1M-64)
+   jpg,ow,oh=enc_img(raw,ext_name,pcap*IMGMX)
+   if not jpg or len(jpg)>pcap*IMGMX:return False,"Image too large"
+   parts=pack_img(jpg,ow,oh,pcap)
+   if renew:
+    try:s.hello(90 if len(parts)>1 else 60);ext=True
+    except:pass
+   for idx,pk in enumerate(parts):
+    if idx>0 and renew:
+     try:s.hello(60)
+     except:pass
+    ok,err=s._send_wire(pk,0)
+    if not ok:return False,(f"Part {idx+1}/{len(parts)}: {err}" if len(parts)>1 else err)
+   kb=(len(jpg)+512)//1024;pt=f" ({len(parts)}p)" if len(parts)>1 else ""
+   return True,f"IMG {ow}x{oh} {kb}KB{pt}"
+  finally:
+   s.pq.clear()
+   if ext and not s.rm:
+    try:s.hello(12)
+    except:pass
+_PB=None
+def rimg(hint_txt=""):
+ global _PB
+ try:
+  if _PB is None:
+   o=ct.CDLL("/usr/lib/libobjc.dylib");ct.CDLL(FW+"AppKit.framework/AppKit")
+   bind(o,[("objc_getClass",[ct.c_char_p],vp),("sel_registerName",[ct.c_char_p],vp)])
+   mp0=ct.CFUNCTYPE(vp,vp,vp)(("objc_msgSend",o));mp1=ct.CFUNCTYPE(vp,vp,vp,vp)(("objc_msgSend",o))
+   mp1s=ct.CFUNCTYPE(vp,vp,vp,ct.c_char_p)(("objc_msgSend",o));mu0=ct.CFUNCTYPE(ul,vp,vp)(("objc_msgSend",o))
+   _PB=(mp0,mp1,mp1s,mu0,o.objc_getClass(b"NSPasteboard"),o.objc_getClass(b"NSString"),o.sel_registerName(b"generalPasteboard"),o.sel_registerName(b"stringWithUTF8String:"),o.sel_registerName(b"dataForType:"),o.sel_registerName(b"bytes"),o.sel_registerName(b"length"))
+  mp0,mp1,mp1s,mu0,pbc,nsc,sgp,ssu,sdt,sbt,sln=_PB;pb=mp0(pbc,sgp)
+  if not pb:return None,None
+  # 若在 Finder 复制单张图片文件（pbpaste 常只返回文件名），优先识别为传图
+  fn_d=mp1(pb,sdt,mp1s(nsc,ssu,b"NSFilenamesPboardType"))
+  if fn_d:
+   fln=mu0(fn_d,sln);fptr=mp0(fn_d,sbt)
+   if fptr and 0<fln<=65536:
+    try:
+     paths=plistlib.loads(ct.string_at(fptr,fln))
+     if isinstance(paths,list) and len(paths)==1 and isinstance(paths[0],str):
+      fp=paths[0];ex=os.path.splitext(fp)[1].lower()
+      if ex in(".png",".jpg",".jpeg",".heic",".bmp",".tiff",".webp") and os.path.isfile(fp) and os.path.getsize(fp)<=26214400:
+       if not hint_txt or hint_txt.strip()==os.path.basename(fp):
+        return open(fp,"rb").read(),ex
+    except:pass
+  if hint_txt:return None,None
+  for uti,ex in((b"public.png",".png"),(b"public.tiff",".tiff"),(b"public.jpeg",".jpg")):
+   d=mp1(pb,sdt,mp1s(nsc,ssu,uti))
+   if d:
+    ln=mu0(d,sln);ptr=mp0(d,sbt)
+    if ptr and 0<ln<=33554432:return ct.string_at(ptr,ln),ex
+ except:pass
+ return None,None
+def _sips_wh(path):
+ out=sp.check_output(["/usr/bin/sips","-g","pixelWidth","-g","pixelHeight",path],text=True,stderr=sp.DEVNULL,timeout=5.0)
+ w=h=0
+ for ln in out.splitlines():
+  if "pixelWidth:" in ln:w=int(ln.split(":",1)[1].strip())
+  elif "pixelHeight:" in ln:h=int(ln.split(":",1)[1].strip())
+ return w,h
+def enc_img(raw,ext_name,max_bytes):
+ with tempfile.TemporaryDirectory() as td:
+  src=os.path.join(td,"in"+(ext_name or ".png"));dst=os.path.join(td,"out.jpg")
+  open(src,"wb").write(raw);sw,sh=_sips_wh(src)
+  if sw<=0 or sh<=0:return None,0,0
+  best=None;bw=sw;bh=sh
+  for edge,q in((2048,86),(2048,78),(1600,75),(1440,68),(1280,60),(1024,52)):
+   cmd=["/usr/bin/sips"]
+   if max(sw,sh)>edge:cmd+=["-Z",str(edge)]
+   cmd+=["-s","format","jpeg","-s","formatOptions",str(q),src,"-o",dst]
+   sp.run(cmd,capture_output=True,check=True,timeout=15.0)
+   jpg=open(dst,"rb").read();dw,dh=_sips_wh(dst);best,bw,bh=jpg,dw,dh
+   if len(jpg)<=max_bytes:return jpg,dw,dh
+  return best,bw,bh
+def pack_img(jpg,w,h,part_cap):
+ global _ISEQ
+ if not jpg or len(jpg)<4 or part_cap<1024:raise ValueError("Bad img")
+ pt=(len(jpg)+part_cap-1)//part_cap
+ if pt<1 or pt>IMGMX:raise ValueError("Image too large")
+ tc=crc16(jpg);_ISEQ=(_ISEQ+1)&65535 or 1;iid=_ISEQ
+ out=[]
+ for i in range(pt):
+  sl=jpg[i*part_cap:(i+1)*part_cap]
+  out.append(IMGH+struct.pack("<BHBBHHH",0,iid,i,pt,w,h,tc)+sl)
+ return out
+def send_clip(h,renew=False):
+ tx=rclip();im,ex=rimg(tx)
+ if im:
+  print("[IMG] Compressing & sending HD image...",flush=True);ntf("Airkey Sync","Sending HD image...")
+  return h.send_img(im,ex,renew)
+ return h.send(tx,renew)
 def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
 def rclip():
  try:return sp.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv(),timeout=2.0).stdout.decode("utf-8","replace")
@@ -341,7 +446,7 @@ def main():
      try:
       if axok() and not cmdc():print("[HK] Release hotkey and retry",flush=True);ntf("Airkey","Release Ctrl+Opt+C and retry")
       else:
-       ok,m=h.send(rclip(),True);asm.R()
+       ok,m=send_clip(h,True);asm.R()
        if ok:hb=time.monotonic()
        print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
      except Exception as e:
@@ -361,7 +466,7 @@ def main():
       except Exception as e:print(f"[OFFLINE] {e}",flush=True);h.close();h=None
     elif ln=="s" and h:
      try:
-      ok,m=h.send(rclip(),True);asm.R()
+      ok,m=send_clip(h,True);asm.R()
       if ok:hb=time.monotonic()
       print(m,flush=True)
      except Exception as e:

@@ -22,6 +22,7 @@ object ClipboardCodecV2 {
     const val V2_MAX_PLAIN_BYTES: Int = 384 * 1024
     const val V2_MAX_CHUNKS: Int = 8192
     const val MAX_HISTORY_TOTAL_BYTES: Int = 2 * 1024 * 1024
+    const val MAX_HISTORY_IMAGE_BYTES: Int = 12 * 1024 * 1024
 
     const val CLIP_FLAG_DEFLATE: Int = 0x01
     const val PASTE_FLAG_AUTO_PASTE: Int = 0x01
@@ -257,23 +258,33 @@ object ClipboardCodecV2 {
         return ((availB64 / 4) * 3).coerceIn(12, 360)
     }
 
-    /** 对剪贴板收件箱历史施加条数上限 + 总字节预算（始终保留最新 1 条，超预算时优先淘汰较旧条目） */
+    /** 对剪贴板收件箱历史施加条数上限 + 文本/图片独立总字节预算（始终保留最新 1 条，超预算时优先淘汰较旧条目） */
     fun enforceHistoryByteBudget(
         items: List<ReceivedClipboardItem>,
         maxItems: Int = 20,
-        maxTotalBytes: Int = MAX_HISTORY_TOTAL_BYTES
+        maxTotalBytes: Int = MAX_HISTORY_TOTAL_BYTES,
+        maxImageBytes: Int = MAX_HISTORY_IMAGE_BYTES
     ): List<ReceivedClipboardItem> {
         if (items.isEmpty()) return emptyList()
         val out = ArrayList<ReceivedClipboardItem>(minOf(items.size, maxItems))
-        var totalBytes = 0
+        var totalTextBytes = 0
+        var totalImgBytes = 0
         for (item in items) {
             if (out.size >= maxItems) break
             val itemBytes = item.byteCount.coerceAtLeast(1)
-            if (out.isNotEmpty() && totalBytes + itemBytes > maxTotalBytes) {
-                continue
+            if (item.isImage) {
+                if (out.isNotEmpty() && totalImgBytes + itemBytes > maxImageBytes) {
+                    continue
+                }
+                out.add(item)
+                totalImgBytes += itemBytes
+            } else {
+                if (out.isNotEmpty() && totalTextBytes + itemBytes > maxTotalBytes) {
+                    continue
+                }
+                out.add(item)
+                totalTextBytes += itemBytes
             }
-            out.add(item)
-            totalBytes += itemBytes
         }
         return out
     }

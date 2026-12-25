@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -88,7 +89,31 @@ def test_mac_clipboard_logic(native: bool) -> None:
     except ValueError:
         pass
 
+    # AKIMG multi-part packing invariants (cross-platform)
+    fake_jpg = b"\xff\xd8" + bytes((i * 29) % 256 for i in range(5000)) + b"\xff\xd9"
+    img_parts = ns["pack_img"](fake_jpg, 1600, 900, 2000)
+    assert len(img_parts) == 3
+    rebuilt = b""
+    for idx, pk in enumerate(img_parts):
+        assert pk[:7] == b"\xffAKIMG\x01"
+        fl, iid, pi, pt, pw, ph, tc = struct.unpack("<BHBBHHH", pk[7:18])
+        assert fl == 0 and pi == idx and pt == 3 and pw == 1600 and ph == 900 and tc == ns["crc16"](fake_jpg)
+        rebuilt += pk[18:]
+    assert rebuilt == fake_jpg
+
     if native:
+        # Live macOS /usr/bin/sips HD downscale + JPEG encoding test
+        def _mk_png(w: int, h: int) -> bytes:
+            row = bytes(((i * 19) % 256) if (i % 4) != 3 else 255 for i in range(w * 4))
+            raw_rows = b"".join(b"\x00" + row for _ in range(h))
+            def _ck(t: bytes, d: bytes) -> bytes:
+                return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+            return b"\x89PNG\r\n\x1a\n" + _ck(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + _ck(b"IDAT", zlib.compress(raw_rows)) + _ck(b"IEND", b"")
+
+        big_jpg, bw, bh = ns["enc_img"](_mk_png(2400, 1200), ".png", ns["IMGP"] * ns["IMGMX"])
+        assert big_jpg is not None and big_jpg[:2] == b"\xff\xd8" and big_jpg[-2:] == b"\xff\xd9"
+        assert max(bw, bh) == 2048 and min(bw, bh) == 1024 and len(big_jpg) <= ns["IMGP"] * ns["IMGMX"]
+
         out = subprocess.check_output([str(p), "--version"], text=True).strip()
         assert ns["VER"] in out and ns["PT"] in out, f"Unexpected --version: {out}"
         assert ns["fpid"]() >= 0

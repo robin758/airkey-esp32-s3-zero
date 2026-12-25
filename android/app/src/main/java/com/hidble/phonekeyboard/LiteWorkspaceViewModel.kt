@@ -257,6 +257,7 @@ class LiteWorkspaceViewModel(
     var showDevlogDigestSheet by mutableStateOf(false)
     var pendingHookFallbackSend by mutableStateOf<PendingHookFallbackSend?>(null)
     var hookFallbackConfirmedThisSession by mutableStateOf(false)
+    var pendingVisionAiRelayImages by mutableStateOf<List<ReceivedClipboardItem>?>(null)
 
     // 外部 AI App 接力状态（快捷选 App 面板 / 等待回程任务 / 回程预览确认 / 无挂起接力时的系统分享接收）
     private var relayAppContext: Context? = null
@@ -307,6 +308,7 @@ class LiteWorkspaceViewModel(
             editingCourseGroup != null ||
             templateSubSheet != null ||
             inspectingClipItem != null ||
+            pendingVisionAiRelayImages != null ||
             showClearInboxConfirm ||
             phraseEditorIndex != null ||
             showPatientSwitcher ||
@@ -590,7 +592,9 @@ class LiteWorkspaceViewModel(
         is ExternalAiRelayTarget.SingleBlock -> target.patientId == patientId
         is ExternalAiRelayTarget.AdmissionSplit -> target.patientId == patientId
         is ExternalAiRelayTarget.FirstCourseGenerate -> target.patientId == patientId
-        is ExternalAiRelayTarget.QuickInput, null -> false
+        is ExternalAiRelayTarget.QuickInput,
+        is ExternalAiRelayTarget.VisionExtract,
+        null -> false
     }
 
     private fun routeExternalAiRequest(
@@ -772,6 +776,78 @@ class LiteWorkspaceViewModel(
         }
     }
 
+    /** 发起单图或多图「手机 AI 接力识图」，并持久化挂起接力任务以便复制回复后自动回填 */
+    fun launchVisionAiRelay(
+        context: Context,
+        imageItems: List<ReceivedClipboardItem>,
+        app: ExternalAiApp,
+        promptText: String,
+        copyOnly: Boolean = false,
+        onToast: (String, Boolean) -> Unit = ::emitToast
+    ) {
+        val validImages = imageItems.filter { it.isImage }
+        if (validImages.isEmpty()) {
+            onToast("请先选择至少一张图片", false)
+            return
+        }
+        val cleanPrompt = promptText.trim()
+        val effectivePrompt = cleanPrompt.ifEmpty {
+            "请精准提取图片中的全部文字与关键信息，直接输出纯文本结果。"
+        }
+        val result = ExternalAiRelayHelper.launchExternalAppWithImages(
+            context = context,
+            app = app,
+            imageItems = validImages,
+            promptText = effectivePrompt,
+            copyOnly = copyOnly
+        )
+        if (result is ExternalAiLaunchResult.ClipboardFailed) {
+            onToast(result.reason, true)
+            return
+        }
+        val appLabel = when (result) {
+            is ExternalAiLaunchResult.LaunchedViaShare -> result.appLabel
+            is ExternalAiLaunchResult.LaunchedViaAppMain -> result.appLabel
+            is ExternalAiLaunchResult.OpenedSystemChooser -> "外部 AI App"
+            ExternalAiLaunchResult.CopiedOnly -> "外部 AI App"
+            is ExternalAiLaunchResult.ClipboardFailed -> app.label
+        }
+        val count = validImages.size
+        val relay = PendingExternalAiRelay(
+            targetApp = app,
+            targetAppLabel = appLabel,
+            sceneLabel = if (count == 1) "识图提取（1 张图）" else "多图识图提取（${count} 张图）",
+            promptText = effectivePrompt,
+            promptFingerprint = ExternalAiRelayHelper.computeTextFingerprint(effectivePrompt),
+            expectJsonBlocks = false,
+            target = ExternalAiRelayTarget.VisionExtract(
+                imageCount = count,
+                imageIds = validImages.map { it.id }
+            )
+        )
+        updatePendingExternalAiRelay(context, relay)
+        pendingExternalAiReturn = null
+        pendingVisionAiRelayImages = null
+
+        val imgLabel = if (count == 1) "1 张图片" else "$count 张图片"
+        val tip = when (result) {
+            is ExternalAiLaunchResult.LaunchedViaShare ->
+                "提示词已复制并附带 $imgLabel 发往 ${result.appLabel}；若输入框无文字直接粘贴即可，复制 AI 回复切回即自动回填"
+            is ExternalAiLaunchResult.LaunchedViaAppMain ->
+                "提示词已复制并打开 ${result.appLabel}；发送图片后复制回复切回即自动回填"
+            is ExternalAiLaunchResult.OpenedSystemChooser ->
+                if (result.fallbackFromAppLabel != null) {
+                    "已打开系统分享（附带 $imgLabel，提示词已复制）；在目标 AI 回复后复制切回即自动回填"
+                } else {
+                    "请选择要接收 $imgLabel 的 AI App（提示词已复制），复制 AI 回复切回即自动回填"
+                }
+            ExternalAiLaunchResult.CopiedOnly ->
+                "识图提示词已复制；切到 AI App 发送图片并复制回复，切回 Airkey 即自动弹出回填"
+            is ExternalAiLaunchResult.ClipboardFailed -> result.reason
+        }
+        onToast(tip, true)
+    }
+
     /** 重新复制并再次唤起挂起的接力任务 */
     fun relaunchPendingExternalAiRelay(
         context: Context,
@@ -781,6 +857,21 @@ class LiteWorkspaceViewModel(
     ) {
         val relay = pendingExternalAiRelay ?: return
         val targetApp = overrideApp ?: relay.targetApp
+        val visionTarget = relay.target as? ExternalAiRelayTarget.VisionExtract
+        if (visionTarget != null && visionTarget.imageIds.isNotEmpty()) {
+            val imgs = visionTarget.imageIds.mapNotNull { PcClipboardStore.findById(it) }.filter { it.isImage }
+            if (imgs.isNotEmpty()) {
+                launchVisionAiRelay(
+                    context = context,
+                    imageItems = imgs,
+                    app = targetApp,
+                    promptText = relay.promptText,
+                    copyOnly = copyOnly,
+                    onToast = onToast
+                )
+                return
+            }
+        }
         val request = PendingExternalAiPickerRequest(
             sceneLabel = relay.sceneLabel,
             promptText = relay.promptText,
@@ -875,6 +966,19 @@ class LiteWorkspaceViewModel(
                 textValue = TextFieldValue(finalText, TextRange(finalText.length))
                 cancelPendingExternalAiRelay()
                 onToast("已回填 ${relay.targetAppLabel} 结果，可核对后发送到电脑", false)
+            }
+
+            is ExternalAiRelayTarget.VisionExtract -> {
+                val finalText = editedPlainText.trim()
+                if (finalText.isEmpty()) {
+                    onToast("提取内容为空，请重新复制或编辑", false)
+                    return
+                }
+                preQuickAiBackup = textValue.text
+                textValue = TextFieldValue(finalText, TextRange(finalText.length))
+                selectedTab = LiteTabs.INPUT
+                cancelPendingExternalAiRelay()
+                onToast("已将识图结果填入输入框（${finalText.length} 字），可直接发送到电脑", false)
             }
 
             is ExternalAiRelayTarget.SingleBlock -> {

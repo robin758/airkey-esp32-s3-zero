@@ -469,6 +469,8 @@ fun ExternalAiRelayReturnSheet(
     preview: ExternalAiReturnPreview,
     onRefreshClipboard: () -> Unit,
     onConfirmApply: (editedPlainText: String, overwriteExistingOverride: Boolean?) -> Unit,
+    onSendVisionTextToPc: ((editedPlainText: String) -> Unit)? = null,
+    onSaveVisionTextAsBlock: ((editedPlainText: String) -> Unit)? = null,
     onDismissKeepWaiting: () -> Unit,
     onCancelRelay: () -> Unit
 ) {
@@ -710,10 +712,10 @@ fun ExternalAiRelayReturnSheet(
                         }
                     }
                     OrionActionButton(
-                        text = if (preview.relay.expectJsonBlocks) {
-                            "填入 ${preview.parsedBlockMap.size} 块"
-                        } else {
-                            "一键回填"
+                        text = when {
+                            preview.relay.expectJsonBlocks -> "填入 ${preview.parsedBlockMap.size} 块"
+                            preview.relay.target is ExternalAiRelayTarget.VisionExtract -> "填入输入框"
+                            else -> "一键回填"
                         },
                         icon = AirkeyIcons.ContentPasteGo,
                         enabled = canApply,
@@ -725,6 +727,31 @@ fun ExternalAiRelayReturnSheet(
                         },
                         modifier = Modifier.weight(1.15f)
                     )
+                }
+
+                if (preview.relay.target is ExternalAiRelayTarget.VisionExtract && canApply) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onSendVisionTextToPc != null) {
+                            OrionActionButton(
+                                text = "直接发送到电脑",
+                                icon = AirkeyIcons.Send,
+                                onClick = { onSendVisionTextToPc(editedPlain) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (onSaveVisionTextAsBlock != null) {
+                            OrionActionButton(
+                                text = "存为患者新块",
+                                icon = AirkeyIcons.EditNote,
+                                tonal = true,
+                                onClick = { onSaveVisionTextAsBlock(editedPlain) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 Row(

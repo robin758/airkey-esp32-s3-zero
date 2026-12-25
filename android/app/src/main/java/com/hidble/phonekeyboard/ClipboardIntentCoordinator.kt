@@ -88,6 +88,14 @@ internal object ClipboardIntentCoordinator {
         item: ReceivedClipboardItem,
         onToast: (String, Boolean) -> Unit
     ) {
+        if (item.isImage) {
+            val ok = ClipboardImageHelper.copyImageToClipboard(context, item)
+            onToast(
+                if (ok) "已复制图片到手机剪贴板（支持微信/输入法直接粘贴）" else "图片不存在或复制失败",
+                false
+            )
+            return
+        }
         val ok = PcClipboardStore.copyToSystemClipboard(context, item.text)
         onToast(if (ok) "已复制到手机剪贴板（${item.text.length} 字）" else "写入剪贴板失败", false)
     }
@@ -145,7 +153,8 @@ internal object ClipboardIntentCoordinator {
         context: Context,
         intent: Intent?,
         onToast: (String, Boolean) -> Unit,
-        onSyncStore: () -> Unit
+        onSyncStore: () -> Unit,
+        onOpenImageItem: (ReceivedClipboardItem) -> Unit = {}
     ) {
         if (intent == null) return
         if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
@@ -158,8 +167,19 @@ internal object ClipboardIntentCoordinator {
             intent.removeExtra(PcClipboardStore.EXTRA_COPY_CLIPBOARD_NONCE)
         }
         if (clipId <= 0L || !PcClipboardStore.isValidNotificationNonce(context, nonce)) return
-        val text = PcClipboardStore.findById(clipId)?.text
-        if (text.isNullOrEmpty()) return
+        val item = PcClipboardStore.findById(clipId) ?: return
+        if (item.isImage) {
+            val ok = ClipboardImageHelper.copyImageToClipboard(context, item)
+            onToast(
+                if (ok) "已复制图片到手机剪贴板，可在收件箱预览或发给 AI 识图" else "已在收件箱打开收到的图片",
+                false
+            )
+            onSyncStore()
+            onOpenImageItem(item)
+            return
+        }
+        val text = item.text
+        if (text.isEmpty()) return
         val ok = PcClipboardStore.copyToSystemClipboard(context, text)
         onToast(
             if (ok) "已复制到手机剪贴板（${text.length} 字）" else "写入剪贴板失败，请在收件箱点复制",

@@ -109,6 +109,12 @@ sealed class ExternalAiRelayTarget {
         val fixedPrelimDx: String,
         val overwriteExisting: Boolean
     ) : ExternalAiRelayTarget()
+
+    /** 多图 / 单图识图转文字与内容提取（回程支持填入输入、直接发往电脑或存为新块） */
+    data class VisionExtract(
+        val imageCount: Int = 1,
+        val imageIds: List<Long> = emptyList()
+    ) : ExternalAiRelayTarget()
 }
 
 /** 正在等待外部 AI 回复的挂起接力任务 */
@@ -273,7 +279,8 @@ object ExternalAiRelayHelper {
             }
 
             is ExternalAiRelayTarget.QuickInput,
-            is ExternalAiRelayTarget.SingleBlock -> {
+            is ExternalAiRelayTarget.SingleBlock,
+            is ExternalAiRelayTarget.VisionExtract -> {
                 ExternalAiReturnPreview(
                     relay = relay,
                     rawReply = rawReply,
@@ -371,6 +378,101 @@ object ExternalAiRelayHelper {
         }
 
         return launchSystemChooser(context, promptText, fallbackFromAppLabel = app.label)
+    }
+
+    /**
+     * 携带 1..N 张收件箱图片 + 识图提示词唤起手机外部 AI App：
+     * 1. 提示词始终先写入手机剪贴板作为 100% 兜底（部分 AI App 接收分享图片时会忽略 EXTRA_TEXT，直接粘贴即可）；
+     * 2. 通过 FileProvider 授予只读临时权限，优先按目标包定向发起 ACTION_SEND / ACTION_SEND_MULTIPLE；
+     * 3. 若目标 App 未安装或未声明多图分享入口，自动平滑拉起系统图片分享面板。
+     */
+    fun launchExternalAppWithImages(
+        context: Context,
+        app: ExternalAiApp,
+        imageItems: List<com.hidble.phonekeyboard.ReceivedClipboardItem>,
+        promptText: String,
+        copyOnly: Boolean = false
+    ): ExternalAiLaunchResult {
+        val cleanPrompt = promptText.trim()
+        if (cleanPrompt.isNotEmpty()) {
+            val copied = PcClipboardStore.copyToSystemClipboard(context, cleanPrompt)
+            if (!copied) {
+                return ExternalAiLaunchResult.ClipboardFailed("写入提示词到剪贴板失败，请重试")
+            }
+        }
+        if (copyOnly) {
+            return ExternalAiLaunchResult.CopiedOnly
+        }
+        val uris = ArrayList<android.net.Uri>(imageItems.size)
+        imageItems.forEach { item ->
+            com.hidble.phonekeyboard.ClipboardImageHelper.getContentUri(context, item)?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) {
+            return ExternalAiLaunchResult.ClipboardFailed("未找到可分享的图片文件")
+        }
+
+        if (app == ExternalAiApp.SYSTEM_SHARE || !app.isConcreteApp || !isAppInstalled(context, app)) {
+            val base = com.hidble.phonekeyboard.ClipboardImageHelper.buildImageShareIntent(
+                uris = uris,
+                extraText = cleanPrompt.ifEmpty { null },
+                targetPackage = null
+            )
+            val chooser = Intent.createChooser(
+                base,
+                if (uris.size == 1) "选择手机 AI App 识图" else "选择手机 AI App 识别 ${uris.size} 张图片"
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val ok = runCatching { context.startActivity(chooser); true }.getOrDefault(false)
+            return if (ok) {
+                ExternalAiLaunchResult.OpenedSystemChooser(
+                    fallbackFromAppLabel = if (app.isConcreteApp && !isAppInstalled(context, app)) app.label else null
+                )
+            } else {
+                ExternalAiLaunchResult.CopiedOnly
+            }
+        }
+
+        val pm = context.packageManager
+        val pkg = app.packageName
+        val directIntent = com.hidble.phonekeyboard.ClipboardImageHelper.buildImageShareIntent(
+            uris = uris,
+            extraText = cleanPrompt.ifEmpty { null },
+            targetPackage = pkg
+        )
+        if (querySendActivities(pm, directIntent).isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+            val launched = runCatching {
+                context.startActivity(directIntent)
+                true
+            }.getOrDefault(false)
+            if (launched) {
+                return ExternalAiLaunchResult.LaunchedViaShare(app.label)
+            }
+        }
+
+        // 目标 App 未声明对应单图/多图 SEND 过滤器时，平滑降级至系统分享面板（已携带全部图片与提示词）
+        val fallbackBase = com.hidble.phonekeyboard.ClipboardImageHelper.buildImageShareIntent(
+            uris = uris,
+            extraText = cleanPrompt.ifEmpty { null },
+            targetPackage = null
+        )
+        val chooser = Intent.createChooser(
+            fallbackBase,
+            if (uris.size == 1) "选择手机 AI App 识图" else "选择手机 AI App 识别 ${uris.size} 张图片"
+        ).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooserOk = runCatching { context.startActivity(chooser); true }.getOrDefault(false)
+        return if (chooserOk) {
+            ExternalAiLaunchResult.OpenedSystemChooser(fallbackFromAppLabel = app.label)
+        } else {
+            ExternalAiLaunchResult.CopiedOnly
+        }
     }
 
     private fun launchSystemChooser(
@@ -526,6 +628,11 @@ object ExternalAiRelayPersistence {
                         }
                     })
                 }
+                is ExternalAiRelayTarget.VisionExtract -> {
+                    tObj.put("type", "vision")
+                    tObj.put("imageCount", t.imageCount)
+                    tObj.put("imageIds", JSONArray(t.imageIds))
+                }
             }
             put("target", tObj)
         }
@@ -619,6 +726,21 @@ object ExternalAiRelayPersistence {
                     targets = targets,
                     fixedPrelimDx = tObj.optString("fixedPrelimDx"),
                     overwriteExisting = tObj.optBoolean("overwriteExisting", false)
+                )
+            }
+            "vision" -> {
+                val idArr = tObj.optJSONArray("imageIds")
+                val ids = buildList {
+                    if (idArr != null) {
+                        for (i in 0 until idArr.length()) {
+                            val v = idArr.optLong(i, -1L)
+                            if (v > 0L) add(v)
+                        }
+                    }
+                }
+                ExternalAiRelayTarget.VisionExtract(
+                    imageCount = tObj.optInt("imageCount", ids.size.coerceAtLeast(1)).coerceAtLeast(1),
+                    imageIds = ids
                 )
             }
             else -> return null

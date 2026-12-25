@@ -93,7 +93,34 @@ try {
   $bomb = [AKC.H]::Def((New-Object byte[] (420 * 1024)))
   $blocked = $false; try { [void][AKC.H]::Inf($bomb, [AKC.H]::MP) } catch { $blocked = $true }
   if (-not $blocked) { throw "AKC ZipBomb not rejected" }
-  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb!"
+
+  # Image adaptive HD JPEG encoding + 18-byte AKIMG multi-part chunking test
+  $bmp = New-Object System.Drawing.Bitmap(2400, 1200)
+  try {
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try { $g.Clear([System.Drawing.Color]::White); $g.DrawRectangle([System.Drawing.Pens]::Black, 40, 40, 2320, 1120) } finally { $g.Dispose() }
+    [int]$ow = 0; [int]$oh = 0
+    $jpg = [AKC.H]::EncImg($bmp, [AKC.H]::IMGP * [AKC.H]::IMGMX, [ref]$ow, [ref]$oh)
+    if ($ow -ne 2048 -or $oh -ne 1024 -or $jpg.Length -lt 100 -or $jpg[0] -ne 0xFF -or $jpg[1] -ne 0xD8 -or $jpg[$jpg.Length - 2] -ne 0xFF -or $jpg[$jpg.Length - 1] -ne 0xD9) {
+      throw "AKC EncImg failed (${ow}x${oh}, len=$($jpg.Length))"
+    }
+    $pcap = [Math]::Max(2048, [int][Math]::Ceiling($jpg.Length / 3.0))
+    $parts = [AKC.H]::PackImg($jpg, $ow, $oh, $pcap)
+    if ($parts.Length -lt 2 -or $parts.Length -gt [AKC.H]::IMGMX) { throw "AKC PackImg part count invalid: $($parts.Length)" }
+    $expCrc = [AKC.H]::Crc($jpg)
+    $msImg = New-Object System.IO.MemoryStream
+    for ($pi = 0; $pi -lt $parts.Length; $pi++) {
+      $pk = $parts[$pi]
+      if ($pk[0] -ne 0xFF -or $pk[1] -ne 0x41 -or $pk[6] -ne 0x01 -or $pk[10] -ne $pi -or $pk[11] -ne $parts.Length) { throw "AKC AKIMG header mismatch at part $pi" }
+      $gotW = [int]$pk[12] -bor ([int]$pk[13] -shl 8); $gotH = [int]$pk[14] -bor ([int]$pk[15] -shl 8); $gotC = [int]$pk[16] -bor ([int]$pk[17] -shl 8)
+      if ($gotW -ne $ow -or $gotH -ne $oh -or $gotC -ne $expCrc) { throw "AKC AKIMG meta/CRC mismatch" }
+      $msImg.Write($pk, 18, $pk.Length - 18)
+    }
+    $rebuiltImg = $msImg.ToArray(); $msImg.Dispose()
+    if ($rebuiltImg.Length -ne $jpg.Length) { throw "AKC AKIMG rebuilt length mismatch" }
+    for ($bi = 0; $bi -lt $jpg.Length; $bi++) { if ($rebuiltImg[$bi] -ne $jpg[$bi]) { throw "AKC AKIMG byte mismatch at $bi" } }
+  } finally { $bmp.Dispose() }
+  Write-Host "[OK] Airkey_Clipboard_Win.bat compiled & passed V2 Deflate + ZipBomb + HD AKIMG multi-part!"
 
   # 5. Compile & runtime-test Airkey_Hook_Win.bat C# core
   $hookRaw = Get-Content -LiteralPath (Join-Path $root "tools\windows\Airkey_Hook_Win.bat") -Raw -Encoding UTF8

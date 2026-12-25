@@ -63,6 +63,9 @@ fun LiteWorkspaceDialogsHost(
     onCopyOfflineScriptSource: (OfflineScriptOption) -> Unit,
     onCopyClipboardItem: (ReceivedClipboardItem) -> Unit,
     onHandleInboxFill: (ReceivedClipboardItem) -> Unit,
+    onSaveInboxImageToGallery: (ReceivedClipboardItem) -> Unit = {},
+    onShareInboxImage: (ReceivedClipboardItem) -> Unit = {},
+    onSendVisionTextToPc: (String) -> Unit = {},
     onSavePhrases: (List<String>) -> Unit,
     onReadClipboardText: () -> String,
     onOpenAiSettings: () -> Unit,
@@ -198,24 +201,69 @@ fun LiteWorkspaceDialogsHost(
     }
 
     vm.inspectingClipItem?.let { item ->
-        ClipboardDetailSheet(
-            item = item,
-            fillLabel = if (minimalMode) "填入输入" else "存为新块",
-            onCopy = {
-                onCopyClipboardItem(item)
-                vm.inspectingClipItem = null
-            },
-            onFill = {
-                vm.inspectingClipItem = null
-                onHandleInboxFill(item)
-            },
-            onDelete = {
-                PcClipboardStore.deleteItem(context, item.id)
-                vm.inspectingClipItem = null
-                onShowToast("已删除记录", false)
-            },
-            onDismiss = { vm.inspectingClipItem = null }
-        )
+        if (item.isImage) {
+            InboxImageDetailSheet(
+                item = item,
+                onLaunchVisionAi = {
+                    vm.inspectingClipItem = null
+                    vm.pendingVisionAiRelayImages = listOf(item)
+                },
+                onCopyImage = {
+                    onCopyClipboardItem(item)
+                },
+                onSaveToGallery = {
+                    onSaveInboxImageToGallery(item)
+                },
+                onShareImage = {
+                    onShareInboxImage(item)
+                },
+                onDelete = {
+                    PcClipboardStore.deleteItem(context, item.id)
+                    vm.inspectingClipItem = null
+                    onShowToast("已删除图片记录", false)
+                },
+                onDismiss = { vm.inspectingClipItem = null }
+            )
+        } else {
+            ClipboardDetailSheet(
+                item = item,
+                fillLabel = if (minimalMode) "填入输入" else "存为新块",
+                onCopy = {
+                    onCopyClipboardItem(item)
+                    vm.inspectingClipItem = null
+                },
+                onFill = {
+                    vm.inspectingClipItem = null
+                    onHandleInboxFill(item)
+                },
+                onDelete = {
+                    PcClipboardStore.deleteItem(context, item.id)
+                    vm.inspectingClipItem = null
+                    onShowToast("已删除记录", false)
+                },
+                onDismiss = { vm.inspectingClipItem = null }
+            )
+        }
+    }
+
+    vm.pendingVisionAiRelayImages?.let { images ->
+        if (images.isEmpty()) {
+            vm.pendingVisionAiRelayImages = null
+        } else {
+            VisionAiRelaySheet(
+                initialImages = images,
+                onDispatch = { chosen, app, prompt, copyOnly ->
+                    vm.launchVisionAiRelay(
+                        context = context,
+                        imageItems = chosen,
+                        app = app,
+                        promptText = prompt,
+                        copyOnly = copyOnly
+                    )
+                },
+                onDismiss = { vm.pendingVisionAiRelayImages = null }
+            )
+        }
     }
 
     vm.phraseEditorIndex?.let { idx ->
@@ -789,6 +837,22 @@ fun LiteWorkspaceDialogsHost(
                     overwriteExistingOverride = overwriteOverride
                 )
             },
+            onSendVisionTextToPc = { editedPlain ->
+                val txt = editedPlain.trim()
+                if (txt.isNotEmpty()) {
+                    vm.cancelPendingExternalAiRelay()
+                    onSendVisionTextToPc(txt)
+                }
+            },
+            onSaveVisionTextAsBlock = if (!minimalMode) {
+                { editedPlain ->
+                    val txt = editedPlain.trim()
+                    if (txt.isNotEmpty()) {
+                        vm.cancelPendingExternalAiRelay()
+                        onSaveSharedAsNewBlock(txt)
+                    }
+                }
+            } else null,
             onDismissKeepWaiting = { vm.dismissExternalAiReturn(rememberClipAsDismissed = true) },
             onCancelRelay = { vm.cancelPendingExternalAiRelay() }
         )

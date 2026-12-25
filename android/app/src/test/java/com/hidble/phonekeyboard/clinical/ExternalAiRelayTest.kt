@@ -315,5 +315,19 @@ class ExternalAiRelayTest {
             firstCourse,
             ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(firstCourse))
         )
+
+        val vision = quick.copy(
+            id = "r-vision",
+            sceneLabel = "多图识图提取（3 张图）",
+            expectJsonBlocks = false,
+            target = ExternalAiRelayTarget.VisionExtract(
+                imageCount = 3,
+                imageIds = listOf(101L, 102L, 103L)
+            )
+        )
+        assertEquals(
+            vision,
+            ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(vision))
+        )
     }
 }

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Airkey v4.15.3 (Deploy-V3)
+# Airkey v4.16.0 (Deploy-V3)
 set -euo pipefail
 D="$(cd "$(dirname "$0")" && pwd)"
 O="$D/Airkey_Hook_Mac.command"
-H="7e41ec22c64a356c2fcd2f2e8e060890c6805da8594d26d43f5c39fbdc2ec6c6"
+H="b1227227d581b7927bd4f7037de7996bb70273d3af4cd8456304aa1467a66bdc"
 P=""
 for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 "$(command -v python3 2>/dev/null||true)" /usr/bin/python3; do
   [ -x "$c" ]||continue;[ "$c" = "/usr/bin/python3" ]&&[ "$(uname)" = "Darwin" ]&&! xcode-select -p >/dev/null 2>&1&&continue;P="$c";break
@@ -16,28 +16,28 @@ exec "$O" "$@"
 4dc0003t0j=xj=xj=xsvx0e2rx8vbi7=6vwfl[6/dbviv=cq0=7o;i3a1,7k/170wb-7kqym6;n9;9ptjijx[rexlh91f-7gkwcbiu89xgx05er=zd1=oexmgimw0vy[9ycka;1ess-=eh11hcwb4fal7907cpng-5mgd6tm[t8ufvhyelxh-8u]zqv[1.8q2fe0zp,n
 4nrxt0gd0bwe6236c9pr=qjad.21zwhjas,;gdxlyjqg92nw0//2y1a[lxllejw6=4bzjx,n5kw8.mk6hfwt2]jlu]deskm0rq9plray]j12tlnnz4q7;tl-6kcgg36gad0mquyk4,k;bf3r2m/i5,d1.7ydc=f5,/u];2x5fpee5[lf[l/nj5dgf109dojy46r9,12y
 x6514gh35u3kfk9zugze9]o4of/65]vbsw4hepyw8tk7.uk;naebk1savdqy2g,x8yk0itu2ngm;9,,n/.afql0wr/-5q=dql7pfnebsj775=u7kguarulap=e3n31z3nshwqk2s2wphpgny/426s;qg09v4qi1]8=ul12b[.0i7j8y3ec9.gju4a3017/3ujw2,ll4f
-8k33mlk84nz1.vn,k59ca1]7,;7es55/dufm8,eldgpqhpfxzqqxxrrv7c80lp6d0ug-e[v1ul5/lj4o5[yxj/puidgjj9roeim;,i-yjn6by;7pkhqb57afb6ltpntyu738kit[h00tt;4k7agivuvrch64in0my2svlh]9[hfj[w/1tas72u6[skm34wrl[cdu5ond
-xy8k4dxa/aw;9f,fy0jjpa8s7zlh[7x[amjsve57biijwxrt7yrgvd2xitimmgl3hrlpybqrbtpvn=dnwwkx6x=hjukzwg8v8]g8pq28gd]ds66o.dk509/r7jkfn-mr/oo;9e,07geusjqo70utl;ky6bqadscgmf3o5gut1z=2[zb2z0z=s30k6jr;;tuegekgw2ql
-1mv;loxcv5j0go0gk[uivne3,73h89gje,moz5d,a5.2j44howc65egjp;5t5hwx5[1ckj3o]sw0d3yxtqw]erne5zpw/o6.3cqambz7lu1ea6b/1]mq6lto[d]owc,l82dtah8.j2tv-9a/7e/v9.-r.s40n83twuv9[x3cqap3c5hbkc3n6b9hhid7hg8bl6y8fm[i
-5njkvj4,phe6h74=.md8u6bml3l9otpnkw[djqp2.1v3xfwid-fo5x.ibjofpqp[fis=6425x,1]borddi.2w]c5dpk4j39dnlpq,bmp0]op4odoiskm0aeu=o17-epb6w5vdkin0i]mxqix16ev-1j9g7[4,1koq9nci2htyw2w56[xhlg08a0f;3nye198;udf300f
-607a6/5o6io=u86b4bw7=0l/gzx1k/3]a5gqt2bayv6v.si1iwca4bveptoiah=mpb2959gv43zo6e19gxk8ablt8gv.rmv85.,gj/egtqc6sh/sb6ak/em,0]2s8vhp9cjppo3k0=o.ft-6bz;li6dnkok/9nnqyno;sdlcihjq8ap=u78l13b5onitm69/3-j1zffn
-hvn,kk.ra7s=jo6k4lswviks[nj595yb;aq2icc;01uwd,f0kh2d6s25mtjc=q5m4xvr.io[0x,7ve9eci0jmulo50zhgu4bs8cikbs7elctrs1cq/1w;;rgpfpqok5xk42x6v-62dn8r5bf3unis0odz5cl6s=s8]]0cgowd0vc1qmqb184ou-/u3fb1ze83koudp1f
-u924rgm=abzvah0[l7gjnmurd0c6[vhp90-nua7ffw.lp23s07d-cndx92tk;=pbm19c04[u/j5.n5jixijasihyvfr4bukeqjl;v7tw36cmz74cw9l]nlui7g6epm8ewikm]1u48i,yg7wiy,0fql25e[b4[5bn4auue;na1it;e6z[7304.3q.[7k-39sq1.1s[5cw
-92-0wzxv51gqt8es2ch0ddw504/sy9ja;5t23szum]5pcv52nxnns7vmiki;ok1pv74i/0u0d34x;6x[d73eblenh6rt288uh41knbk;,n3-j8od-/qd4i[m4d240wtfp3b94/fa9k9a=j-js4t1co7q56n,lfwb0=70,fmvsd;w4caacwgmvs=6n=8bso-nsgyjubg]
-ubun0[k05/oswcckcy0tln7-yma,goqr/-7j2ixvtf;31od5doh3sxe0-ieea7yor9[g7mqgtac1hkd5l/m;a2t68m=3ddezq61/7m]ws20q23l7e4;vixj1=co783x4kgk,up9im[ij2.umr833ind2qdfu9v93we64oyr4z8t;sxqwy8t.bg]av6yc.8h1kp-]jw1f
-6i03ui9.22n2f9h0tfijlf]2,119s16pdgxgc5ct48[gr,7qj=4x=ejee3y9ujdn.ov9kkhmmc06bqwlb0lr2fc=]9qwf-awsf61tbpxt/p0[lg3537xsacaeuvm6vq20.h3szvecp75nb;f/43,1l0mecsuntje/5q64up78h9u[sop67=8]enat8/ckx9b,dfgjst6
-lz,g26m-3c20iq4nsljp9g;qetzakzq9,0.js0zx4-do,a0ngg7ivbjkxh]sb-gk513w[5v.ahcd1w6.bogrmsuofhljwro,o.4djih-.jm[3h6fkabki4y5sj92k8g4j8hf0t4a24vpwn2b970h][5oz435ca9cy[bvtmv75ok3rk77=s[pl0hg5bu=.4ubqm97wk7;
-bpcdut]9qqh;;17=b3u1=vrt7sjbq6]r9ob/zbo45yo0gy4mt6a,ggqn87ldei9kor3mbj5]/i2-17lqhrd2zss3fvo258ll0w]cjaeseens5ijuj]8fm[9h.9;mj3s44[lfw9vol6qsbj0y9a9/1sdu2=5[xhr.5dpxc=hp16,cb2]6dil9aku5kx1gym99,mtxj,.c
-ku0qkdxe9v800cvaww4uam-nvdm]4hb98,jp56s6=8e/fc=ej]00ksve3uy5vwe86hoy9q73el1.-u2c0nw8;ikq[g.ut3x0nkl-t91oti=twanmdc8,l=b5.te].afjmux5v0kb.riw1vpj=t7n9hzhg-77;2ll8bjupimw;ixwh8l52no7ylekkov2mwce3tfxv1pn
-n/rqo;deiqj/4at62v3ens-tk1crsqelzi5;tuh8qpsdh7wfxekriyl6l78b0g8us91u664978ax75qo3nee7/o14;l1b0lh07zu4lsl.ueh6y7uch4/bkphdsn6en9kek5;n1[e7=x9pxk0g]qhnkd;ot2;mk3x];n;lv7654n6gcn-la-rkol0b0ipjeijeq=sy67v
-07ti7w70imssg9;-56;9,kl=anx65y.cefoj7k/ds0vt18jndtb]fx0to/r[vmp75ghv55f5krzxv0rv;hr;foyb5qf5tn8hsf/pnzrdhlpeodkeprz3059bqkfhw760z8pyyss9xdhv08d[mk1;qd=p..156x5]9f=ed8mwkxlwi4-n921jzmposp6do[0jes]ypj;b
-qgqd]c]]4hpf25q3c1xbgjflh2esycl-t;7xs75.fl9]bg,d688;m2606,s5g9xmwff72ytjsf1tui5s5466mys/x0.t2jmhw9gom6v8iq046]uy08e3mwwv]umgqh4aus]px-esilz89oemem21c04zc=/n7w5j;0/;19;rbi199vc/r55a8[fjymwe40jfk92qj9=w
-38upbgmakv-9raxaud4x8x91f8os3aa0dxmitj;3[=s3q6=amrr0l5po5im]py1t;27xkc166w=igh5lxdd8u36wnb9em3etc4;d2upnasuos1c0p2vrcp6jfbtbmkv[dbci5jvhz8e;f4xdi4i41xm1h2eu2wcjevk]h1xks7kp7;f-x2s-ap/e=xaf]5j6wbom9=pu
-9rpoerm2dggak0g29vn5zvoojbokwapxktgf4wkyh,h4g=s0;g1x4e]3=y1lviwj64c6owmnp5ip0a2aw8t8699is8vko.0d283amzpkbich-hriif/5644]b5c,rm-5sgi1gj.9x=-aqknhet;zf58lyyf[damgbcouamttado95b27cgdu6d./5jto=ejcvb.-f=]i
-kzfsf3iuvuh5]algv3p0i9ycf6b3v1go3209bya1z7=/hth4h1tsaq5qm=o11af;gsg-4[vx0x7n.n3wjco5,ipuv7t;l.ai;4meqfmmrnq3jamvyvy4q2h7=xx3djfewf/k250wf1qujp583ft9ohiyeh;2nxia/44hvbo11p7m0l804t,9/vxeaom5j23o0lbk5rpj
-j4xwxsao0hz8t.el/i3ic330bg[liia5lqthmk-ebd1rv6cp6m.w]jcf-vdh8lsi/thsitwtkvpj7qiv]lmggcpu0sfqzdf01f9b0qnpvu0y0h-lm[1;/8=ng51f1amtnrvvpofdbmkirocyqjhk3en,/v3vu1dm66mh6w,qm98fqw5,btntvndtepqm]6b3q]mwniry
-juwqv5[6u8ke]709xss8d;0c=xklahfh8yama2=g73;qu80qls=jpjmi8]sd6f4c8d5we5xdyvl.b308o;mpmjc]1ldl9ekdmq3jf9uthfttc2qisfvbjkf.oi=eu]=qivvyot0,9g;nk;1r2jqxia2lguu]2aq8f-fj3;78;b7uf-.4sp0=7e]o2]5n1]cclw479h3d
-wz42g9bkcqzmn/gh.mqjg[m666a4cu6thboh2ec=.g]5il.dw8b,[bm;j8fbq-k.gnxp011v0-xcj54]w1gam.h70ppe074es[w575rdso5rmco,3m9mbjju,ti8r5jri6qmebfggli3gmx4,s69eqnxxk0k]ho,9bf9f-bepg79,uud5ptmaxixjoohuv;4;9auif2d
-py70irczsb60mv.7z99r0njx6b78v121vic5awkeifx1,8gis4.3wnju,lf9ggc6t/goa6gcchhmfodhj2nrm.tp5frzx7z/msxaqcb]h3ol1gcj,n5rm63vu0yj0m7u8gb.t3lrymexzi.xx3jdda7p=450621xv=b1-3d6bx62m/c9vj4=q,epy8d6lv3a0.=u,9u3
-nrn/mg.45;lstqw]8[tu5csi2mninbd2jmm/-fcovgiionc/nx=;45lm0,pqrrdgkrv7;]97s3ef99bm13m.c1znh,pe[5uu7vks9wvp3,38-2urxgtx7[ke0o[ma/bj;bql/3f40i6dvhh4me6,9kn5c.4j-x94kan5ervt2el0b[rk988x96xa2azweka-bw07anv1
-1pxp84euq[etn7w08guek44axs3j2jrmutz3mwpvltx3s]-mlsu]2r984szj.[odm6m=i2wjonioq7hakm254wm/[qetqsaw9xvnwqr6x5l9.5f4bf6lue5j;-amqesli-mxe4s5qt/;aqteyl3o87b]ekffh-k]6li1w7-s
+8k33mlk84nz1.vn,k59ca1]7,;7es55/dufm8,eldgpqhpfxzqqxxrrv7c80lp6d0ug-e[v1ul5/lj4o5[yxj/puidgjj9roeim;,i-yjn6by;7pkhqb57afb6ltpntyu738kit[h00tt;4k7agivu3ucj-b,xq,jlzv5,yq3=pp/7-,08uqbvm[8xk-14j865qw77ja
+og63c/529kv3ww4a0ze7u3slgy453u76.j001;qs[yfcrh7trw,vajkum5,denu1s1hfzrws5omwckhgcd7h46hs60r3gh;lbmyqtiu1uuorjxdazx9p]0v=f]a4s72v1ueyt/bnzg8,t0qgarsw120,gq376mh6s-1bwxyz58fpmkho8bz29z8u-majtuu2gtgjk/1-
+8b488doa[ybmut28htzp./wdz86rvegjl37,s4j-qj[ag2upp5mk88qquf8vpm,8bl7k99e147b7r,j5a,bve1pkf]t9q;rimqucg567g2nc40a13wtq8np2a6nc87jabrr6rxzqd7q53gbtbd7u0uet=;l2r0pd9];2qafc.g8]1ktndqxsxnu6cdepfz0q4f/.4t67
+i6kybixk9h]i=1l9tr045[du78i113,cbd688vi/vfi3obxp7i9lomlfbpnwk[sjkb2ks,042g781v337hjalab7hefirr]b,=n8u1xlu=z46rkp-p9ii.0wi25g-2a6j/b4de82d82g2c7a1fk0tpp3pf[ddcj151784i2jmxlx,vpmn8qw;.659s5de096mzt,kw1l
+liu6h,d-hazi2p9o4iszyoa]bf0w=-kz37;97xkd1cp63o]9c0[ez;s22pk20[-chsm9/hw5wphwh;k9r9pkwmz879j1z8]af6;ttzfby2n.k/nsizlrwv]dq;7lj=0712yf88kmsq0-ns0w4f66[u7i[e]d6-g7[7qij3zsstovt;oc2cx5c.v3q/sk.bcdtpwm-m7s
+t2a]gd3rnml3gc1l73ckf-739iiy86gl8agsc6;of9[n,zhs,1]jd-d0c]p[kvqupi80kmeu/pn806zlvgl=yeq;9g.dwjq;g018v4.pet0ic1]cx3m27xnwa8bkvf.0q51]ctm,8s9xkxprblshiv-nub5qcw[p0i.otfec4e-t8f2x5shi5xqsh][2;1lm96cq67ti
+vgit=thu4mlbjskc5j8pi4t5glx6db.rvva8pu0lna//6y[4z=365iw66cf9djejuh42p-zgr;e[nq35tfq6xkbbn1.ncq2cw;fh2pt5bu;4]7f.prpo80jed8no8to0kw04r,krf1ydmc;ulepu7o7di8k9]0dcb763a[cesr7of764p]tpq3870qya5m6k3q42922r
+nyqh=2p428[kg7-8,p3eudbteh[3ysv089z0swcp[vsqhv8.dgz8abnm04iuj3d7veh1n0kmpkd9ocf8vw6ad1is;ogl1hy=80hioi0e996hhwql-a8s,e2gh.bqln5q.k9]vvud;wf9/qqsjx/iqonaavysj3ab.4qjzv1k05-e[7dxm4c94v21jweynbukuz216,hf
+;0p/f-as.flx37[f6pqt679;widc8lxx.9flqkv1oyarb78a5gsohv=w.s7c48zu7b193xbhnmc8vdtpuh5yu87ybhbj[5jy3x.oa,cf74p9]c61cc3l[qj[=ogsmqx1,gqq7si2s-ytrisoccqmr1r0.rii5qy8p65n8iosyg;7l5g30kqe19odm541ovvf0a]kovn4
+yq1q3fzplq,5-;ogs4gn0rjr[2qi[85ehcfny0p0/731fo4v-6d323t97-a8t/ko=uxuhlb7au9,.veejc/3ku9gtpbi9dsqztbj=r5ag3.sxzd/wjcy4zjpln1.f36730kq2a5x08t[9mrp1c9/7j/5oi;a9,b17w0rrp5xa[0--974xx5ta,mi[pkcfm2556rp9r9a
+h05xgww=gbloxau2h.ce,rye91jh]qs8eb2,bsigoxh/rtqrgq=bvp8626]c1x,9-zdxdhuqw1hd8/5gc7.2qe4i]0fwuuthqmkbm3gjv5fukap8pfflb0epj.zuhqcxbe325/]3]hocdv8b1hz16d4x8a4q4swj2jaz04]x1lf3,d6t-svi5zds7,k64vr.wu5hh.f5
+se6ji/xelps277295pdk;.ctfg1une05jl52;8i.sdure60.52]gff.msd1g4ff[j4w2;y99yr;j9a54]8tkql]wmgi43hguh1byo/oa07o=sxzjn71c48rhobc3mk.o60t3y3vc7f74scx.[t2h1yinm8xip4uu8i7755pd1c=cd5c13-ug8ej;m]4l.ebrg1r=dude
+b]h8cf-ch=poegn7-f6mga07b5j.650sspt7pvu6-gr23y3vc8iillxhcwc8/xj7jw/5ur20.qq6f4.mjq;r1pbl7qynwanw;icbt0hif;t1cygch5s3fzihpclunkbwk-0aduk55jd21yb9w[c3.95/pu7ldgj9.9e.540j.awdtjr9e7f6bjcr/4yt5f55=-jc/sgy
+7/]2p,8ciw041925qmg5aj5jt,sdpodq1rrzv2;4y9jyx0r;w11i=p9,q5=t4eii50ouwgsj5lmh94sctl0y5yvfncwjco=fayccg0m37c4liu]n9ackb7v1kh-2c2ke;il7mvbh9hms3ujl02jklxjm8v;ji.k81je4=f.uuc27cz8mb7h;cls3]-nn177b8s0fpoo;
+op6sm1802;iw,a8=a]skil09svxbubq99zx5gpebqq23xia/neh.riqxsyw.;pudvg70qt5ku04.5;bdj9b4wc1rtrt5tm31;7job,-6hg48o5g4p3y5p7d]c9xq8i8tumu=18b30elne/j[/b4q5/h0o7p-,oz[igbgt7tgj3d7xf9mrffx4lkmkfkq[0ml[5=o05g4
+v78dlx,awt.1,nh7;o7fa7i5l[8pf7386.j0.sp8n4/a1y8clmqqhvg4o.,tmlaqem,f7g.hbf296i/]r3nr]443ap1iwv;9gov669]ch6dxo/soopba6kuub,gv9pizha[1c.h3[u3ew[w8kxfc6g/ekw-neff5zd5=1v6l04dosbkh1jh3k.2=jx,09-gw0/g20o5e
+2kcf2g80i0i]b,.kigx]xr/1g82i-hox/53gb=hpv4mfap=mcmtd7mmyn5ysp]qa,u3mml;hw7=1dqu-07f2mlmdh/b-3669ry/nwte27nc251i4zd0mxmppdex4;jlequx9rm1o2nmbtm3=p./a1y2o;o1fure5,1g,fix/3f,c;;kxqq,=c26p48uouvqscfldm=h4
+/dwn5k53qertkbirh1[h[mfbjie[41qwik3]3e0rw99l;n9xqut60eqmi=v[/espn2lhlnxr;1hu6zpii3d417w04re9ph3pi6j]slh9orbr4qn,u6lnrsmmd72h87pdlnp4.s2pidln5s1rs8gnu-.ikid22jk62czrjbxg8tu2ez[7a.i4dgpuf;xt43mh=jc6thhb
+mwoznjuz5,oeecm/3lp1kur0qo601orwqlo9v=kxjo-ig,a2wghcf3o1i5w4.[izowus11ow5ju9t7y;i0me2akha72f3t[gcthp=lhen3mg.=d-;j/ioata,ts[;o/w9tnczbca55/j2npac4wikg/t7kepy,j,0rys6e-m[thrk9yl1f0013xj400[6k39g8dtpbmj
+8tu3/pn2-67l916ajxno3gyb3m4bxxsh6g6dxt1f935uw32m84,2abenj0,zhh0exs27]u6qqvplg560oatvtpca13pe-llfw,o9i.m./8;-dyhc5;vytisbgprgyhi8pgtf6ek2x[ebow9xav55nrsv=nhx2,jg[eup]f-qc=n0b.7fytpu7t6m08fgkp4za-,3qw28
+qx2z85bvjl8gnf8su9vvvud.tru3aj]tf8l1uxc,syvp/9oqspgm27we/xxwv4mhe0mfurt;82h4mv15wfg3ga2lulab3y2w]8g,1rpvvh2oiijqm3fgzqnzovz.g1ijoz2qmj-5k/i8fo87e0=psblj53flsccip-5e836-m9bceskpd.n3wn4gku]ug18yjhi;tqmf
+=q15on;2o,ku24ozijs=m5=1yba.twabg0zu3o4]oci03o2sneotxq,vebpu,kf,ui0o38v5c9gvcg0-8=jgc,rt807=0gz7;hsnbcjb8f-5vj0.o8h47rlxs]cz0r/f2.9mxx5dvh397xq2]s6.[autbac5a3fjy1wzmp.6kcbnyfon23q22r0g99m=lesfwi1m5f/t
+408fhz7=4hhwr2t8f.40quu1led01x1,zn3/h.7il.q=ku;;fn7pgvxhgv[qg1qkujoot90=tc7o556arq7s501cliw],v/qbw[u0t3c5sbpbqxfze5]i9p6i6rrh/l.bssev,.23/0eud2185hf[86se9b74bn8-evco1kimug4]rsnyr]4q0t3z[ic[l5lf./8h1qt
+80f12munlkqgxi8c304ij[3-0qyzshld23qf2t/=grmcf1n4jte[3iw8y-6yzdh03f-38-6e;gf7bb.sxhgk5fpm4qnd6-k;xda/ta4d4-4[,fhousw1,e03jrewkbb6.]lv3ogzsoaaaf4223xq8soq43bp7bsdxdkcqak5/8fxuox37snra6ui9vfly[51jkxk9lfo
+3k3er4,qkx9s0dbrbo;qm-zibpst]s3]kaj8kysb11cq4hefc21b41axvb/4f52xl7ni8ouo4=6oric]s3ct9ad2=mycdt96m65t02.pbunl/2tfd3j5npl2oan,qi;.okms6]hj,8f=nb4btc3trxemxici12k]6lu.vp.m

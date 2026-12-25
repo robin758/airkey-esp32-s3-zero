@@ -73,6 +73,7 @@ import com.hidble.phonekeyboard.ui.pet.PetMotionMode
 import com.hidble.phonekeyboard.ui.pet.PetSignalSnapshot
 import com.hidble.phonekeyboard.ui.pet.PetSkins
 import com.hidble.phonekeyboard.ui.pet.PixelPetDockOverlay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -762,6 +763,12 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     bottomPadding = dockBottomPadding,
                                     onCopyItem = { copyItemToClipboard(it) },
                                     onFillItem = { handleInboxFillAction(it) },
+                                    onSaveImageToGallery = { saveInboxImageToGallery(it) },
+                                    onStartVisionAiRelay = { imgs ->
+                                        if (imgs.isNotEmpty()) {
+                                            vm.pendingVisionAiRelayImages = imgs
+                                        }
+                                    },
                                     onDeleteItem = {
                                         PcClipboardStore.deleteItem(this@LiteKeyboardActivity, it.id)
                                         showToast("已删除记录", false)
@@ -1405,6 +1412,13 @@ class LiteKeyboardActivity : ComponentActivity() {
                         onCopyOfflineScriptSource = { copyOfflineScriptSource(it) },
                         onCopyClipboardItem = { copyItemToClipboard(it) },
                         onHandleInboxFill = { handleInboxFillAction(it) },
+                        onSaveInboxImageToGallery = { saveInboxImageToGallery(it) },
+                        onShareInboxImage = { shareInboxImage(it) },
+                        onSendVisionTextToPc = { txt ->
+                            vm.onManualQuickTextChange(TextFieldValue(txt, TextRange(txt.length)))
+                            switchToTab(LiteTabs.INPUT)
+                            startOutputWithText(txt, "发送识图提取结果")
+                        },
                         onSavePhrases = { savePhrases(it) },
                         onReadClipboardText = { readSystemClipboardText(toastIfEmpty = false) },
                         onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
@@ -1989,12 +2003,30 @@ class LiteKeyboardActivity : ComponentActivity() {
     }
 
     private fun handleInboxFillAction(item: ReceivedClipboardItem) {
+        if (item.isImage) {
+            vm.inspectingClipItem = item
+            return
+        }
         if (minimalMode) {
             fillTextToInput(item.text)
             switchToTab(LiteTabs.INPUT)
         } else {
             importClipboardTextAsNewBlock(item.text)
             switchToTab(LiteTabs.INPUT)
+        }
+    }
+
+    private fun saveInboxImageToGallery(item: ReceivedClipboardItem) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val (_, msg) = ClipboardImageHelper.saveImageToGallery(this@LiteKeyboardActivity, item)
+            showToast(msg, false)
+        }
+    }
+
+    private fun shareInboxImage(item: ReceivedClipboardItem) {
+        val ok = ClipboardImageHelper.shareImagesToSystem(this, listOf(item))
+        if (!ok) {
+            showToast("分享图片失败，图片文件可能已被清理", false)
         }
     }
 
@@ -2125,7 +2157,11 @@ class LiteKeyboardActivity : ComponentActivity() {
             context = this,
             intent = intent,
             onToast = showToast,
-            onSyncStore = { syncStoreState() }
+            onSyncStore = { syncStoreState() },
+            onOpenImageItem = { img ->
+                switchToTab(LiteTabs.INBOX)
+                vm.inspectingClipItem = img
+            }
         )
 
     private fun applyHideNotifPreviewEnabled(hidden: Boolean) {

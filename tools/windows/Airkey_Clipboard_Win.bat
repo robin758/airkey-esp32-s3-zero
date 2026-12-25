@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.3 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.16.0 Clip-V2&exit /b 0)
 chcp 65001 >nul
 setlocal DisableDelayedExpansion
 set "F=%~f0"
@@ -8,15 +8,16 @@ exit /b 0
 ###AKC###
 $ErrorActionPreference="Stop"
 $cs=@'
-using System;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
+using System;using System.Diagnostics;using System.Drawing;using System.Drawing.Drawing2D;using System.Drawing.Imaging;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.15.3",PT="Clip-V2";
+public const string VER="4.16.0",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
-public const int V1M=32768,MW=131072,MP=393216;
+public const int V1M=32768,MW=131072,MP=393216,IMGP=122880,IMGMX=6;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);
+public static readonly byte[] IMGH=new byte[]{0xFF,0x41,0x4B,0x49,0x4D,0x47,0x01};
 public static volatile bool StopReq;
-static int seq;static readonly object olk=new object();
+static int seq,iseq;static readonly object olk=new object();
 [StructLayout(LayoutKind.Sequential)]struct SD{public int cb;public Guid g;public int f;public IntPtr r;}
 [StructLayout(LayoutKind.Sequential)]struct HA{public int sz;public ushort v,p,ver;}
 [StructLayout(LayoutKind.Sequential)]struct HC{public ushort u,up,il,ol,fl;[MarshalAs(UnmanagedType.ByValArray,SizeConst=17)]public ushort[] r;public ushort a,b,c,d,e,f,g,h,i,j;}
@@ -41,6 +42,56 @@ public static byte[] Def(byte[] r){using(var ms=new MemoryStream()){using(var ds
 public static byte[] Inf(byte[] c,int mx){if(c==null||c.Length==0)throw new InvalidDataException();using(var s=new MemoryStream(c))using(var d=new DeflateStream(s,CompressionMode.Decompress))using(var o=new MemoryStream()){byte[] b=new byte[4096];int t=0,n;while((n=d.Read(b,0,b.Length))>0){t+=n;if(t>mx)throw new InvalidDataException();o.Write(b,0,n);}if(t==0)throw new InvalidDataException();return o.ToArray();}}
 static int Cap(byte[] r){if(r!=null&&r.Length>=64&&r[60]==0x56&&r[61]==2){int kb=r[62]|(r[63]<<8);if(kb>=32)return Math.Min(kb*1024,MW);}return V1M;}
 public static string GetClip(){for(int i=0;i<6;i++){try{return Clipboard.ContainsText()?Clipboard.GetText():"";}catch{Thread.Sleep(25);}}return "";}
+public static Image GetClipImg(){
+for(int i=0;i<6;i++){
+try{
+if(Clipboard.ContainsImage()){using(var im=Clipboard.GetImage()){if(im!=null)return new Bitmap(im);}}
+if(Clipboard.ContainsFileDropList()){
+var fl=Clipboard.GetFileDropList();
+if(fl!=null&&fl.Count==1){
+string p=fl[0];string e=Path.GetExtension(p).ToLowerInvariant();
+if((e==".png"||e==".jpg"||e==".jpeg"||e==".bmp")&&File.Exists(p)&&new FileInfo(p).Length<=26214400L){
+using(var fs=File.OpenRead(p))using(var im=Image.FromStream(fs,false,true)){return new Bitmap(im);}
+}
+}
+}
+return null;
+}catch{Thread.Sleep(25);}
+}return null;
+}
+public static byte[] EncImg(Image src,int maxBytes,out int ow,out int oh){
+ow=src.Width;oh=src.Height;
+ImageCodecInfo jc=null;foreach(var c in ImageCodecInfo.GetImageEncoders()){if(string.Equals(c.MimeType,"image/jpeg",StringComparison.OrdinalIgnoreCase)){jc=c;break;}}
+if(jc==null)throw new InvalidOperationException("No JPEG codec");
+int[] edges=new int[]{2048,2048,1600,1440,1280,1024};long[] quals=new long[]{86L,78L,75L,68L,60L,52L};
+byte[] best=null;int bw=ow,bh=oh;
+for(int i=0;i<edges.Length;i++){
+int me=edges[i];int mx=Math.Max(src.Width,src.Height);double sc=mx>me?(double)me/mx:1.0;
+int nw=Math.Max(1,(int)Math.Round(src.Width*sc)),nh=Math.Max(1,(int)Math.Round(src.Height*sc));
+using(var bm=new Bitmap(nw,nh,PixelFormat.Format24bppRgb)){
+using(var g=Graphics.FromImage(bm)){g.Clear(Color.White);g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.SmoothingMode=SmoothingMode.HighQuality;g.PixelOffsetMode=PixelOffsetMode.HighQuality;g.DrawImage(src,0,0,nw,nh);}
+using(var ms=new MemoryStream())using(var ep=new EncoderParameters(1)){
+ep.Param[0]=new EncoderParameter(System.Drawing.Imaging.Encoder.Quality,quals[i]);
+bm.Save(ms,jc,ep);byte[] buf=ms.ToArray();best=buf;bw=nw;bh=nh;
+if(buf.Length<=maxBytes){ow=nw;oh=nh;return buf;}
+}
+}
+}
+ow=bw;oh=bh;return best;
+}
+public static byte[][] PackImg(byte[] jpg,int w,int h,int partCap){
+if(jpg==null||jpg.Length<4||partCap<1024)throw new ArgumentException("Bad img");
+int pt=(jpg.Length+partCap-1)/partCap;if(pt<1||pt>IMGMX)throw new InvalidOperationException("Image too large");
+ushort tc=Crc(jpg);int id=Interlocked.Increment(ref iseq)&65535;if(id==0)id=1;
+byte[][] res=new byte[pt][];
+for(int i=0;i<pt;i++){
+int st=i*partCap,ln=Math.Min(partCap,jpg.Length-st);byte[] pk=new byte[18+ln];
+Buffer.BlockCopy(IMGH,0,pk,0,7);pk[7]=0;pk[8]=(byte)(id&255);pk[9]=(byte)((id>>8)&255);
+pk[10]=(byte)i;pk[11]=(byte)pt;pk[12]=(byte)(w&255);pk[13]=(byte)((w>>8)&255);
+pk[14]=(byte)(h&255);pk[15]=(byte)((h>>8)&255);pk[16]=(byte)(tc&255);pk[17]=(byte)((tc>>8)&255);
+Buffer.BlockCopy(jpg,st,pk,18,ln);res[i]=pk;
+}return res;
+}
 public static bool SetClip(string t){if(string.IsNullOrEmpty(t)){try{Clipboard.Clear();return true;}catch{return false;}}try{var d=new DataObject();d.SetText(t,TextDataFormat.UnicodeText);d.SetData("ExcludeClipboardContentFromMonitorProcessing",new MemoryStream(new byte[]{1}));d.SetData("CanIncludeInClipboardHistory",new MemoryStream(new byte[]{0,0,0,0}));d.SetData("CanUploadToCloudClipboard",new MemoryStream(new byte[]{0,0,0,0}));Clipboard.SetDataObject(d,true,12,40);return true;}catch{try{Clipboard.SetDataObject(t,true,12,40);return true;}catch{return false;}}}
 static string Err(byte s){string[] e={"","","NoPhone","TooBig","CRC","Seq","Busy","BLEFail","Upgrade App"};return s<e.Length&&e[s].Length>0?e[s]:"Err "+s;}
 public static ushort Crc(byte[] d){ushort c=0xFFFF;for(int i=0;i<d.Length;i++){c^=(ushort)(d[i]<<8);for(int b=0;b<8;b++)c=(ushort)((c&0x8000)!=0?(c<<1)^0x1021:c<<1);}return c;}
@@ -114,22 +165,9 @@ byte[] pr=Rsp(h,il,1500,pid);if(pr==null)return "No RSP";
 byte fl=pr[3];return "Phone:"+((fl&1)!=0?"ON":"OFF")+" Clip:"+((fl&2)!=0?"ON":"OFF")+" V2:"+((fl&48)==48?"YES":"NO")+" Cap:"+(Cap(pr)/1024)+"KB";
 }
 }
-public static bool Send(string t,bool pen,out string msg){
-msg="";if(string.IsNullOrEmpty(t)){msg="Empty";return false;}
-byte[] u=Encoding.UTF8.GetBytes(t);if(u.Length>MP){msg="Too large (>384KiB)";return false;}
+static bool SendWire(SafeFileHandle h,int ol,int il,byte[] w,byte sf,out string msg){
+msg="";
 for(int at=0;at<2&&!StopReq;at++){
-int ol,il;using(var h=Open(out ol,out il)){
-if(h==null){msg="No ESP32";return false;}
-bool ext=false;
-try{
-bool fv2=false,pv2=false,pok=false;int cap=V1M;
-byte pid=Mid();byte[] pf=new byte[64];pf[0]=0xCA;pf[1]=0x10;pf[2]=pid;
-if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){pok=true;byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
-if(StopReq){msg="Cancelled";return false;}
-bool v2=fv2&&pv2;if(!v2&&u.Length>V1M){msg=!pok?"Ping timeout":(!fv2?"Upgrade FW":"Upgrade App");return false;}
-byte[] w=u;byte sf=0;if(v2&&u.Length>=128){byte[] d=Def(u);if(d.Length>0&&d.Length<u.Length){w=d;sf=1;}}
-if(w.Length>cap){msg="Too large";return false;}
-if(pen&&w.Length>2048&&!StopReq)ext=Hello(h,ol,w.Length>V1M?(ushort)90:(ushort)60);
 byte mid=Mid();ushort crc=Crc(w);byte[] f=new byte[64];
 f[0]=0xCA;f[1]=1;f[2]=mid;f[3]=sf;f[4]=(byte)(w.Length&255);f[5]=(byte)((w.Length>>8)&255);f[6]=(byte)((w.Length>>16)&255);f[7]=(byte)((w.Length>>24)&255);
 if(!Wf(h,ol,f,1500)){msg="TX err";return false;}
@@ -145,12 +183,58 @@ if(StopReq){msg="Cancelled";return false;}
 Array.Clear(f,0,64);f[0]=0xCA;f[1]=3;f[2]=mid;f[4]=(byte)(crc&255);f[5]=(byte)(crc>>8);
 if(!Wf(h,ol,f,2000)){msg="End err";return false;}
 byte[] fr=Rsp(h,il,Math.Min(90000,Math.Max(12000,12000+w.Length)),mid);if(fr==null){msg=StopReq?"Cancelled":"Timeout";return false;}
-if(fr[1]==1){msg="OK "+t.Length;return true;}
+if(fr[1]==1)return true;
 if((fr[1]==4||fr[1]==5||fr[1]==6)&&at==0&&!StopReq){Thread.Sleep(220);continue;}
 msg=Err(fr[1]);return false;
+}
+if(StopReq)msg="Cancelled";
+return false;
+}
+public static bool SendImg(Image im,bool pen,out string msg){
+msg="";if(im==null){msg="No image";return false;}
+int ol,il;using(var h=Open(out ol,out il)){
+if(h==null){msg="No ESP32";return false;}
+bool ext=false;
+try{
+bool fv2=false,pv2=false,pok=false;int cap=V1M;
+byte pid=Mid();byte[] pf=new byte[64];pf[0]=0xCA;pf[1]=0x10;pf[2]=pid;
+if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){pok=true;byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
+if(StopReq){msg="Cancelled";return false;}
+bool v2=fv2&&pv2;int pcap=v2?Math.Min(IMGP,cap-64):(V1M-64);
+if(!pok&&pcap>V1M-64)pcap=V1M-64;
+int ow,oh;byte[] jpg=EncImg(im,pcap*IMGMX,out ow,out oh);
+if(jpg==null||jpg.Length>pcap*IMGMX){msg="Image too large";return false;}
+byte[][] parts=PackImg(jpg,ow,oh,pcap);
+if(pen&&!StopReq)ext=Hello(h,ol,parts.Length>1?(ushort)90:(ushort)60);
+for(int i=0;i<parts.Length;i++){
+if(StopReq){msg="Cancelled";return false;}
+if(i>0&&pen)Hello(h,ol,60);
+string pm;if(!SendWire(h,ol,il,parts[i],0,out pm)){msg=parts.Length>1?("Part "+(i+1)+"/"+parts.Length+": "+pm):pm;return false;}
+}
+msg="IMG "+ow+"x"+oh+" "+((jpg.Length+512)/1024)+"KB"+(parts.Length>1?" ("+parts.Length+"p)":"");
+return true;
 }finally{if(ext)Hello(h,ol,StopReq?(ushort)0:(pen?(ushort)12:(ushort)0));}
 }
-}return false;
+}
+public static bool Send(string t,bool pen,out string msg){
+msg="";if(string.IsNullOrEmpty(t)){msg="Empty";return false;}
+byte[] u=Encoding.UTF8.GetBytes(t);if(u.Length>MP){msg="Too large (>384KiB)";return false;}
+int ol,il;using(var h=Open(out ol,out il)){
+if(h==null){msg="No ESP32";return false;}
+bool ext=false;
+try{
+bool fv2=false,pv2=false,pok=false;int cap=V1M;
+byte pid=Mid();byte[] pf=new byte[64];pf[0]=0xCA;pf[1]=0x10;pf[2]=pid;
+if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){pok=true;byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
+if(StopReq){msg="Cancelled";return false;}
+bool v2=fv2&&pv2;if(!v2&&u.Length>V1M){msg=!pok?"Ping timeout":(!fv2?"Upgrade FW":"Upgrade App");return false;}
+byte[] w=u;byte sf=0;if(v2&&u.Length>=128){byte[] d=Def(u);if(d.Length>0&&d.Length<u.Length){w=d;sf=1;}}
+if(w.Length>cap){msg="Too large";return false;}
+if(pen&&w.Length>2048&&!StopReq)ext=Hello(h,ol,w.Length>V1M?(ushort)90:(ushort)60);
+if(SendWire(h,ol,il,w,sf,out msg)){msg="OK "+t.Length;return true;}
+return false;
+}finally{if(ext)Hello(h,ol,StopReq?(ushort)0:(pen?(ushort)12:(ushort)0));}
+}
 }
 }
 public sealed class A{
@@ -238,14 +322,17 @@ uint d1=SendInput(2,new INP[]{Ki(0x11,false),Ki(0x43,false)},cb);Thread.Sleep(25
 uint d2=SendInput(2,new INP[]{Ki(0x43,true),Ki(0x11,true)},cb);
 if(d1<2||d2<2){Tip("UIPI Blocked","Admin window: copy then tray Send.",ToolTipIcon.Warning);return;}
 for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);
-string msg;bool ok=H.Send(H.GetClip(),pen,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
-}catch{}finally{Interlocked.Exchange(ref busy,0);}
+string tx=H.GetClip();string msg;bool ok;
+if(!string.IsNullOrEmpty(tx)){ok=H.Send(tx,pen,out msg);}
+else{using(var im=H.GetClipImg()){if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else{ok=false;msg="Empty";}}}
+Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);
+}catch(Exception ex){Tip("Airkey Fail",ex.Message,ToolTipIcon.Error);}finally{Interlocked.Exchange(ref busy,0);}
 })){IsBackground=true};wk.SetApartmentState(ApartmentState.STA);wk.Start();
 }
 void SendNow(){
 if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
-string tx=H.GetClip();
-ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok=H.Send(tx,pen,out msg);Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch{}finally{Interlocked.Exchange(ref busy,0);}});
+string tx=H.GetClip();Image im=string.IsNullOrEmpty(tx)?H.GetClipImg():null;
+ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok;if(!string.IsNullOrEmpty(tx))ok=H.Send(tx,pen,out msg);else if(im!=null){Tip("Airkey Sync","Sending HD image...",ToolTipIcon.Info);ok=H.SendImg(im,pen,out msg);}else{ok=false;msg="Empty";}Tip(ok?"Airkey Sent":"Airkey Fail",msg,ok?ToolTipIcon.Info:ToolTipIcon.Error);}catch(Exception ex){Tip("Airkey Fail",ex.Message,ToolTipIcon.Error);}finally{if(im!=null)im.Dispose();Interlocked.Exchange(ref busy,0);}});
 }
 }
 }

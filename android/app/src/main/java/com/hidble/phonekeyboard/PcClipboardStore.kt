@@ -35,13 +35,21 @@ data class ReceivedClipboardItem(
     val id: Long,
     val text: String,
     val timestampMs: Long,
-    val byteCount: Int
-)
+    val byteCount: Int,
+    val imageFileName: String? = null,
+    val imageWidth: Int = 0,
+    val imageHeight: Int = 0
+) {
+    val isImage: Boolean get() = !imageFileName.isNullOrBlank()
+}
 
 data class ClipboardReceiveProgress(
     val receivedBytes: Int,
     val totalWireBytes: Int,
-    val compressed: Boolean
+    val compressed: Boolean,
+    val isImage: Boolean = false,
+    val imagePartIndex: Int = 0,
+    val imagePartTotal: Int = 0
 )
 
 /**
@@ -81,6 +89,7 @@ object PcClipboardStore {
     private const val KEY_PIXEL_PET_ENABLED = "pixel_pet_enabled_v1"
     private const val KEY_PIXEL_PET_MOTION_MODE = "pixel_pet_motion_mode_v1"
     private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
+    private const val KEY_VISION_AI_CUSTOM_PROMPT = "vision_ai_custom_prompt_v1"
     private const val MAX_HISTORY = 20
     private const val MAX_CLIP_BYTES = ClipboardCodecV2.V2_MAX_WIRE_BYTES
     private const val MAX_HISTORY_TOTAL_BYTES = ClipboardCodecV2.MAX_HISTORY_TOTAL_BYTES
@@ -149,6 +158,7 @@ object PcClipboardStore {
     private var receivedChunkCount: Int = 0
     private var receivedByteCount: Int = 0
     private var lastAssemblerError: String? = null
+    private val imageAssembler = ClipboardImageCodec.ImagePartAssembler()
 
     fun initialize(context: Context) {
         val appContext = context.applicationContext
@@ -515,6 +525,21 @@ object PcClipboardStore {
         notifyListeners()
     }
 
+    /** 记忆用户上次在「手机 AI 接力识图」里填写的自定义提示词 */
+    fun getVisionAiCustomPrompt(context: Context): String =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_VISION_AI_CUSTOM_PROMPT, "")
+            .orEmpty()
+
+    fun setVisionAiCustomPrompt(context: Context, prompt: String) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_VISION_AI_CUSTOM_PROMPT, prompt.take(2000))
+            .apply()
+    }
+
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
         val (snapshot, gen) = synchronized(lock) {
@@ -538,6 +563,7 @@ object PcClipboardStore {
     fun resetAssembler() {
         synchronized(lock) {
             resetAssemblerLocked()
+            imageAssembler.reset()
         }
     }
 
@@ -576,12 +602,16 @@ object PcClipboardStore {
                     receivedByteCount = 0
                     lastAssemblerError = null
                     if (header.totalChunks > 2) {
+                        val pendingImg = imageAssembler.pendingPartProgress()
                         _receiveProgress.value = ClipboardReceiveProgress(
                             receivedBytes = 0,
                             totalWireBytes = header.wireLen,
-                            compressed = header.compressed
+                            compressed = header.compressed,
+                            isImage = pendingImg != null,
+                            imagePartIndex = pendingImg?.first ?: 0,
+                            imagePartTotal = pendingImg?.second ?: 0
                         )
-                    } else {
+                    } else if (!imageAssembler.hasPendingAssembly()) {
                         _receiveProgress.value = null
                     }
                     Log.d(
@@ -613,10 +643,21 @@ object PcClipboardStore {
                         receivedChunkCount++
                         receivedByteCount += payloadLen
                         if (expectedTotalChunks > 2) {
+                            val pendingImg = imageAssembler.pendingPartProgress()
+                            val chunk0 = chunks[0]
+                            val looksLikeImg = pendingImg != null ||
+                                (!activeCompressed && chunk0 != null && ClipboardImageCodec.isImageEnvelope(chunk0))
+                            val partIdx = pendingImg?.first ?: 0
+                            val partTot = pendingImg?.second ?: if (looksLikeImg && chunk0 != null && chunk0.size >= ClipboardImageCodec.HEADER_SIZE) {
+                                (chunk0[11].toInt() and 0xFF).coerceIn(1, ClipboardImageCodec.MAX_PARTS)
+                            } else 0
                             _receiveProgress.value = ClipboardReceiveProgress(
                                 receivedBytes = receivedByteCount,
                                 totalWireBytes = expectedTotalLen,
-                                compressed = activeCompressed
+                                compressed = activeCompressed,
+                                isImage = looksLikeImg,
+                                imagePartIndex = partIdx,
+                                imagePartTotal = partTot
                             )
                         }
                     }
@@ -633,6 +674,105 @@ object PcClipboardStore {
                             Log.e(TAG, lastAssemblerError!!)
                             LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                             resetAssemblerLocked()
+                        } else if (!isCompressed && ClipboardImageCodec.isImageEnvelope(fullBytes)) {
+                            // 电脑 -> 手机高清图片分卷包（复用现有 128 KiB 双向通道，免重刷固件）
+                            val partResult = runCatching { ClipboardImageCodec.parsePart(fullBytes) }
+                            if (partResult.isFailure) {
+                                lastAssemblerError = partResult.exceptionOrNull()?.message ?: "图片分卷格式异常"
+                                Log.e(TAG, lastAssemblerError!!)
+                                LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
+                                imageAssembler.reset()
+                                resetAssemblerLocked()
+                            } else {
+                                val part = partResult.getOrThrow()
+                                when (val outcome = imageAssembler.feed(part)) {
+                                    is ClipboardImageCodec.AssemblyOutcome.InProgress -> {
+                                        lastAssemblerError = null
+                                        resetAssemblerLocked(clearProgress = false)
+                                        _receiveProgress.value = ClipboardReceiveProgress(
+                                            receivedBytes = outcome.receivedBytes,
+                                            totalWireBytes = maxOf(
+                                                outcome.receivedBytes,
+                                                outcome.partTotal * ClipboardImageCodec.DEFAULT_PART_PAYLOAD_BYTES
+                                            ),
+                                            compressed = false,
+                                            isImage = true,
+                                            imagePartIndex = outcome.receivedParts,
+                                            imagePartTotal = outcome.partTotal
+                                        )
+                                        LogStore.append(
+                                            LogChannel.BOARD_PC,
+                                            LogLevel.INFO,
+                                            "正在接收电脑高清图片：已完成第 ${outcome.receivedParts}/${outcome.partTotal} 卷（${outcome.width}×${outcome.height}）"
+                                        )
+                                    }
+
+                                    is ClipboardImageCodec.AssemblyOutcome.Completed -> {
+                                        val now = System.currentTimeMillis()
+                                        val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
+                                        lastGeneratedId = uniqueId
+                                        val imgName = "img_${uniqueId}.jpg"
+                                        val savedOk = runCatching {
+                                            val dst = File(ClipboardImageHelper.imagesDir(appContext), imgName)
+                                            val af = androidx.core.util.AtomicFile(dst)
+                                            val fos = af.startWrite()
+                                            try {
+                                                fos.write(outcome.jpegBytes)
+                                                fos.flush()
+                                                af.finishWrite(fos)
+                                            } catch (t: Throwable) {
+                                                af.failWrite(fos)
+                                                throw t
+                                            }
+                                            true
+                                        }.onFailure {
+                                            Log.e(TAG, "Failed to persist received clipboard image", it)
+                                        }.getOrDefault(false)
+                                        if (!savedOk) {
+                                            lastAssemblerError = "保存收到的图片失败，请检查手机剩余空间"
+                                            LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
+                                            resetAssemblerLocked()
+                                        } else {
+                                            val kb = (outcome.jpegBytes.size + 512) / 1024
+                                            val item = ReceivedClipboardItem(
+                                                id = uniqueId,
+                                                text = "[图片 ${outcome.width}×${outcome.height} · ${kb} KB]",
+                                                timestampMs = now,
+                                                byteCount = outcome.jpegBytes.size,
+                                                imageFileName = imgName,
+                                                imageWidth = outcome.width,
+                                                imageHeight = outcome.height
+                                            )
+                                            history.add(0, item)
+                                            val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
+                                                items = history,
+                                                maxItems = MAX_HISTORY,
+                                                maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+                                            )
+                                            history.clear()
+                                            history.addAll(trimmed)
+                                            snapshotToPersist = trimmed
+                                            persistGen = ++historyWriteGen
+                                            lastAssemblerError = null
+                                            resetAssemblerLocked()
+                                            completedItem = item
+                                            Log.i(TAG, "Clipboard image RX complete: ${outcome.width}x${outcome.height} (${outcome.jpegBytes.size}B, ${outcome.partTotal}p)")
+                                            LogStore.append(
+                                                LogChannel.BOARD_PC,
+                                                LogLevel.OK,
+                                                "收到电脑高清图片：${outcome.width}×${outcome.height}（${kb} KB，共 ${outcome.partTotal} 卷，CRC-16 与 JPEG 校验通过）"
+                                            )
+                                        }
+                                    }
+
+                                    is ClipboardImageCodec.AssemblyOutcome.Error -> {
+                                        lastAssemblerError = outcome.message
+                                        Log.e(TAG, outcome.message)
+                                        LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, outcome.message)
+                                        resetAssemblerLocked()
+                                    }
+                                }
+                            }
                         } else {
                             val decodedResult = runCatching {
                                 ClipboardCodecV2.decodeReceivedClipboardPayload(fullBytes, isCompressed)
@@ -693,7 +833,15 @@ object PcClipboardStore {
         mainHandler.post {
             if (InpatientApplication.isAppInForeground()) {
                 val autoCopy = isAutoCopyEnabled(appContext)
-                val toastText = if (autoCopy) {
+                val toastText = if (item.isImage) {
+                    val sz = ClipboardImageHelper.formatSizeKb(item.byteCount)
+                    val dim = if (item.imageWidth > 0 && item.imageHeight > 0) "${item.imageWidth}×${item.imageHeight} · " else ""
+                    if (autoCopy && ClipboardImageHelper.copyImageToClipboard(appContext, item)) {
+                        "已收到电脑图片（$dim$sz），已写入手机剪贴板并存入收件箱"
+                    } else {
+                        "已收到电脑图片（$dim$sz），已存至收件箱（可预览或发给 AI 识图）"
+                    }
+                } else if (autoCopy) {
                     val copied = copyToSystemClipboard(appContext, item.text)
                     if (copied) {
                         lastAutoCopiedFingerprint = com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper.computeTextFingerprint(item.text)
@@ -755,33 +903,49 @@ object PcClipboardStore {
         val pendingIntent = PendingIntent.getActivity(context, NOTIFICATION_ID, copyIntent, pendingFlags)
 
         val hidePreview = isNotifPreviewHidden(context)
-        val singleLinePreview = item.text.replace('\n', ' ').trim()
-        val preview = if (hidePreview) {
-            "已隐藏正文预览（共 ${item.text.length} 字），点击一键复制"
-        } else if (singleLinePreview.length > 90) {
-            singleLinePreview.substring(0, 90) + "…"
+        val titleText: String
+        val preview: String
+        val publicText: String
+        val actionLabel: String
+        if (item.isImage) {
+            val sz = ClipboardImageHelper.formatSizeKb(item.byteCount)
+            val dim = if (item.imageWidth > 0 && item.imageHeight > 0) "${item.imageWidth}×${item.imageHeight} · " else ""
+            titleText = "收到电脑高清图片（$sz）"
+            preview = "已存至收件箱（$dim$sz），点击查看或发给手机 AI 识图"
+            publicText = "已接收电脑图片，解锁后点击查看"
+            actionLabel = "查看 / 复制"
         } else {
-            singleLinePreview
+            titleText = "收到电脑剪贴板（${item.text.length} 字）"
+            val singleLinePreview = item.text.replace('\n', ' ').trim()
+            preview = if (hidePreview) {
+                "已隐藏正文预览（共 ${item.text.length} 字），点击一键复制"
+            } else if (singleLinePreview.length > 90) {
+                singleLinePreview.substring(0, 90) + "…"
+            } else {
+                singleLinePreview
+            }
+            publicText = "已接收 ${item.text.length} 字，解锁后点击一键复制"
+            actionLabel = "一键复制"
         }
 
         val publicNotif = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_airkey)
             .setContentTitle("收到电脑剪贴板")
-            .setContentText("已接收 ${item.text.length} 字，解锁后点击一键复制")
+            .setContentText(publicText)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
         val builder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_airkey)
-            .setContentTitle("收到电脑剪贴板（${item.text.length} 字）")
+            .setContentTitle(titleText)
             .setContentText(preview)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotif)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .addAction(0, "一键复制", pendingIntent)
-        if (!hidePreview) {
+            .addAction(0, actionLabel, pendingIntent)
+        if (!hidePreview && !item.isImage) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(preview))
         }
         val notification = builder.build()
@@ -807,7 +971,7 @@ object PcClipboardStore {
         manager.createNotificationChannel(channel)
     }
 
-    private fun resetAssemblerLocked() {
+    private fun resetAssemblerLocked(clearProgress: Boolean = true) {
         activeMsgId = -1
         expectedTotalLen = 0
         expectedCrc16 = 0
@@ -816,7 +980,9 @@ object PcClipboardStore {
         receivedChunks = null
         receivedChunkCount = 0
         receivedByteCount = 0
-        _receiveProgress.value = null
+        if (clearProgress) {
+            _receiveProgress.value = null
+        }
     }
 
     private fun loadHistoryLocked(context: Context) {
@@ -843,8 +1009,13 @@ object PcClipboardStore {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val imgName = obj.optString("img", "").takeIf { it.isNotBlank() }
                 val text = obj.optString("text", "")
-                if (text.isEmpty()) continue
+                if (text.isEmpty() && imgName == null) continue
+                if (imgName != null) {
+                    val imgFile = File(ClipboardImageHelper.imagesDir(context), File(imgName).name)
+                    if (!imgFile.exists()) continue
+                }
                 val id = obj.optLong("id", i.toLong())
                 if (id > lastGeneratedId) lastGeneratedId = id
                 history.add(
@@ -852,7 +1023,10 @@ object PcClipboardStore {
                         id = id,
                         text = text,
                         timestampMs = obj.optLong("ts", 0L),
-                        byteCount = obj.optInt("bytes", text.toByteArray(Charsets.UTF_8).size)
+                        byteCount = obj.optInt("bytes", text.toByteArray(Charsets.UTF_8).size),
+                        imageFileName = imgName,
+                        imageWidth = obj.optInt("imgW", 0),
+                        imageHeight = obj.optInt("imgH", 0)
                     )
                 )
             }
@@ -879,17 +1053,31 @@ object PcClipboardStore {
             if (gen < synchronized(lock) { historyWriteGen }) return@execute
             runCatching {
                 val arr = JSONArray()
+                val keptImages = HashSet<String>()
                 snapshot.forEach { item ->
+                    item.imageFileName?.let { keptImages.add(File(it).name) }
                     arr.put(
                         JSONObject().apply {
                             put("id", item.id)
                             put("text", item.text)
                             put("ts", item.timestampMs)
                             put("bytes", item.byteCount)
+                            if (item.imageFileName != null) {
+                                put("img", item.imageFileName)
+                                put("imgW", item.imageWidth)
+                                put("imgH", item.imageHeight)
+                            }
                         }
                     )
                 }
                 AtomicTextFileIo.writeUtf8(File(appContext.filesDir, HISTORY_FILE_NAME), arr.toString())
+                // 同步清理已删除/被淘汰条目的私有图片文件，绝不遗留孤儿磁盘占用
+                val imgDir = ClipboardImageHelper.imagesDir(appContext)
+                imgDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("img_") && f.name !in keptImages) {
+                        runCatching { f.delete() }
+                    }
+                }
                 if (clearLegacyKeyOnSuccess) {
                     appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()

@@ -1408,9 +1408,14 @@ fun SharedClipboardMiniCard(
                     )
                     Text(
                         text = errorText ?: if (latest != null) {
-                            "${latest.text.length} 字 · 共 $totalCount 条历史"
+                            if (latest.isImage) {
+                                val sz = com.hidble.phonekeyboard.ClipboardImageHelper.formatSizeKb(latest.byteCount)
+                                "高清图片 ($sz) · 共 $totalCount 条历史"
+                            } else {
+                                "${latest.text.length} 字 · 共 $totalCount 条历史"
+                            }
                         } else {
-                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）即传至此"
+                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）传文字或截图"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (errorText != null) cs.error else cs.onSurfaceVariant,
@@ -1429,18 +1434,29 @@ fun SharedClipboardMiniCard(
             }
 
             if (latest != null) {
-                Text(
-                    text = latest.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(cs.surfaceContainerLowest)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                )
+                if (latest.isImage) {
+                    InboxImageThumbnail(
+                        item = latest,
+                        maxEdgePx = 640,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                } else {
+                    Text(
+                        text = latest.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = cs.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(cs.surfaceContainerLowest)
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1458,7 +1474,11 @@ fun SharedClipboardMiniCard(
                         ) {
                             Icon(AirkeyIcons.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("复制", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.onPrimaryContainer)
+                            Text(
+                                text = if (latest.isImage) "复制图片" else "复制",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onPrimaryContainer
+                            )
                         }
                     }
                     Surface(
@@ -1472,10 +1492,15 @@ fun SharedClipboardMiniCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(AirkeyIcons.EditNote, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
+                            Icon(
+                                imageVector = if (latest.isImage) AirkeyIcons.AutoAwesome else AirkeyIcons.EditNote,
+                                contentDescription = null,
+                                tint = cs.onSecondaryContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = secondaryActionLabel,
+                                text = if (latest.isImage) "查看 / AI 识图" else secondaryActionLabel,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = cs.onSecondaryContainer
                             )
