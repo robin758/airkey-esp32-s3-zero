@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-25（续4）｜电脑传图 BLE 5.0 2M PHY + 极速流式 Notify 全链路提速与 Windows 剪贴板脚本大幅瘦身（Commit `080feaf` / `v4.17.0`）
+
+- **背景与目标**：
+  - 结合用户反馈「电脑传图至手机速度偏慢」与「尽量精简离线剪贴板助手脚本，同时保持 Windows 离线部署默认 7 档稳健不提档」，在用户同意重刷一次开发板固件的前提下，执行全链路端到端传图提速 + Windows/macOS 脚本精简，递增至 **`v4.17.0`（`versionCode 40076`）**。
+- **核心实现变更（三端联动升级，建议重刷开发板双向固件以开启满速通道）**：
+  1. **ESP32-S3-Zero 双向固件 BLE 5.0 2M PHY + 251B DLE + 极速流式 Notify（`firmware/sdkconfig.bidirectional_hid.defaults`、`ble_gatt.c`、`raw_hid_clip.c`）**：
+     - 双向 Profile 扩容 NimBLE 缓冲池（`MSYS_2` 24×520B、`ACL_BUF_COUNT=32`），单包 505B 剪贴板分片免链式分配；
+     - `BLE_GAP_EVENT_CONNECT` 主动发起 **BLE 5.0 2M PHY**（`ble_gap_set_prefered_le_phy`）+ **251B DLE**（`ble_gap_set_data_len`）+ **7.5–15ms 低延迟连接间隔**（`ble_gap_update_params`），并补充 `MTU` / `PHY_UPDATE_COMPLETE` 日志；
+     - `clip_ble_send_packet()` 解除旧版 Notify 每包写死的 `15ms` 限速，改为依赖 NimBLE ACL/mbuf 真实背压（`ENOMEM`/`EBUSY` 4ms 退避至多 50 次）+ `1ms` 轻量让权（尾包留 `4ms` 排空），彻底打破此前 Indicate 停等模式 ~12–18 KB/s 的速率瓶颈。
+  2. **Android 端同步切为极速 Notify + 请求 2M PHY（`BoardBleManager.kt`）**：
+     - `0x1237` CCCD 订阅（连接初始订阅 + 设置页运行时开关两处）改为 **优先 `ENABLE_NOTIFICATION_VALUE`**（兼容 Indicate 回退，同时向下兼容尚未重刷的 `v4.15.0` 开发板）；
+     - `onConnectionStateChange` 连接成功即双向调用 `callbackGatt.setPreferredPhy(PHY_LE_2M_MASK, PHY_LE_2M_MASK, PHY_OPTION_NO_PREFERRED)`；
+     - 严格遵守用户要求，保持 `OutputSessionController.kt` Windows 离线脚本默认 **7 档无滚键**不变。
+  3. **Windows / macOS 剪贴板助手大幅精简 + 智能快传高清图梯级（`Airkey_Clipboard_Win.bat`、`Airkey_Clipboard_Mac.command` + 4 份 Deploy-V3 离线资产）**：
+     - 合并 Win/Mac 文字与图片发送的公共 `PING`/租约握手，合并 Win `CopySend`/`SendNow` 为统一 `Trig(bool doCopy)`，去除与 Win32 `OpenClipboard` 重叠的 WinForms `IDataObject` 双套读图逻辑与冗余 `HI` 结构体/长文案，**100% 保留** Win32 `PNG` / `CF_DIB (BI_BITFIELDS)` / `CF_BITMAP` + `Clipboard.GetImage()` + 单张图片文件四层 `Win+Shift+S` 读取、新版自动接管旧托盘、托盘实时 `Status:` 诊断与 `Win+V` 隐私标记；
+     - `Airkey_Clipboard_Win.bat` 源码由 **437 行 / 30.6 KB → 295 行 / 26.0 KB**（净减 **142 行 / -32%**），`Deploy_Airkey_Win.bat` 离线打字载荷由 **15,602 字符（79 行）→ 14,460 字符（73 行，净减 1,142 字符）**；
+     - Win/Mac 图片默认编码升级为智能快传高清梯级：局部小图（≤1600px）保持原尺寸 `q78` 零缩放，全屏大图优先 `1600px/q78`（目标 ≤240 KiB，1–2 卷，大幅压缩传输字节且保持 1080p 手机与 AI OCR 清晰度），自动适配至 `1600/q70 → 1440/q68 → 1280/q62 → 1024/q54`。
+  4. **单测与版本同步**：同步更新 `scripts/test_pc_scripts.{py,ps1}` 2400×1200 自适应缩放校验与 `devlog_digests.json`，经 `bump_version.py minor` 递增至 **`v4.17.0`（`versionCode 40076`）**。
+- **云端 CI 验证与产物核验（三路一次全绿，待重刷开发板实机实测）**：
+  - `Build ESP32-S3-Zero Firmware`（Commit `080feaf`，Run `51765827893`）：**一次全绿**（`host-unit-tests` **5s** + `bidirectional_hid` **1m26s** / `keyboard_only` **1m11s**），产出 `Airkey-FW-v4.17.0-zero_4mb-bidirectional_hid-merged.bin`（827,824 B，SHA-256 `12e9c7044be855c7fa9dcfdb65c5cdb89b56397e30483cd85387d95a65b13c22`）与 `Airkey-FW-v4.17.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `c140c6b4a742d57d6386db5490c0db315e578d3bb10515c27721969c40584fe0`）；
+  - `Build Airkey Android APK`（Commit `080feaf`，Run `51765827854`）：**一次全绿**（`build-lite-apk` **3m20s** + 并行 `lint-lite` **2m16s**，14 组 91 项单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.17.0.apk`（`versionCode 40076`，7,167,105 B，SHA-256 `a7db173e8d211653ca596ae208962f39b09ca36364005c69d232c8bc3fc12556`，APK v2 固定证书一致支持无缝覆盖升级）；
+  - `Verify PC Scripts`（Commit `080feaf`，Run `51765827806`）：**16 秒一次全绿**（Ubuntu **7s** + Windows PowerShell 5.1 **16s**，实跑通过精简版 295 行 `Airkey_Clipboard_Win.bat`、`Win+Shift+S` 纯 `PNG` 剪贴板 & 32 位 `BI_BITFIELDS` `CF_DIB` & `1600×800` 智能快传回归单测；`verify-macos-native` 按新规则跳过并已于本机 macOS 通过 `--macos-native`）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续3）｜Windows `Win+Shift+S` 五层截图读取加固、旧托盘实例自动接管与托盘状态诊断（Commit `27a3cfe` / `v4.16.1`）
 
 - **真机实测问题反馈与根因**：
