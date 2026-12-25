@@ -5,6 +5,31 @@
 
 ---
 
+## 2026-12-25｜离线脚本智能降档提示（Win 7 档 / Mac 9 档）与全栈审阅 P0 闭环加固（Commits `48c445d` + `fbf6b6f` / `v4.15.2`）
+
+- **背景与目标**：
+  - 结合医院多台 Windows 终端实际部署稳健性诉求与 6 路全栈深度代码审阅结果，在不改动 ESP32-S3-Zero 固件功能/协议（两块已刷 `v4.15.0` 开发板免重刷）的前提下，完成离线脚本传输档位优化 + 确认提示弹窗，并一次性清零 Android 端、PC 4 份单源脚本及 CI 签名链的 8 项核心 P0/高危稳定性缺陷，递增至 **`v4.15.2`（`versionCode 40072`）**。
+- **核心实现变更**：
+  1. **离线脚本分平台自动档位与提示弹窗（`OutputSessionController.kt`、`PcSetupWizardSheet.kt`、`offline_scripts.json`）**：
+     - Windows 普通 GBK 硬件打字维持出厂默认 **10 档**；新增 `OutputSessionController.resolveOfflineDeploySpeedPlan()`，传输 Windows 剪贴板助手与翻译钩子脚本时自动封顶 **7 档无滚键**（用户手动降到 5 档重试时尊重 5 档不强拉回 7 档），传输 macOS 离线脚本时主体自动封顶 **9 档开滚键**（命令头维持 8 档无滚键稳发）；
+     - 在 `PcSetupWizardSheet.kt` 点击 Windows 脚本的「3秒后开始输出」时先弹出 `OrionConfirmDialog` 提醒（默认 7 档传输预计约 1.5–2 分钟，请耐心等待完成；若传输失败请手动调节至 5 档重试），并同步状态条、完成提示与 `offline_scripts.json` 引导文案。
+  2. **Android 端传输、编辑器、模板与剪贴板高危修复**：
+     - **BLE 急停与配置同步防假死**：`BleStopAckTracker` 新增连续 STOP 合并计数与 `1500ms` 超时自愈窗口；`OutputSessionController` 所有取消入口（`stopOutput` / `cancelGbkProbe` / `cancelAll`）改为先 `BoardLink.stopOutput()` 再 `sendJob?.cancel()`，并在恢复偏好前调用新增的 `BoardLink.invalidateConfigSync()`；`BoardBleManager.configScope` 由 `Main.immediate` 切为 `Dispatchers.Default` + `CoroutineStart.LAZY` + `isActive` 判活彻底消除僵尸 `configSyncJob`；`sendInstantPasteAwait` `finally` 对提前 `ERR:*` 残余分片强制清场；
+     - **编辑器防丢稿与精准同步**：`LiteWorkspaceViewModel` 以 `BlockExternalSyncEvent(version, patientId, updatedBlocks)` 替代全局 `blockExternalSyncVersion` 根除 `StateFlow` 帧差与跨块覆盖；`ExpandedBlockEditorScreen` 与 `AdmissionUnifiedCaptureCard` 接入 `ON_PAUSE` 监听与 ViewModel 草稿刷盘回调，`LiteKeyboardActivity.onPause()` 先强制刷出 200ms 未提交草稿再执行 `PatientNotesStore` + `PcClipboardStore(500ms)` + `ClinicalTemplateStore(500ms)` 同步落盘；
+     - **模板导入安全与剪贴板防复活**：`ClinicalTemplateStore` 新增 `deduplicateTemplateIds()` 在解析与导入提交时保证四层同级 ID 唯一，拆离 `prepareImportDepartments()` 使 v1 专病备份不再凭空注入 `dept_general` 误覆用户通用科室且自动补齐 v3→v4 提示词升级；`PcClipboardStore.onBlePacket` 在持锁内原子递增 `historyWriteGen` 杜绝并发清空后重启复活。
+  3. **PC 单源脚本与 Android CI 签名安全加固**：
+     - `tools/macos/Airkey_Hook_Mac.command` 调整事件回调先读取 `kc`，处于 `fm.rx` 或 `F19/F20`/已吞键抬起时绝不透传修饰键，根除碰触 `Cmd` 触发 `Cmd+Q/W` 风险；
+     - `tools/windows/Airkey_Hook_Win.bat` 钩子回调改用零分配 `Marshal.ReadInt32/ReadIntPtr` 与静态 `DM` 哨兵（移除回调内 `Drop()/BeginInvoke`），托盘刷新节流放宽至 `2000ms`，防止老机 300ms 静默摘钩；
+     - `tools/macos/Airkey_Clipboard_Mac.command` 修正 `Hid.close()` 注销顺序为 `Unschedule → Unregister → Close → Release`，注册 `IOHIDDeviceRegisterRemovalCallback` 毫秒级感知拔线，改用 `ct.string_at` 提速并在大包发完后立即 `hello(12)` 缩回租约；
+     - `tools/windows/Airkey_Clipboard_Win.bat` 新增 `H.StopReq` 中断大包传输、`Monitor.TryEnter` 防退出死锁与大包后自动缩回 `12s` 租约；两份 Windows `.bat` 均改用 `setlocal DisableDelayedExpansion` 并将互斥锁检查前置至 `Add-Type` 之前；
+     - `.github/workflows/build-android.yml` 拆离无密钥单测与签名打包步骤、阻断部分 Secret 缺失静默降级、补全 APK 全资产校验并归档 R8 `mapping.txt`（`proguard-rules.pro` 保留 `SourceFile,LineNumberTable`）；新增 3 项 Android 回归单测（共 **13 组 87 项**）。
+- **云端 CI 验证与产物核验（三路全绿，待日常真机复验）**：
+  - `Build Airkey Android APK`（Commit `fbf6b6f`，Run `51737361619`）：**全绿**（`build-lite-apk` **2m16s** + 并行 `lint-lite` **3m07s**），13 组 87 项单测 + APK 全资产门禁 + R8 mapping 归档全过，产出 `Airkey-Bidirectional-v4.15.2.apk`（`versionCode 40072`，7,014,725 B，SHA-256 `6ad10e9398b42ea0607be4ef150e2c21b7cc9798ad9078f1a0bd8781f31ea1ef`）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `48c445d`，Run `51737057882`）：**一次全绿**（`host-unit-tests` **4s** + `bidirectional_hid` 1m20s / `keyboard_only` 1m07s，仅同步版本号 `4.15.2`，与已刷 `v4.15.0` 开发板完全兼容免重刷），产出 `Airkey-FW-v4.15.2-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `c1a92434528452d5be5f6d9cd3723d6fa988327134596dd07802b4bacc9fcb0e`）与 `Airkey-FW-v4.15.2-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `4d1ed21e04e585d239faa2182e0d54cafe525fc6c076d30c74d02dfb0d530995`）；
+  - `Verify PC Scripts`（Commit `48c445d`，Run `51737057851`）：**三平台全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **16s** + `macos-15` 原生 ctypes **10s**）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-23｜老旧 Windows 10 空白 `cmd` 零回显防爆队列落盘与急停干净退场修复（Commit `ae2ddfe` / `v4.15.1`）
 
 - **真机问题复现与根因**：

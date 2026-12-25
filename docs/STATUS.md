@@ -1,13 +1,13 @@
 # 项目进度与 AI 交接快照（Status & Handoff）
 
-> 更新日期：2026-12-23  
+> 更新日期：2026-12-25  
 > 公开仓库：`https://github.com/robin758/airkey-esp32-s3-zero`  
-> 当前主干分支：**`main`**（Tag **`v4.15.1`**，已 fast-forward 合入 `fix/win10-cmd-zero-echo-v4.15.1` 全部改动；与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
+> 当前主干分支：**`main`**（Tag **`v4.15.2`**，已 fast-forward 合入 `fix/offline-speed-and-p0-v4.15.2` 全部改动；ESP32 固件功能/协议零改动，与已刷机的两块 `v4.15.0` 开发板 100% 兼容免重刷）  
 > 详细演进与踩坑复盘见 [DEVLOG.md](DEVLOG.md)  
-> 最近一次云端构建（**老旧 Win10 `cmd` 零回显防爆队列与急停收场修复 `v4.15.1` / `versionCode 40071`**，核心代码 Commit `ae2ddfe`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验，旧 Windows 10 实机离线落盘与双向脚本已验通过）：
-> - Airkey 双向临床版 APK + 13 组（84 项）JVM 单元测试 + **并行 `lint-lite` 零错误门禁** + APK 5 份 JSON 打包门禁（`com.airkey.app` **v4.15.1 / versionCode 40071**，Commit `ae2ddfe`）：Actions Run `51102881023`（**一次全绿**：`build-lite-apk` **1m41s** + 并行 `lint-lite` **3m02s**，产出单 DEX APK 7,046,509 B 并验证 5 份 `airkey/*.json` 与 4 份 253 行 Deploy-V3 资产完整入包）
-> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `ae2ddfe`）：Actions Run `51102881322`（**一次全绿**：`host-unit-tests` **4s** + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s，仅版本号同步为 `4.15.1`，协议零改动，与已刷 `v4.15.0` 开发板完全兼容）
-> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘三平台校验（Commit `ae2ddfe`）：Actions Run `51102881180`（**三平台全绿**：Ubuntu **7s** + Windows PowerShell 5.1 **24s** 含新 19 行零回显 `ReadKey($true)` 接收器校验 + `macos-15` 原生 ctypes **9s**）
+> 最近一次云端构建（**离线脚本 Win 7 档+确认弹窗 / Mac 9 档策略与全栈 8 项 P0 稳定性加固 `v4.15.2` / `versionCode 40072`**，核心代码 Commit `48c445d` + `fbf6b6f`，三端产物已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 与 APK 内置资源核验）：
+> - Airkey 双向临床版 APK + 13 组（87 项）JVM 单元测试（密钥完全隔离）+ **并行 `lint-lite` 零错误门禁** + APK 全资产打包门禁 + R8 `mapping.txt` 归档（`com.airkey.app` **v4.15.2 / versionCode 40072**，Commit `fbf6b6f`）：Actions Run `51737361619`（**全绿**：`build-lite-apk` **2m16s** + 并行 `lint-lite` **3m07s**，产出单 DEX APK 7,014,725 B 并验证 5 份 `airkey/*.json`、4 份 255 行 Deploy-V3 资产与 2 份宠物精灵图完整入包）
+> - 固件双 Profile + 主机 C99 ASan/UBSan 强制阻断门禁（ESP-IDF `v5.2.2` + `ccache`，Commit `48c445d`）：Actions Run `51737057882`（**一次全绿**：`host-unit-tests` **4s** + `bidirectional_hid` 1m20s / `keyboard_only` 1m07s，仅版本号同步为 `4.15.2`，协议与功能零改动，已刷 `v4.15.0` 两块开发板免重刷）
+> - PC 单源极简 4 份脚本 + Deploy-V3 零 Shift Base44/LZMA9 自动落盘三平台校验（Commit `48c445d`）：Actions Run `51737057851`（**三平台全绿**：Ubuntu **5s** + Windows PowerShell 5.1 **16s** 含零分配 Hook 回调与退出无死锁剪贴板助手编译实测 + `macos-15` 原生 ctypes **10s** 含 `IOHIDDeviceRegisterRemovalCallback` 校验）
 
 ---
 
@@ -147,6 +147,11 @@
       - Windows `WIN_CMD_STAGE_PAUSE_MS` 放宽至 `4.2s`（进度栏明示等待启动 PowerShell），主体封顶 **9 档无滚键**（`2ms/字` ≈ 440 字/秒，支持手动再降档）+ **`maxInFlight=1`、`maxLinesPerBatch=1`、`interBatchDelayMs=25ms`**，使手机进度与黑框 `.` 1:1 同步、系统队列积压恒为 ≈ 0；
       - 急停（`stopOutput`）升级为停发后 160ms 自动补发收场键（Win `KEY:ESC` / Mac `MOD:CTRL+C`，仅在实际已发键且未开启新一轮输出时触发），彻底实现秒停 + 干净退出电脑接收器；同步更新 `extract_autodeploy_from_android.py`、`OutputSessionControllerTest.kt`、`test_pc_scripts.ps1`、`offline_scripts.json`、`devlog_digests.json` 并递增至 **`v4.15.1`（`versionCode 40071`）**。
 
+    - **离线脚本智能降档提示（Win 7 档+确认弹窗 / Mac 9 档）与全栈 8 项 P0 稳定性闭环加固（Commits `48c445d` + `fbf6b6f` / `v4.15.2`，免重刷固件）**：
+      - **离线脚本传输速度策略与交互提示**：Windows 普通 GBK 打字维持出厂默认 **10 档**；传输 Windows 剪贴板助手与翻译钩子脚本时通过 `OutputSessionController.resolveOfflineDeploySpeedPlan()` 自动封顶 **7 档无滚键**（点击「3秒后开始输出」先弹 `OrionConfirmDialog` 告知默认 7 档传输并提醒若失败可手动调至 5 档重试，用户手动设 5 档时严格遵循 5 档），macOS 离线脚本主体自动封顶 **9 档开滚键**（2 行命令头维持 8 档稳发），同步刷新向导卡片与 `offline_scripts.json`；
+      - **Android 传输、编辑器、模板与剪贴板高危加固**：修复急停双发 `STOP` 叠加固件合并或丢包致 `pendingStopAckCount` 永久锁死（`BleStopAckTracker` 合并计数 + `1500ms` 自愈窗，所有取消入口先 `stopOutput` 后 `cancel`）、`BoardBleManager.configScope` 切 `Dispatchers.Default` + `CoroutineStart.LAZY` 根除僵尸 `configSyncJob` 并补齐 `BoardLink.invalidateConfigSync()`、瞬发粘贴提前 `ERR:*` 彻底清场；`LiteWorkspaceViewModel` 以精准目标 `BlockExternalSyncEvent` 替代全局 `Long` 消除 `StateFlow` 帧差与跨块回滚，并为分块编辑器/入院采集框接入 `ON_PAUSE` 与 `onPause()` 强制草稿刷盘 + `PcClipboardStore`/`ClinicalTemplateStore` `500ms` 退后台刷盘；`ClinicalTemplateStore` 导入强制四层同级 ID 去重防 Compose 闪退且 v1 专病备份不再凭空注入 `dept_general`；`PcClipboardStore.onBlePacket` 在持锁内递增 `historyWriteGen` 根除清空后重启复活；
+      - **4 份 PC 单源脚本与 CI 供应链加固**：`Airkey_Hook_Mac.command` 先读键码保护 `F19/F20/fm.rx/sw` 杜绝碰触 `Cmd` 触发 `Cmd+Q/W`；`Airkey_Hook_Win.bat` 回调改零分配 `Marshal.ReadInt32/ReadIntPtr` 且移除回调内 `Drop()/BeginInvoke`（交后台线程处理）并限频托盘更新防 300ms 静默摘钩；`Airkey_Clipboard_Mac.command` 修正 `Hid.close()` 释放顺序、注册 `IOHIDDeviceRegisterRemovalCallback` 秒级感知拔线、改用 `ct.string_at` 并缩回大包后 12s 租约；`Airkey_Clipboard_Win.bat` 增 `H.StopReq` 可取消大包传输、`Monitor.TryEnter` 防退出死锁与大包后自动缩回 12s 租约，两份 `.bat` 均改 `setlocal DisableDelayedExpansion` 且互斥锁前置；`build-android.yml` 彻底隔离单测与签名密钥、拦截部分密钥缺失防静默降级、补全 APK 全资产校验并归档 R8 `mapping.txt`（`proguard-rules.pro` 保留 `SourceFile,LineNumberTable`）；Android 单测扩至 **13 组 87 项**并递增至 **`v4.15.2`（`versionCode 40072`）**。
+
 ---
 
 ## 3. 当前验证状态（严禁虚报）
@@ -155,10 +160,10 @@
   - **已实机验证（2026-12-22 晚 ~ 12-23 晨）**：
     - 两块 Waveshare ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）均已完成 `v4.15.0` 双向固件烧录、`verify_flash` 回读校验通过、macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012)`、单源脚本免权限实机 Raw HID `PING` 握手通过（`FW_V2=True`、`128 KiB PSRAM`），且 **macOS 端实机测试通过**；
     - 旧 Windows 10 实机复测 **`v4.15.1` APK（`Airkey-Bidirectional-v4.15.1.apk`）**：空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` 一次成功（输出 `[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 通过），落盘后的双向剪贴板脚本实机可用；
-  - **GitHub Actions 最新构建（`v4.15.1`，已合入 `main` 并打 Tag `v4.15.1`，核心代码 Commit `ae2ddfe`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
-    - **Build Airkey Android APK**（Run `51102881023`）：**一次全绿（`build-lite-apk` 1m41s + 并行 `lint-lite` 3m02s）**——4 项 `--check` 门禁 + 13 组 84 项 JVM 单测 + `lint-lite` 零错误 + APK 5 份 `airkey/*.json` 门禁全过，产出 `Airkey-Bidirectional-v4.15.1.apk`（`versionCode 40071`，6.7 MB / 7,046,509 B，单 `classes.dex`，SHA-256 `9cfb815d3b967f88fe8704631a8cc0d48e71ec740768c7bd1243ec812317c5b4`）；
-    - **Build ESP32-S3-Zero Firmware**（Run `51102881322`）：**一次全绿（`host-unit-tests` 4s + `bidirectional_hid` 1m12s / `keyboard_only` 1m08s）**，产出 `Airkey-FW-v4.15.1-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `adc147e6a836d712f9681bd7104b4ffb4e912a3ec1900faef962a4169bcfe342`）与 `Airkey-FW-v4.15.1-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `181d7092909a703b550d0a9e8f395a8ca395ac991e49a04350ac6723c813fe32`）（固件逻辑与 `v4.15.0` 完全一致，仅同步版本号，已刷两块开发板免重刷）；
-    - **Verify PC Scripts**（Run `51102881180`）：**三平台全绿**——`verify-cross-platform`（Ubuntu，7s）+ `verify-windows-bat`（Windows PowerShell 5.1，24s，实测通过新 19 行零回显 `ReadKey($true)` + `Esc` 急停接收器与逐字节落盘校验）+ `verify-macos-native`（`macos-15`，9s，原生 ctypes 与 `bash`/`zsh` CapsLock 自动落盘校验）。
+  - **GitHub Actions 最新构建（`v4.15.2`，已合入 `main` 并打 Tag `v4.15.2`，核心代码 Commit `48c445d` + `fbf6b6f`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
+    - **Build Airkey Android APK**（Run `51737361619`）：**全绿（`build-lite-apk` 2m16s + 并行 `lint-lite` 3m07s）**——4 项 `--check` 门禁 + 密钥隔离的 13 组 87 项 JVM 单测 + `lint-lite` 零错误 + APK 全资产门禁（5 份 JSON + 4 份 255 行 Deploy-V3 资产 + 2 份宠物精灵图）+ R8 `mapping.txt` 归档全过，产出 `Airkey-Bidirectional-v4.15.2.apk`（`versionCode 40072`，6.7 MB / 7,014,725 B，单 `classes.dex`，SHA-256 `6ad10e9398b42ea0607be4ef150e2c21b7cc9798ad9078f1a0bd8781f31ea1ef`）；
+    - **Build ESP32-S3-Zero Firmware**（Run `51737057882`）：**一次全绿（`host-unit-tests` 4s + `bidirectional_hid` 1m20s / `keyboard_only` 1m07s）**，产出 `Airkey-FW-v4.15.2-zero_4mb-bidirectional_hid-merged.bin`（827,248 B，SHA-256 `c1a92434528452d5be5f6d9cd3723d6fa988327134596dd07802b4bacc9fcb0e`）与 `Airkey-FW-v4.15.2-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `4d1ed21e04e585d239faa2182e0d54cafe525fc6c076d30c74d02dfb0d530995`）（固件逻辑与 `v4.15.0` 完全一致，仅同步版本号，已刷两块开发板免重刷）；
+    - **Verify PC Scripts**（Run `51737057851`）：**三平台全绿**——`verify-cross-platform`（Ubuntu，5s）+ `verify-windows-bat`（Windows PowerShell 5.1，16s，编译并实测加固后的剪贴板/零分配钩子与空 `cmd` 落盘）+ `verify-macos-native`（`macos-15`，10s，原生 ctypes 含 `IOHIDDeviceRegisterRemovalCallback` 与 `bash`/`zsh` CapsLock 校验）。
 - **实测问题排查与已知环境限制**：
   - **GitHub Actions `macos-latest` 队列拥堵**：2026 年底 `macos-latest` 已切至 `macos-26`，高峰期易出现托管机掉线重排（8–12 分钟无响应）；已将 `verify-macos-native` 显式固化为稳定池 `macos-15`（实测 9 秒秒过）并排除 `!tools/**/*.md` 纯文档触发。
   - **部分医院 HIS 病历控件原生屏蔽 `Alt + 小键盘`**：实测实体键盘手工按 `Alt+45217 / 50403 / 020320` 亦无响应，故纯 GBK Alt 码不适用于该类 HIS；**日常首选双向剪贴板助手**（实测约 0.2s 整段秒贴畅通无阻），备选升级后的 **Windows 翻译钩子 V3（开启右键「粘贴加速」后千字约 0.7 秒秒贴，或平滑逐字护 HIS）**。
