@@ -56,6 +56,26 @@ class BoardBleProtocolHelpersTest {
     }
 
     @Test
+    fun stopAckTrackerCoalescesConsecutiveStopsAndSelfHealsAfterTimeout() {
+        val tracker = BleStopAckTracker()
+
+        // 连续双 STOP（无新命令夹在中间）时合并待确认计数为 1，匹配固件合并仅回 1 次 OK:STOPPED
+        val e1 = tracker.onStopEnqueued(nowMs = 1000L, coalesceIfPending = false)
+        val e2 = tracker.onStopEnqueued(nowMs = 1020L, coalesceIfPending = true)
+        assertEquals(1L, e1)
+        assertEquals(2L, e2)
+        assertEquals(1, tracker.pendingStopAckCount)
+        assertTrue(tracker.onStoppedAckReceived())
+        assertEquals(0, tracker.pendingStopAckCount)
+
+        // 若单次 OK:STOPPED BLE 通知丢包，超过 1500ms 自愈窗口后自动归零，绝不永久阻塞新命令 ACK
+        tracker.onStopEnqueued(nowMs = 5000L, coalesceIfPending = false)
+        assertEquals(1, tracker.effectivePendingCount(nowMs = 6000L))
+        assertEquals(0, tracker.effectivePendingCount(nowMs = 5000L + BleStopAckTracker.STOP_ACK_EXPIRE_MS))
+        assertEquals(0, tracker.pendingStopAckCount)
+    }
+
+    @Test
     fun debugAssemblerReassemblesLowMtuChunksLosslessly() {
         val asm = BleDebugAssembler()
         val expected =

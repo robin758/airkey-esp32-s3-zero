@@ -250,4 +250,105 @@ class ClinicalTemplateSchemaTest {
             )
         )
     }
+
+    @Test
+    fun prepareImportDepartmentsDeduplicatesIdsAndAvoidsInjectingGeneralIntoV1Backup() {
+        // 1. 同级重复 ID 必须自动去重重签，防止 Compose LazyRow/LazyColumn 报重复 key 闪退
+        val dupJson = """
+            {
+              "schemaVersion": 4,
+              "departments": [
+                {
+                  "id": "dept_custom",
+                  "name": "呼吸科",
+                  "diseases": [
+                    {
+                      "id": "dis_1",
+                      "name": "肺炎",
+                      "isGeneral": false,
+                      "categories": [
+                        {
+                          "id": "cat_dup",
+                          "title": "入院记录",
+                          "stage": "admission",
+                          "blocks": [
+                            { "id": "blk_dup", "title": "主诉", "stage": "admission" },
+                            { "id": "blk_dup", "title": "现病史", "stage": "admission" }
+                          ]
+                        },
+                        {
+                          "id": "cat_dup",
+                          "title": "首次病程",
+                          "stage": "course",
+                          "blocks": [
+                            { "id": "blk_1", "title": "病例特点", "stage": "course" }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "id": "dept_custom",
+                  "name": "呼吸科二病区",
+                  "diseases": [
+                    {
+                      "id": "dis_1",
+                      "name": "COPD",
+                      "isGeneral": false,
+                      "categories": []
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = ClinicalTemplateStore.prepareImportDepartments(dupJson)
+        assertEquals(2, parsed.size)
+        assertEquals(2, parsed.map { it.id }.toSet().size)
+        val cats = parsed.first().diseases.first().categories
+        assertEquals(2, cats.map { it.id }.toSet().size)
+        val blks = cats.first().blocks
+        assertEquals(2, blks.map { it.id }.toSet().size)
+
+        // 2. 仅含专病科室的 v1 备份绝不能凭空注入 dept_general（防止覆盖用户定制的通用科室）
+        val v1SpecialtyOnly = """
+            [
+              {
+                "id": "dept_neuro",
+                "name": "神经内科",
+                "diseases": [
+                  {
+                    "id": "dis_stroke",
+                    "name": "脑梗死",
+                    "isGeneral": false,
+                    "categories": [
+                      {
+                        "id": "cat_admit",
+                        "title": "入院记录",
+                        "stage": "admission",
+                        "blocks": [
+                          {
+                            "id": "blk_hpi",
+                            "title": "现病史",
+                            "stage": "admission",
+                            "sectionKey": "${SectionKeys.HPI}",
+                            "promptText": ${org.json.JSONObject.quote(ClinicalTemplateCatalog.LEGACY_DEFAULT_HPI_PROMPT)}
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val migratedV1 = ClinicalTemplateStore.prepareImportDepartments(v1SpecialtyOnly)
+        assertEquals(1, migratedV1.size)
+        assertTrue(migratedV1.none { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID })
+        assertEquals(
+            ClinicalTemplateCatalog.DEFAULT_HPI_PROMPT,
+            migratedV1.first().diseases.first().categories.first().blocks.first().promptText
+        )
+    }
 }

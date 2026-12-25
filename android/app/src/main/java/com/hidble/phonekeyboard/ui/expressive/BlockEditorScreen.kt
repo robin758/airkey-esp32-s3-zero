@@ -60,6 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.hidble.phonekeyboard.BlockExternalSyncEvent
 import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiSceneModes
@@ -98,7 +102,9 @@ fun ExpandedBlockEditorScreen(
     aiPolishing: Boolean,
     aiError: String?,
     canUndoAiPolish: Boolean,
-    externalSyncVersion: Long = 0L,
+    externalSyncEvent: BlockExternalSyncEvent = BlockExternalSyncEvent(),
+    onRegisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> },
+    onUnregisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> },
     onUpdateContent: (patientId: String, blockId: String, text: String) -> Unit,
     onRenameTitle: () -> Unit,
     onAiPolish: (currentDraft: String, qcItems: List<String>) -> Unit,
@@ -118,21 +124,33 @@ fun ExpandedBlockEditorScreen(
     onEmergencyStop: () -> Unit,
     onClose: () -> Unit
 ) {
-    var tfv by remember(block.id) {
+    var tfv by remember(patientId, block.id) {
         mutableStateOf(TextFieldValue(text = block.content, selection = TextRange(block.content.length)))
     }
-    var lastCommittedText by remember(block.id) { mutableStateOf(block.content) }
+    var lastCommittedText by remember(patientId, block.id) { mutableStateOf(block.content) }
     val latestOnUpdateContent by rememberUpdatedState(onUpdateContent)
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    // 仅在外部 AI 回填/撤销触发 externalSyncVersion 递增时刷新（不以 lastCommittedText 拦截撤销回原值）
-    LaunchedEffect(patientId, block.id, externalSyncVersion) {
-        if (externalSyncVersion > 0L && block.content != tfv.text) {
-            tfv = TextFieldValue(text = block.content, selection = TextRange(block.content.length))
-            lastCommittedText = block.content
+    fun flushDraftNow() {
+        val pending = tfv.text
+        if (pending != lastCommittedText) {
+            lastCommittedText = pending
+            latestOnUpdateContent(patientId, block.id, pending)
         }
     }
 
-    // 200ms 防抖写回 Store，消除逐字全树重组；离开或触发 AI/发送前立即刷盘，显式携带 patientId/block.id 防切块串写
+    // 仅在外部 AI 回填/撤销精准命中本患者本分块时覆盖正文（直接消费事件载荷，消除 StateFlow 帧差与跨块回滚）
+    LaunchedEffect(patientId, block.id, externalSyncEvent.version) {
+        if (externalSyncEvent.version > 0L && externalSyncEvent.patientId == patientId) {
+            val synced = externalSyncEvent.updatedBlocks[block.id]
+            if (synced != null && synced != tfv.text) {
+                tfv = TextFieldValue(text = synced, selection = TextRange(synced.length))
+                lastCommittedText = synced
+            }
+        }
+    }
+
+    // 200ms 防抖写回 Store，消除逐字全树重组；ON_PAUSE / 离开 / AI / 发送前立即刷盘，显式携带 patientId/block.id 防切块串写
     LaunchedEffect(patientId, block.id, tfv.text) {
         val currentText = tfv.text
         if (currentText != lastCommittedText) {
@@ -142,21 +160,20 @@ fun ExpandedBlockEditorScreen(
         }
     }
 
-    DisposableEffect(patientId, block.id) {
-        onDispose {
-            val pending = tfv.text
-            if (pending != lastCommittedText) {
-                lastCommittedText = pending
-                latestOnUpdateContent(patientId, block.id, pending)
+    DisposableEffect(patientId, block.id, lifecycleOwner) {
+        val flusherKey = "block_editor:$patientId:${block.id}"
+        val flusher: () -> Unit = { flushDraftNow() }
+        onRegisterDraftFlusher(flusherKey, flusher)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                flushDraftNow()
             }
         }
-    }
-
-    fun flushDraftNow() {
-        val pending = tfv.text
-        if (pending != lastCommittedText) {
-            lastCommittedText = pending
-            latestOnUpdateContent(patientId, block.id, pending)
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onUnregisterDraftFlusher(flusherKey, flusher)
+            flushDraftNow()
         }
     }
 
@@ -239,7 +256,7 @@ fun ExpandedBlockEditorScreen(
     }
 
     ImmersiveTextEditorCore(
-        editorKey = block.id,
+        editorKey = "$patientId:${block.id}",
         title = block.title,
         subtitlePrefix = "$patientTitle · $deptDiseaseLabel",
         placeholder = smartPlaceholder,

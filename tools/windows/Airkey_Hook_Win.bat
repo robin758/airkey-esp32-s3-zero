@@ -1,7 +1,7 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Hook_Win v4.15.1 Hook-V3&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Hook_Win v4.15.2 Hook-V3&exit /b 0)
 chcp 65001 >nul
-setlocal
+setlocal DisableDelayedExpansion
 set "F=%~f0"
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$s=(Get-Content -LiteralPath $env:F -Raw -Encoding UTF8) -split ('###A'+'KH###'),2;iex $s[1]"
 exit /b 0
@@ -11,7 +11,7 @@ $cs=@'
 using System;using System.Collections.Concurrent;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32;
 namespace AKH{
 public static class C{
-public const string VER="4.15.1",PT="Hook-V3";
+public const string VER="4.15.2",PT="Hook-V3";
 static readonly UTF8Encoding U=new UTF8Encoding(false,true);
 public static ushort Crc(byte[] d,int o,int l){ushort c=0xFFFF;for(int i=o;i<o+l;i++){c^=(ushort)(d[i]<<8);for(int b=0;b<8;b++)c=(ushort)((c&0x8000)!=0?(c<<1)^0x1021:c<<1);}return c;}
 public static byte[] Def(byte[] d){using(var ms=new MemoryStream()){using(var ds=new DeflateStream(ms,CompressionMode.Compress,true))ds.Write(d,0,d.Length);return ms.ToArray();}}
@@ -84,7 +84,7 @@ return true;
 }
 public sealed class W:Form{
 delegate IntPtr HP(int n,IntPtr w,IntPtr l);
-[StructLayout(LayoutKind.Sequential)]struct KS{public uint vk,sc,fl,tm;public UIntPtr ex;}
+static readonly byte[] DM=new byte[0];
 [DllImport("user32.dll",SetLastError=true)]static extern IntPtr SetWindowsHookEx(int id,HP fn,IntPtr m,uint t);
 [DllImport("user32.dll")]static extern bool UnhookWindowsHookEx(IntPtr h);
 [DllImport("user32.dll")]static extern IntPtr CallNextHookEx(IntPtr h,int n,IntPtr w,IntPtr l);
@@ -115,7 +115,7 @@ long o=Interlocked.Read(ref ok),d=Interlocked.Read(ref dr);string md=hh==IntPtr.
 si.Text="v"+C.VER+" ["+md+"] OK:"+o+" D:"+d;
 string t="Airkey Hook v"+C.VER+"["+md+"] "+o+"/"+d;tr.Text=t.Length>63?t.Substring(0,63):t;
 }
-void Up(bool f){long n=swc.ElapsedMilliseconds;if(!f&&n-Interlocked.Read(ref lt)<500)return;Interlocked.Exchange(ref lt,n);if(!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(Rf));}catch{}}
+void Up(bool f){long n=swc.ElapsedMilliseconds;if(!f&&n-Interlocked.Read(ref lt)<2000)return;Interlocked.Exchange(ref lt,n);if(!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(Rf));}catch{}}
 void Bal(string t,string s,ToolTipIcon i){if(!st&&!IsDisposed&&IsHandleCreated)try{BeginInvoke(new Action(delegate{if(!st&&!IsDisposed){tr.BalloonTipTitle=t;tr.BalloonTipText=s;tr.BalloonTipIcon=i;tr.ShowBalloonTip(2000);}}));}catch{}}
 void Drop(){long d=Interlocked.Increment(ref dr);Up(true);long n=swc.ElapsedMilliseconds;if(n-Interlocked.Read(ref ld)>=15000){Interlocked.Exchange(ref ld,n);Bal("Hook Drop","Dropped "+d+". Try speed 6-7.",ToolTipIcon.Warning);}}
 void Uipi(){long n=swc.ElapsedMilliseconds;if(n-Interlocked.Read(ref lw)>=8000){Interlocked.Exchange(ref lw,n);Bal("UIPI Blocked","Target is elevated (Admin).",ToolTipIcon.Warning);}}
@@ -151,11 +151,11 @@ tr.Visible=false;var c=tr.ContextMenuStrip;tr.ContextMenuStrip=null;if(c!=null)c
 }
 IntPtr Cb(int n,IntPtr w,IntPtr l){
 if(n>=0&&en){
-KS k=(KS)Marshal.PtrToStructure(l,typeof(KS));
-if((k.fl&0x10)!=0&&k.ex==I.M)return CallNextHookEx(hh,n,w,l);
-int m=w.ToInt32();uint v=k.vk;
+uint v=(uint)Marshal.ReadInt32(l,0),fl=(uint)Marshal.ReadInt32(l,8);
+if((fl&0x10)!=0&&(ulong)Marshal.ReadIntPtr(l,16).ToInt64()==I.M.ToUInt64())return CallNextHookEx(hh,n,w,l);
+int m=w.ToInt32();
 if(v==0xE5)return CallNextHookEx(hh,n,w,l);
-if(m==0x100||m==0x104){byte[] p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(p!=null){if(p.Length>0&&q.Count<256){q.Enqueue(p);ev.Set();}else Drop();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
+if(m==0x100||m==0x104){byte[] p;bool s=fm.K(v,swc.ElapsedMilliseconds,out p);if(p!=null){q.Enqueue(p.Length>0&&q.Count<256?p:DM);ev.Set();}if(s){if(v<256)sw[v]=true;return(IntPtr)1;}}
 else if(m==0x101||m==0x105){if((v<256&&sw[v])||v==0x82||v==0x83){if(v<256)sw[v]=false;return(IntPtr)1;}}
 }return CallNextHookEx(hh,n,w,l);
 }
@@ -182,6 +182,8 @@ hb=true;lq=sq;try{int r=I.Cv();lp=swc.ElapsedMilliseconds;if(r>0){Interlocked.Ad
 }
 }
 '@
-try{if($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage"){throw "PS Restricted"};Add-Type -TypeDefinition $cs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")}catch{try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("Airkey Hook init failed: "+$_.Exception.Message,"Airkey Hook",0,16)|Out-Null}catch{};exit 2}
 $n=$false;$mx=New-Object System.Threading.Mutex($true,"Local\AirkeyHookTranslatorMutex",[ref]$n);if(-not $n){exit 0}
-try{[System.Windows.Forms.Application]::EnableVisualStyles();[System.Windows.Forms.Application]::Run((New-Object AKH.W))}finally{$mx.ReleaseMutex();$mx.Dispose()}
+try{
+try{if($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage"){throw "PS Restricted"};Add-Type -TypeDefinition $cs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")}catch{try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("Airkey Hook init failed: "+$_.Exception.Message,"Airkey Hook",0,16)|Out-Null}catch{};exit 2}
+[System.Windows.Forms.Application]::EnableVisualStyles();[System.Windows.Forms.Application]::Run((New-Object AKH.W))
+}finally{$mx.ReleaseMutex();$mx.Dispose()}

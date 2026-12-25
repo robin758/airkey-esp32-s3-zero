@@ -205,6 +205,7 @@ fun PcSetupWizardSheet(
         )
     }
     var activeDeployOptionId by rememberSaveable(initialOptionId) { mutableStateOf(initialOptionId) }
+    var pendingWinDeployConfirm by remember(activeDeployOptionId) { mutableStateOf<OfflineScriptOption?>(null) }
     var showAllScriptsMode by rememberSaveable(initialOptionId) { mutableStateOf(false) }
     var winOutcome by remember { mutableStateOf(WinGbkProbeOutcome.UNDECIDED) }
     var gbkProbeFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -242,7 +243,13 @@ fun PcSetupWizardSheet(
                         showAllScriptsMode = false
                     },
                     onCopySource = { onCopySource(activeDeployOption) },
-                    onStartDeploy = { onStartDeploy(activeDeployOption) }
+                    onStartDeploy = {
+                        if (activeDeployOption.autoDeployMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS) {
+                            pendingWinDeployConfirm = activeDeployOption
+                        } else {
+                            onStartDeploy(activeDeployOption)
+                        }
+                    }
                 )
             } else if (showAllScriptsMode) {
                 AllScriptsManualListView(
@@ -394,6 +401,26 @@ fun PcSetupWizardSheet(
                 }
             }
         }
+    }
+
+    pendingWinDeployConfirm?.let { targetOpt ->
+        val effectiveSpeed = speedLevel.coerceIn(1, 7)
+        val message = if (speedLevel >= 7) {
+            "默认以 7 档稳健传输 Windows 脚本（普通 GBK 打字仍维持 ${speedLevel} 档不变），预计约 1.5–2 分钟，请切到电脑空白 cmd 窗口并耐心等待传输完成。\n\n若传输失败，请手动将打字速度调节至 5 档后重试。"
+        } else {
+            "当前已手动设为 ${effectiveSpeed} 档，将按 ${effectiveSpeed} 档传输 Windows 脚本，请切到电脑空白 cmd 窗口并耐心等待传输完成（传输结束后恢复当前设置）。"
+        }
+        OrionConfirmDialog(
+            title = "Windows 脚本传输提示",
+            message = message,
+            confirmLabel = "知道了，3秒后开始",
+            dismissLabel = "取消",
+            onConfirm = {
+                pendingWinDeployConfirm = null
+                onStartDeploy(targetOpt)
+            },
+            onDismiss = { pendingWinDeployConfirm = null }
+        )
     }
 }
 
@@ -908,12 +935,14 @@ private fun SingleScriptDeployView(
                         Text(
                             text = when (option.autoDeployMode) {
                                 OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
-                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 15 秒零 Shift 极速落盘"
-                                    else -> "当前 ${speedLevel} 档，空白 cmd 零 Shift 极速落盘（约 14–17 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
+                                    speedLevel >= 7 -> "传输脚本将自动调至 7 档稳健落盘（普通 GBK 仍维持 ${speedLevel} 档；预计约 1.5–2 分钟，若失败请手动调至 5 档重试）"
+                                    speedLevel >= 5 -> "当前手动 ${speedLevel} 档稳健落盘（SHA-256 强校验，请耐心等待传输完成）"
+                                    else -> "当前手动 ${speedLevel} 档慢速落盘（耗时较长，通常 5–7 档即可稳健完成）"
                                 }
                                 OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
-                                    speedLevel < 5 -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 8–12 秒零 Shift 极速落盘"
-                                    else -> "当前 ${speedLevel} 档，空白终端零 Shift 极速落盘（约 8–12 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
+                                    speedLevel >= 9 -> "传输脚本将自动调至 9 档零 Shift 落盘（约 10–14 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
+                                    speedLevel >= 5 -> "当前 ${speedLevel} 档零 Shift 落盘（SHA-256 强校验；调至 9–10 档可约 10–14 秒极速落盘）"
+                                    else -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 10–14 秒零 Shift 落盘"
                                 }
                                 OfflineAutoDeployMode.NONE -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
                             },

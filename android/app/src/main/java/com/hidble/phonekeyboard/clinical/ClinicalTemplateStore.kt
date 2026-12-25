@@ -90,9 +90,9 @@ object ClinicalTemplateStore {
         }
     }
 
-    /** 退出前等待后台模板落盘完成 */
-    fun flushSync() {
-        runCatching { ioExecutor.submit {}.get(2000L, TimeUnit.MILLISECONDS) }
+    /** 退出或退后台前等待后台模板落盘完成 */
+    fun flushSync(timeoutMs: Long = 2000L) {
+        runCatching { ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS) }
     }
 
     fun allDepartments(context: Context): List<DepartmentNode> {
@@ -409,8 +409,8 @@ object ClinicalTemplateStore {
 
     fun exportToJson(): String = serializeEnvelope(_departments.value).toString(2)
 
-    /** 严格解析并预检待导入模板 JSON（限 5MB、解析异常显式上抛、检测同名/同 ID 科室冲突） */
-    fun previewImportFromJson(context: Context, rawJson: String): TemplateImportPreview {
+    /** 纯函数解析并预处理待导入模板列表（不凭空注入通用科室、同级 ID 去重、自动升级旧默认现病史/病例特点） */
+    internal fun prepareImportDepartments(rawJson: String): List<DepartmentNode> {
         if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_IMPORT_JSON_BYTES) {
             throw IllegalArgumentException("模板文件超过 5 MB 大小上限")
         }
@@ -418,7 +418,22 @@ object ClinicalTemplateStore {
         if (parsedRaw.isEmpty()) {
             throw IllegalArgumentException("模板 JSON 中未包含有效的科室与病种数据")
         }
-        val parsed = if (schemaVersion < 2) migrateToSixStages(parsedRaw) else parsedRaw
+        val stageMigrated = if (schemaVersion < 2) {
+            migrateToSixStages(parsedRaw, ensureGeneralDepartment = false)
+        } else {
+            parsedRaw
+        }
+        val upgraded = if (schemaVersion < CURRENT_SCHEMA_VERSION) {
+            upgradeLegacyHpiAndCaseSummaryTemplates(stageMigrated)
+        } else {
+            stageMigrated
+        }
+        return deduplicateTemplateIds(upgraded)
+    }
+
+    /** 严格解析并预检待导入模板 JSON（限 5MB、解析异常显式上抛、检测同名/同 ID 科室冲突） */
+    fun previewImportFromJson(context: Context, rawJson: String): TemplateImportPreview {
+        val parsed = prepareImportDepartments(rawJson)
         val app = context.applicationContext
         initialize(app)
         val existingIds = synchronized(lock) { _departments.value.map { it.id }.toSet() }
@@ -433,12 +448,13 @@ object ClinicalTemplateStore {
         policy: TemplateImportConflictPolicy = TemplateImportConflictPolicy.OVERWRITE
     ): Int {
         if (departments.isEmpty()) return 0
+        val safeIncoming = deduplicateTemplateIds(departments)
         val app = context.applicationContext
         initialize(app)
         synchronized(lock) {
             val byId = _departments.value.associateBy { it.id }.toMutableMap()
             var importedCount = 0
-            departments.forEach { dept ->
+            safeIncoming.forEach { dept ->
                 val exists = byId.containsKey(dept.id)
                 if (!exists || policy == TemplateImportConflictPolicy.OVERWRITE) {
                     byId[dept.id] = dept
@@ -490,7 +506,11 @@ object ClinicalTemplateStore {
         list: List<DepartmentNode>,
         fromSchemaVersion: Int
     ): List<DepartmentNode> {
-        val afterStage = if (fromSchemaVersion < 2) migrateToSixStages(list) else list
+        val afterStage = if (fromSchemaVersion < 2) {
+            migrateToSixStages(list, ensureGeneralDepartment = true)
+        } else {
+            list
+        }
         val afterPrune = if (fromSchemaVersion < 3) {
             afterStage.filterNot { it.id == ClinicalTemplateCatalog.LEGACY_DEPT_CARDIO_ID }
         } else {
@@ -536,8 +556,11 @@ object ClinicalTemplateStore {
      *  2. 将旧版 3 阶段模板自动对齐到 6 栏目（入院/病程/评估/沟通/出院/其他），严格区分「出院评估(评估)」与「出院记录(出院)」；
      *  3. 自动清洗早期版本误迁移造成的重复「出院评估」节点并升级其 sectionKey 为 DISCHARGE_ASSESS。
      */
-    private fun migrateToSixStages(list: List<DepartmentNode>): List<DepartmentNode> {
-        val withGeneral = if (list.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
+    private fun migrateToSixStages(
+        list: List<DepartmentNode>,
+        ensureGeneralDepartment: Boolean = true
+    ): List<DepartmentNode> {
+        val withGeneral = if (!ensureGeneralDepartment || list.any { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }) {
             list
         } else {
             listOf(ClinicalTemplateCatalog.buildGeneralDepartment()) + list
@@ -917,6 +940,40 @@ object ClinicalTemplateStore {
             if (diseases.isNotEmpty()) {
                 add(DepartmentNode(dId, dName, diseases))
             }
+        }
+    }.let(::deduplicateTemplateIds)
+
+    /** 保证四层模板树同级节点 ID 唯一（保留首次出现的原 ID，碰撞项自动重签后缀），根绝 Compose Lazy key 重复崩溃 */
+    internal fun deduplicateTemplateIds(list: List<DepartmentNode>): List<DepartmentNode> {
+        fun nextUnique(rawId: String, seen: MutableSet<String>): String {
+            val base = rawId.ifBlank { "node" }
+            if (seen.add(base)) return base
+            var seq = 2
+            while (true) {
+                val candidate = "${base}_dup$seq"
+                if (seen.add(candidate)) return candidate
+                seq++
+            }
+        }
+        val deptSeen = HashSet<String>()
+        return list.map { dept ->
+            val disSeen = HashSet<String>()
+            val uniqueDiseases = dept.diseases.map { dis ->
+                val catSeen = HashSet<String>()
+                val uniqueCategories = dis.categories.map { cat ->
+                    val blkSeen = HashSet<String>()
+                    val uniqueBlocks = cat.blocks.map { blk ->
+                        val uid = nextUnique(blk.id, blkSeen)
+                        if (uid == blk.id) blk else blk.copy(id = uid)
+                    }
+                    val uid = nextUnique(cat.id, catSeen)
+                    if (uid == cat.id && uniqueBlocks === cat.blocks) cat else cat.copy(id = uid, blocks = uniqueBlocks)
+                }
+                val uid = nextUnique(dis.id, disSeen)
+                if (uid == dis.id && uniqueCategories === dis.categories) dis else dis.copy(id = uid, categories = uniqueCategories)
+            }
+            val uid = nextUnique(dept.id, deptSeen)
+            if (uid == dept.id && uniqueDiseases === dept.diseases) dept else dept.copy(id = uid, diseases = uniqueDiseases)
         }
     }
 

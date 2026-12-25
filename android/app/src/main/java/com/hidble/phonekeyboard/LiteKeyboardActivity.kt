@@ -674,7 +674,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                                             vm.offlineDeployInitialOptionId = null
                                             vm.showOfflineDeploySheet = true
                                         },
-                                        onDismissPcGuide = { markPcGuideCompleted() }
+                                        onDismissPcGuide = { markPcGuideCompleted() },
+                                        onRegisterDraftFlusher = vm::registerDraftFlusher,
+                                        onUnregisterDraftFlusher = vm::unregisterDraftFlusher
                                     )
                                 }
 
@@ -981,7 +983,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 aiPolishing = vm.aiPolishing,
                                 aiError = vm.blockAiError(expPatient.id, expBlock.id),
                                 canUndoAiPolish = vm.preAiBackup?.first == (expPatient.id to expBlock.id),
-                                externalSyncVersion = vm.blockExternalSyncVersion,
+                                externalSyncEvent = vm.blockExternalSyncEvent,
+                                onRegisterDraftFlusher = vm::registerDraftFlusher,
+                                onUnregisterDraftFlusher = vm::unregisterDraftFlusher,
                                 onUpdateContent = { pid, bid, nextText ->
                                     vm.onManualBlockContentEdited(pid, bid)
                                     PatientNotesStore.updateBlock(
@@ -1450,9 +1454,13 @@ class LiteKeyboardActivity : ComponentActivity() {
         super.onPause()
         leftForegroundSinceCheck = true
         if (::vm.isInitialized) {
+            // 先把编辑器/入院采集框 200ms 防抖内的未提交草稿强制写进 Store，再同步刷盘防止杀后台丢字
+            vm.flushPendingDrafts()
             PcClipboardStore.setMinimalDraft(this, vm.textValue.text)
         }
         PatientNotesStore.flushSync(this)
+        PcClipboardStore.flushSync(500L)
+        ClinicalTemplateStore.flushSync(500L)
         ExternalAiRelayPersistence.flushSync()
         KeyboardRuntime.removeStateListener(phoneStateListener)
         PcClipboardStore.removeListener(pcClipboardListener)

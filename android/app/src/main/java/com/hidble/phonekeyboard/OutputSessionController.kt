@@ -59,13 +59,44 @@ class OutputSessionController(
             return sb.toString()
         }
 
+        /** 离线脚本两阶段速度与滚键策略（Windows 封顶 7 档无滚键、macOS 主体封顶 9 档开滚键；尊重用户更低手动档位） */
+        internal data class OfflineDeploySpeedPlan(
+            val stage1Speed: Int,
+            val stage2Speed: Int,
+            val stage2KeyRolling: Boolean
+        )
+
+        internal fun resolveOfflineDeploySpeedPlan(
+            autoDeployMode: OfflineAutoDeployMode,
+            userSpeedLevel: Int
+        ): OfflineDeploySpeedPlan {
+            val safe = userSpeedLevel.coerceIn(1, 10)
+            return when (autoDeployMode) {
+                OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> OfflineDeploySpeedPlan(
+                    stage1Speed = safe.coerceIn(1, 7),
+                    stage2Speed = safe.coerceIn(1, 7),
+                    stage2KeyRolling = false
+                )
+                OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> OfflineDeploySpeedPlan(
+                    stage1Speed = safe.coerceIn(1, 8),
+                    stage2Speed = safe.coerceIn(1, 9),
+                    stage2KeyRolling = true
+                )
+                OfflineAutoDeployMode.NONE -> OfflineDeploySpeedPlan(
+                    stage1Speed = safe.coerceIn(1, 6),
+                    stage2Speed = safe.coerceIn(1, 6),
+                    stage2KeyRolling = false
+                )
+            }
+        }
+
         /**
          * 从内置 Deploy_Airkey*_Win.bat 提取 SHA-256 与零 Shift Base44 载荷，生成空白 cmd 两阶段稳健落盘指令：
-         * - stage1：19 行短 cmd set + PowerShell 5.1 Base44/Deflate/SHA-256 接收器（8 档无滚键稳发；
+         * - stage1：19 行短 cmd set + PowerShell 5.1 Base44/Deflate/SHA-256 接收器（默认封顶 7 档无滚键稳发；
          *   真机交互 cmd 自动走 [Console]::ReadKey($true) 零回显直读、每行仅打 1 个 "." 防 conhost 滚屏阻塞，
          *   并监听 Esc 键 150ms 排空残键优雅退出；管道重定向自动回退 ReadLine() 兼容 CI 仿真）；
-         * - stage2：纯零 Shift Base44 行 + eof99（9 档无滚键逐行单批同步发送，彻底消除队列积压与假完成，
-         *   支持随时急停，100% 免疫 CapsLock，直接落盘「下载」并弹窗定位）。
+         * - stage2：纯零 Shift Base44 行 + eof99（默认封顶 7 档无滚键逐行单批同步发送，彻底消除队列积压与假完成，
+         *   支持随时急停，100% 免疫 CapsLock，直接落盘「下载」并弹窗定位；老机失败可手动调至 5 档重试）。
          */
         internal fun buildWinCmdAutoDeployPlan(
             scriptLines: List<String>,
@@ -112,7 +143,7 @@ class OutputSessionController(
         /**
          * 从内置 Deploy_Airkey*_Mac.command 提取 SHA-256 与零 Shift Base44/LZMA 载荷，生成空白终端两阶段极速落盘指令：
          * - stage1：2 行精简内联 python3 Base44/LZMA/SHA-256 Heredoc 接收器（8 档无滚键稳发，直到 eof99 才触盘防权限弹窗中断）；
-         * - stage2：纯零 Shift Base44 行 + eof99（10 档 1ms 滚键极速发完，免临时文件，自动赋 +x 并弹出访达定位）。
+         * - stage2：纯零 Shift Base44 行 + eof99（默认封顶 9 档 1ms 滚键极速发完，免临时文件，自动赋 +x 并弹出访达定位）。
          */
         internal fun buildMacHeredocAutoDeployPlan(
             scriptLines: List<String>,
@@ -538,6 +569,7 @@ class OutputSessionController(
                         } else {
                             sanitizedRestoreMode
                         }
+                        BoardLink.invalidateConfigSync()
                         BoardLink.syncAllSettings(
                             speedLevel = speedLevel.coerceIn(1, 10),
                             unicodeMode = safeRestoreMode,
@@ -554,12 +586,14 @@ class OutputSessionController(
     /** 若当前正在执行向导 GBK 一键试打，立即中止并释放发送锁 */
     fun cancelGbkProbe() {
         if (!gbkProbeActive) return
+        val wasBoard = activeOutputIsBoard
         gbkProbeActive = false
         outputGeneration++
         outputControl?.cancel()
+        // 先发 STOP 递增 stopEpoch 并清队列，再取消协程，防止 Main.immediate 同步触发 finally 恢复指令被抹杀或双发 STOP
+        if (wasBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         sendJob?.cancel()
         sendJob = null
-        if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         outputControl = null
     }
 
@@ -611,8 +645,8 @@ class OutputSessionController(
             return false
         }
         // 离线免手敲部署分阶段构造：
-        // - macOS 空白终端：2 行 python3 零 Shift Base44/LZMA 接收器（8 档稳发）+ 400ms 启动窗 + 纯小写 Base44 主体（10 档 1ms 滚键，免疫 CapsLock）；
-        // - Windows 空白 cmd：短 cmd set + PowerShell Base44/Deflate 接收器（8 档稳发）+ 3.2s 启动窗 + 纯小写零 Shift Base44 主体（10 档 1ms 滚键）。
+        // - macOS 空白终端：2 行 python3 零 Shift Base44/LZMA 接收器（8 档无滚键稳发）+ 400ms 启动窗 + 纯小写 Base44 主体（自动封顶 9 档滚键，免疫 CapsLock）；
+        // - Windows 空白 cmd：19 行 cmd set + PowerShell 零回显接收器（自动封顶 7 档无滚键）+ 4.2s 启动窗 + 纯小写零 Shift Base44 主体（自动封顶 7 档无滚键逐行单批；老机失败可手动调至 5 档重试）。
         val stage1Lines: List<String>
         val stage2Lines: List<String>
         val stagePauseMs: Long
@@ -646,9 +680,10 @@ class OutputSessionController(
         }
         val totalLines = stage1Lines.size + stage2Lines.size
         val isWinCmdDeploy = option.autoDeployMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS
-        val stage1Speed = if (isAutoTerminalDeploy) speedLevel.coerceIn(1, 8) else speedLevel.coerceIn(1, 6)
-        val stage2Speed = if (isWinCmdDeploy) speedLevel.coerceIn(1, 9) else speedLevel.coerceIn(1, 10)
-        val stage2KeyRolling = !isWinCmdDeploy
+        val speedPlan = resolveOfflineDeploySpeedPlan(option.autoDeployMode, speedLevel)
+        val stage1Speed = speedPlan.stage1Speed
+        val stage2Speed = speedPlan.stage2Speed
+        val stage2KeyRolling = speedPlan.stage2KeyRolling
         onBeforeStart()
         LogStore.append(
             LogChannel.BOARD_PC,
@@ -678,7 +713,17 @@ class OutputSessionController(
             unitLabel = "行",
             deviceLabel = targetDevice
         )
-        customStatusBanner = StatusBannerState("目标设备：$targetDevice", StatusTone.ACCENT)
+        customStatusBanner = when (option.autoDeployMode) {
+            OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> StatusBannerState(
+                "已自动调至 ${stage2Speed} 档稳健传输（目标：$targetDevice），请耐心等待完成",
+                StatusTone.ACCENT
+            )
+            OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> StatusBannerState(
+                "已自动调至 ${stage2Speed} 档传输 macOS 脚本（目标：$targetDevice）",
+                StatusTone.ACCENT
+            )
+            OfflineAutoDeployMode.NONE -> StatusBannerState("目标设备：$targetDevice", StatusTone.ACCENT)
+        }
 
         control.onProgress = { sent, total ->
             scope.launch {
@@ -749,13 +794,13 @@ class OutputSessionController(
                         }
                         if (isWinCmdDeploy) {
                             customStatusBanner = StatusBannerState(
-                                "零回显逐行同步中（电脑黑框每行打一个 .，可随时急停）",
+                                "${stage2Speed} 档零回显逐行同步中（请耐心等待完成，黑框每行打一个 .，可随时急停）",
                                 StatusTone.ACCENT
                             )
                         }
                         // 阶段 2（100% 零 Shift Base44）：
-                        // - Win cmd：封顶 9 档无滚键 + 逐行单批 + 25ms 喘息，配合零回显 ReadKey($true) 杜绝老机队列积压与假完成；
-                        // - Mac 终端：10 档 1ms 滚键 + 450B 2-in-flight 零空等。
+                        // - Win cmd：自动封顶 7 档无滚键 + 逐行单批 + 25ms 喘息，配合零回显 ReadKey($true) 稳健抗卡顿；
+                        // - Mac 终端：自动封顶 9 档 1ms 滚键 + 450B 2-in-flight 零空等。
                         board.ensureTypingConfigSynced(
                             speedLevel = stage2Speed,
                             unicodeMode = TypingEngine.MODE_GBK,
@@ -802,7 +847,7 @@ class OutputSessionController(
                         }
                         if (isWinCmdDeploy) {
                             customStatusBanner = StatusBannerState(
-                                "零回显逐行同步中（电脑黑框每行打一个 .，可随时急停）",
+                                "${stage2Speed} 档零回显逐行同步中（请耐心等待完成，黑框每行打一个 .，可随时急停）",
                                 StatusTone.ACCENT
                             )
                         }
@@ -835,7 +880,7 @@ class OutputSessionController(
                 val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（已自动切为「通用 · 钩子翻译」）" else ""
                 val doneMessage = when (option.autoDeployMode) {
                     OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                        "传输完成！请确认电脑黑框显示 [OK] 并弹出「下载\\$finalName」$modeTip（若报 [FAIL] 请调低 1–2 档重试）"
+                        "传输完成！请确认电脑黑框显示 [OK] 并弹出「下载\\$finalName」$modeTip（若报 [FAIL] 请手动将打字速度调至 5 档重试）"
                     OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
                         "已自动落盘 ~/Downloads/$finalName$modeTip！请在访达中双击启动"
                     OfflineAutoDeployMode.NONE ->
@@ -865,6 +910,7 @@ class OutputSessionController(
                         } else {
                             requestedFinalMode
                         }
+                        BoardLink.invalidateConfigSync()
                         BoardLink.syncAllSettings(
                             speedLevel = speedLevel.coerceIn(1, 10),
                             unicodeMode = safeFinalMode,
@@ -905,9 +951,10 @@ class OutputSessionController(
         val abortIsBoard = activeOutputIsBoard
         val abortGen = ++outputGeneration
         outputControl?.cancel()
+        // 先发 STOP 递增 stopEpoch，再 cancel 协程，避免瞬发粘贴 finally 双发 STOP 或抹杀离线部署的偏好恢复同步
+        if (abortIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         sendJob?.cancel()
         sendJob = null
-        if (abortIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
         outputControl = null
         gbkProbeActive = false
         activeOutputIsOfflineDeploy = false
@@ -991,10 +1038,11 @@ class OutputSessionController(
         activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
         activeOfflineSentAnyKeys = false
         if (outputControl != null) {
+            val wasBoard = activeOutputIsBoard
             outputGeneration++
             outputControl?.cancel()
+            if (wasBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
             sendJob?.cancel()
-            if (activeOutputIsBoard) BoardLink.stopOutput() else KeyboardRuntime.releaseAll()
             outputControl = null
             sendJob = null
             outputProgress = OutputProgressState()

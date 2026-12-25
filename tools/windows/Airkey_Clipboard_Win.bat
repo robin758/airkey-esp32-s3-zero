@@ -1,7 +1,7 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.1 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.2 Clip-V2&exit /b 0)
 chcp 65001 >nul
-setlocal
+setlocal DisableDelayedExpansion
 set "F=%~f0"
 start "" powershell.exe -STA -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$s=(Get-Content -LiteralPath $env:F -Raw -Encoding UTF8) -split ('###A'+'KC###'),2;iex $s[1]"
 exit /b 0
@@ -11,10 +11,11 @@ $cs=@'
 using System;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.15.1",PT="Clip-V2";
+public const string VER="4.15.2",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
 public const int V1M=32768,MW=131072,MP=393216;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);
+public static volatile bool StopReq;
 static int seq;static readonly object olk=new object();
 [StructLayout(LayoutKind.Sequential)]struct SD{public int cb;public Guid g;public int f;public IntPtr r;}
 [StructLayout(LayoutKind.Sequential)]struct HA{public int sz;public ushort v,p,ver;}
@@ -70,7 +71,8 @@ return null;
 static IntPtr Ov(IntPtr ev){IntPtr p=Marshal.AllocHGlobal(Marshal.SizeOf(typeof(NativeOverlapped)));Rov(p,ev);return p;}
 static void Rov(IntPtr p,IntPtr ev){int sz=Marshal.SizeOf(typeof(NativeOverlapped));for(int i=0;i<sz;i++)Marshal.WriteByte(p,i,0);Marshal.StructureToPtr(new NativeOverlapped{EventHandle=ev},p,false);}
 static bool Wf(SafeFileHandle h,int ol,byte[] f,int ms){
-lock(olk){
+bool lk=false;try{
+Monitor.TryEnter(olk,Math.Min(ms,800),ref lk);if(!lk)return false;
 byte[] b=new byte[ol];Buffer.BlockCopy(f,0,b,1,Math.Min(64,ol-1));
 GCHandle pin=GCHandle.Alloc(b,GCHandleType.Pinned);IntPtr ov=IntPtr.Zero;
 try{using(var e=new ManualResetEvent(false)){
@@ -81,7 +83,7 @@ if(WaitForSingleObject(eh,(uint)ms)!=0){CancelIoEx(h,ov);uint ig;GetOverlappedRe
 if(!GetOverlappedResult(h,ov,out wr,false))return false;
 }return wr>0;
 }}finally{if(ov!=IntPtr.Zero)Marshal.FreeHGlobal(ov);if(pin.IsAllocated)pin.Free();}
-}
+}finally{if(lk)Monitor.Exit(olk);}
 }
 public static bool Hello(SafeFileHandle h,int ol,ushort sec){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x20;f[2]=Mid();f[3]=1;f[4]=(byte)(sec&255);f[5]=(byte)(sec>>8);f[6]=2;return Wf(h,ol,f,600);}
 public static bool Ack(SafeFileHandle h,int ol,byte mid,byte st,ushort len){byte[] f=new byte[64];f[0]=0xCA;f[1]=0x21;f[2]=mid;f[3]=st;f[4]=(byte)(len&255);f[5]=(byte)(len>>8);return Wf(h,ol,f,600);}
@@ -101,7 +103,7 @@ public void Dispose(){if(dis)return;dis=true;if(ov!=IntPtr.Zero){Marshal.FreeHGl
 }
 static byte[] Rsp(SafeFileHandle h,int il,int ms,byte mid){
 Stopwatch sw=Stopwatch.StartNew();
-using(var r=new Rd(h,il)){while(sw.ElapsedMilliseconds<ms){int rem=ms-(int)sw.ElapsedMilliseconds;if(rem<=0)break;byte[] f;int st=r.Read(rem,out f);if(st<0)return null;if(st==1&&f[0]==0xCB&&(mid==0||f[2]==mid))return f;}}return null;
+using(var r=new Rd(h,il)){while(sw.ElapsedMilliseconds<ms&&!StopReq){int rem=(int)Math.Min(250,ms-sw.ElapsedMilliseconds);if(rem<=0)break;byte[] f;int st=r.Read(rem,out f);if(st<0)return null;if(st==1&&f[0]==0xCB&&(mid==0||f[2]==mid))return f;}}return null;
 }
 public static string Ping(){
 int ol,il;using(var h=Open(out ol,out il)){
@@ -115,32 +117,38 @@ byte fl=pr[3];return "Phone:"+((fl&1)!=0?"ON":"OFF")+" Clip:"+((fl&2)!=0?"ON":"O
 public static bool Send(string t,bool pen,out string msg){
 msg="";if(string.IsNullOrEmpty(t)){msg="Empty";return false;}
 byte[] u=Encoding.UTF8.GetBytes(t);if(u.Length>MP){msg="Too large (>384KiB)";return false;}
-for(int at=0;at<2;at++){
+for(int at=0;at<2&&!StopReq;at++){
 int ol,il;using(var h=Open(out ol,out il)){
 if(h==null){msg="No ESP32";return false;}
+bool ext=false;
+try{
 bool fv2=false,pv2=false,pok=false;int cap=V1M;
 byte pid=Mid();byte[] pf=new byte[64];pf[0]=0xCA;pf[1]=0x10;pf[2]=pid;
 if(Wf(h,ol,pf,1000)){byte[] pr=Rsp(h,il,1500,pid);if(pr!=null){pok=true;byte fl=pr[3];if((fl&3)!=3){msg=(fl&1)==0?"NoPhone":"OldApp";return false;}fv2=(fl&16)!=0;pv2=(fl&32)!=0;cap=Cap(pr);}}
+if(StopReq){msg="Cancelled";return false;}
 bool v2=fv2&&pv2;if(!v2&&u.Length>V1M){msg=!pok?"Ping timeout":(!fv2?"Upgrade FW":"Upgrade App");return false;}
 byte[] w=u;byte sf=0;if(v2&&u.Length>=128){byte[] d=Def(u);if(d.Length>0&&d.Length<u.Length){w=d;sf=1;}}
 if(w.Length>cap){msg="Too large";return false;}
-if(pen&&w.Length>2048)Hello(h,ol,w.Length>V1M?(ushort)90:(ushort)60);
+if(pen&&w.Length>2048&&!StopReq)ext=Hello(h,ol,w.Length>V1M?(ushort)90:(ushort)60);
 byte mid=Mid();ushort crc=Crc(w);byte[] f=new byte[64];
 f[0]=0xCA;f[1]=1;f[2]=mid;f[3]=sf;f[4]=(byte)(w.Length&255);f[5]=(byte)((w.Length>>8)&255);f[6]=(byte)((w.Length>>16)&255);f[7]=(byte)((w.Length>>24)&255);
 if(!Wf(h,ol,f,1500)){msg="TX err";return false;}
-byte[] sr=Rsp(h,il,2000,mid);if(sr==null){msg="No ACK";return false;}
-if(sr[1]!=0){if((sr[1]==4||sr[1]==5||sr[1]==6)&&at==0){Thread.Sleep(220);continue;}msg=Err(sr[1]);return false;}
+byte[] sr=Rsp(h,il,2000,mid);if(sr==null){msg=StopReq?"Cancelled":"No ACK";return false;}
+if(sr[1]!=0){if((sr[1]==4||sr[1]==5||sr[1]==6)&&at==0&&!StopReq){Thread.Sleep(220);continue;}msg=Err(sr[1]);return false;}
 ushort sq=0;for(int off=0;off<w.Length;){
+if(StopReq){msg="Cancelled";return false;}
 int n=Math.Min(58,w.Length-off);Array.Clear(f,0,64);
 f[0]=0xCA;f[1]=2;f[2]=mid;f[3]=(byte)n;f[4]=(byte)(sq&255);f[5]=(byte)(sq>>8);
 Buffer.BlockCopy(w,off,f,6,n);if(!Wf(h,ol,f,2000)){msg="Data err";return false;}off+=n;sq++;
 }
+if(StopReq){msg="Cancelled";return false;}
 Array.Clear(f,0,64);f[0]=0xCA;f[1]=3;f[2]=mid;f[4]=(byte)(crc&255);f[5]=(byte)(crc>>8);
 if(!Wf(h,ol,f,2000)){msg="End err";return false;}
-byte[] fr=Rsp(h,il,Math.Min(90000,Math.Max(12000,12000+w.Length)),mid);if(fr==null){msg="Timeout";return false;}
+byte[] fr=Rsp(h,il,Math.Min(90000,Math.Max(12000,12000+w.Length)),mid);if(fr==null){msg=StopReq?"Cancelled":"Timeout";return false;}
 if(fr[1]==1){msg="OK "+t.Length;return true;}
-if((fr[1]==4||fr[1]==5||fr[1]==6)&&at==0){Thread.Sleep(220);continue;}
+if((fr[1]==4||fr[1]==5||fr[1]==6)&&at==0&&!StopReq){Thread.Sleep(220);continue;}
 msg=Err(fr[1]);return false;
+}finally{if(ext)Hello(h,ol,StopReq?(ushort)0:(pen?(ushort)12:(ushort)0));}
 }
 }return false;
 }
@@ -188,7 +196,7 @@ th=new Thread(Loop){IsBackground=true,Priority=ThreadPriority.AboveNormal};th.Se
 if(!hk)Tip("Airkey Sync","Ctrl+Alt+C busy; use tray menu",ToolTipIcon.Warning);
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
-stop=true;UnregisterHotKey(Handle,1);if(th!=null){try{th.Join(1200);}catch{}th=null;}
+H.StopReq=true;stop=true;UnregisterHotKey(Handle,1);if(th!=null){try{th.Join(1200);}catch{}th=null;}
 try{int ol,il;using(var h=H.Open(out ol,out il)){if(h!=null)H.Hello(h,ol,0);}}catch{}
 tr.Visible=false;var c=tr.ContextMenuStrip;tr.ContextMenuStrip=null;if(c!=null)c.Dispose();tr.Dispose();base.OnFormClosing(e);
 }
@@ -212,7 +220,7 @@ if(!cp){H.Ack(h,ol,id,3,0);}
 else{bool ch=((flg&1)!=0)&&shw!=IntPtr.Zero&&H.GetForegroundWindow()!=shw;H.Ack(h,ol,id,ch?(byte)4:(byte)0,(ushort)(raw.Length&65535));if(ch)Tip("Airkey Clip","Focus changed; press Ctrl+V",ToolTipIcon.Info);}
 }
 }
-}}catch{}finally{h.Dispose();}
+}}catch{}finally{if(stop)try{H.Hello(h,ol,0);}catch{}h.Dispose();}
 if(!stop)Thread.Sleep(800);
 }
 }
@@ -242,6 +250,8 @@ ThreadPool.QueueUserWorkItem(delegate{try{string msg;bool ok=H.Send(tx,pen,out m
 }
 }
 '@
-try{if($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage"){throw "PS Restricted"};Add-Type -TypeDefinition $cs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")}catch{try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("Airkey init failed: "+$_.Exception.Message,"Airkey Sync",0,16)|Out-Null}catch{};exit 2}
 $n=$false;$mx=New-Object System.Threading.Mutex($true,"Local\AirkeyClipboardTrayMutex",[ref]$n);if(-not $n){exit 0}
-try{[System.Windows.Forms.Application]::EnableVisualStyles();[System.Windows.Forms.Application]::Run((New-Object AKC.W))}finally{$mx.ReleaseMutex();$mx.Dispose()}
+try{
+try{if($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage"){throw "PS Restricted"};Add-Type -TypeDefinition $cs -ReferencedAssemblies @("System.Windows.Forms","System.Drawing")}catch{try{Add-Type -AssemblyName System.Windows.Forms -EA SilentlyContinue;[System.Windows.Forms.MessageBox]::Show("Airkey init failed: "+$_.Exception.Message,"Airkey Sync",0,16)|Out-Null}catch{};exit 2}
+[System.Windows.Forms.Application]::EnableVisualStyles();[System.Windows.Forms.Application]::Run((New-Object AKC.W))
+}finally{$mx.ReleaseMutex();$mx.Dispose()}

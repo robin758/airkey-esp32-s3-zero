@@ -553,6 +553,7 @@ object PcClipboardStore {
         val pktType = packet[0].toInt() and 0xFF
         var completedItem: ReceivedClipboardItem? = null
         var snapshotToPersist: List<ReceivedClipboardItem>? = null
+        var persistGen = 0L
 
         synchronized(lock) {
             when (pktType) {
@@ -662,6 +663,8 @@ object PcClipboardStore {
                                 history.clear()
                                 history.addAll(trimmed)
                                 snapshotToPersist = trimmed
+                                // 必须在持锁内递增写盘代次，杜绝并发 clearHistory/deleteItem 后旧快照写盘导致敏感剪贴板复活
+                                persistGen = ++historyWriteGen
                                 lastAssemblerError = null
                                 resetAssemblerLocked()
                                 completedItem = item
@@ -683,7 +686,7 @@ object PcClipboardStore {
             Unit
         }
 
-        snapshotToPersist?.let { persistHistoryAsync(appContext, it) }
+        snapshotToPersist?.let { persistHistoryAsync(appContext, it, gen = persistGen) }
         val item = completedItem ?: return
         notifyListeners()
 
@@ -864,7 +867,7 @@ object PcClipboardStore {
         context: Context,
         items: List<ReceivedClipboardItem>,
         clearLegacyKeyOnSuccess: Boolean = false,
-        gen: Long = synchronized(lock) { ++historyWriteGen }
+        gen: Long
     ) {
         val appContext = context.applicationContext
         val snapshot = ClipboardCodecV2.enforceHistoryByteBudget(

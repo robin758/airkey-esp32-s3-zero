@@ -10,12 +10,13 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,select,signal,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.15.1","Clip-V2"
+VER,PT="4.15.2","Clip-V2"
 VID,PID,UP,V1M,MW,MP=0x303A,0x4012,0xFF00,32768,131072,393216
 EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail",8:"Upgrade App"}
 FW="/System/Library/Frameworks/"
 vp,lg,u32,i32,ul,bl,u64,u16,db=ct.c_void_p,ct.c_long,ct.c_uint32,ct.c_int32,ct.c_ulong,ct.c_bool,ct.c_uint64,ct.c_uint16,ct.c_double
 CB=ct.CFUNCTYPE(None,vp,i32,vp,u32,u32,ct.POINTER(ct.c_uint8),lg)
+CB_RM=ct.CFUNCTYPE(None,vp,i32,vp)
 def bind(lib,specs):
  for n,a,r in specs:
   f=getattr(lib,n);f.argtypes=a
@@ -89,7 +90,7 @@ class IO:
  def __init__(s):
   c=s.c=ct.CDLL(FW+"CoreFoundation.framework/CoreFoundation");i=s.i=ct.CDLL(FW+"IOKit.framework/IOKit");pu8=ct.POINTER(ct.c_uint8)
   bind(c,[("CFRelease",[vp],None),("CFRetain",[vp],vp),("CFStringCreateWithCString",[vp,ct.c_char_p,u32],vp),("CFNumberCreate",[vp,lg,vp],vp),("CFDictionaryCreateMutable",[vp,lg,vp,vp],vp),("CFDictionarySetValue",[vp,vp,vp],None),("CFSetGetCount",[vp],lg),("CFSetGetValues",[vp,ct.POINTER(vp)],None),("CFRunLoopGetCurrent",[],vp),("CFRunLoopRunInMode",[vp,db,bl],i32)])
-  bind(i,[("IOHIDManagerCreate",[vp,u32],vp),("IOHIDManagerSetDeviceMatching",[vp,vp],None),("IOHIDManagerOpen",[vp,u32],i32),("IOHIDManagerClose",[vp,u32],i32),("IOHIDManagerCopyDevices",[vp],vp),("IOHIDDeviceRegisterInputReportCallback",[vp,pu8,lg,CB,vp],None),("IOHIDDeviceScheduleWithRunLoop",[vp,vp,vp],None),("IOHIDDeviceUnscheduleFromRunLoop",[vp,vp,vp],None),("IOHIDDeviceSetReport",[vp,u32,lg,pu8,lg],i32)])
+  bind(i,[("IOHIDManagerCreate",[vp,u32],vp),("IOHIDManagerSetDeviceMatching",[vp,vp],None),("IOHIDManagerOpen",[vp,u32],i32),("IOHIDManagerClose",[vp,u32],i32),("IOHIDManagerCopyDevices",[vp],vp),("IOHIDDeviceRegisterInputReportCallback",[vp,pu8,lg,CB,vp],None),("IOHIDDeviceRegisterRemovalCallback",[vp,CB_RM,vp],None),("IOHIDDeviceScheduleWithRunLoop",[vp,vp,vp],None),("IOHIDDeviceUnscheduleFromRunLoop",[vp,vp,vp],None),("IOHIDDeviceSetReport",[vp,u32,lg,pu8,lg],i32)])
   s.kc=vp.in_dll(c,"kCFTypeDictionaryKeyCallBacks");s.vc=vp.in_dll(c,"kCFTypeDictionaryValueCallBacks");s.dm=vp.in_dll(c,"kCFRunLoopDefaultMode")
 _IO=None
 def get_io():
@@ -98,10 +99,11 @@ def get_io():
  return _IO
 class Hid:
  _seq=0
- def __init__(s):s.io=get_io();s.mg=s.dv=None;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in)
+ def __init__(s):s.io=get_io();s.mg=s.dv=None;s.rm=False;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in);s.rcb=CB_RM(s._rm)
+ def _rm(s,*a):s.rm=True
  def _in(s,_c,_r,_s,_t,_i,p,l):
   if l>=64 and p:
-   r=bytes(p[j] for j in range(64))
+   r=ct.string_at(p,64)
    if r[0]==0xCB:s.rq.append(r)
    elif r[0]==0xCC:s.pq.append(r)
  @classmethod
@@ -126,25 +128,34 @@ class Hid:
    if cnt<=0:s.close();raise RuntimeError("No ESP32")
    arr=(vp*cnt)();c.CFSetGetValues(ds,arr);s.dv=c.CFRetain(arr[0])
   finally:c.CFRelease(ds)
+  s.rm=False
   i.IOHIDDeviceRegisterInputReportCallback(s.dv,s.ib,64,s.cb,None)
+  i.IOHIDDeviceRegisterRemovalCallback(s.dv,s.rcb,None)
   i.IOHIDDeviceScheduleWithRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm)
  def close(s):
   c,i=s.io.c,s.io.i
   if s.dv:
-   for fn in(lambda:i.IOHIDDeviceRegisterInputReportCallback(s.dv,s.ib,0,CB(0),None),lambda:i.IOHIDDeviceUnscheduleFromRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm),lambda:c.CFRelease(s.dv)):
+   for fn in(lambda:i.IOHIDDeviceUnscheduleFromRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm),lambda:i.IOHIDDeviceRegisterInputReportCallback(s.dv,None,0,CB(0),None),lambda:i.IOHIDDeviceRegisterRemovalCallback(s.dv,CB_RM(0),None)):
     try:fn()
     except:pass
+  if s.mg:
+   try:i.IOHIDManagerClose(s.mg,0)
+   except:pass
+  if s.dv:
+   try:c.CFRelease(s.dv)
+   except:pass
    s.dv=None
   if s.mg:
-   for fn in(lambda:i.IOHIDManagerClose(s.mg,0),lambda:c.CFRelease(s.mg)):
-    try:fn()
-    except:pass
+   try:c.CFRelease(s.mg)
+   except:pass
    s.mg=None
  def wf(s,f):
+  if s.rm or not s.dv:raise RuntimeError("Unplugged")
   if s.io.i.IOHIDDeviceSetReport(s.dv,1,0,(ct.c_uint8*64).from_buffer_copy(f),64)!=0:raise RuntimeError("TX err")
  def rsp(s,mid,to=2.0):
   dl=time.monotonic()+to
   while time.monotonic()<dl:
+   if s.rm:raise RuntimeError("Unplugged")
    while s.rq:
     r=s.rq.popleft()
     if mid==0 or r[2]==mid:return r
@@ -154,7 +165,9 @@ class Hid:
  def hello(s,sec=12):b=bytearray(mkf(0x20,s.mid(),sec,meta=2));b[6]=2;s.wf(bytes(b))
  def ack(s,mid,st,ln=0):s.wf(mkf(0x21,mid,ln&65535,meta=st))
  def poll(s):
+  if s.rm:raise RuntimeError("Unplugged")
   if not s.pq:s.io.c.CFRunLoopRunInMode(s.io.dm,0.03,True)
+  if s.rm:raise RuntimeError("Unplugged")
   o=[]
   while s.pq:o.append(s.pq.popleft())
   if len(s.rq)>32:s.rq.clear()
@@ -167,6 +180,7 @@ class Hid:
   if not t:return False,"Empty"
   u=t.encode("utf-8")
   if len(u)>MP:return False,"Too large (>384KiB)"
+  ext=False
   try:
    for at in range(2):
     s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
@@ -182,7 +196,7 @@ class Hid:
      if d and len(d)<len(u):w=d;sf=1
     if len(w)>cap:return False,"Too large"
     if renew and len(w)>2048:
-     try:s.hello(90 if len(w)>V1M else 60)
+     try:s.hello(90 if len(w)>V1M else 60);ext=True
      except:pass
     s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf));sr=s.rsp(mid,2.0)
     if not sr:return False,"No ACK"
@@ -196,7 +210,11 @@ class Hid:
     if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
     return False,EM.get(fr[1],f"Err {fr[1]}")
    return False,"Fail"
-  finally:s.pq.clear()
+  finally:
+   s.pq.clear()
+   if ext and not s.rm:
+    try:s.hello(12)
+    except:pass
 def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
 def rclip():
  try:return sp.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv(),timeout=2.0).stdout.decode("utf-8","replace")

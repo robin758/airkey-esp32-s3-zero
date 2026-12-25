@@ -28,31 +28,56 @@ data class BoardLinkSnapshot(
 
 /** 纯 Kotlin BLE 急停 ACK 计数与代次状态机（脱离 BluetoothGatt，便于 JVM 单元测试覆盖） */
 internal class BleStopAckTracker {
+    companion object {
+        /** 固件合并消费连续 STOP 或单次 OK:STOPPED 丢包时的有界自愈窗口（毫秒），杜绝链路永久假死 */
+        const val STOP_ACK_EXPIRE_MS = 1500L
+    }
+
     var stopEpoch: Long = 0L
         private set
     var pendingStopAckCount: Int = 0
         private set
+    private var lastStopEnqueuedAtMs: Long = 0L
 
-    fun onStopEnqueued(): Long {
+    fun onStopEnqueued(nowMs: Long = 0L, coalesceIfPending: Boolean = false): Long {
         stopEpoch++
-        pendingStopAckCount++
+        if (coalesceIfPending && pendingStopAckCount > 0) {
+            if (nowMs > 0L) lastStopEnqueuedAtMs = nowMs
+        } else {
+            pendingStopAckCount++
+            if (nowMs > 0L) lastStopEnqueuedAtMs = nowMs
+        }
         return stopEpoch
     }
 
     fun onQueuedStopsDropped(count: Int) {
         if (count > 0) {
             pendingStopAckCount = (pendingStopAckCount - count).coerceAtLeast(0)
+            if (pendingStopAckCount == 0) lastStopEnqueuedAtMs = 0L
         }
     }
 
     fun onStopDispatchFailed() {
         pendingStopAckCount = (pendingStopAckCount - 1).coerceAtLeast(0)
+        if (pendingStopAckCount == 0) lastStopEnqueuedAtMs = 0L
+    }
+
+    /** 查询有效在途 STOP 计数；超过自愈窗口自动归零，防止丢包/合并导致新命令 ACK 永久被屏蔽 */
+    fun effectivePendingCount(nowMs: Long): Int {
+        if (pendingStopAckCount > 0 && lastStopEnqueuedAtMs > 0L && nowMs > 0L &&
+            (nowMs - lastStopEnqueuedAtMs) >= STOP_ACK_EXPIRE_MS
+        ) {
+            pendingStopAckCount = 0
+            lastStopEnqueuedAtMs = 0L
+        }
+        return pendingStopAckCount
     }
 
     /** 返回 true 表示匹配软件主动发出的 STOP；false 表示物理 BOOT 键外部急停 */
     fun onStoppedAckReceived(): Boolean {
         return if (pendingStopAckCount > 0) {
             pendingStopAckCount--
+            if (pendingStopAckCount == 0) lastStopEnqueuedAtMs = 0L
             true
         } else {
             false
@@ -62,6 +87,7 @@ internal class BleStopAckTracker {
     fun reset() {
         stopEpoch++
         pendingStopAckCount = 0
+        lastStopEnqueuedAtMs = 0L
     }
 }
 

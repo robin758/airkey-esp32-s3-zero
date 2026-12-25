@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -106,7 +107,8 @@ class BoardBleManager(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val gattLock = Any()
     private val configLock = Any()
-    private val configScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // 使用独立后台调度器，杜绝 Main.immediate 同步重入导致的僵尸 Job 与锁层级违规
+    private val configScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val commandMutex = Mutex()
     private val cmdSeq = AtomicLong(1L)
 
@@ -566,7 +568,12 @@ class BoardBleManager(private val context: Context) {
         targetGatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic
     ) {
-        stopAckTracker.onStopEnqueued()
+        // 若已有 STOP 在途且尚未新入队其他命令，固件会合并连续 STOP 仅回 1 次 OK:STOPPED，此处合并计数防漂移
+        val shouldCoalesce = pendingCommandAcks.isEmpty() && stopAckTracker.pendingStopAckCount > 0
+        stopAckTracker.onStopEnqueued(
+            nowMs = SystemClock.elapsedRealtime(),
+            coalesceIfPending = shouldCoalesce
+        )
         val id = cmdSeq.getAndIncrement()
         gattOpQueue.addLast(
             GattOp.WriteChar(
@@ -1024,10 +1031,12 @@ class BoardBleManager(private val context: Context) {
             } else if (configSyncNotBeforeMs > now) {
                 configSyncNotBeforeMs = now
             }
-            if (configSyncJob != null) return
-            configSyncJob = configScope.launch {
+            if (configSyncJob?.isActive == true) return
+            val nextJob = configScope.launch(start = CoroutineStart.LAZY) {
                 drainDesiredConfigLoop()
             }
+            configSyncJob = nextJob
+            nextJob.start()
         }
     }
 
@@ -1336,13 +1345,17 @@ class BoardBleManager(private val context: Context) {
         } finally {
             synchronized(gattLock) {
                 pendingCommandAcks.remove(entry)
-                if (!completedNormally) {
-                    if (enqueuedCmdIds.isNotEmpty()) {
-                        val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
-                        removeQueuedWritesLocked { op ->
-                            op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
-                        }
+                // 无论超时取消还是提前收到 ERR:*，只要队列中仍有本次粘贴未发分片，必须彻底清场防止污染后续降级打字
+                var droppedAnyRemaining = false
+                if (enqueuedCmdIds.isNotEmpty()) {
+                    val activeCmdId = (activeOp as? GattOp.WriteChar)?.cmdId
+                    val beforeSize = gattOpQueue.size
+                    removeQueuedWritesLocked { op ->
+                        op.cmdId in enqueuedCmdIds && op.cmdId != activeCmdId
                     }
+                    droppedAnyRemaining = gattOpQueue.size < beforeSize
+                }
+                if (!completedNormally || droppedAnyRemaining) {
                     // 仅在非主动 stopOutput 取消（stopEpoch 未递增）时补发 \nSTOP\n，避免与急停重复发两次 STOP
                     val currentGatt = gatt
                     val characteristic = cmdCharacteristic
@@ -1978,8 +1991,8 @@ class BoardBleManager(private val context: Context) {
                         cancelAllPendingAcksLocked("Board output stopped")
                     }
                 } else if (!data.startsWith("STATUS")) {
-                    // 存在未确认 STOP 时，旧命令残余的 OK/ERR 仅能匹配 STOP 前的旧代次，严禁误杀急停后的新命令
-                    val pendingStops = stopAckTracker.pendingStopAckCount
+                    // 存在未确认 STOP 时，旧命令残余的 OK/ERR 仅能匹配 STOP 前的旧代次，严禁误杀急停后的新命令；超过自愈窗自动放行
+                    val pendingStops = stopAckTracker.effectivePendingCount(SystemClock.elapsedRealtime())
                     val maxAllowedEpoch = if (pendingStops > 0) {
                         stopAckTracker.stopEpoch - pendingStops
                     } else {

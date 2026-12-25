@@ -92,7 +92,9 @@ def test_mac_clipboard_logic(native: bool) -> None:
         out = subprocess.check_output([str(p), "--version"], text=True).strip()
         assert ns["VER"] in out and ns["PT"] in out, f"Unexpected --version: {out}"
         assert ns["fpid"]() >= 0
-        assert ns["IO"]().i.IOHIDManagerCreate is not None
+        io_inst = ns["IO"]()
+        assert io_inst.i.IOHIDManagerCreate is not None
+        assert io_inst.i.IOHIDDeviceRegisterRemovalCallback is not None
         hk = ns["HK"]()
         if hk.open():
             assert hk.poll() is False

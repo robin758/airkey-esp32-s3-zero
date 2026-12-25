@@ -72,6 +72,9 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.ReceivedClipboardItem
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
 
@@ -158,7 +161,9 @@ fun BlockWorkspaceScreen(
     showFirstUsePcGuide: Boolean = false,
     detectedHostOs: String? = null,
     onOpenPcGuide: () -> Unit = {},
-    onDismissPcGuide: () -> Unit = {}
+    onDismissPcGuide: () -> Unit = {},
+    onRegisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> },
+    onUnregisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -483,7 +488,9 @@ fun BlockWorkspaceScreen(
                         onCancel = onCancelBatchAi,
                         onUndo = onUndoBatchAi,
                         onDismissError = onDismissBatchAiError,
-                        onOpenAiSettings = onOpenAiSettings
+                        onOpenAiSettings = onOpenAiSettings,
+                        onRegisterDraftFlusher = onRegisterDraftFlusher,
+                        onUnregisterDraftFlusher = onUnregisterDraftFlusher
                     )
                 }
             }
@@ -849,16 +856,27 @@ private fun AdmissionUnifiedCaptureCard(
     onCancel: () -> Unit,
     onUndo: () -> Unit,
     onDismissError: () -> Unit,
-    onOpenAiSettings: () -> Unit
+    onOpenAiSettings: () -> Unit,
+    onRegisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> },
+    onUnregisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
     val cs = MaterialTheme.colorScheme
     val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var expanded by remember(patientId) { mutableStateOf(!hasFilledAdmissionBlocks) }
     var localCapture by remember(patientId) { mutableStateOf(captureText) }
     var lastCommittedCapture by remember(patientId) { mutableStateOf(captureText) }
     var showClearCaptureConfirm by remember(patientId) { mutableStateOf(false) }
     val latestOnCaptureChange by rememberUpdatedState(onCaptureChange)
+
+    fun flushCaptureNow() {
+        val pending = localCapture
+        if (pending != lastCommittedCapture) {
+            lastCommittedCapture = pending
+            latestOnCaptureChange(patientId, pending)
+        }
+    }
 
     // 仅在外部粘贴/清空改变 captureText 时同步本地草稿，消除拼音输入跳光标与逐字重组
     LaunchedEffect(patientId, captureText) {
@@ -877,21 +895,20 @@ private fun AdmissionUnifiedCaptureCard(
         }
     }
 
-    DisposableEffect(patientId) {
-        onDispose {
-            val pending = localCapture
-            if (pending != lastCommittedCapture) {
-                lastCommittedCapture = pending
-                latestOnCaptureChange(patientId, pending)
+    DisposableEffect(patientId, lifecycleOwner) {
+        val flusherKey = "admission_capture:$patientId"
+        val flusher: () -> Unit = { flushCaptureNow() }
+        onRegisterDraftFlusher(flusherKey, flusher)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                flushCaptureNow()
             }
         }
-    }
-
-    fun flushCaptureNow() {
-        val pending = localCapture
-        if (pending != lastCommittedCapture) {
-            lastCommittedCapture = pending
-            latestOnCaptureChange(patientId, pending)
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            onUnregisterDraftFlusher(flusherKey, flusher)
+            flushCaptureNow()
         }
     }
 

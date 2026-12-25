@@ -164,6 +164,13 @@ sealed class TemplateSubSheet {
  * - 严格按 (patientId, scopeTag) 隔离批量 AI 状态与报错，防止跨患者/跨病程误显；
  * - 自动在手动编辑/删块/删患者时失效对应撤销快照，并用增量 BatchUndoPatch 保护后续编辑。
  */
+/** 精准携带目标患者、分块 ID 与最新正文的外部同步事件，消除 StateFlow 帧差与跨块回滚竞态 */
+data class BlockExternalSyncEvent(
+    val version: Long = 0L,
+    val patientId: String = "",
+    val updatedBlocks: Map<String, String> = emptyMap()
+)
+
 class LiteWorkspaceViewModel(
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -315,9 +322,46 @@ class LiteWorkspaceViewModel(
         private set
     var preAiBackup by mutableStateOf<Pair<Pair<String, String>, String>?>(null)
     var preQuickAiBackup by mutableStateOf<String?>(null)
-    /** 仅在 AI 回填 / 撤销等外部修改分块正文时递增，供编辑器精准同步而不打断用户输入法光标 */
-    var blockExternalSyncVersion by mutableLongStateOf(0L)
+    /** 仅在 AI 回填 / 撤销等外部修改分块正文时精准下发目标正文，消除 StateFlow 帧差与跨块回滚 */
+    var blockExternalSyncEvent by mutableStateOf(BlockExternalSyncEvent())
         private set
+
+    // 活跃编辑器的 200ms 防抖草稿强制落盘回调（在 onPause / 外部 AI 回填 / 分享覆盖前统一刷盘）
+    private val activeDraftFlushers = LinkedHashMap<String, () -> Unit>()
+
+    fun registerDraftFlusher(key: String, flusher: () -> Unit) {
+        activeDraftFlushers[key] = flusher
+    }
+
+    fun unregisterDraftFlusher(key: String, flusher: () -> Unit) {
+        if (activeDraftFlushers[key] === flusher) {
+            activeDraftFlushers.remove(key)
+        }
+    }
+
+    fun flushPendingDrafts() {
+        activeDraftFlushers.values.toList().forEach { it.invoke() }
+    }
+
+    private fun emitBlockExternalSync(patientId: String, updatedBlocks: Map<String, String>) {
+        if (updatedBlocks.isEmpty()) return
+        blockExternalSyncEvent = BlockExternalSyncEvent(
+            version = blockExternalSyncEvent.version + 1L,
+            patientId = patientId,
+            updatedBlocks = updatedBlocks
+        )
+    }
+
+    private fun emitBlockExternalSyncFromStore(patientId: String, blockIds: Collection<String>) {
+        if (blockIds.isEmpty()) return
+        val patient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId } ?: return
+        val idSet = blockIds.toSet()
+        val updated = LinkedHashMap<String, String>(idSet.size)
+        patient.blocks.forEach { blk ->
+            if (blk.id in idSet) updated[blk.id] = blk.content
+        }
+        emitBlockExternalSync(patientId, updated)
+    }
 
     // 批量 AI（入院拆块 / 首程生成）状态（严格绑定 patientId + scopeTag）
     var aiBatchBusyScope by mutableStateOf<BatchAiScope?>(null)
@@ -381,7 +425,7 @@ class LiteWorkspaceViewModel(
             blockId = conflict.blockId,
             content = conflict.aiResult
         )
-        blockExternalSyncVersion++
+        emitBlockExternalSync(conflict.patientId, mapOf(conflict.blockId to conflict.aiResult))
         onToast("已采用 AI 结果（支持一键撤销恢复手改）", false)
     }
 
@@ -769,6 +813,7 @@ class LiteWorkspaceViewModel(
         append: Boolean,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
+        flushPendingDrafts()
         val text = cleanedText.trim()
         if (text.isEmpty()) return
         val block = PatientNotesStore.state.value.patients
@@ -791,7 +836,7 @@ class LiteWorkspaceViewModel(
             blockId = blockId,
             content = nextContent
         )
-        blockExternalSyncVersion++
+        emitBlockExternalSync(patientId, mapOf(blockId to nextContent))
         onToast(
             if (append) "已追加到「${block.title}」（支持一键撤销）"
             else "已回填到「${block.title}」（支持一键撤销）",
@@ -806,6 +851,7 @@ class LiteWorkspaceViewModel(
         overwriteExistingOverride: Boolean? = null,
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) {
+        flushPendingDrafts()
         val preview = pendingExternalAiReturn ?: return
         val relay = preview.relay
         val app = context.applicationContext
@@ -868,7 +914,7 @@ class LiteWorkspaceViewModel(
                     blockId = target.blockId,
                     content = finalText
                 )
-                blockExternalSyncVersion++
+                emitBlockExternalSync(target.patientId, mapOf(target.blockId to finalText))
                 cancelPendingExternalAiRelay()
                 onToast("已回填「${latestBlock.title}」（支持一键撤销）", false)
             }
@@ -894,8 +940,11 @@ class LiteWorkspaceViewModel(
                 )
                 if (patch != null) {
                     batchUndoPatch = patch
+                    emitBlockExternalSyncFromStore(
+                        target.patientId,
+                        patch.previousContents.keys + patch.addedBlockIds
+                    )
                 }
-                blockExternalSyncVersion++
                 cancelPendingExternalAiRelay()
                 onToast("已从 ${relay.targetAppLabel} 解析填入 $updated 个入院分块，请逐块核对", true)
             }
@@ -921,8 +970,11 @@ class LiteWorkspaceViewModel(
                 )
                 if (patch != null) {
                     batchUndoPatch = patch
+                    emitBlockExternalSyncFromStore(
+                        target.patientId,
+                        patch.previousContents.keys + patch.addedBlockIds
+                    )
                 }
-                blockExternalSyncVersion++
                 cancelPendingExternalAiRelay()
                 if (updated == 0 && patch == null) {
                     onToast("目标首程记录已不存在或均已保留现有内容", true)
@@ -1247,7 +1299,7 @@ class LiteWorkspaceViewModel(
                         blockId = blockId,
                         content = polished
                     )
-                    blockExternalSyncVersion++
+                    emitBlockExternalSync(patientId, mapOf(blockId to polished))
                     onToast("AI 处理完成，请核对临床事实后再发送", false)
                 }.onFailure { err ->
                     if (err !is CancellationException) {
@@ -1360,7 +1412,12 @@ class LiteWorkspaceViewModel(
                             overwriteExisting = overwriteExisting
                         )
                         batchUndoPatch = patch
-                        blockExternalSyncVersion++
+                        if (patch != null) {
+                            emitBlockExternalSyncFromStore(
+                                patientId,
+                                patch.previousContents.keys + patch.addedBlockIds
+                            )
+                        }
                         onToast("已自动拆解填入 $updated 个入院分块，请逐块核对后发送", true)
                     }.onFailure { err ->
                         if (err !is CancellationException) {
@@ -1518,7 +1575,12 @@ class LiteWorkspaceViewModel(
                             overwriteExisting = overwriteExisting
                         )
                         batchUndoPatch = patch
-                        blockExternalSyncVersion++
+                        if (patch != null) {
+                            emitBlockExternalSyncFromStore(
+                                patientId,
+                                patch.previousContents.keys + patch.addedBlockIds
+                            )
+                        }
                         val syncTip = if (fixedPrelimDx.isNotBlank()) "（初步诊断已与入院记录对齐）" else ""
                         onToast("已依据入院记录生成 $updated 项首程核心块$syncTip", true)
                     }.onFailure { err ->
@@ -1795,7 +1857,7 @@ class LiteWorkspaceViewModel(
                             blockId = targetBlock.id,
                             content = generated
                         )
-                        blockExternalSyncVersion++
+                        emitBlockExternalSync(patientId, mapOf(targetBlock.id to generated))
                         onToast("已自动生成「${group.title}」，请核对临床事实后再发送", true)
                     }.onFailure { err ->
                         if (err !is CancellationException) {
@@ -1868,7 +1930,7 @@ class LiteWorkspaceViewModel(
         val patch = batchUndoPatch ?: return
         PatientNotesStore.applyBatchUndoPatch(context.applicationContext, patch)
         batchUndoPatch = null
-        blockExternalSyncVersion++
+        emitBlockExternalSync(patch.patientId, patch.previousContents)
         onToast("已增量撤销本次 AI 写入，其余手动修改已保留", false)
     }
 
@@ -1888,7 +1950,7 @@ class LiteWorkspaceViewModel(
             blockId = target.second,
             content = oldText
         )
-        blockExternalSyncVersion++
+        emitBlockExternalSync(target.first, mapOf(target.second to oldText))
         preAiBackup = null
         onToast("已恢复 AI 润色前原稿", false)
     }
