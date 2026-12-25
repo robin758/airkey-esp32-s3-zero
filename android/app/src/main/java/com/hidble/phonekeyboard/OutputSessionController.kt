@@ -608,32 +608,43 @@ class OutputSessionController(
         onPostDeployModeApplied: ((Int) -> Unit)? = null,
         onNotConnected: () -> Unit,
         onBeforeStart: () -> Unit,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit,
+        onBlocked: ((String) -> Unit)? = null
     ): Boolean {
-        if (outputControl != null) {
-            onToast("当前已有输出任务在进行，请先停止", false)
+        fun reject(message: String, isLong: Boolean = true): Boolean {
+            onToast(message, isLong)
+            onBlocked?.invoke(message)
             return false
+        }
+        // 若刚在向导里做过「一键试打测试」且尚未彻底收口，自动先清理，不让旧试打状态卡死脚本部署按钮
+        if (gbkProbeActive) {
+            cancelGbkProbe()
+        }
+        if (outputControl != null) {
+            return reject("当前已有输出任务在进行，请先停止旧任务后再开始", false)
         }
         val app = context.applicationContext
         val isHookScript = option.id == "win_hook" || option.id == "mac_hook"
         val useBoard = BoardLink.isConnected()
         val usePhoneHid = !useBoard && KeyboardRuntime.snapshot().connected
         if (!useBoard && !usePhoneHid) {
-            onToast("请先连接 ESP32-S3-Zero 开发板或手机直连蓝牙", false)
+            reject("请先连接 ESP32-S3-Zero 开发板或手机直连蓝牙", false)
             onNotConnected()
             return false
         }
         if (usePhoneHid && !isHookScript) {
-            onToast("双向剪贴板助手需连接双向固件 ESP32-S3-Zero；手机直连蓝牙请选择「翻译钩子」脚本", true)
-            return false
+            return reject("双向剪贴板助手需连接 ESP32-S3-Zero 开发板；手机直连蓝牙请改用「翻译钩子」脚本", true)
         }
-        if (useBoard && !checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3), onToast)) {
+        if (useBoard && !checkBoardUsbReadyForTyping(TerminalRegistry.byId(TerminalRegistry.ESP32_S3)) { m, l ->
+                onToast(m, l)
+                onBlocked?.invoke(m)
+            }
+        ) {
             return false
         }
         val scriptText = readAssetAscii(app, option.assetPath)
         if (scriptText.isNullOrBlank()) {
-            onToast("未找到内置脚本资源：${option.assetPath}", true)
-            return false
+            return reject("未找到内置脚本资源：${option.assetPath}", true)
         }
         val scriptLines = scriptText.replace("\r\n", "\n").split('\n').dropLastWhile { it.isEmpty() }
         val restoredFile = option.restoredFileName
@@ -641,8 +652,7 @@ class OutputSessionController(
         if (!isSafeDeployFileName(option.targetFileName) ||
             !isSafeDeployFileName(finalName)
         ) {
-            onToast("离线脚本文件名校验失败，已中止部署", true)
-            return false
+            return reject("离线脚本文件名校验失败，已中止部署", true)
         }
         // 离线免手敲部署分阶段构造：
         // - macOS 空白终端：2 行 python3 零 Shift Base44/LZMA 接收器（8 档无滚键稳发）+ 400ms 启动窗 + 纯小写 Base44 主体（自动封顶 9 档滚键，免疫 CapsLock）；
@@ -655,8 +665,7 @@ class OutputSessionController(
             OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> {
                 val macPlan = buildMacHeredocAutoDeployPlan(scriptLines, finalName)
                 if (macPlan == null) {
-                    onToast("内置 macOS 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
-                    return false
+                    return reject("内置 macOS 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
                 }
                 stage1Lines = macPlan.first
                 stage2Lines = macPlan.second
@@ -665,8 +674,7 @@ class OutputSessionController(
             OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> {
                 val winCmdPlan = buildWinCmdAutoDeployPlan(scriptLines, finalName)
                 if (winCmdPlan == null) {
-                    onToast("内置 Windows 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
-                    return false
+                    return reject("内置 Windows 引导载荷解析失败，已中止部署（请改用「复制源码」）", true)
                 }
                 stage1Lines = winCmdPlan.first
                 stage2Lines = winCmdPlan.second
@@ -877,7 +885,7 @@ class OutputSessionController(
                 if (targetPostMode != null) {
                     onPostDeployModeApplied?.invoke(targetPostMode)
                 }
-                val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（已自动切为「通用 · 钩子翻译」）" else ""
+                val modeTip = if (targetPostMode == TypingEngine.MODE_HOOK) "（本次会话已切为「兜底 · 钩子翻译」）" else ""
                 val doneMessage = when (option.autoDeployMode) {
                     OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
                         "传输完成！请确认电脑黑框显示 [OK] 并弹出「下载\\$finalName」$modeTip（若报 [FAIL] 请手动将打字速度调至 5 档重试）"

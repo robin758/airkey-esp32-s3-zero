@@ -7,10 +7,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,8 +22,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +50,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 
@@ -74,9 +80,9 @@ fun FirstUsePcGuideBanner(
         else -> "首次使用 · 电脑适配引导"
     }
     val subtitle = when (detectedHostOs) {
-        "MAC" -> "Mac 需装 1 个零依赖脚本：可选免权限双向秒贴助手，或纯键盘翻译钩子（仅提示这一次）"
-        "WIN" -> "可先 1 秒试打测试是否支持 GBK，若出问号或想用 0.2s 秒贴/回传，点此按需配置（仅提示这一次）"
-        else -> "按当前电脑系统快速选择免脚本直打、双向秒贴助手或翻译钩子（仅提示这一次）"
+        "MAC" -> "Mac 推荐部署 1 个免权限「双向剪贴板助手」，0.2s 整段秒贴且支持热键回传手机（仅提示这一次）"
+        "WIN" -> "默认免脚本 GBK 直打；若出问号或想用 0.2s 秒贴/回传，点此按需部署双向剪贴板助手（仅提示这一次）"
+        else -> "按当前电脑系统快速选择免脚本 GBK 直打，或官方推荐的双向剪贴板助手（仅提示这一次）"
     }
 
     Surface(
@@ -178,13 +184,17 @@ fun PcSetupWizardSheet(
     options: List<OfflineScriptOption>,
     speedLevel: Int,
     boardState: BoardLinkSnapshot,
+    phoneHidConnected: Boolean = false,
+    hasActiveOutput: Boolean = false,
     detectedHostOs: String?,
     initialOptionId: String? = null,
     gbkTesting: Boolean = false,
     onTestGbkSample: ((Boolean, String) -> Unit) -> Unit,
     onCancelGbkProbe: () -> Unit = {},
+    onForceStopOutput: () -> Unit = {},
+    onOpenConnection: () -> Unit = {},
     onUseGbkDirectly: () -> Unit,
-    onStartDeploy: (OfflineScriptOption) -> Unit,
+    onStartDeploy: (OfflineScriptOption) -> String?,
     onCopySource: (OfflineScriptOption) -> Unit,
     onMarkGuideCompleted: () -> Unit,
     onDismiss: () -> Unit
@@ -205,12 +215,12 @@ fun PcSetupWizardSheet(
         )
     }
     var activeDeployOptionId by rememberSaveable(initialOptionId) { mutableStateOf(initialOptionId) }
-    var pendingWinDeployConfirm by remember(activeDeployOptionId) { mutableStateOf<OfflineScriptOption?>(null) }
     var showAllScriptsMode by rememberSaveable(initialOptionId) { mutableStateOf(false) }
     var winOutcome by remember { mutableStateOf(WinGbkProbeOutcome.UNDECIDED) }
     var gbkProbeFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
     val hasBidirectionalFirmware = !boardState.connected || boardState.hasClipboardChar
+    val canUseClipboardHelper = hasBidirectionalFirmware && !(!boardState.connected && phoneHidConnected)
     val activeDeployOption = activeDeployOptionId?.let { optionById[it] }
 
     ModalBottomSheet(
@@ -225,39 +235,48 @@ fun PcSetupWizardSheet(
                 showAllScriptsMode = false
             }
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            if (activeDeployOption != null) {
-                SingleScriptDeployView(
-                    option = activeDeployOption,
-                    speedLevel = speedLevel,
-                    boardState = boardState,
-                    onBackToWizard = {
-                        activeDeployOptionId = null
-                        showAllScriptsMode = false
-                    },
-                    onCopySource = { onCopySource(activeDeployOption) },
-                    onStartDeploy = {
-                        if (activeDeployOption.autoDeployMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS) {
-                            pendingWinDeployConfirm = activeDeployOption
-                        } else {
-                            onStartDeploy(activeDeployOption)
-                        }
+        if (activeDeployOption != null) {
+            // 单脚本部署页：中间步骤独立滚动 + 底部操作栏固定不滚动（彻底避开全面屏手势区/滚动拖拽吞点击，且内嵌提示不叠双系统弹窗）
+            SingleScriptDeployView(
+                option = activeDeployOption,
+                speedLevel = speedLevel,
+                boardState = boardState,
+                phoneHidConnected = phoneHidConnected,
+                hasActiveOutput = hasActiveOutput,
+                onBackToWizard = {
+                    activeDeployOptionId = null
+                    showAllScriptsMode = false
+                },
+                onSwitchToOptionId = { nextId ->
+                    if (optionById.containsKey(nextId)) {
+                        activeDeployOptionId = nextId
                     }
-                )
-            } else if (showAllScriptsMode) {
-                AllScriptsManualListView(
-                    options = options,
-                    onBackToWizard = { showAllScriptsMode = false },
-                    onPickOption = { opt -> activeDeployOptionId = opt.id }
-                )
-            } else {
+                },
+                onOpenConnection = {
+                    onDismiss()
+                    onOpenConnection()
+                },
+                onForceStopOutput = onForceStopOutput,
+                onCopySource = { onCopySource(activeDeployOption) },
+                onStartDeploy = { onStartDeploy(activeDeployOption) },
+                onCloseSheet = onDismiss
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (showAllScriptsMode) {
+                    AllScriptsManualListView(
+                        options = options,
+                        onBackToWizard = { showAllScriptsMode = false },
+                        onPickOption = { opt -> activeDeployOptionId = opt.id }
+                    )
+                } else {
                 OrionSheetHeader(
                     title = "电脑适配与离线脚本向导",
                     subtitle = "按当前电脑系统与需求，10 秒选出最省心的方案",
@@ -349,7 +368,7 @@ fun PcSetupWizardSheet(
                             winOutcome = winOutcome,
                             gbkTesting = gbkTesting,
                             gbkProbeFeedback = gbkProbeFeedback,
-                            hasBidirectionalFirmware = hasBidirectionalFirmware,
+                            canUseClipboardHelper = canUseClipboardHelper,
                             onRunGbkProbe = {
                                 if (gbkTesting) {
                                     onCancelGbkProbe()
@@ -370,7 +389,7 @@ fun PcSetupWizardSheet(
                         )
                     } else {
                         MacDecisionSection(
-                            hasBidirectionalFirmware = hasBidirectionalFirmware,
+                            canUseClipboardHelper = canUseClipboardHelper,
                             onChooseScript = { id -> activeDeployOptionId = id }
                         )
                     }
@@ -399,28 +418,9 @@ fun PcSetupWizardSheet(
                         }
                     }
                 }
+                }
             }
         }
-    }
-
-    pendingWinDeployConfirm?.let { targetOpt ->
-        val effectiveSpeed = speedLevel.coerceIn(1, 7)
-        val message = if (speedLevel >= 7) {
-            "默认以 7 档稳健传输 Windows 脚本（普通 GBK 打字仍维持 ${speedLevel} 档不变），预计约 1.5–2 分钟，请切到电脑空白 cmd 窗口并耐心等待传输完成。\n\n若传输失败，请手动将打字速度调节至 5 档后重试。"
-        } else {
-            "当前已手动设为 ${effectiveSpeed} 档，将按 ${effectiveSpeed} 档传输 Windows 脚本，请切到电脑空白 cmd 窗口并耐心等待传输完成（传输结束后恢复当前设置）。"
-        }
-        OrionConfirmDialog(
-            title = "Windows 脚本传输提示",
-            message = message,
-            confirmLabel = "知道了，3秒后开始",
-            dismissLabel = "取消",
-            onConfirm = {
-                pendingWinDeployConfirm = null
-                onStartDeploy(targetOpt)
-            },
-            onDismiss = { pendingWinDeployConfirm = null }
-        )
     }
 }
 
@@ -430,7 +430,7 @@ private fun WindowsDecisionSection(
     winOutcome: WinGbkProbeOutcome,
     gbkTesting: Boolean,
     gbkProbeFeedback: Pair<Boolean, String>?,
-    hasBidirectionalFirmware: Boolean,
+    canUseClipboardHelper: Boolean,
     onRunGbkProbe: () -> Unit,
     onSelectOutcome: (WinGbkProbeOutcome) -> Unit,
     onUseGbkDirectly: () -> Unit,
@@ -438,6 +438,7 @@ private fun WindowsDecisionSection(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    var showWinHookFallback by remember(canUseClipboardHelper) { mutableStateOf(!canUseClipboardHelper) }
 
     Text(
         text = "第 2 步 · 确认当前 Windows 是否支持免脚本 GBK",
@@ -544,13 +545,13 @@ private fun WindowsDecisionSection(
                         modifier = Modifier.fillMaxWidth()
                     )
                     ScriptRecommendationCard(
-                        title = "可选升级：Windows 双向剪贴板助手",
-                        badge = if (hasBidirectionalFirmware) "0.2s 秒贴 + 回传" else "需双向固件",
-                        badgeAccent = if (hasBidirectionalFirmware) ExpressiveAccents.Ocean else cs.onSurfaceVariant,
+                        title = "推荐升级：Windows 双向剪贴板助手",
+                        badge = if (canUseClipboardHelper) "官方默认 · 0.2s 秒贴 + 回传" else "需双向固件",
+                        badgeAccent = if (canUseClipboardHelper) ExpressiveAccents.Ocean else cs.onSurfaceVariant,
                         highlights = listOf(
                             "整段文字约 0.2 秒秒贴，比逐字敲更快、完全无视输入法",
                             "电脑任意窗口按 Ctrl+Alt+C 一键把文字传回手机",
-                            "空白 cmd 免手敲自动落盘「下载」，免管理员权限"
+                            "有在线心跳：关掉助手或换插裸机自动退回 GBK，绝不乱码"
                         ),
                         icon = AirkeyIcons.Bolt,
                         iconAccent = ExpressiveAccents.Ocean,
@@ -568,7 +569,7 @@ private fun WindowsDecisionSection(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "原因：该 Windows 开启了 Beta UTF-8 或非简中代码页，无法直接识别 GBK 机内码。按下方需求选装 1 个免安装脚本即可彻底解决：",
+                        text = "原因：该 Windows 开启了 Beta UTF-8 或非简中代码页，无法直接识别 GBK 机内码。推荐直接部署下方「双向剪贴板助手」：",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurface,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -576,38 +577,49 @@ private fun WindowsDecisionSection(
                 }
             }
             Text(
-                text = "第 3 步 · 按需求二选一（均免管理员、空白 cmd 0 手敲落盘）",
+                text = "第 3 步 · 官方默认推荐（免管理员、空白 cmd 0 手敲落盘）",
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                 color = cs.primary
             )
             ScriptRecommendationCard(
                 title = "Windows 双向剪贴板助手",
-                badge = if (hasBidirectionalFirmware) "推荐 · 最快最省事" else "需双向固件",
-                badgeAccent = if (hasBidirectionalFirmware) ExpressiveAccents.Safe else cs.onSurfaceVariant,
+                badge = if (canUseClipboardHelper) "官方默认推荐 · 更快更省心" else "需双向固件 ESP32",
+                badgeAccent = if (canUseClipboardHelper) ExpressiveAccents.Safe else cs.onSurfaceVariant,
                 highlights = listOf(
                     "彻底绕过 GBK / UTF-8 编码与输入法，整段 0.2 秒秒贴",
                     "支持 Ctrl+Alt+C 一键把电脑剪贴板/选中文字回传到手机",
-                    "适合双向固件（个人或经授权电脑），安装即双向互通"
+                    "有在线心跳：关闭脚本或换插医院裸机自动退回 GBK，不怕乱码"
                 ),
                 icon = AirkeyIcons.Bolt,
                 iconAccent = ExpressiveAccents.Safe,
-                recommended = hasBidirectionalFirmware,
+                recommended = canUseClipboardHelper,
                 onClick = { onChooseScript("win") }
             )
-            ScriptRecommendationCard(
-                title = "Windows 纯键盘翻译钩子",
-                badge = if (hasBidirectionalFirmware) "备选 · 不占剪贴板" else "推荐 · 纯键盘",
-                badgeAccent = if (hasBidirectionalFirmware) ExpressiveAccents.Indigo else ExpressiveAccents.Safe,
-                highlights = listOf(
-                    "纯键盘模拟输入，不读写也不覆盖 Windows 剪贴板历史",
-                    "无视 GBK / UTF-8 与中英文输入法，零快捷键误触",
-                    "适合只需单向打字（或纯单向固件/蓝牙直连），部署后自动切钩子模式"
-                ),
-                icon = AirkeyIcons.Keyboard,
-                iconAccent = ExpressiveAccents.Indigo,
-                recommended = !hasBidirectionalFirmware,
-                onClick = { onChooseScript("win_hook") }
+            HookFallbackDisclosureBar(
+                expanded = showWinHookFallback,
+                promptText = if (canUseClipboardHelper) {
+                    "无法使用剪贴板助手？展开兜底方案（纯键盘翻译钩子）"
+                } else {
+                    "当前为手机直连或单向固件，可使用兜底方案（纯键盘翻译钩子）"
+                },
+                onToggle = { showWinHookFallback = !showWinHookFallback }
             )
+            if (showWinHookFallback) {
+                ScriptRecommendationCard(
+                    title = "Windows 纯键盘翻译钩子",
+                    badge = if (canUseClipboardHelper) "兜底备用 · 关闭脚本易乱码" else "当前通道可用 · 纯键盘",
+                    badgeAccent = if (canUseClipboardHelper) ExpressiveAccents.Caution else ExpressiveAccents.Indigo,
+                    highlights = listOf(
+                        "仅作双向剪贴板助手不可用时的兜底方案（如手机直连蓝牙或禁用剪贴板场景）",
+                        "纯键盘模拟输入，不占剪贴板，但无法检测脚本是否开启（未开会输出乱码）",
+                        "部署后仅本次会话切为钩子模式，重连 Windows 会自动保底回 GBK"
+                    ),
+                    icon = AirkeyIcons.Keyboard,
+                    iconAccent = if (canUseClipboardHelper) ExpressiveAccents.Caution else ExpressiveAccents.Indigo,
+                    recommended = !canUseClipboardHelper,
+                    onClick = { onChooseScript("win_hook") }
+                )
+            }
         }
 
         WinGbkProbeOutcome.UNDECIDED -> Unit
@@ -617,17 +629,18 @@ private fun WindowsDecisionSection(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun MacDecisionSection(
-    hasBidirectionalFirmware: Boolean,
+    canUseClipboardHelper: Boolean,
     onChooseScript: (String) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    var showMacHookFallback by remember(canUseClipboardHelper) { mutableStateOf(!canUseClipboardHelper) }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = cs.tertiaryContainer.copy(alpha = 0.55f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "macOS 无法免脚本直接输入中文，根据你的需求选装下方任意 1 个零依赖脚本即可（空白终端 0 手敲自动落盘「下载」）：",
+            text = "macOS 推荐优先安装「双向剪贴板助手」：免辅助功能权限、0.2 秒整段秒贴、支持热键回传手机（空白终端 0 手敲自动落盘「下载」）：",
             style = MaterialTheme.typography.bodySmall,
             color = cs.onTertiaryContainer,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -635,15 +648,15 @@ private fun MacDecisionSection(
     }
 
     Text(
-        text = "第 2 步 · 按需求选择最适合的 macOS 脚本",
+        text = "第 2 步 · 官方默认推荐（macOS 首选）",
         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
         color = cs.primary
     )
 
     ScriptRecommendationCard(
         title = "macOS 双向剪贴板助手",
-        badge = if (hasBidirectionalFirmware) "首选 · 免权限更省心" else "需双向固件",
-        badgeAccent = if (hasBidirectionalFirmware) ExpressiveAccents.Safe else cs.onSurfaceVariant,
+        badge = if (canUseClipboardHelper) "官方默认推荐 · 免权限省心" else "需双向固件 ESP32",
+        badgeAccent = if (canUseClipboardHelper) ExpressiveAccents.Safe else cs.onSurfaceVariant,
         highlights = listOf(
             "免「辅助功能」权限，双击即跑、无视中英文输入法",
             "手机发字 0.2 秒整段秒贴进当前光标",
@@ -651,24 +664,73 @@ private fun MacDecisionSection(
         ),
         icon = AirkeyIcons.Bolt,
         iconAccent = ExpressiveAccents.Safe,
-        recommended = hasBidirectionalFirmware,
+        recommended = canUseClipboardHelper,
         onClick = { onChooseScript("mac") }
     )
 
-    ScriptRecommendationCard(
-        title = "macOS 纯键盘翻译钩子",
-        badge = if (hasBidirectionalFirmware) "备选 · 不占剪贴板" else "推荐 · 纯键盘",
-        badgeAccent = if (hasBidirectionalFirmware) ExpressiveAccents.Indigo else ExpressiveAccents.Safe,
-        highlights = listOf(
-            "纯键盘打字，不覆盖 Mac 剪贴板历史，保持日常简体拼音直接输入",
-            "兼容纯单向固件与手机蓝牙直连，无需切换「Unicode 十六进制输入法」",
-            "注意：首次运行需给终端勾一次「系统设置 → 辅助功能」权限（部署后自动切钩子模式）"
-        ),
-        icon = AirkeyIcons.Keyboard,
-        iconAccent = ExpressiveAccents.Indigo,
-        recommended = !hasBidirectionalFirmware,
-        onClick = { onChooseScript("mac_hook") }
+    HookFallbackDisclosureBar(
+        expanded = showMacHookFallback,
+        promptText = if (canUseClipboardHelper) {
+            "无法使用剪贴板助手？展开兜底方案（纯键盘翻译钩子）"
+        } else {
+            "当前为手机直连或单向固件，可使用兜底方案（纯键盘翻译钩子）"
+        },
+        onToggle = { showMacHookFallback = !showMacHookFallback }
     )
+
+    if (showMacHookFallback) {
+        ScriptRecommendationCard(
+            title = "macOS 纯键盘翻译钩子",
+            badge = if (canUseClipboardHelper) "兜底备用 · 需辅助功能权限" else "当前通道可用 · 纯键盘",
+            badgeAccent = if (canUseClipboardHelper) ExpressiveAccents.Caution else ExpressiveAccents.Indigo,
+            highlights = listOf(
+                "仅作双向剪贴板助手不可用时的兜底方案（兼容手机蓝牙直连与单向固件）",
+                "首次运行需手动给终端勾一次「系统设置 → 辅助功能」权限",
+                "无法检测脚本是否开启，未开启时发送会输出乱码"
+            ),
+            icon = AirkeyIcons.Keyboard,
+            iconAccent = if (canUseClipboardHelper) ExpressiveAccents.Caution else ExpressiveAccents.Indigo,
+            recommended = !canUseClipboardHelper,
+            onClick = { onChooseScript("mac_hook") }
+        )
+    }
+}
+
+@Composable
+private fun HookFallbackDisclosureBar(
+    expanded: Boolean,
+    promptText: String,
+    onToggle: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceContainerHigh.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = promptText,
+                style = MaterialTheme.typography.labelMedium,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
+                contentDescription = if (expanded) "收起兜底方案" else "展开兜底方案",
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -789,195 +851,568 @@ private fun SingleScriptDeployView(
     option: OfflineScriptOption,
     speedLevel: Int,
     boardState: BoardLinkSnapshot,
+    phoneHidConnected: Boolean,
+    hasActiveOutput: Boolean,
     onBackToWizard: () -> Unit,
+    onSwitchToOptionId: (String) -> Unit,
+    onOpenConnection: () -> Unit,
+    onForceStopOutput: () -> Unit,
     onCopySource: () -> Unit,
-    onStartDeploy: () -> Unit
+    onStartDeploy: () -> String?,
+    onCloseSheet: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val isHookOption = option.id == "win_hook" || option.id == "mac_hook"
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Surface(
-            onClick = onBackToWizard,
-            shape = CircleShape,
-            color = cs.surfaceContainerHigh
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = AirkeyIcons.ArrowBack,
-                    contentDescription = "返回向导",
-                    tint = cs.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "重选方案",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onSurface
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-        Surface(shape = CircleShape, color = cs.primaryContainer) {
-            Text(
-                text = if (isHookOption) "纯键盘翻译钩子" else "双向剪贴板助手",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = cs.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
+    val isWinCmd = option.autoDeployMode == OfflineAutoDeployMode.WIN_CMD_DOWNLOADS
+    var confirmingWinStart by remember(option.id) { mutableStateOf(false) }
+    var deployBlockError by remember(option.id, boardState.connected, boardState.usbMounted, phoneHidConnected, hasActiveOutput) {
+        mutableStateOf<String?>(null)
     }
 
-    OrionSheetHeader(
-        title = option.title,
-        subtitle = option.subtitle,
-        icon = AirkeyIcons.Terminal,
-        accent = ExpressiveAccents.Pink
-    )
+    val hookFallbackId = if (option.id == "mac") "mac_hook" else "win_hook"
+    val clipboardHelperId = if (option.id == "mac_hook") "mac" else "win"
+    val phoneHidIncompatible = !boardState.connected && phoneHidConnected && !isHookOption
+    val boardUsbNotMounted = boardState.connected && boardState.usbMounted == false
+    val notConnected = !boardState.connected && !phoneHidConnected
+    val canRecommendClipboardInstead = isHookOption &&
+        (!boardState.connected || boardState.hasClipboardChar) &&
+        !(!boardState.connected && phoneHidConnected)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (!isHookOption && boardState.connected && boardState.pcPasteReady) {
+    BackHandler(enabled = confirmingWinStart) {
+        confirmingWinStart = false
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // 1. 顶部栏（固定不滚）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = ExpressiveAccents.Safe.copy(alpha = 0.14f),
-                modifier = Modifier.fillMaxWidth()
+                onClick = onBackToWizard,
+                shape = CircleShape,
+                color = cs.surfaceContainerHigh
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = AirkeyIcons.CheckCircle,
-                        contentDescription = null,
-                        tint = ExpressiveAccents.Safe,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = AirkeyIcons.ArrowBack,
+                        contentDescription = "返回向导",
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "已检测到电脑双向剪贴板助手上线！现在就可以发字试试。",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = ExpressiveAccents.Safe
+                        text = "重选方案",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onSurface
                     )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                shape = CircleShape,
+                color = if (isHookOption) ExpressiveAccents.Caution.copy(alpha = 0.2f) else cs.primaryContainer
+            ) {
+                Text(
+                    text = if (isHookOption) "兜底方案 · 翻译钩子" else "推荐 · 双向剪贴板助手",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (isHookOption) ExpressiveAccents.cautionText(cs.isLightSurface) else cs.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            IconButton(onClick = onCloseSheet, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = AirkeyIcons.Close,
+                    contentDescription = "关闭",
+                    tint = cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 2. 中间说明与步骤区（独立垂直滚动，绝不把底部按钮挤出屏幕或挤进全面屏手势区）
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OrionSheetHeader(
+                title = option.title,
+                subtitle = option.subtitle,
+                icon = AirkeyIcons.Terminal,
+                accent = ExpressiveAccents.Pink
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 实时连接就绪检查条（点开始前一眼看清是否就绪，杜绝国产机型吞 Toast 导致“点了没反应”）
+                when {
+                    notConnected -> {
+                        Surface(
+                            onClick = onOpenConnection,
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.errorContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.Warning,
+                                    contentDescription = null,
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "尚未连接 ESP32 开发板或电脑蓝牙（点此先去连接）",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    phoneHidIncompatible -> {
+                        Surface(
+                            onClick = { onSwitchToOptionId(hookFallbackId) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = ExpressiveAccents.Caution.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.Warning,
+                                    contentDescription = null,
+                                    tint = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "当前为手机直连蓝牙，不支持双向剪贴板助手；点此一键改用「翻译钩子」",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    boardUsbNotMounted -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.errorContainer.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.Warning,
+                                    contentDescription = null,
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "开发板已连蓝牙，但 USB 尚未插入电脑，请插好电脑 USB 口后再开始传输",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                    !isHookOption && boardState.connected && boardState.pcPasteReady -> {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ExpressiveAccents.Safe.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.CheckCircle,
+                                    contentDescription = null,
+                                    tint = ExpressiveAccents.safeText(cs.isLightSurface),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "已检测到电脑双向剪贴板助手在线！现在就可以直接发字，或点下方重新部署更新。",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ExpressiveAccents.safeText(cs.isLightSurface)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (isHookOption) {
+                    if (canRecommendClipboardInstead) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ExpressiveAccents.Caution.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.42f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = AirkeyIcons.Warning,
+                                        contentDescription = null,
+                                        tint = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "防误装提示：翻译钩子仅作兜底备用（关闭脚本会乱码，Mac 还需辅助功能权限）。你的设备支持更稳更快的「双向剪贴板助手」。",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { onSwitchToOptionId(clipboardHelperId) }) {
+                                        Text(
+                                            text = "改用推荐的双向剪贴板助手 →",
+                                            fontWeight = FontWeight.Bold,
+                                            color = cs.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.tertiaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.AutoAwesome,
+                                contentDescription = null,
+                                tint = cs.onTertiaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "部署完成后，仅本次会话会自动切为「兜底 · 钩子翻译」；下次重连 Windows 会自动保底回 GBK，防止忘开脚本打出乱码。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OrionTonalIcon(
+                                icon = AirkeyIcons.LaptopMac,
+                                accent = cs.primary,
+                                shape = ExpressiveShapes.Cookie6Sided,
+                                size = 34.dp,
+                                iconSize = 17.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = when (option.autoDeployMode) {
+                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
+                                            "自动落盘：下载\\${option.restoredFileName ?: option.targetFileName}"
+                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
+                                            "自动落盘：~/Downloads/${option.restoredFileName ?: option.targetFileName}"
+                                        OfflineAutoDeployMode.NONE ->
+                                            "目标文件：${option.targetFileName}"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = when (option.autoDeployMode) {
+                                        OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
+                                            speedLevel >= 7 -> "传输脚本将自动调至 7 档稳健落盘（普通 GBK 仍维持 ${speedLevel} 档；预计约 1.5–2 分钟，若失败请手动调至 5 档重试）"
+                                            speedLevel >= 5 -> "当前手动 ${speedLevel} 档稳健落盘（SHA-256 强校验，请耐心等待传输完成）"
+                                            else -> "当前手动 ${speedLevel} 档慢速落盘（耗时较长，通常 5–7 档即可稳健完成）"
+                                        }
+                                        OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
+                                            speedLevel >= 9 -> "传输脚本将自动调至 9 档零 Shift 落盘（约 10–14 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
+                                            speedLevel >= 5 -> "当前 ${speedLevel} 档零 Shift 落盘（SHA-256 强校验；调至 9–10 档可约 10–14 秒极速落盘）"
+                                            else -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 10–14 秒零 Shift 落盘"
+                                        }
+                                        OfflineAutoDeployMode.NONE -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (speedLevel >= 5) ExpressiveAccents.safeText(cs.isLightSurface) else ExpressiveAccents.cautionText(cs.isLightSurface)
+                                )
+                            }
+                        }
+                        option.steps.forEachIndexed { idx, step ->
+                            Text(
+                                text = "${idx + 1}. $step",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        if (isHookOption) {
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = cs.tertiaryContainer.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = AirkeyIcons.AutoAwesome,
-                        contentDescription = null,
-                        tint = cs.onTertiaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "传输完成后，App 会自动帮你将中文输入模式切为「通用 · 钩子翻译」，无需再手动切换。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onTertiaryContainer
-                    )
-                }
-            }
-        }
-
+        // 3. 底部固定安全操作栏（不参与滚动，彻底避开全面屏手势区；内嵌确认卡与错误告警，不叠双系统弹窗）
+        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = cs.surfaceContainerHigh,
+            color = cs.surfaceContainerLow,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OrionTonalIcon(
-                        icon = AirkeyIcons.LaptopMac,
-                        accent = cs.primary,
-                        shape = ExpressiveShapes.Cookie6Sided,
-                        size = 34.dp,
-                        iconSize = 17.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = when (option.autoDeployMode) {
-                                OfflineAutoDeployMode.WIN_CMD_DOWNLOADS ->
-                                    "自动落盘：下载\\${option.restoredFileName ?: option.targetFileName}"
-                                OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS ->
-                                    "自动落盘：~/Downloads/${option.restoredFileName ?: option.targetFileName}"
-                                OfflineAutoDeployMode.NONE ->
-                                    "目标文件：${option.targetFileName}"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = cs.onSurface
-                        )
-                        Text(
-                            text = when (option.autoDeployMode) {
-                                OfflineAutoDeployMode.WIN_CMD_DOWNLOADS -> when {
-                                    speedLevel >= 7 -> "传输脚本将自动调至 7 档稳健落盘（普通 GBK 仍维持 ${speedLevel} 档；预计约 1.5–2 分钟，若失败请手动调至 5 档重试）"
-                                    speedLevel >= 5 -> "当前手动 ${speedLevel} 档稳健落盘（SHA-256 强校验，请耐心等待传输完成）"
-                                    else -> "当前手动 ${speedLevel} 档慢速落盘（耗时较长，通常 5–7 档即可稳健完成）"
+                deployBlockError?.let { errMsg ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = cs.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = AirkeyIcons.Warning,
+                                    contentDescription = null,
+                                    tint = cs.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = errMsg,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onErrorContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                if (hasActiveOutput) {
+                                    TextButton(onClick = {
+                                        onForceStopOutput()
+                                        deployBlockError = null
+                                    }) {
+                                        Text("停止旧任务", fontWeight = FontWeight.Bold, color = cs.error)
+                                    }
                                 }
-                                OfflineAutoDeployMode.MAC_TERMINAL_DOWNLOADS -> when {
-                                    speedLevel >= 9 -> "传输脚本将自动调至 9 档零 Shift 落盘（约 10–14 秒，SHA-256 强校验；老机若失败可调至 7–8 档）"
-                                    speedLevel >= 5 -> "当前 ${speedLevel} 档零 Shift 落盘（SHA-256 强校验；调至 9–10 档可约 10–14 秒极速落盘）"
-                                    else -> "提示：当前 ${speedLevel} 档，调至 9–10 档可约 10–14 秒零 Shift 落盘"
+                                if (phoneHidIncompatible) {
+                                    TextButton(onClick = {
+                                        deployBlockError = null
+                                        onSwitchToOptionId(hookFallbackId)
+                                    }) {
+                                        Text("改选翻译钩子", fontWeight = FontWeight.Bold, color = cs.primary)
+                                    }
                                 }
-                                OfflineAutoDeployMode.NONE -> "当前 ${speedLevel} 档，已开启极简包防卡顿节拍"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (speedLevel >= 5) ExpressiveAccents.safeText(cs.isLightSurface) else ExpressiveAccents.cautionText(cs.isLightSurface)
-                        )
+                                if (notConnected) {
+                                    TextButton(onClick = onOpenConnection) {
+                                        Text("去连接设备", fontWeight = FontWeight.Bold, color = cs.primary)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                option.steps.forEachIndexed { idx, step ->
-                    Text(
-                        text = "${idx + 1}. $step",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
+
+                if (confirmingWinStart && isWinCmd) {
+                    val effectiveSpeed = speedLevel.coerceIn(1, 7)
+                    val tipBody = if (speedLevel >= 7) {
+                        "默认以 7 档稳健传输 Windows 脚本（普通 GBK 打字仍维持 ${speedLevel} 档不变），预计约 1.5–2 分钟，请切到电脑空白 cmd 窗口并耐心等待传输完成；若传输失败，请手动将打字速度调节至 5 档后重试。"
+                    } else {
+                        "当前已手动设为 ${effectiveSpeed} 档，将按 ${effectiveSpeed} 档传输 Windows 脚本，请切到电脑空白 cmd 窗口并耐心等待传输完成（传输结束后恢复当前设置）。"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = cs.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Windows 脚本传输提示",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onPrimaryContainer
+                            )
+                            Text(
+                                text = tipBody,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                confirmingWinStart = false
+                            },
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Text("取消", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                confirmingWinStart = false
+                                deployBlockError = onStartDeploy()
+                            },
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "知道了，3秒后开始",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopySource()
+                            },
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "复制源码",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                deployBlockError = null
+                                if (notConnected) {
+                                    deployBlockError = "请先连接 ESP32-S3-Zero 开发板或手机直连蓝牙"
+                                    onOpenConnection()
+                                    return@Button
+                                }
+                                if (phoneHidIncompatible) {
+                                    deployBlockError = "双向剪贴板助手需连接 ESP32-S3-Zero 开发板；手机直连蓝牙请改用「翻译钩子」脚本"
+                                    return@Button
+                                }
+                                if (boardUsbNotMounted) {
+                                    deployBlockError = "开发板 USB 尚未连接电脑，请插好数据线后再开始传输"
+                                    return@Button
+                                }
+                                if (isWinCmd) {
+                                    confirmingWinStart = true
+                                } else {
+                                    deployBlockError = onStartDeploy()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "3秒后开始输出",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OrionActionButton(
-                text = "复制源码",
-                icon = AirkeyIcons.ContentCopy,
-                tonal = true,
-                onClick = onCopySource,
-                modifier = Modifier.weight(0.9f)
-            )
-            OrionActionButton(
-                text = "3秒后开始输出",
-                icon = AirkeyIcons.PlayArrow,
-                onClick = onStartDeploy,
-                modifier = Modifier.weight(1.3f)
-            )
         }
     }
 }
@@ -1023,10 +1458,14 @@ private fun AllScriptsManualListView(
 
     OrionSheetHeader(
         title = "全部 4 份离线部署脚本",
-        subtitle = "100% 纯 ASCII 自校验 · 点击任意项查看步骤并自动落盘",
+        subtitle = "优先推荐双向剪贴板助手；纯键盘翻译钩子仅作兜底备用",
         icon = AirkeyIcons.Terminal,
         accent = ExpressiveAccents.Pink
     )
+
+    val recommendedClipboardOptions = options.filter { it.id == "win" || it.id == "mac" }
+    val fallbackHookOptions = options.filter { it.id == "win_hook" || it.id == "mac_hook" }
+    val otherOptions = options.filterNot { it.id == "win" || it.id == "mac" || it.id == "win_hook" || it.id == "mac_hook" }
 
     Column(
         modifier = Modifier
@@ -1034,7 +1473,42 @@ private fun AllScriptsManualListView(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        options.forEach { opt ->
+        if (recommendedClipboardOptions.isNotEmpty()) {
+            Text(
+                text = "官方默认推荐 · 双向剪贴板助手（0.2s 秒贴 + 回传）",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = ExpressiveAccents.safeText(cs.isLightSurface),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            recommendedClipboardOptions.forEach { opt ->
+                OrionSelectableCard(
+                    selected = false,
+                    title = opt.title,
+                    subtitle = opt.subtitle,
+                    onClick = { onPickOption(opt) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        if (fallbackHookOptions.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "兜底备用 · 纯键盘翻译钩子（仅助手不可用时使用）",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = ExpressiveAccents.cautionText(cs.isLightSurface),
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            fallbackHookOptions.forEach { opt ->
+                OrionSelectableCard(
+                    selected = false,
+                    title = "${opt.title}（兜底）",
+                    subtitle = opt.subtitle,
+                    onClick = { onPickOption(opt) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        otherOptions.forEach { opt ->
             OrionSelectableCard(
                 selected = false,
                 title = opt.title,

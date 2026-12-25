@@ -238,9 +238,10 @@ class LiteKeyboardActivity : ComponentActivity() {
                     when (event) {
                         is WorkspaceUiEvent.ShowToast -> showToast(event.message, event.isLong)
                         is WorkspaceUiEvent.ApplyUnicodeMode -> {
-                            if (event.rememberWinPreferred) {
-                                PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, event.mode)
-                                lastAutoAppliedOs = "WIN"
+                            if (event.mode == TypingEngine.MODE_HOOK) {
+                                vm.hookFallbackConfirmedThisSession = true
+                            } else {
+                                vm.hookFallbackConfirmedThisSession = false
                             }
                             applyUnicodeMode(event.mode)
                         }
@@ -263,38 +264,68 @@ class LiteKeyboardActivity : ComponentActivity() {
                 effectiveDetectedOs,
                 autoSwitchEncodingEnabled,
                 boardState.connected,
+                boardState.usbMounted,
+                boardState.pcPasteReady,
+                instantPasteEnabled,
                 boardState.supportsHookMode,
                 phoneHidState.connected
             ) {
                 val anyConnected = boardState.connected || phoneHidState.connected
-                if (!anyConnected || effectiveDetectedOs == null) {
+                if (!anyConnected || (boardState.connected && boardState.usbMounted == false)) {
                     lastAutoAppliedOs = null
                     macUnsupportedHintShown = false
+                    vm.hookFallbackConfirmedThisSession = false
                     return@LaunchedEffect
                 }
+                // Windows（或未知主机）只要双向剪贴板助手已在线，顺手把底层纯键盘编码稳回 Windows GBK：
+                // 平时走 0.2s 秒贴不受影响，一旦关掉助手或换插未装脚本的医院裸机，立刻无缝退回 GBK 不乱码。
+                if (boardState.connected &&
+                    boardState.pcPasteReady &&
+                    effectiveDetectedOs != "MAC" &&
+                    TypingEngine.sanitizeMode(unicodeMode) == TypingEngine.MODE_HOOK
+                ) {
+                    vm.hookFallbackConfirmedThisSession = false
+                    applyUnicodeMode(TypingEngine.MODE_GBK)
+                    LogStore.append(
+                        LogChannel.PHONE_BOARD,
+                        LogLevel.INFO,
+                        "检测到剪贴板助手在线，已自动将底层备用编码保底为 Windows · GBK"
+                    )
+                }
+                if (effectiveDetectedOs == null) return@LaunchedEffect
                 if (!autoSwitchEncodingEnabled) return@LaunchedEffect
-                val needWinOldFwFallback = effectiveDetectedOs == "WIN" &&
-                    boardState.connected &&
-                    boardState.supportsHookMode == false &&
-                    unicodeMode == TypingEngine.MODE_HOOK
-                if (lastAutoAppliedOs == effectiveDetectedOs && !needWinOldFwFallback) return@LaunchedEffect
-                if (effectiveDetectedOs == "MAC" && boardState.connected && boardState.supportsHookMode != true) {
-                    // 等待低 MTU 拆分帧 STATUS:CAPS=HOOK 抵达；若超时仍不支持则仅提示一次，不锁死 lastAutoAppliedOs
-                    delay(800L)
-                    if (boardState.supportsHookMode != true && !macUnsupportedHintShown) {
-                        macUnsupportedHintShown = true
+                if (lastAutoAppliedOs == effectiveDetectedOs) return@LaunchedEffect
+                if (effectiveDetectedOs == "MAC") {
+                    // 给低 MTU 能力帧与 Mac 剪贴板助手首次心跳留出 900ms 抵达窗口：
+                    // 若 Mac 剪贴板助手已在线则优先走 0.2s 秒贴，不再强切到兜底钩子模式（换回 Windows 时也天然保持 GBK）。
+                    if (boardState.connected && !boardState.pcPasteReady) {
+                        delay(900L)
+                    }
+                    if (boardState.connected && boardState.pcPasteReady && instantPasteEnabled) {
+                        lastAutoAppliedOs = "MAC"
+                        vm.hookFallbackConfirmedThisSession = false
                         LogStore.append(
                             LogChannel.PHONE_BOARD,
-                            LogLevel.WARN,
-                            "已识别 macOS，但当前开发板固件较旧不支持 UMOD:4 钩子翻译，已跳过自动切码"
+                            LogLevel.OK,
+                            "已识别 macOS 且双向剪贴板助手在线，保持瞬发粘贴通道（免切兜底钩子）"
                         )
-                        if (!(boardState.pcPasteReady && instantPasteEnabled)) {
+                        return@LaunchedEffect
+                    }
+                    if (boardState.connected && boardState.supportsHookMode != true) {
+                        if (!macUnsupportedHintShown) {
+                            macUnsupportedHintShown = true
+                            LogStore.append(
+                                LogChannel.PHONE_BOARD,
+                                LogLevel.WARN,
+                                "已识别 macOS，但当前开发板固件较旧不支持 UMOD:4 钩子翻译，已跳过自动切码"
+                            )
                             showToast("已识别 macOS，当前开发板固件较旧暂不支持钩子翻译，建议更新固件", true)
                         }
+                        return@LaunchedEffect
                     }
-                    return@LaunchedEffect
                 }
                 lastAutoAppliedOs = effectiveDetectedOs
+                vm.hookFallbackConfirmedThisSession = false
                 applyAutoEncodingForOs(effectiveDetectedOs)
             }
 
@@ -407,6 +438,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         autoCopyEnabled = autoCopyEnabled,
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
+                                        instantPasteEnabled = instantPasteEnabled,
                                         isMacHost = effectiveDetectedOs == "MAC",
                                         showFirstUsePcGuide = showFirstUsePcGuide,
                                         detectedHostOs = effectiveDetectedOs,
@@ -485,6 +517,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         autoCopyEnabled = autoCopyEnabled,
                                         unicodeMode = unicodeMode,
                                         speedLevel = speedLevel,
+                                        instantPasteEnabled = instantPasteEnabled,
                                         outputProgress = outputProgress,
                                         statusBanner = banner,
                                         aiConfigured = aiDefaultReady,
@@ -786,11 +819,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         },
                                         onOpenRuntimeLog = { vm.showRuntimeLogScreen = true },
                                         onSelectUnicodeMode = { mode ->
-                                            if (effectiveDetectedOs == "WIN" &&
-                                                (mode == TypingEngine.MODE_HOOK || mode == TypingEngine.MODE_GBK)
-                                            ) {
-                                                PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
-                                                lastAutoAppliedOs = "WIN"
+                                            if (mode == TypingEngine.MODE_GBK) {
+                                                vm.hookFallbackConfirmedThisSession = false
                                             }
                                             applyUnicodeMode(mode)
                                         },
@@ -808,7 +838,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                             vm.showOfflineDeploySheet = true
                                         },
                                         onOpenHookScript = {
-                                            vm.offlineDeployInitialOptionId = if (effectiveDetectedOs == "MAC") "mac_hook" else "win_hook"
+                                            vm.offlineDeployInitialOptionId = null
                                             vm.showOfflineDeploySheet = true
                                         },
                                         onOpenClipboardScript = {
@@ -1321,6 +1351,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         context = this@LiteKeyboardActivity,
                         vm = vm,
                         boardState = boardState,
+                        phoneHidConnected = phoneHidState.connected,
                         patientState = patientState,
                         activePatient = activePatient,
                         activeDept = activeDept,
@@ -1339,10 +1370,30 @@ class LiteKeyboardActivity : ComponentActivity() {
                         offlineOptions = offlineOptions,
                         outputProgress = outputProgress,
                         aiConfig = aiConfig,
-                        onSelectUnicodeMode = { mode -> applyUnicodeMode(mode) },
+                        onSelectUnicodeMode = { mode ->
+                            if (mode == TypingEngine.MODE_GBK) {
+                                vm.hookFallbackConfirmedThisSession = false
+                            }
+                            applyUnicodeMode(mode)
+                        },
                         onRememberWinPreferredMode = { mode ->
-                            PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, mode)
-                            lastAutoAppliedOs = "WIN"
+                            if (mode == TypingEngine.MODE_GBK) {
+                                PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, TypingEngine.MODE_GBK)
+                                vm.hookFallbackConfirmedThisSession = false
+                                lastAutoAppliedOs = "WIN"
+                            }
+                        },
+                        onSwitchToGbkAndSend = { rawText, taskTitle ->
+                            vm.pendingHookFallbackSend = null
+                            vm.hookFallbackConfirmedThisSession = false
+                            PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, TypingEngine.MODE_GBK)
+                            applyUnicodeMode(TypingEngine.MODE_GBK)
+                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true)
+                        },
+                        onConfirmHookFallbackSend = { rawText, taskTitle ->
+                            vm.pendingHookFallbackSend = null
+                            vm.hookFallbackConfirmedThisSession = true
+                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true)
                         },
                         onChangeSpeed = { applySpeed(it) },
                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
@@ -1616,7 +1667,7 @@ class LiteKeyboardActivity : ComponentActivity() {
             lastAutoAppliedOs = null
         }
         showToast(
-            if (enabled) "已开启按电脑系统自动切换编码（Mac→通用钩子翻译，Win→GBK十进制）"
+            if (enabled) "已开启自动切换编码（识别 Windows 一律保底回 GBK，Mac 助手在线走瞬发）"
             else "已关闭自动切换编码，将保持当前手动模式",
             false
         )
@@ -1624,6 +1675,12 @@ class LiteKeyboardActivity : ComponentActivity() {
 
     private fun detectPhoneHidHostOs(deviceName: String?): String? =
         ClipboardIntentCoordinator.detectPhoneHidHostOs(deviceName)
+
+    private fun currentEffectiveDetectedOs(): String? = when {
+        BoardLink.isConnected() -> BoardLink.detectedHostOs() ?: BoardLink.pcHelperOs()
+        phoneHidState.connected -> detectPhoneHidHostOs(phoneHidState.deviceName)
+        else -> null
+    }
 
     private fun applyAutoEncodingForOs(os: String) {
         when (os) {
@@ -1633,34 +1690,21 @@ class LiteKeyboardActivity : ComponentActivity() {
                 LogStore.append(
                     LogChannel.PHONE_BOARD,
                     LogLevel.OK,
-                    "已识别 macOS，自动切为通用 · 钩子翻译 (UMOD=4)"
+                    "已识别 macOS（剪贴板助手未在线），自动切为兜底 · 钩子翻译 (UMOD=4)"
                 )
-                showToast("已识别 macOS，自动切为通用 · 钩子翻译", false)
+                showToast("已识别 macOS（未检测到剪贴板助手），暂切为兜底钩子模式", false)
             }
             "WIN" -> {
-                val winPref = PcClipboardStore.getWinPreferredUnicodeMode(this)
-                val targetMode = if (
-                    winPref == TypingEngine.MODE_HOOK &&
-                    BoardLink.isConnected() &&
-                    BoardLink.supportsHookMode() == false
-                ) {
-                    TypingEngine.MODE_GBK
-                } else {
-                    winPref
-                }
-                if (unicodeMode == targetMode) return
-                applyUnicodeMode(targetMode)
-                val label = if (targetMode == TypingEngine.MODE_HOOK) {
-                    "通用 · 钩子翻译 (UMOD=4，沿用 Windows 钩子偏好)"
-                } else {
-                    "Windows · GBK（十进制） (UMOD=2)"
-                }
+                // Windows 每次识别/重连一律默认保底为 Windows · GBK，不再永久锁死在钩子模式，防止裸机或未开钩子脚本时打出乱码
+                PcClipboardStore.setWinPreferredUnicodeMode(this, TypingEngine.MODE_GBK)
+                if (unicodeMode == TypingEngine.MODE_GBK) return
+                applyUnicodeMode(TypingEngine.MODE_GBK)
                 LogStore.append(
                     LogChannel.PHONE_BOARD,
                     LogLevel.OK,
-                    "已识别 Windows，自动切为 $label"
+                    "已识别 Windows，自动保底切回 Windows · GBK（十进制）(UMOD=2)"
                 )
-                showToast("已识别 Windows，自动切为 $label", false)
+                showToast("已识别 Windows，自动切回 Windows · GBK（免脚本直接打字）", false)
             }
         }
     }
@@ -1816,7 +1860,32 @@ class LiteKeyboardActivity : ComponentActivity() {
         }
     }
 
-    private fun startOutputWithText(rawText: String, taskTitle: String = "正在输入到电脑") {
+    private fun startOutputWithText(
+        rawText: String,
+        taskTitle: String = "正在输入到电脑",
+        bypassHookGuard: Boolean = false
+    ) {
+        // 防乱码守护：当无双向剪贴板助手在线且底层仍停在兜底「钩子翻译」时，
+        // 首次发送前先拦一道确认，防止在未运行钩子脚本的电脑（尤其医院裸机 Windows）上打出乱码。
+        if (!bypassHookGuard &&
+            !vm.hookFallbackConfirmedThisSession &&
+            rawText.isNotBlank() &&
+            !vm.outputController.isOutputActive &&
+            TypingEngine.sanitizeMode(unicodeMode) == TypingEngine.MODE_HOOK
+        ) {
+            val terminal = OutputRouter.selected(this)
+            val connected = OutputRouter.isConnected(this, terminal)
+            val boardUsbBlocked = terminal.isBoard && BoardLink.isConnected() && BoardLink.isBoardUsbMounted() == false
+            val pasteChannelOnline = terminal.isBoard && instantPasteEnabled && BoardLink.isPcPasteReady()
+            if (connected && !boardUsbBlocked && !pasteChannelOnline) {
+                vm.pendingHookFallbackSend = PendingHookFallbackSend(
+                    rawText = rawText,
+                    taskTitle = taskTitle,
+                    detectedOs = currentEffectiveDetectedOs()
+                )
+                return
+            }
+        }
         vm.outputController.startOutputWithText(
             context = this,
             rawText = rawText,

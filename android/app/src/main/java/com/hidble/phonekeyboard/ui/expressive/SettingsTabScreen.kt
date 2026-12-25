@@ -294,7 +294,7 @@ private fun SettingsHomeOverview(
 
     val typingSummary = remember(unicodeMode, speedLevel, boardState.connected, boardState.pcPasteReady, instantPasteEnabled) {
         val modeLabel = if (TypingEngine.sanitizeMode(unicodeMode) == TypingEngine.MODE_HOOK) {
-            "钩子翻译"
+            "兜底钩子"
         } else {
             "Win GBK"
         }
@@ -342,11 +342,11 @@ private fun SettingsHomeOverview(
             "已检测到 $osLabel 剪贴板助手在线（如需换新电脑可随时重配）"
         }
         detectedHostOs == "MAC" ->
-            "已识别 macOS · 按需一键离线部署剪贴板助手或翻译钩子"
+            "已识别 macOS · 推荐一键离线部署免权限双向剪贴板助手"
         detectedHostOs == "WIN" ->
-            "已识别 Windows · 一键试打测 GBK，或按需部署秒贴助手 / 翻译钩子"
+            "已识别 Windows · 一键试打测 GBK，或推荐部署双向剪贴板助手"
         else ->
-            "换新电脑时：Win 试打测 GBK、Win/Mac 选装剪贴板助手或翻译钩子"
+            "换新电脑时：Win 免脚本测 GBK，或推荐部署 Win/Mac 双向剪贴板助手"
     }
 
     Column(
@@ -871,19 +871,19 @@ private fun SettingsTypingSubPage(
                 }
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_GBK,
-                    title = "Windows · GBK（十进制）",
-                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用（未开 Beta UTF-8）",
+                    title = "Windows · GBK（默认免脚本）",
+                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用；关闭剪贴板助手时自动保底此模式",
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 val boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_HOOK,
-                    title = "通用 · 钩子翻译（Win / Mac 零误触）",
+                    title = "兜底 · 钩子翻译（需手动开钩子脚本）",
                     subtitle = if (boardHookUnsupported) {
-                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用瞬发粘贴"
+                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用双向剪贴板助手"
                     } else {
-                        "跨 Win UTF-8 与 macOS 免切输入法，零快捷键误触（电脑需运行翻译钩子）"
+                        "仅作双向剪贴板助手不可用时的纯键盘兜底方案；电脑未运行钩子脚本时会输出乱码"
                     },
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
                     modifier = Modifier.fillMaxWidth()
@@ -912,7 +912,7 @@ private fun SettingsTypingSubPage(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Win 打中文全出「?」（开了 UTF-8）或 Mac 不想切输入法？点此部署翻译钩子 →",
+                        text = "Win 打中文出「?」/ Mac 中文输入或想 0.2s 秒贴？点此打开电脑适配向导（推荐剪贴板助手）→",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onTertiaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
@@ -1023,9 +1023,9 @@ private fun SettingsTypingSubPage(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val autoSwitchSub = when (detectedHostOs) {
-                        "MAC" -> "当前已识别 macOS：自动切为通用 · 钩子翻译，手动切换可临时覆盖"
-                        "WIN" -> "当前已识别 Windows：自动切为 Windows · GBK（十进制），手动切换可临时覆盖"
-                        else -> "仅在确认宿主机系统时自动切码，未确认时保持当前模式防误切"
+                        "MAC" -> "当前已识别 macOS：剪贴板助手在线走瞬发，未在线时切兜底钩子"
+                        "WIN" -> "当前已识别 Windows：一律自动保底切回 Windows · GBK，防止忘关钩子打出乱码"
+                        else -> "识别到 Windows 时自动保底回 GBK；未确认系统时保持当前模式防误切"
                     }
                     OrionToggleRow(
                         title = "按电脑系统自动切换编码",

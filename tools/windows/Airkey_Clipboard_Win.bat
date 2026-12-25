@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.2 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.15.3 Clip-V2&exit /b 0)
 chcp 65001 >nul
 setlocal DisableDelayedExpansion
 set "F=%~f0"
@@ -11,7 +11,7 @@ $cs=@'
 using System;using System.Diagnostics;using System.Drawing;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.15.2",PT="Clip-V2";
+public const string VER="4.15.3",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
 public const int V1M=32768,MW=131072,MP=393216;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);

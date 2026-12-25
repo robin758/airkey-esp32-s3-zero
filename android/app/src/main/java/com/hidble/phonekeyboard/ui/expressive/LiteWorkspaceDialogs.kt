@@ -30,6 +30,7 @@ fun LiteWorkspaceDialogsHost(
     context: Context,
     vm: LiteWorkspaceViewModel,
     boardState: BoardLinkSnapshot,
+    phoneHidConnected: Boolean = false,
     patientState: PatientWorkspaceState,
     activePatient: PatientRecord?,
     activeDept: DepartmentNode?,
@@ -50,6 +51,8 @@ fun LiteWorkspaceDialogsHost(
     aiConfig: AiPolishConfig,
     onSelectUnicodeMode: (Int) -> Unit,
     onRememberWinPreferredMode: (Int) -> Unit = {},
+    onSwitchToGbkAndSend: (rawText: String, taskTitle: String) -> Unit = { _, _ -> },
+    onConfirmHookFallbackSend: (rawText: String, taskTitle: String) -> Unit = { _, _ -> },
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
@@ -81,7 +84,7 @@ fun LiteWorkspaceDialogsHost(
             pcHelperOs = boardState.pcHelperOs,
             boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false,
             onSelectUnicodeMode = { mode ->
-                if (effectiveDetectedOs == "WIN") {
+                if (effectiveDetectedOs == "WIN" && mode == com.hidble.phonekeyboard.TypingEngine.MODE_GBK) {
                     onRememberWinPreferredMode(mode)
                 }
                 onSelectUnicodeMode(mode)
@@ -104,6 +107,8 @@ fun LiteWorkspaceDialogsHost(
             options = offlineOptions,
             speedLevel = speedLevel,
             boardState = boardState,
+            phoneHidConnected = phoneHidConnected,
+            hasActiveOutput = outputProgress.active || (vm.outputController.isOutputActive && !vm.outputController.gbkProbeActive),
             detectedHostOs = effectiveDetectedOs,
             initialOptionId = vm.offlineDeployInitialOptionId,
             gbkTesting = vm.outputController.gbkProbeActive,
@@ -119,6 +124,8 @@ fun LiteWorkspaceDialogsHost(
                 )
             },
             onCancelGbkProbe = { vm.outputController.cancelGbkProbe() },
+            onForceStopOutput = { vm.outputController.stopOutput("已停止上一次输出任务") },
+            onOpenConnection = onOpenConnection,
             onUseGbkDirectly = {
                 onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_GBK)
                 onSelectUnicodeMode(com.hidble.phonekeyboard.TypingEngine.MODE_GBK)
@@ -128,7 +135,8 @@ fun LiteWorkspaceDialogsHost(
             },
             onStartDeploy = { opt ->
                 val isHookScript = opt.id == "win_hook" || opt.id == "mac_hook"
-                vm.outputController.launchOfflineScriptDeploy(
+                var blockReason: String? = null
+                val started = vm.outputController.launchOfflineScriptDeploy(
                     context = context,
                     option = opt,
                     unicodeMode = unicodeMode,
@@ -139,7 +147,7 @@ fun LiteWorkspaceDialogsHost(
                     onPostDeployModeApplied = { nextMode ->
                         vm.emitApplyUnicodeMode(
                             mode = nextMode,
-                            rememberWinPreferred = (opt.id == "win_hook" && nextMode == com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
+                            rememberWinPreferred = false
                         )
                     },
                     onNotConnected = onOpenConnection,
@@ -150,16 +158,18 @@ fun LiteWorkspaceDialogsHost(
                         vm.expandedBlockTarget = null
                         vm.inspectingPatientId = null
                         vm.showMinimalFullscreenEditor = false
+                        vm.showAiSettingsScreen = false
+                        vm.showRuntimeLogScreen = false
+                        vm.templatePickerMode = null
                         onSwitchToTab(LiteTabs.INPUT)
                     },
-                    onToast = vm::emitToast
+                    onToast = vm::emitToast,
+                    onBlocked = { reason -> blockReason = reason }
                 )
+                if (started) null else (blockReason ?: "当前状态无法开始传输，请检查蓝牙与 USB 连接")
             },
             onCopySource = { opt ->
                 onCopyOfflineScriptSource(opt)
-                if (opt.id == "win_hook") {
-                    onRememberWinPreferredMode(com.hidble.phonekeyboard.TypingEngine.MODE_HOOK)
-                }
                 onMarkPcGuideCompleted()
                 vm.showOfflineDeploySheet = false
                 vm.offlineDeployInitialOptionId = null
@@ -821,6 +831,47 @@ fun LiteWorkspaceDialogsHost(
             appVersionLabel = versionLabel,
             onDismiss = { vm.showDevlogDigestSheet = false }
         )
+    }
+
+    vm.pendingHookFallbackSend?.let { pending ->
+        if (pending.detectedOs == "MAC") {
+            OrionConfirmDialog(
+                title = "未检测到 Mac 剪贴板助手",
+                message = "当前将走兜底「钩子模式」发送；如果 Mac 上没有运行翻译钩子脚本，直接发送会打出乱码。\n\n推荐优先启动或部署更省心的「Mac 双向剪贴板助手」（免辅助功能权限、0.2 秒秒贴）。",
+                confirmLabel = "部署剪贴板助手",
+                secondaryLabel = "已开钩子，继续",
+                dismissLabel = "取消",
+                onConfirm = {
+                    vm.pendingHookFallbackSend = null
+                    vm.offlineDeployInitialOptionId = "mac"
+                    vm.showOfflineDeploySheet = true
+                },
+                onSecondary = {
+                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle)
+                },
+                onDismiss = { vm.pendingHookFallbackSend = null }
+            )
+        } else {
+            val osHint = if (pending.detectedOs == "WIN") {
+                "当前 Windows 电脑未运行双向剪贴板助手；如果也没有开启翻译钩子脚本，直接发送会打出乱码。\n\n绝大多数 Windows 电脑直接切回「Windows · GBK」即可免脚本正常打字。"
+            } else {
+                "当前未检测到双向剪贴板助手；如果电脑上也没有开启翻译钩子脚本，直接发送会打出乱码。\n\n若当前为 Windows 电脑，建议一键切回「Windows · GBK」后再发送。"
+            }
+            OrionConfirmDialog(
+                title = "当前处于兜底「钩子模式」",
+                message = osHint,
+                confirmLabel = "切回 GBK 并发送",
+                secondaryLabel = "已开钩子，继续",
+                dismissLabel = "取消",
+                onConfirm = {
+                    onSwitchToGbkAndSend(pending.rawText, pending.taskTitle)
+                },
+                onSecondary = {
+                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle)
+                },
+                onDismiss = { vm.pendingHookFallbackSend = null }
+            )
+        }
     }
 
     if (vm.showStopOutputBackDialog) {

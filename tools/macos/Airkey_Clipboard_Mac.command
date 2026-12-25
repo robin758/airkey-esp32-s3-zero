@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,select,signal,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.15.2","Clip-V2"
+VER,PT="4.15.3","Clip-V2"
 VID,PID,UP,V1M,MW,MP=0x303A,0x4012,0xFF00,32768,131072,393216
 EM={2:"NoPhone",3:"TooBig",4:"CRC",5:"Seq",6:"Busy",7:"BLEFail",8:"Upgrade App"}
 FW="/System/Library/Frameworks/"

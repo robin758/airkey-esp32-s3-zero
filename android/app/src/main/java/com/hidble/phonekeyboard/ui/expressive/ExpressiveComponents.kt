@@ -1272,15 +1272,38 @@ fun TopDualLinkBar(
     dualLink: DualLinkDisplay,
     unicodeMode: Int,
     speedLevel: Int,
+    pcPasteActive: Boolean = false,
     onOpenConnection: () -> Unit,
     onOpenQuickModeSheet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val modeShort = when (TypingEngine.sanitizeMode(unicodeMode)) {
-        TypingEngine.MODE_HOOK -> "钩子"
-        else -> "GBK"
+    val isHookFallback = !pcPasteActive && TypingEngine.sanitizeMode(unicodeMode) == TypingEngine.MODE_HOOK
+    val pillLabel = when {
+        pcPasteActive -> "瞬发·${speedLevel}档"
+        isHookFallback -> "兜底钩子·${speedLevel}档"
+        else -> "GBK·${speedLevel}档"
+    }
+    val pillBg = when {
+        pcPasteActive -> ExpressiveAccents.Safe.copy(alpha = 0.16f)
+        isHookFallback -> ExpressiveAccents.Caution.copy(alpha = 0.22f)
+        else -> cs.primaryContainer
+    }
+    val pillFg = when {
+        pcPasteActive -> ExpressiveAccents.safeText(cs.isLightSurface)
+        isHookFallback -> ExpressiveAccents.cautionText(cs.isLightSurface)
+        else -> cs.onPrimaryContainer
+    }
+    val pillBorder = when {
+        pcPasteActive -> BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.42f))
+        isHookFallback -> BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.58f))
+        else -> null
+    }
+    val pillIcon = when {
+        pcPasteActive -> AirkeyIcons.Bolt
+        isHookFallback -> AirkeyIcons.Warning
+        else -> AirkeyIcons.Tune
     }
 
     Row(
@@ -1302,7 +1325,8 @@ fun TopDualLinkBar(
                 onOpenQuickModeSheet()
             },
             shape = RoundedCornerShape(22.dp),
-            color = cs.primaryContainer,
+            color = pillBg,
+            border = pillBorder,
             modifier = Modifier.heightIn(min = 48.dp)
         ) {
             Row(
@@ -1310,16 +1334,16 @@ fun TopDualLinkBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = AirkeyIcons.Tune,
+                    imageVector = pillIcon,
                     contentDescription = "快速切换模式与速度",
-                    tint = cs.onPrimaryContainer,
+                    tint = pillFg,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    text = "$modeShort·${speedLevel}档",
+                    text = pillLabel,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onPrimaryContainer,
+                    color = pillFg,
                     maxLines = 1
                 )
             }

@@ -109,6 +109,7 @@ fun BlockWorkspaceScreen(
     autoCopyEnabled: Boolean,
     unicodeMode: Int,
     speedLevel: Int,
+    instantPasteEnabled: Boolean = true,
     outputProgress: OutputProgressState,
     statusBanner: StatusBannerState,
     aiConfigured: Boolean,
@@ -218,6 +219,7 @@ fun BlockWorkspaceScreen(
                 dualLink = dualLink,
                 unicodeMode = unicodeMode,
                 speedLevel = speedLevel,
+                pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
                 onOpenConnection = onOpenConnection,
                 onOpenQuickModeSheet = onOpenQuickModeSheet
             )

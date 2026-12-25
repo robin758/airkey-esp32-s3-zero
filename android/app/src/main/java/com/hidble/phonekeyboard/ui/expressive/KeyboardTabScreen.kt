@@ -83,6 +83,7 @@ fun KeyboardTabScreen(
     autoCopyEnabled: Boolean,
     unicodeMode: Int,
     speedLevel: Int,
+    instantPasteEnabled: Boolean = true,
     isMacHost: Boolean,
     showFirstUsePcGuide: Boolean = false,
     detectedHostOs: String? = null,
@@ -156,6 +157,7 @@ fun KeyboardTabScreen(
             dualLink = dualLink,
             unicodeMode = unicodeMode,
             speedLevel = speedLevel,
+            pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
             onOpenConnection = onOpenConnection,
             onOpenQuickModeSheet = onOpenQuickModeSheet
         )

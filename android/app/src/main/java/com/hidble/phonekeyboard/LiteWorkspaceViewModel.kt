@@ -164,6 +164,13 @@ sealed class TemplateSubSheet {
  * - 严格按 (patientId, scopeTag) 隔离批量 AI 状态与报错，防止跨患者/跨病程误显；
  * - 自动在手动编辑/删块/删患者时失效对应撤销快照，并用增量 BatchUndoPatch 保护后续编辑。
  */
+/** 发送前防乱码确认载荷：当无剪贴板助手在线且仍处于兜底「钩子模式」时先拦一道 */
+data class PendingHookFallbackSend(
+    val rawText: String,
+    val taskTitle: String,
+    val detectedOs: String?
+)
+
 /** 精准携带目标患者、分块 ID 与最新正文的外部同步事件，消除 StateFlow 帧差与跨块回滚竞态 */
 data class BlockExternalSyncEvent(
     val version: Long = 0L,
@@ -248,6 +255,8 @@ class LiteWorkspaceViewModel(
     var pendingTemplateImportPreview by mutableStateOf<TemplateImportPreview?>(null)
     var showStopOutputBackDialog by mutableStateOf(false)
     var showDevlogDigestSheet by mutableStateOf(false)
+    var pendingHookFallbackSend by mutableStateOf<PendingHookFallbackSend?>(null)
+    var hookFallbackConfirmedThisSession by mutableStateOf(false)
 
     // 外部 AI App 接力状态（快捷选 App 面板 / 等待回程任务 / 回程预览确认 / 无挂起接力时的系统分享接收）
     private var relayAppContext: Context? = null

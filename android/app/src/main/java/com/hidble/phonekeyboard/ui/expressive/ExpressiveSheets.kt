@@ -118,18 +118,18 @@ fun QuickModeSpeedSheet(
                 }
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_GBK,
-                    title = "Windows · GBK（十进制）",
-                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用（未开 Beta UTF-8）",
+                    title = "Windows · GBK（默认免脚本）",
+                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用；关闭剪贴板助手时自动保底此模式",
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_HOOK,
-                    title = "通用 · 钩子翻译（Win / Mac 零误触）",
+                    title = "兜底 · 钩子翻译（需手动开钩子脚本）",
                     subtitle = if (boardHookUnsupported) {
-                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用瞬发粘贴"
+                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用双向剪贴板助手"
                     } else {
-                        "跨 Win UTF-8 与 macOS 免切输入法，零快捷键误触（电脑需运行翻译钩子）"
+                        "仅作双向剪贴板助手不可用时的纯键盘兜底方案；电脑未运行钩子脚本时会输出乱码"
                     },
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
                     modifier = Modifier.fillMaxWidth()
@@ -235,9 +235,9 @@ fun QuickModeSpeedSheet(
                             )
                             Text(
                                 text = when (detectedHostOs) {
-                                    "MAC" -> "已识别 macOS · 自动切为通用 · 钩子翻译"
-                                    "WIN" -> "已识别 Windows · 自动切为 Windows · GBK（十进制）"
-                                    else -> "确认宿主机系统时自动切码，未确认时保持当前模式不误切"
+                                    "MAC" -> "已识别 macOS · 助手在线走瞬发，未在线切兜底钩子"
+                                    "WIN" -> "已识别 Windows · 自动保底切回 Windows · GBK"
+                                    else -> "识别到 Windows 时自动保底回 GBK，防误留钩子乱码"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (detectedHostOs != null) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
