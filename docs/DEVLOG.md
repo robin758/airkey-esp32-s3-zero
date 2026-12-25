@@ -31,6 +31,8 @@
   - `Verify PC Scripts`（Commit `a75110f`，Run `51787193515`）：**19 秒一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **19s**；`verify-macos-native` 按新规则跳过并已于本机 macOS 实跑 `--macos-native` 全过）；
   - `Build ESP32-S3-Zero Firmware`（Commit `a75110f`，Run `51787193406`）：**一次全绿**（`host-unit-tests` **6s** + `keyboard_only` **1m05s** / `bidirectional_hid` **1m16s**），产出 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `743d5365c7dbb7ecdc8c2efc6d7a94fda4976452adf7d0128409c1e16c5c226b`）与 `Airkey-FW-v4.18.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `2534096a219c7894dac762bc9488be34f3349c4f2137540b5579d7a847282f85`）；
   - `Build Airkey Android APK`（Commit `74d35ff`，Run `51787589305`；首跑捕获 `InboxTabScreen.kt` 弹窗参数 `dangerConfirm` 笔误并单行修复）：**全绿**（`build-lite-apk` **2m25s** + 并行 `lint-lite` **3m25s**，**14 组 96 项** JVM 单测 + 固定 Release Keystore 签名全过），产出 `Airkey-Bidirectional-v4.18.0.apk`（`versionCode 40078`，7,170,953 B，单 `classes.dex`，SHA-256 `cd9154367ee754af0a8b59ea6c468d7d6bcf0c5c0b2ed0f88a74babf98310895`，APK v2 固定证书一致支持无缝覆盖升级）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+- **双板实机烧录与校验记录（2026-12-25 晚）**：
+  - 通过 `./scripts/flash_zero.sh` 在 macOS 上对两块标准版 Waveshare ESP32-S3-Zero（**`Airkey-B156`** 与 **`Airkey-C07E`**，Embedded Flash 4MB / Embedded PSRAM 2MB，revision `v0.2`）全部完成 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin` 实机烧录（4.1s / 4.0s 写入 829,920 B）与 `verify_flash` 全量回读校验通过（两块均 `-- verify OK (digest matched)`）；拔插 USB 退出下载模式后的 `v4.18.0` 流式传图提速、收件箱批量删除与新版临床 AI 端到端联调待实测。
 
 ---
 

@@ -192,7 +192,7 @@
 
 - **已在本机、云端 CI 与部分真机验证**：
   - **已实机验证（2026-12-22 晚 ~ 12-25 晚）**：
-    - `2026-12-25 晚`：开发板 **`Airkey-B156`**（标准版 `ESP32-S3FH4R2`，4MB Flash / 2MB Quad PSRAM）完成 `v4.17.1` 双向固件烧录与 `verify_flash` 回读校验通过，并于 Windows 真机实测确认 `150 KB` 截图传至手机已由早期 20–30s 降至约 `2s`（推动本轮 `v4.18.0` 实施 USB↔BLE 流式流水线深度提速；现需重刷 `v4.18.0` 双向固件以开启流式提速）；
+    - `2026-12-25 晚`：两块标准版 Waveshare ESP32-S3-Zero（**`Airkey-B156`**、**`Airkey-C07E`**，4MB Flash / 2MB Quad PSRAM，revision `v0.2`）均已通过 `./scripts/flash_zero.sh` 完成最新 **`Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`**（829,920 B，SHA-256 `743d5365...c5c226b`，含 USB↔BLE 真流水线边收边发 + 零延时 BLE 5.0 2M PHY Notify）实机烧录（4.1s / 4.0s）与 `verify_flash` 全量回读校验通过（`-- verify OK (digest matched)`）；此前 `Airkey-B156` 亦完成 `v4.17.1` Windows 真机实测确认 `150 KB` 截图传至手机已由早期 20–30s 降至约 `2s`；`v4.18.0` 双板拔插启动后的流式提速、收件箱批量删除与新版临床 AI 端到端联调待实测；
     - 两块 Waveshare ESP32-S3-Zero（`Airkey-B156`、`Airkey-C07E`）此前均已完成 `v4.15.0` 双向固件烧录、`verify_flash` 回读校验通过、macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012)`、单源脚本免权限实机 Raw HID `PING` 握手通过（`FW_V2=True`、`128 KiB PSRAM`），且 **macOS 端实机测试通过**；
     - 旧 Windows 10 实机复测 **`v4.15.1` APK（`Airkey-Bidirectional-v4.15.1.apk`）**：空白 `cmd` 零回显离线部署 `Airkey_Clipboard_Win.bat` 一次成功（输出 `[RX]` + 53 点 + `[OK] ...\Downloads\Airkey_Clipboard_Win.bat`，SHA-256 通过），落盘后的双向剪贴板脚本实机可用；
   - **GitHub Actions 最新构建（`v4.18.0`，主干 `main` Tag `v4.18.0`，核心代码 Commits `a75110f` + `74d35ff`，三端产物均已拉回本机 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`）**：
@@ -205,7 +205,7 @@
   - **Windows 10/11 GBK 模式出现全问号 `?`（系统开启 Beta UTF-8）**：因 Windows 十六进制 Alt 码会触发应用内 `Alt+D/E/F` 快捷键乱跳，已全面废弃十六进制模式，改为三条清晰路径：① 双向固件**默认首选**运行 `Airkey_Clipboard_Win.bat` 走瞬发粘贴（彻底绕过编码，自带在线心跳，关闭或拔插裸机自动退回 GBK 不乱码）；② 纯键盘裸机场景下，默认 GBK (CP936) Windows 直接用 **`Windows · GBK（默认免脚本）`** 免脚本打字（出厂默认 10 档满速 + 滚键开 + `ASCII_ALT` + 数字 `KP_0..9` 直出，且识别 Windows 自动保底切回 GBK）；③ 仅当无法运行剪贴板助手且系统开启 Beta UTF-8 (CP65001) 或使用纯单向固件/手机直连蓝牙时，展开向导底部兜底方案部署对应单源极简翻译钩子 V3（`Airkey_Hook_Win.bat` / `Airkey_Hook_Mac.command`，Deploy-V3 零 Shift Base44：Mac 自动 9 档 ~10–14 秒 / Win 自动 7 档稳健落盘约 1.5–2 分钟，失败可手调 5 档重试）并将手机切为 **`兜底 · 钩子翻译（需手动开钩子脚本）`**（顶部胶囊亮橙色警告，首次发送前自动弹窗防乱码）。
   - **Android 跨版本覆盖安装签名一致性（已于 `v4.15.3` 彻底解决）**：此前未配置固定签名密钥导致每次 CI 生成随机 Debug Keystore，跨版本覆盖报 `安装失败(-7)`；现已在仓库配置 4 项 `ANDROID_KEYSTORE_*` 固定 Release Keystore 私密变量（30 年有效期，证书原件仅存本机私有目录 `~/.airkey-signing/`），首次卸载旧临时签名版装入固定签名 `v4.15.3`（Run `51748735374`）后，后续升版均可直接无缝覆盖升级。
 - **尚未验证（后续日常使用顺手抽检即可）**：
-  - 将 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin` 刷入开发板，覆盖安装 `Airkey-Bidirectional-v4.18.0.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（331 行），实测：① USB↔BLE 流式流水线 + 单卷压缩传图耗时（预期 150 KB 降至 ~0.8–1.2 秒）；② 收件箱每条卡片右上角删除按钮、底部不折行动作栏、图文全选批量删除，以及工作台输入页已隐藏剪贴板卡片（极简模式保留）；③ 入院大框拆解阳性增量模式（不输出否认模板）、初步诊断纯编号清单、自填疾病转发外部 AI 鉴别全覆盖及心内科/国家规范 AI 提示词质量；
+  - 已刷入 `v4.18.0` 双向固件并校验通过的 `Airkey-B156` / `Airkey-C07E` 拔插正常启动后，配合覆盖安装的 `Airkey-Bidirectional-v4.18.0.apk` 与新版 `Airkey_Clipboard_Win.bat`（331 行），实测：① USB↔BLE 流式流水线 + 单卷压缩传图耗时（预期 150 KB 降至 ~0.8–1.2 秒）；② 收件箱每条卡片右上角删除按钮、底部不折行动作栏、图文全选批量删除，以及工作台输入页已隐藏剪贴板卡片（极简模式保留）；③ 入院大框拆解阳性增量模式（不输出否认模板）、初步诊断纯编号清单、自填疾病转发外部 AI 鉴别全覆盖及心内科/国家规范 AI 提示词质量；
   - 部分国产安卓机型离线部署底部固定栏触控响应、兜底钩子发送前「切回 GBK 并发送」防乱码弹框；
   - `v4.15.1`+ 离线部署中途点「红色急停」自动发 `Esc`/`Ctrl+C` 退场演练、PC 助手在线静置 2 分钟夜间自动息灯、双向剪贴板 V2 10 万字级（~288–384 KiB）长文压缩回环与钩子 V3 实机压测尚未单独专项实测。
 
@@ -213,4 +213,4 @@
 
 ## 4. 下一步可选抽检清单
 
-- 日常使用中顺手核验：① 为开发板刷入 `Airkey-FW-v4.18.0-zero_4mb-bidirectional_hid-merged.bin`（开启 USB↔BLE 流式流水线提速），手机覆盖安装 `Airkey-Bidirectional-v4.18.0.apk` 并换用新版 `Airkey_Clipboard_Win.bat`（331 行），实测 `Win+Shift+S` 自动流式传图速度、收件箱单条/批量删除与新版临床 AI 提示词（入院阳性增量、纯编号初步诊断、鉴别自填全覆盖）；② 在曾出现按键无反应的安卓机型上实测离线部署 7 档稳健落盘与自动保底 GBK / 兜底钩子发送前防乱码弹窗；③ 离线部署中途点「红色急停」验证电脑接收器自动退出回黑框、PC 助手在线静置 2 分钟自动息灯及 10 万字级长病历双向剪贴板 V2 压缩回环与切窗防误贴（`OK:PASTED_MANUAL`）。
+- 日常使用中顺手核验：① `Airkey-B156` / `Airkey-C07E`（两块均已刷入 `v4.18.0` 流式双向固件并校验通过，拔插一次 USB 退出下载模式即可运行）配合覆盖安装的 `Airkey-Bidirectional-v4.18.0.apk` 与新版 `Airkey_Clipboard_Win.bat`（331 行），实测 `Win+Shift+S` 自动流式传图速度、收件箱单条/批量删除与新版临床 AI 提示词（入院阳性增量、纯编号初步诊断、鉴别自填全覆盖）；② 在曾出现按键无反应的安卓机型上实测离线部署 7 档稳健落盘与自动保底 GBK / 兜底钩子发送前防乱码弹窗；③ 离线部署中途点「红色急停」验证电脑接收器自动退出回黑框、PC 助手在线静置 2 分钟自动息灯及 10 万字级长病历双向剪贴板 V2 压缩回环与切窗防误贴（`OK:PASTED_MANUAL`）。
