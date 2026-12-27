@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.18.1` 满速/瘦身/全栈审阅加固/固定签名正式版/USB↔BLE 流水线传图提速、收件箱防挤压批量删除与临床 AI 规范升级均已合入 `main` 并通过云端 CI，两块开发板（`Airkey-B156` / `Airkey-C07E`）均已完成 `v4.18.0` 流式双向固件实机烧录与回读校验（与 `v4.18.1` 功能一致免重刷）**  
-> 更新日期：2026-12-25  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.18.1 / versionCode 40079**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
+> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.19.0` 满速/瘦身/全栈审阅加固/固定签名正式版/USB↔BLE 流水线传图提速、收件箱批量删除以及临床工作流全周期微重构与 AI 提示词 v6 均已合入 `main` 并通过云端 CI，两块开发板（`Airkey-B156` / `Airkey-C07E`）均已完成 `v4.18.0` 流式双向固件实机烧录与回读校验（与 `v4.19.0` 功能一致免重刷）**  
+> 更新日期：2026-12-27  
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.19.0 / versionCode 40080**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
 
 ---
 
@@ -28,7 +28,7 @@ flowchart LR
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 128KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 517 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN / HOOKB / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.18.1\n(固定签名 · USB↔BLE 流式传图 + 收件箱批量删 + 临床 AI v5)"]
+    PHONE["Android 手机 · Airkey v4.19.0\n(固定签名 · 临床全周期工作流 + AI 提示词 v6 + 流式传图)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE

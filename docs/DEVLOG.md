@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-27｜临床工作流全周期微重构、AI 提示词 v6、病情分级日常病程与出院检验检查自动汇总（Commits `e092a56` + `33985b9` / `v4.19.0`）
+
+- **背景与临床痛点**：
+  - 结合一线住院医生真实工作流（床旁纸质记录 + 语音转文字口述采集 → AI 格式化拆块 → 入院/首程逐框发往 HIS → 普通病人每 3 天、病重每 2 天、病危每天补日常病程 → 平时从 HIS 弹窗复制或拍照导入超声/内镜/检验单 → 出院诊疗经过需对照入院 vs 出院前复查血检验，并把影像/超声/内镜等全部非血检查写齐），经全链路代码与提示词审阅，合并原三阶段方案为一版正式发布 **`v4.19.0`（`versionCode 40080`）**（纯 Android 端升级，固件与 PC 脚本功能与 `v4.18.0` 100% 一致，两块已刷 `v4.18.0` 开发板免重刷）。
+- **核心实现变更**：
+  1. **架构微重构与数据模型 `schemaVersion 5→6`**：
+     - 抽取 `ClinicalContextAssembler.kt`：统一承接病情分级（`PatientCareLevel`：普通 3 天 / 病重 2 天 / 病危 1 天 / 自定义 1–7 天）、病程到期计算（`CourseDueStatus`）、自然床号排序、确定性 64 位 FNV-1a 内容指纹发送态（`BlockSendStatus`）、`___`/`【待核对】` 占位符定位、出院辅助检查结构化汇总（`buildStructuredFindingsForDischarge`）、纳入 `OTHER` 栏目与字符预算控制、修正 `isPureRoutineNegativeHistory` 与 3 级 DDX 基线；
+     - 抽取 `ClinicalAiCoordinator.kt`：完整接管全部单块/批量 AI、`DailyCourseSplit`、手机 AI 接力与识图回填、手改冲突保护与撤销，将 `LiteWorkspaceViewModel.kt` 由 **2,140 行瘦身至 505 行**；
+     - `PatientNotesStore.kt` 升级 `schemaVersion = 6`（新增患者 `careLevel`/`courseIntervalDays`/`archived` 与分块 `lastSentAtMs`/`lastSentContentFingerprint`，新增 `flushAsync`、`markBlocksSent`、`applyParsedDailyCourseBlocks`、`appendToAdmissionCapture`、`appendToBlock`，覆盖拆块时按 AI 显式空值清空无阳性块，并在跨栏目迁移时清理历史残留元信息）；修复 `ClinicalTemplateStore` 同名科室冲突匹配及 `clinical_templates.json`「心率齐」→「心律齐」。
+  2. **临床 AI 提示词 v6 与解析/传输容错升级（`ai_prompts.json`、`AiPolishStore.kt`、`AiPromptBuilder.kt`、`AiResultParser.kt`、`AiHttpTransport.kt`）**：
+     - 全场景升级至 **v6**（附无损 `v5→v6` 自动迁移，绝不覆盖用户手改提示词）：融入床旁语音同音误识别/口语自纠规则与待核标 `【待核对】`、逐块微规则 `blockMicroRuleFor`、修复 `CASE_SUMMARY` 非空草稿路由与字数冲突、日常病程分析计划注入近期病程轴与病情分级、出院诊疗经过明确「**血检验对比入院首次 vs 出院前最近一次复查，影像/超声/内镜/心电/病理等非血检查 100% 全量纳入**」，动态提升 DDX/入院/首程/出院 `maxTokens` 并新增 `buildDailyCourseSplitPrompt` / `parseDailyCourseCapture`；
+     - `AiResultParser.kt` 升级 `ParsedBlockResult` 保留显式空键、支持 JSON 尾逗号/未转义换行预修复及 `【主诉】`/`### 主诉` 标题二次兜底提取；`AiHttpTransport.kt` 新增 HTTP 400/422 去掉 `temperature` 干净重试与推理模型空 `content` 清晰提示。
+  3. **全周期临床工作台、零权限多源识图入账与 HIS 逐框核对（`ClinicalIntakeSheets.kt`、`BlockWorkspaceScreen.kt`、`BlockEditorScreen.kt`、`PatientsTabScreen.kt`、`ExternalAiRelay*.kt`、`InboxImageSheets.kt`、`OutputSessionController.kt`）**：
+     - **零权限拍照/相册/电脑收件箱直通识图回填**：新增 `ClinicalIntakeSheets.kt`（`TakePicture` + `GetMultipleContents("image/*")` + 电脑收件箱图文速选），扩充 5 组临床识图预设（新增「心电/超声/内镜/影像」与「药盒/处方/用药清单」），并打通 `VisionExtract` 定向回填当前编辑块或入院采集框；
+     - **入院→首程无缝流转 & 病情分级日常病程**：入院拆块后自动显示「下一步：一键新建首次病程并 AI 生成」条；患者页新增在院/已出院归档切换、自然床号排序、顶部「今日待补病程」筛选、弹窗搜索与 1 键切病情分级；日常病程保持 **3 独立块**（`症状与体征` / `辅助检查` / `病情分析与诊疗计划`），新增 `+ 今日日常` 快捷按钮、展开态「一句话口述 · AI 拆填 3 块」以及编辑页「参考上次查体/计划」「汇总全部辅助检查」快捷导入；
+     - **HIS 逐框发送状态与防错编辑**：`OutputSessionController` 新增真实发送完成回调精准更新 FNV-1a 指纹，工作台每块实时显示 `已发 ✓` / `改后未重发` / `未发` / `无阳性 · 免改 HIS`；编辑器改光标处原生内联粘贴、新增 `‹ 上一块 / 下一块 ›` 连续翻页、`___`/`【待核对】` 实时高亮跳转选中与发送前温和提醒；修复首页全部视角日期徽标。
+  4. **回归测试与踩坑记录**：
+     - 在 `AiPolishClientTest.kt`、`PatientNotesLogicTest.kt`、`ExternalAiRelayTest.kt` 补充 10 项回归单测（Android 总单测增至 **14 组 106 项**）；
+     - 首次提交 `e092a56` 在 Android CI（Run `52131159383`）暴露 `BlockWorkspaceScreen.kt` 在 `LazyListScope` 内调用 `remember(patient.blocks)` 的 Compose 编译错误，于 Commit `33985b9` 将 `hasFirstCourse` 移出 `LazyColumn` 作用域后一次全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机实测）**：
+  - `Build Airkey Android APK`（Commit `33985b9`，Run `52131563995`）：**全绿**（`build-lite-apk` **2m57s** + 并行 `lint-lite` **3m30s** `0 errors`，**14 组 106 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.19.0.apk`（`versionCode 40080`，7,369,381 B，单 `classes.dex`，SHA-256 `1e823ee904c399cff05a4f70dd8dc6125aed31beeb6c3ab9e5035522cc129993`，APK v2 固定证书核验一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `e092a56`，Run `52131159347`）：**一次全绿**（`host-unit-tests` **4s** + `keyboard_only` **1m11s** + `bidirectional_hid` **1m06s**），产出 `Airkey-FW-v4.19.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `eba18d09597d98137a1a747b55f1079843c6e3edfd145758c8ec463a1af1b389`，功能与双板已刷 `v4.18.0` 100% 一致，免重刷）与 `Airkey-FW-v4.19.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `553fea2ce919a692e11044b80bb1411b585eccb3ee70bf9141ad8b32d595c320`）；
+  - `Verify PC Scripts`（Commit `e092a56`，Run `52131159394`）：**一次全绿**（Ubuntu + Windows PowerShell 5.1 全过；`verify-macos-native` 按规则跳过并已于本机 macOS 实跑 `--macos-native` 全过）；三端产物已拉回 `dist/` 并完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-25（续7）｜修正首次病程「鉴别诊断」为按每个目标疾病分大项分别展开 5–7 个鉴别疾病（Commit `86028ef` / `v4.18.1`）
 
 - **用户实测纠偏**：
