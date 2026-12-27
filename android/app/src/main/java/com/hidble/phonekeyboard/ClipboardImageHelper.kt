@@ -200,4 +200,53 @@ object ClipboardImageHelper {
             "${kb.coerceAtLeast(1)} KB"
         }
     }
+
+    /** 为零权限系统拍照创建临时 FileProvider URI（存放于 clipboard_images/，拍完后转码压缩为标准收件箱条目并删除原临时文件） */
+    fun createTempCameraCaptureTarget(context: Context): Pair<File, Uri>? {
+        val app = context.applicationContext
+        val file = File(imagesDir(app), "cam_tmp_${System.currentTimeMillis()}.jpg")
+        val uri = runCatching {
+            FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        }.onFailure {
+            Log.e(TAG, "Failed to create camera FileProvider URI", it)
+        }.getOrNull() ?: return null
+        return file to uri
+    }
+
+    /** 将系统拍照或相册图片安全降采样压缩为清晰 JPEG 字节流（最长边 ≤ 2048px，防大图 OOM） */
+    fun encodeUriToJpeg(
+        context: Context,
+        uri: Uri,
+        maxEdgePx: Int = 2048,
+        quality: Int = 88
+    ): Triple<ByteArray, Int, Int>? {
+        val app = context.applicationContext
+        val resolver = app.contentResolver
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+            var sample = 1
+            val longest = maxOf(srcW, srcH)
+            while (longest / (sample * 2) >= maxEdgePx) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            try {
+                val outW = bmp.width
+                val outH = bmp.height
+                val baos = java.io.ByteArrayOutputStream()
+                bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(60, 95), baos)
+                Triple(baos.toByteArray(), outW, outH)
+            } finally {
+                bmp.recycle()
+            }
+        }.onFailure {
+            Log.e(TAG, "Failed to encode image URI to JPEG", it)
+        }.getOrNull()
+    }
 }

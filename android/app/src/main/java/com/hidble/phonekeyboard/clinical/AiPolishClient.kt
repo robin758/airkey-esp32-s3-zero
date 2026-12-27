@@ -94,6 +94,7 @@ object AiPolishClient {
         hasFirstCourse: Boolean = false,
         hasSameGroupFindings: Boolean = false,
         hasAllCourses: Boolean = false,
+        hasRecentCourses: Boolean = false,
         hasDischargeRecord: Boolean = false,
         hasDischargeCourse: Boolean = false
     ): ResolvedAiPlan = AiPromptBuilder.resolveBlockAiPlan(
@@ -109,6 +110,7 @@ object AiPolishClient {
         hasFirstCourse = hasFirstCourse,
         hasSameGroupFindings = hasSameGroupFindings,
         hasAllCourses = hasAllCourses,
+        hasRecentCourses = hasRecentCourses,
         hasDischargeRecord = hasDischargeRecord,
         hasDischargeCourse = hasDischargeCourse
     )
@@ -132,8 +134,10 @@ object AiPolishClient {
         allCoursesContext: String = "",
         recentCoursesContext: String = "",
         dischargeRecordContext: String = "",
+        structuredFindingsContext: String = "",
         hasDischargeCourse: Boolean = false,
-        courseTitle: String = ""
+        courseTitle: String = "",
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL
     ): Result<AiPromptPayload> = AiPromptBuilder.buildClinicalBlockPrompt(
         config = config,
         deptDiseaseLabel = deptDiseaseLabel,
@@ -153,8 +157,10 @@ object AiPolishClient {
         allCoursesContext = allCoursesContext,
         recentCoursesContext = recentCoursesContext,
         dischargeRecordContext = dischargeRecordContext,
+        structuredFindingsContext = structuredFindingsContext,
         hasDischargeCourse = hasDischargeCourse,
-        courseTitle = courseTitle
+        courseTitle = courseTitle,
+        careLevel = careLevel
     )
 
     suspend fun polishClinicalBlock(
@@ -176,8 +182,10 @@ object AiPolishClient {
         allCoursesContext: String = "",
         recentCoursesContext: String = "",
         dischargeRecordContext: String = "",
+        structuredFindingsContext: String = "",
         hasDischargeCourse: Boolean = false,
-        courseTitle: String = ""
+        courseTitle: String = "",
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL
     ): Result<String> {
         if (!config.isApiConfigured) {
             return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
@@ -201,8 +209,10 @@ object AiPolishClient {
             allCoursesContext = allCoursesContext,
             recentCoursesContext = recentCoursesContext,
             dischargeRecordContext = dischargeRecordContext,
+            structuredFindingsContext = structuredFindingsContext,
             hasDischargeCourse = hasDischargeCourse,
-            courseTitle = courseTitle
+            courseTitle = courseTitle,
+            careLevel = careLevel
         ).getOrElse { return Result.failure(it) }
 
         return AiHttpTransport.callChatCompletionsWithFallback(
@@ -234,12 +244,29 @@ object AiPolishClient {
         targets: List<AdmissionTargetBlock>
     ): Map<String, String> = AiResultParser.parseAdmissionJsonResult(content, targets)
 
+    fun parseAdmissionJsonResultDetailed(
+        content: String,
+        targets: List<AdmissionTargetBlock>
+    ): ParsedBlockResult = AiResultParser.parseAdmissionJsonResultDetailed(content, targets)
+
     suspend fun parseAdmissionCapture(
         config: AiPolishConfig,
         deptDiseaseLabel: String,
         rawCapture: String,
         targets: List<AdmissionTargetBlock>
-    ): Result<Map<String, String>> {
+    ): Result<Map<String, String>> = parseAdmissionCaptureDetailed(
+        config = config,
+        deptDiseaseLabel = deptDiseaseLabel,
+        rawCapture = rawCapture,
+        targets = targets
+    ).map { it.values }
+
+    suspend fun parseAdmissionCaptureDetailed(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        rawCapture: String,
+        targets: List<AdmissionTargetBlock>
+    ): Result<ParsedBlockResult> {
         if (!config.isApiConfigured) {
             return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
         }
@@ -257,8 +284,70 @@ object AiPolishClient {
             readTimeoutMs = AiHttpTransport.READ_TIMEOUT_MS,
             expectJsonObject = true
         ).mapCatching { content ->
-            val map = parseAdmissionJsonResult(content, targets)
-            if (map.isEmpty()) error("AI 返回格式未能解析出分块内容，请重试或检查拆块提示词")
+            val res = parseAdmissionJsonResultDetailed(content, targets)
+            if (res.values.isEmpty()) error("AI 返回格式未能解析出分块内容，请重试或检查拆块提示词")
+            res
+        }
+    }
+
+    fun buildDailyCourseSplitPrompt(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel,
+        rawCapture: String,
+        firstCourseContext: String,
+        recentCoursesContext: String,
+        existingLabsContext: String,
+        targets: List<CourseTargetBlock>
+    ): Result<AiPromptPayload> = AiPromptBuilder.buildDailyCourseSplitPrompt(
+        config = config,
+        deptDiseaseLabel = deptDiseaseLabel,
+        careLevel = careLevel,
+        rawCapture = rawCapture,
+        firstCourseContext = firstCourseContext,
+        recentCoursesContext = recentCoursesContext,
+        existingLabsContext = existingLabsContext,
+        targets = targets
+    )
+
+    fun parseDailyCourseJsonResult(
+        content: String,
+        targets: List<CourseTargetBlock>
+    ): Map<String, String> = AiResultParser.parseDailyCourseJsonResult(content, targets)
+
+    suspend fun parseDailyCourseCapture(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel,
+        rawCapture: String,
+        firstCourseContext: String,
+        recentCoursesContext: String,
+        existingLabsContext: String,
+        targets: List<CourseTargetBlock>
+    ): Result<Map<String, String>> {
+        if (!config.isApiConfigured) {
+            return Result.failure(IllegalStateException("请先在「AI 配置」中填写接口与 API Key"))
+        }
+        val payload = buildDailyCourseSplitPrompt(
+            config = config,
+            deptDiseaseLabel = deptDiseaseLabel,
+            careLevel = careLevel,
+            rawCapture = rawCapture,
+            firstCourseContext = firstCourseContext,
+            recentCoursesContext = recentCoursesContext,
+            existingLabsContext = existingLabsContext,
+            targets = targets
+        ).getOrElse { return Result.failure(it) }
+
+        return AiHttpTransport.callChatCompletionsWithFallback(
+            config = config,
+            messages = AiHttpTransport.buildChatMessages(payload),
+            maxTokens = payload.maxTokens,
+            readTimeoutMs = AiHttpTransport.READ_TIMEOUT_MS,
+            expectJsonObject = true
+        ).mapCatching { content ->
+            val map = parseDailyCourseJsonResult(content, targets)
+            if (map.isEmpty()) error("AI 返回格式未能解析出日常病程 3 块内容，请重试")
             map
         }
     }

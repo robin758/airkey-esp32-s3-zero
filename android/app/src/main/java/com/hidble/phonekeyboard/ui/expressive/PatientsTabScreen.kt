@@ -57,8 +57,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.ClinicalContextAssembler
 import com.hidble.phonekeyboard.CourseNoteGroup
 import com.hidble.phonekeyboard.PatientBlock
+import com.hidble.phonekeyboard.PatientCareLevel
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
 import com.hidble.phonekeyboard.clinical.DepartmentNode
@@ -112,6 +114,8 @@ fun PatientsTabScreen(
     onCreatePatient: () -> Unit,
     onSelectAndOpenWorkspace: (PatientRecord) -> Unit,
     onOpenPatientDetail: (PatientRecord) -> Unit,
+    onOpenCareLevelSheet: (PatientRecord) -> Unit = {},
+    onQuickAddDailyCourse: (PatientRecord) -> Unit = {},
     onExportSingleMarkdown: (PatientRecord) -> Unit,
     onExportAllMarkdown: () -> Unit,
     onEditPatientMeta: (PatientRecord) -> Unit,
@@ -122,8 +126,19 @@ fun PatientsTabScreen(
     val haptic = LocalHapticFeedback.current
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
     var query by remember { mutableStateOf("") }
+    var showArchivedTab by remember { mutableStateOf(false) }
+    var dueOnlyFilter by remember { mutableStateOf(false) }
     var selectedDeptFilter by remember { mutableStateOf<String?>(null) }
     var selectedDiseaseFilter by remember { mutableStateOf<String?>(null) }
+
+    val activeCount = remember(patients) { patients.count { !it.archived } }
+    val archivedCount = remember(patients) { patients.count { it.archived } }
+    val dueStatusMap = remember(patients) {
+        patients.associate { p -> p.id to ClinicalContextAssembler.computeCourseDueStatus(p) }
+    }
+    val dueActiveCount = remember(patients, dueStatusMap) {
+        patients.count { !it.archived && dueStatusMap[it.id]?.isDue == true }
+    }
 
     LaunchedEffect(departments, selectedDeptFilter, selectedDiseaseFilter) {
         val currentDept = selectedDeptFilter?.let { id -> departments.firstOrNull { it.id == id } }
@@ -162,11 +177,15 @@ fun PatientsTabScreen(
         }
     }
 
-    val filtered = remember(patients, departments, query, selectedDeptFilter, selectedDiseaseFilter) {
+    val filtered = remember(patients, departments, query, showArchivedTab, dueOnlyFilter, dueStatusMap, selectedDeptFilter, selectedDiseaseFilter) {
+        val byArchive = patients.filter { it.archived == showArchivedTab }
+        val byDue = if (!showArchivedTab && dueOnlyFilter) {
+            byArchive.filter { dueStatusMap[it.id]?.isDue == true }
+        } else byArchive
         val byDept = if (selectedDeptFilter == null) {
-            patients
+            byDue
         } else {
-            patients.filter { resolveEffectiveDept(departments, it.departmentId)?.id == selectedDeptFilter }
+            byDue.filter { resolveEffectiveDept(departments, it.departmentId)?.id == selectedDeptFilter }
         }
         val byDis = if (selectedDiseaseFilter == null) {
             byDept
@@ -177,7 +196,7 @@ fun PatientsTabScreen(
             }
         }
         val q = query.trim()
-        if (q.isEmpty()) byDis
+        val matched = if (q.isEmpty()) byDis
         else byDis.filter { p ->
             val (deptName, disName) = resolveDeptAndDisease(departments, p.departmentId, p.diseaseId)
             p.displayTitle.contains(q, ignoreCase = true) ||
@@ -190,6 +209,8 @@ fun PatientsTabScreen(
                     b.title.contains(q, ignoreCase = true) || b.content.contains(q, ignoreCase = true)
                 }
         }
+        if (showArchivedTab) matched.sortedByDescending { it.updatedAtMs }
+        else ClinicalContextAssembler.sortPatientsForWard(matched)
     }
 
     LazyColumn(
@@ -309,6 +330,41 @@ fun PatientsTabScreen(
                                     .clickable { query = "" }
                             )
                         }
+                    }
+                }
+            }
+
+            // 2.5 在院 / 已出院归档分栏 + 今日待补病程速筛
+            item(key = "patients_ward_tabs") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterPillChip(
+                        label = "在院 ($activeCount)",
+                        selected = !showArchivedTab && !dueOnlyFilter
+                    ) {
+                        showArchivedTab = false
+                        dueOnlyFilter = false
+                    }
+                    if (dueActiveCount > 0) {
+                        FilterPillChip(
+                            label = "今日待补病程 ($dueActiveCount)",
+                            selected = !showArchivedTab && dueOnlyFilter
+                        ) {
+                            showArchivedTab = false
+                            dueOnlyFilter = !dueOnlyFilter
+                        }
+                    }
+                    FilterPillChip(
+                        label = "已出院归档 ($archivedCount)",
+                        selected = showArchivedTab
+                    ) {
+                        showArchivedTab = true
+                        dueOnlyFilter = false
                     }
                 }
             }
@@ -453,6 +509,7 @@ fun PatientsTabScreen(
                                         }
                                     }
                                 }
+                                val dueInfo = dueStatusMap[patient.id]
                                 FlowRow(
                                     modifier = Modifier.padding(top = 3.dp),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -465,6 +522,55 @@ fun PatientsTabScreen(
                                             color = cs.onSecondaryContainer,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                                         )
+                                    }
+                                    val careAccent = when {
+                                        patient.archived -> cs.onSurfaceVariant
+                                        patient.careLevel == PatientCareLevel.CRITICAL -> cs.error
+                                        patient.careLevel == PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
+                                        else -> ExpressiveAccents.Teal
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onOpenCareLevelSheet(patient)
+                                        },
+                                        shape = CircleShape,
+                                        color = careAccent.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = if (patient.archived) "已归档" else patient.careLevelBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = careAccent,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    if (!patient.archived && dueInfo != null && dueInfo.badgeText.isNotBlank()) {
+                                        val dueColor = when {
+                                            dueInfo.isUrgent -> cs.error
+                                            dueInfo.isDue -> ExpressiveAccents.cautionText(cs.isLightSurface)
+                                            else -> cs.onSurfaceVariant
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                if (dueInfo.isDue) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onQuickAddDailyCourse(patient)
+                                                } else {
+                                                    onOpenCareLevelSheet(patient)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            color = if (dueInfo.isDue) dueColor.copy(alpha = 0.14f) else cs.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = dueInfo.badgeText,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = if (dueInfo.isDue) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = dueColor,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "${patient.blocks.size}块 · ${patient.totalChars}字 · ${timeFmt.format(Date(patient.updatedAtMs))}",
@@ -1236,7 +1342,15 @@ fun PatientMetaSheet(
     departments: List<DepartmentNode>,
     suggestedCode: String,
     suggestedBed: String,
-    onConfirm: (code: String, bedNumber: String, note: String, departmentId: String, diseaseId: String) -> Unit,
+    onConfirm: (
+        code: String,
+        bedNumber: String,
+        note: String,
+        departmentId: String,
+        diseaseId: String,
+        careLevel: PatientCareLevel,
+        archived: Boolean
+    ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1247,6 +1361,8 @@ fun PatientMetaSheet(
         mutableStateOf(editingPatient?.code ?: suggestedCode)
     }
     var note by remember(editingPatient?.id) { mutableStateOf(editingPatient?.note.orEmpty()) }
+    var careLevel by remember(editingPatient?.id) { mutableStateOf(editingPatient?.careLevel ?: PatientCareLevel.NORMAL) }
+    var archived by remember(editingPatient?.id) { mutableStateOf(editingPatient?.archived ?: false) }
 
     val defaultDept = departments.firstOrNull { it.id == editingPatient?.departmentId } ?: departments.firstOrNull()
     var selectedDeptId by remember(editingPatient?.id, defaultDept?.id) {
@@ -1364,6 +1480,59 @@ fun PatientMetaSheet(
                     }
                 }
 
+                // 3. 病情分级与病程周期
+                Text("3. 病情分级与日常病程周期（住院途中可随时调整）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    PatientCareLevel.entries.forEach { lvl ->
+                        val active = careLevel == lvl
+                        val dayText = if (lvl.defaultIntervalDays <= 1) "每日" else "每${lvl.defaultIntervalDays}天"
+                        Surface(
+                            onClick = { careLevel = lvl },
+                            shape = CircleShape,
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                        ) {
+                            Text(
+                                text = "${lvl.label} · $dayText",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (editingPatient != null) {
+                    Surface(
+                        onClick = { archived = !archived },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (archived) cs.secondaryContainer else cs.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (archived) "已出院归档（点击恢复在院）" else "在院管理中（出院后可点此归档）",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (archived) "恢复在院" else "出院归档",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -1382,7 +1551,7 @@ fun PatientMetaSheet(
                         val finalDisId = selectedDiseaseId.ifBlank {
                             (currentDept?.diseases?.firstOrNull { it.isGeneral } ?: currentDept?.diseases?.firstOrNull())?.id.orEmpty()
                         }
-                        onConfirm(code.trim(), bedNumber.trim(), note.trim(), finalDeptId, finalDisId)
+                        onConfirm(code.trim(), bedNumber.trim(), note.trim(), finalDeptId, finalDisId, careLevel, archived)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1402,11 +1571,25 @@ fun QuickPatientSwitcherSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    var search by remember { mutableStateOf("") }
+    var includeArchived by remember { mutableStateOf(false) }
+    val archivedCount = remember(patients) { patients.count { it.archived } }
+    val visiblePatients = remember(patients, search, includeArchived) {
+        val base = if (includeArchived) patients else patients.filter { !it.archived }
+        val q = search.trim()
+        val matched = if (q.isEmpty()) base else base.filter { p ->
+            p.displayTitle.contains(q, ignoreCase = true) ||
+                p.bedNumber.contains(q, ignoreCase = true) ||
+                p.code.contains(q, ignoreCase = true) ||
+                p.note.contains(q, ignoreCase = true)
+        }
+        ClinicalContextAssembler.sortPatientsForWard(matched)
+    }
 
     OrionModalSheet(onDismiss = onDismiss, scrollable = false) {
             OrionSheetHeader(
                 title = "切换当前患者",
-                subtitle = "每位患者独立保存各病历分块，点击右侧图标可编辑床号、科室与疾病谱",
+                subtitle = "按床号自然排序 · 点击右侧图标可编辑床号、病情分级与模板",
                 icon = AirkeyIcons.FolderShared,
                 accent = cs.primary
             )
@@ -1416,23 +1599,70 @@ fun QuickPatientSwitcherSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(AirkeyIcons.Search, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (search.isEmpty()) {
+                                    Text("搜床号 / 代号 / 备注…", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant.copy(alpha = 0.6f))
+                                }
+                                BasicTextField(
+                                    value = search,
+                                    onValueChange = { search = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(color = cs.onSurface),
+                                    cursorBrush = SolidColor(cs.primary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                    if (archivedCount > 0) {
+                        Surface(
+                            onClick = { includeArchived = !includeArchived },
+                            shape = CircleShape,
+                            color = if (includeArchived) cs.primaryContainer else cs.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = if (includeArchived) "含归档($archivedCount)" else "含归档",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (includeArchived) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 380.dp)
                         .clip(RoundedCornerShape(24.dp)),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(patients, key = { it.id }) { p ->
+                    items(visiblePatients, key = { it.id }) { p ->
                         val active = p.id == activePatientId
                         val (deptName, disName) = resolveDeptAndDisease(departments, p.departmentId, p.diseaseId)
+                        val dueInfo = remember(p) { ClinicalContextAssembler.computeCourseDueStatus(p) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(if (active) cs.primaryContainer else cs.surfaceContainerHigh)
                                 .clickable { onSelect(p) }
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
@@ -1442,24 +1672,34 @@ fun QuickPatientSwitcherSheet(
                                         style = MaterialTheme.typography.titleMedium,
                                         color = if (active) cs.onPrimaryContainer else cs.onSurface
                                     )
-                                    Spacer(Modifier.width(7.dp))
+                                    Spacer(Modifier.width(6.dp))
                                     Surface(
                                         shape = CircleShape,
                                         color = if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest
                                     ) {
                                         Text(
-                                            text = "$deptName · $disName",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = if (p.archived) "已归档" else p.careLevelBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    if (dueInfo.isDue && !p.archived) {
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = dueInfo.badgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (dueInfo.isUrgent) cs.error else ExpressiveAccents.cautionText(cs.isLightSurface)
                                         )
                                     }
                                 }
                                 val notePart = if (p.note.isNotBlank()) "${p.note} · " else ""
                                 Text(
-                                    text = "$notePart${p.blocks.size} 块 · ${p.totalChars} 字",
+                                    text = "$deptName · $disName · $notePart${p.blocks.size}块",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
+                                    color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Icon(

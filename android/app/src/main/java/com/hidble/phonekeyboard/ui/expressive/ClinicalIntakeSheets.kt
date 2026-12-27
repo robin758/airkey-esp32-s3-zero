@@ -1,0 +1,475 @@
+package com.hidble.phonekeyboard.ui.expressive
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.ClinicalContextAssembler
+import com.hidble.phonekeyboard.ClinicalIntakeTarget
+import com.hidble.phonekeyboard.PatientCareLevel
+import com.hidble.phonekeyboard.PatientRecord
+import com.hidble.phonekeyboard.ReceivedClipboardItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * 临床采集快捷拉取抽屉（服务入院统一采集框 / 辅助检查块 / 日常病程 / 出院诊疗经过）：
+ * 1. 一键调起系统相机拍纸质化验单，或从相册选图 → 直进手机 AI 识图并回填回原处；
+ * 2. 直接勾选电脑收件箱里的 HIS 截图 → 发给手机 AI 识图并回填回原处；
+ * 3. 单击电脑收件箱里的文字条目（如独立窗口复制的超声、内镜或检验报告）→ 免 AI 一键追加。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ClinicalInboxQuickPickSheet(
+    target: ClinicalIntakeTarget,
+    inboxItems: List<ReceivedClipboardItem>,
+    onTakePhoto: () -> Unit,
+    onPickGallery: () -> Unit,
+    onLaunchVisionForInboxImages: (List<ReceivedClipboardItem>) -> Unit,
+    onAppendRawText: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
+
+    val imageItems = remember(inboxItems) { inboxItems.filter { it.isImage }.take(12) }
+    val textItems = remember(inboxItems) { inboxItems.filter { !it.isImage && it.text.isNotBlank() }.take(10) }
+    var selectedImageIds by remember(target) { mutableStateOf<Set<Long>>(emptySet()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OrionSheetHeader(
+                title = "导入化验 / 超声 / 影像资料",
+                subtitle = "目标：${target.label.ifBlank { "当前病历" }} · 支持拍纸质单、选相册或直接拉电脑收件箱",
+                icon = AirkeyIcons.Image,
+                accent = ExpressiveAccents.Ocean
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. 纸质报告拍照 / 相册选图（零权限）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTakePhoto()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(AirkeyIcons.Image, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("拍纸质报告识图", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPickGallery()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(AirkeyIcons.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("相册选图识图", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+
+                // 2. 电脑收件箱截图（可多选 → AI 识图）
+                Text(
+                    text = if (imageItems.isNotEmpty()) {
+                        "电脑收件箱截图（点选 1–6 张去 AI 识图）"
+                    } else {
+                        "电脑收件箱截图（暂无，在电脑按 Win+Shift+S 截图会自动传到此处）"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = cs.primary
+                )
+
+                if (imageItems.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        imageItems.forEach { img ->
+                            val picked = img.id in selectedImageIds
+                            Box(
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .then(
+                                        if (picked) Modifier.border(2.5.dp, cs.primary, RoundedCornerShape(16.dp))
+                                        else Modifier.border(1.dp, cs.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    )
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedImageIds = if (picked) {
+                                            selectedImageIds - img.id
+                                        } else if (selectedImageIds.size < 6) {
+                                            selectedImageIds + img.id
+                                        } else selectedImageIds
+                                    }
+                            ) {
+                                InboxImageThumbnail(
+                                    item = img,
+                                    maxEdgePx = 320,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(5.dp)
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (picked) cs.primary else cs.surface.copy(alpha = 0.8f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (picked) AirkeyIcons.Check else AirkeyIcons.Add,
+                                        contentDescription = null,
+                                        tint = if (picked) cs.onPrimary else cs.onSurface,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = cs.surface.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(topEnd = 10.dp),
+                                    modifier = Modifier.align(Alignment.BottomStart)
+                                ) {
+                                    Text(
+                                        text = timeFmt.format(Date(img.timestampMs)).takeLast(5),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurface,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val chosenList = imageItems.filter { it.id in selectedImageIds }
+                    OrionActionButton(
+                        text = if (chosenList.isEmpty()) {
+                            "勾选上方截图，一键发给手机 AI 识图"
+                        } else {
+                            "识图提取已选 ${chosenList.size} 张截图 → 追加到目标"
+                        },
+                        icon = AirkeyIcons.AutoAwesome,
+                        enabled = chosenList.isNotEmpty(),
+                        onClick = { onLaunchVisionForInboxImages(chosenList) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // 3. 电脑收件箱文字（直接复制的超声 / 内镜 / 化验结果，单击免 AI 追加）
+                if (textItems.isNotEmpty()) {
+                    Text(
+                        text = "电脑收件箱文字（点击直接追加，适合超声/内镜复制文本）",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = cs.primary
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        textItems.forEach { txtItem ->
+                            Surface(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onAppendRawText(txtItem.text)
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                color = cs.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = timeFmt.format(Date(txtItem.timestampMs)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.primary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "${txtItem.text.length} 字 · 点此追加",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = ExpressiveAccents.Teal
+                                        )
+                                    }
+                                    Text(
+                                        text = txtItem.text.trim(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 患者「病情分级 · 病程周期 · 出院归档」一键速调抽屉：
+ * 随时在住院途中升降级（普通每3天 / 病重每2天 / 病危每日 / 自定义 1–7 天），或一键出院归档。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+fun PatientCareLevelQuickSheet(
+    patient: PatientRecord,
+    onSave: (careLevel: PatientCareLevel, customIntervalDays: Int, archived: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    var selectedLevel by remember(patient.id) { mutableStateOf(patient.careLevel) }
+    var customInterval by remember(patient.id) { mutableIntStateOf(patient.courseIntervalDays) }
+    var archived by remember(patient.id) { mutableStateOf(patient.archived) }
+    val dueInfo = remember(patient) { ClinicalContextAssembler.computeCourseDueStatus(patient) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            OrionSheetHeader(
+                title = "病情分级与病程周期",
+                subtitle = "${patient.displayTitle} · ${if (dueInfo.badgeText.isNotBlank()) dueInfo.badgeText else "按规范自动提醒补写日常病程"}",
+                icon = AirkeyIcons.Schedule,
+                accent = when (selectedLevel) {
+                    PatientCareLevel.CRITICAL -> cs.error
+                    PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
+                    PatientCareLevel.NORMAL -> ExpressiveAccents.Teal
+                }
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "1. 选择当前病情级别（同时联动日常病程 AI 写作详略档位）",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = cs.primary
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PatientCareLevel.entries.forEach { level ->
+                        val active = selectedLevel == level
+                        val accent = when (level) {
+                            PatientCareLevel.CRITICAL -> cs.error
+                            PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
+                            PatientCareLevel.NORMAL -> ExpressiveAccents.Teal
+                        }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selectedLevel = level
+                                customInterval = 0
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (active) accent.copy(alpha = 0.14f) else cs.surfaceContainerHigh,
+                            border = BorderStroke(
+                                width = if (active) 1.5.dp else 1.dp,
+                                color = if (active) accent else cs.outlineVariant.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${level.label}（默认${if (level.defaultIntervalDays <= 1) "每日" else "每 ${level.defaultIntervalDays} 天"}1次病程）",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (active) accent else cs.onSurface
+                                    )
+                                    Text(
+                                        text = level.aiHint,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                                if (active) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(AirkeyIcons.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "2. 自定义病程提醒天数（可选，默认跟随上方病情级别）",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = cs.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    val options = listOf(0 to "跟随级别(${selectedLevel.defaultIntervalDays}天)") +
+                        (1..7).map { d -> d to if (d == 1) "每日" else "每${d}天" }
+                    options.forEach { (days, label) ->
+                        val active = customInterval == days
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                customInterval = days
+                            },
+                            shape = CircleShape,
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
+                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // 3. 在院 / 已出院归档切换
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        archived = !archived
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (archived) cs.secondaryContainer.copy(alpha = 0.7f) else cs.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = if (archived) "当前状态：已出院归档（停止日常病程提醒）" else "当前状态：在院管理中",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = if (archived) "点击可恢复为在院状态，历史病历均完整保留" else "出院后点此归档，不再占日常在院待办视线",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(shape = CircleShape, color = cs.primaryContainer) {
+                            Text(
+                                text = if (archived) "恢复在院" else "出院归档",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(2.dp))
+                OrionActionButton(
+                    text = "保存设置",
+                    icon = AirkeyIcons.Save,
+                    onClick = { onSave(selectedLevel, customInterval, archived) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}

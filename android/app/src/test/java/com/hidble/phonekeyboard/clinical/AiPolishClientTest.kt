@@ -408,4 +408,132 @@ class AiPolishClientTest {
     fun validateApiKeyHeaderRejectsNonAsciiCharacters() {
         AiHttpTransport.validateApiKeyHeader("sk-test\u3000key")
     }
+
+    @Test
+    fun legacyV5ToV6PromptMigrationCoversAllUpdatedV6Prompts() {
+        assertEquals(6, AiPolishStore.LEGACY_V5_TO_V6_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_ADMISSION_SPLIT_PROMPT,
+            AiPolishStore.LEGACY_V5_TO_V6_PROMPTS["admission_split_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
+            AiPolishStore.LEGACY_V5_TO_V6_PROMPTS["course_analysis_plan_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT,
+            AiPolishStore.LEGACY_V5_TO_V6_PROMPTS["discharge_course_prompt"]?.second
+        )
+    }
+
+    @Test
+    fun parseJsonBlockMapDetailedRepairsGlitchesPreservesEmptyKeysAndSupportsHeadingFallback() {
+        val glitchyJson = """
+            ```json
+            {
+              "chief_complaint": "反复胸痛2小时",
+              "hpi": "患者2小时前胸痛
+伴大汗。",
+              "past_history": "",
+            }
+            ```
+        """.trimIndent()
+        val pairs = listOf(
+            SectionKeys.CHIEF_COMPLAINT to "主诉",
+            SectionKeys.HPI to "现病史",
+            SectionKeys.PAST_HISTORY to "既往史"
+        )
+        val detailed = AiResultParser.parseJsonBlockMapDetailed(glitchyJson, pairs)
+        assertEquals("反复胸痛2小时", detailed.values[SectionKeys.CHIEF_COMPLAINT])
+        assertTrue(detailed.values[SectionKeys.HPI].orEmpty().contains("伴大汗"))
+        assertTrue(
+            "Explicit empty string must be tracked for HIS positive-only overwrite clear",
+            SectionKeys.PAST_HISTORY in detailed.explicitEmptyKeys
+        )
+
+        val headingOnlyReply = """
+            【主诉】
+            活动后气促3天。
+            【现病史】
+            患者3天前劳累后气促，夜间高枕卧位。
+        """.trimIndent()
+        val fallback = AiResultParser.parseJsonBlockMap(headingOnlyReply, pairs)
+        assertEquals("活动后气促3天。", fallback[SectionKeys.CHIEF_COMPLAINT])
+        assertTrue(fallback[SectionKeys.HPI].orEmpty().contains("夜间高枕卧位"))
+    }
+
+    @Test
+    fun buildDailyCourseSplitPromptRespectsCareLevelAndRecentCourses() {
+        val payload = AiPolishClient.buildDailyCourseSplitPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            careLevel = com.hidble.phonekeyboard.PatientCareLevel.SERIOUS,
+            rawCapture = "今天胸闷好转，昨夜尿量1800，BP 122/74，BNP降到420，呋塞米改口服。",
+            firstCourseContext = "【首次病程 · 病例特点】老年男性，急性心衰入院。",
+            recentCoursesContext = "【2026-04-02 · 首次主治查房】- 诊疗计划：予静脉利尿。",
+            existingLabsContext = "04-03 心超：LVEF 38%",
+            targets = listOf(
+                CourseTargetBlock(SectionKeys.ROUND_SUBJ, "症状与体征", ""),
+                CourseTargetBlock(SectionKeys.ROUND_LABS, "辅助检查", ""),
+                CourseTargetBlock(SectionKeys.ROUND_PLAN, "病情分析与诊疗计划", "")
+            )
+        ).getOrThrow()
+
+        assertTrue(payload.expectJsonObject)
+        assertTrue("Serious care level hint must be injected", payload.userPrompt.contains("病重（每2天）"))
+        assertTrue("Recent courses must be passed for continuity", payload.userPrompt.contains("首次主治查房"))
+        assertTrue("Existing labs context should be included", payload.userPrompt.contains("LVEF 38%"))
+        assertTrue("All 3 daily block keys must be requested", payload.userPrompt.contains("\"round_subj\"") && payload.userPrompt.contains("\"round_labs\"") && payload.userPrompt.contains("\"round_plan\""))
+    }
+
+    @Test
+    fun buildDischargeCoursePromptIncludesStructuredFindingsAndBloodVsNonBloodRules() {
+        val payload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "出院 · 诊疗经过",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.DISCHARGE,
+            sectionKey = SectionKeys.DISCHARGE_COURSE,
+            allCoursesContext = "【2026-04-01 · 首次病程】抗心衰治疗。",
+            structuredFindingsContext = "【入院初次辅助检查】04-01 BNP 3200 pg/ml\n【住院期间历次病程已录辅助检查】04-05 心脏超声：LVEF 40%；04-07 BNP 480 pg/ml"
+        ).getOrThrow()
+
+        assertTrue("Structured findings must be passed to discharge course", payload.userPrompt.contains("心脏超声：LVEF 40%"))
+        assertTrue("Discharge prompt should compare admission vs pre-discharge labs", payload.userPrompt.contains("入院初次结果 vs 出院前最近一次复查结果"))
+        assertTrue("Discharge prompt must require including all non-blood exams", payload.userPrompt.contains("非血相关检查"))
+        assertTrue("Discharge course maxTokens should be expanded", (payload.maxTokens ?: 0) >= 1600)
+    }
+
+    @Test
+    fun buildClinicalBlockPromptDispatchesSectionMicroRuleAndKeepsCaseSummaryDraft() {
+        val ccPayload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "主诉",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "胸痛两小时",
+            stage = RecordStage.ADMISSION,
+            sectionKey = SectionKeys.CHIEF_COMPLAINT
+        ).getOrThrow()
+        assertTrue("Chief complaint micro-rule should be injected", ccPayload.userPrompt.contains("【本模块专属规则】"))
+        assertFalse("Chief complaint polish should not carry unrelated PE boilerplate rule", ccPayload.userPrompt.contains("危重禁写步入病房"))
+
+        val caseSummaryPayload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "病例特点",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "重点突出房颤病史",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.CASE_SUMMARY,
+            admissionContext = "【主诉】心悸3天。"
+        ).getOrThrow()
+        assertTrue("Non-empty draft in case summary must still route to first course and include draft", caseSummaryPayload.userPrompt.contains("重点突出房颤病史"))
+        assertTrue(caseSummaryPayload.userPrompt.contains("患者入院精简资料"))
+    }
 }

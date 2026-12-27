@@ -64,11 +64,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.BlockSendStatus
 import com.hidble.phonekeyboard.BoardLinkSnapshot
+import com.hidble.phonekeyboard.ClinicalContextAssembler
 import com.hidble.phonekeyboard.CourseNoteGroup
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.PatientBlock
+import com.hidble.phonekeyboard.PatientCareLevel
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
 import androidx.lifecycle.Lifecycle
@@ -121,10 +124,15 @@ fun BlockWorkspaceScreen(
     onSelectStage: (RecordStage?) -> Unit,
     onUpdateAdmissionCapture: (patientId: String, raw: String) -> Unit,
     onPasteAdmissionCapture: () -> Unit,
+    onOpenAdmissionInboxOrVision: () -> Unit = {},
+    onQuickProceedToFirstCourse: () -> Unit = {},
     onTriggerAdmissionAiParse: () -> Unit,
     onTriggerAdmissionExternalAi: () -> Unit = {},
     onTriggerFirstCourseAiGenerate: (CourseNoteGroup) -> Unit,
     onTriggerGroupExternalAi: (CourseNoteGroup) -> Unit = {},
+    onTriggerDailyCourseAiSplit: (CourseNoteGroup, String) -> Unit = { _, _ -> },
+    onTriggerDailyCourseExternalAi: (CourseNoteGroup, String) -> Unit = { _, _ -> },
+    onOpenCourseLabsIntake: (CourseNoteGroup) -> Unit = {},
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
@@ -132,6 +140,7 @@ fun BlockWorkspaceScreen(
     onToggleCourseExpand: (String) -> Unit,
     onToggleCourseSortOrder: () -> Unit,
     onAddDatedRecord: (RecordStage) -> Unit,
+    onQuickAddTodayDailyCourse: () -> Unit = {},
     onEditCourseMeta: (CourseNoteGroup) -> Unit,
     onAddBlockToCourse: (CourseNoteGroup) -> Unit,
     onSendCourseGroup: (CourseNoteGroup) -> Unit,
@@ -141,6 +150,7 @@ fun BlockWorkspaceScreen(
     onCreateFirstPatient: () -> Unit,
     onOpenPatientSwitcher: () -> Unit,
     onEditCurrentPatient: () -> Unit,
+    onOpenCareLevelSheet: () -> Unit = {},
     onOpenTemplatePicker: () -> Unit,
     onCreateBlankBlockQuick: () -> Unit,
     onExpandBlock: (PatientBlock) -> Unit,
@@ -346,10 +356,13 @@ fun BlockWorkspaceScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
+                                val dueStatus = remember(patient) { ClinicalContextAssembler.computeCourseDueStatus(patient) }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(top = 2.dp)
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .horizontalScroll(rememberScrollState())
                                 ) {
                                     Surface(shape = CircleShape, color = cs.secondaryContainer) {
                                         Text(
@@ -361,12 +374,54 @@ fun BlockWorkspaceScreen(
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
                                         )
                                     }
-                                    Text(
-                                        text = "${patient.blocks.size}块 · 共${patientCount}位",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
+                                    val careAccent = when {
+                                        patient.archived -> cs.onSurfaceVariant
+                                        patient.careLevel == PatientCareLevel.CRITICAL -> cs.error
+                                        patient.careLevel == PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
+                                        else -> ExpressiveAccents.Teal
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onOpenCareLevelSheet()
+                                        },
+                                        shape = CircleShape,
+                                        color = careAccent.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = if (patient.archived) "已归档" else patient.careLevelBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = careAccent,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    if (dueStatus.isDue && !patient.archived) {
+                                        val dueColor = if (dueStatus.isUrgent) cs.error else ExpressiveAccents.cautionText(cs.isLightSurface)
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onQuickAddTodayDailyCourse()
+                                            },
+                                            shape = CircleShape,
+                                            color = dueColor.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = dueStatus.badgeText,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = dueColor,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "${patient.blocks.size}块 · 共${patientCount}位",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -462,13 +517,15 @@ fun BlockWorkspaceScreen(
                 }
             }
 
-            // 4.5 入院栏目顶部：可折叠「入院病史统一语音采集框」（床边一口气语音采集 → AI 自动拆解并按模板填入下方各独立分块）
+            // 4.5 入院栏目顶部：可折叠「入院病史统一语音采集框」（床边一口气语音采集 + 化验单识图 → AI 拆解）
             if (selectedStage == RecordStage.ADMISSION) {
+                val hasFilledAdm = visibleBlocks.any { it.content.isNotBlank() }
+                val hasFirstCourse = remember(patient.blocks) { PatientNotesStore.findFirstCourseGroup(patient) != null }
                 item(key = "admission_unified_capture") {
                     AdmissionUnifiedCaptureCard(
                         patientId = patient.id,
                         captureText = patient.admissionRawCapture,
-                        hasFilledAdmissionBlocks = visibleBlocks.any { it.content.isNotBlank() },
+                        hasFilledAdmissionBlocks = hasFilledAdm,
                         aiConfigured = aiConfigured,
                         externalAiRelayTag = externalAiRelayTag,
                         parsing = aiBatchBusyTag == "admission",
@@ -477,6 +534,7 @@ fun BlockWorkspaceScreen(
                         canUndo = canUndoBatchTag == "admission",
                         onCaptureChange = onUpdateAdmissionCapture,
                         onPaste = onPasteAdmissionCapture,
+                        onOpenInboxOrVision = onOpenAdmissionInboxOrVision,
                         onClear = { onUpdateAdmissionCapture(patient.id, "") },
                         onTriggerParse = onTriggerAdmissionAiParse,
                         onTriggerExternalRelay = onTriggerAdmissionExternalAi,
@@ -487,6 +545,53 @@ fun BlockWorkspaceScreen(
                         onRegisterDraftFlusher = onRegisterDraftFlusher,
                         onUnregisterDraftFlusher = onUnregisterDraftFlusher
                     )
+                }
+                if (hasFilledAdm) {
+                    item(key = "admission_next_first_course") {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onQuickProceedToFirstCourse()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            color = ExpressiveAccents.Teal.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.28f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = ExpressiveAccents.Teal,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(9.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (hasFirstCourse) "下一步：前往「首次病程记录」核对与生成" else "下一步：一键新建「首次病程」并 AI 生成",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = ExpressiveAccents.Teal
+                                    )
+                                    Text(
+                                        text = if (hasFirstCourse) "自动展开首次病程，核对病例特点、诊断依据与鉴别诊断" else "自动对齐入院初步诊断，一步完成首程核心块生成",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = AirkeyIcons.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = ExpressiveAccents.Teal,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -584,11 +689,39 @@ fun BlockWorkspaceScreen(
                                 color = cs.surfaceContainerHigh
                             ) {
                                 Text(
-                                    text = if (courseSortAscending) "日期正序 ↑" else "日期倒序 ↓",
+                                    text = if (courseSortAscending) "正序 ↑" else "倒序 ↓",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = cs.onSurface,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                                 )
+                            }
+                            if (selectedStage == RecordStage.COURSE) {
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onQuickAddTodayDailyCourse()
+                                    },
+                                    shape = CircleShape,
+                                    color = ExpressiveAccents.Teal.copy(alpha = 0.16f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = AirkeyIcons.Add,
+                                            contentDescription = "今日日常病程",
+                                            tint = ExpressiveAccents.Teal,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(2.dp))
+                                        Text(
+                                            text = "今日日常",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = ExpressiveAccents.Teal
+                                        )
+                                    }
+                                }
                             }
                             Surface(
                                 onClick = {
@@ -623,6 +756,8 @@ fun BlockWorkspaceScreen(
                         val accent = blockPaletteAccents[groupIdx % blockPaletteAccents.size]
                         CourseNoteGroupCard(
                             group = group,
+                            patientCareLevel = patient.careLevel,
+                            careLevelBadge = patient.careLevelBadgeText,
                             expanded = expandedCourseGroupId == group.groupId,
                             accent = accent,
                             sendingBusy = outputProgress.active,
@@ -634,6 +769,9 @@ fun BlockWorkspaceScreen(
                             canUndoThis = canUndoBatchTag == group.groupId,
                             onTriggerFirstCourseAi = { onTriggerFirstCourseAiGenerate(group) },
                             onTriggerExternalRelay = { onTriggerGroupExternalAi(group) },
+                            onTriggerDailySplitAi = { rawText -> onTriggerDailyCourseAiSplit(group, rawText) },
+                            onTriggerDailySplitExternal = { rawText -> onTriggerDailyCourseExternalAi(group, rawText) },
+                            onOpenCourseLabsIntake = { onOpenCourseLabsIntake(group) },
                             onCancelBatchAi = onCancelBatchAi,
                             onUndoBatchAi = onUndoBatchAi,
                             onDismissBatchAiError = onDismissBatchAiError,
@@ -829,6 +967,7 @@ private fun AdmissionUnifiedCaptureCard(
     canUndo: Boolean,
     onCaptureChange: (patientId: String, raw: String) -> Unit,
     onPaste: () -> Unit,
+    onOpenInboxOrVision: () -> Unit = {},
     onClear: () -> Unit,
     onTriggerParse: () -> Unit,
     onTriggerExternalRelay: () -> Unit = {},
@@ -973,7 +1112,7 @@ private fun AdmissionUnifiedCaptureCard(
                         onValueChange = { localCapture = it },
                         enabled = !parsing,
                         placeholder = {
-                            Text("床边一次性语音录入主诉、现病史、既往/个人/婚育/家族史、体格检查与辅助检查；AI 拆块时会自动把阳性特异性发现放在最前面，后面按标准模板去冲突补全…")
+                            Text("对照纸质笔记与化验单一次性语音口述主诉、现病史、阳性既往/个人/家族史、查体与辅检；AI 会自动纠语音错字并拆填下方各块（常规阴性块留空免改 HIS）…")
                         },
                         minLines = 4,
                         maxLines = 8,
@@ -1105,6 +1244,10 @@ private fun AdmissionUnifiedCaptureCard(
                             flushCaptureNow()
                             onPaste()
                         })
+                        BlockTinyAction(AirkeyIcons.Image, "识图/收件箱", enabled = !parsing, onClick = {
+                            flushCaptureNow()
+                            onOpenInboxOrVision()
+                        })
                         if (localCapture.isNotEmpty() && !parsing) {
                             BlockTinyAction(AirkeyIcons.Clear, "清空", enabled = true, onClick = {
                                 if (localCapture.length >= 10) {
@@ -1162,7 +1305,7 @@ private fun AdmissionUnifiedCaptureCard(
                     }
 
                     Text(
-                        text = "提示：既往/个人/婚育/家族史及体格检查会自动「阳性特异性前置 + 常规模板去冲突补全」，填完可点进任意块微调。",
+                        text = "提示：HIS 增量阳性模式——既往/个人/婚育/家族史及查体仅提炼阳性与异常项，无阳性自动留空免改 HIS；点「识图/收件箱」可拍纸质化验单或拉电脑截图并入采集。",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant
                     )
@@ -1199,6 +1342,8 @@ private fun AdmissionUnifiedCaptureCard(
 @Composable
 private fun CourseNoteGroupCard(
     group: CourseNoteGroup,
+    patientCareLevel: PatientCareLevel = PatientCareLevel.NORMAL,
+    careLevelBadge: String = "普通·3天",
     expanded: Boolean,
     accent: Color,
     sendingBusy: Boolean,
@@ -1210,6 +1355,9 @@ private fun CourseNoteGroupCard(
     canUndoThis: Boolean,
     onTriggerFirstCourseAi: () -> Unit,
     onTriggerExternalRelay: () -> Unit = {},
+    onTriggerDailySplitAi: (String) -> Unit = {},
+    onTriggerDailySplitExternal: (String) -> Unit = {},
+    onOpenCourseLabsIntake: () -> Unit = {},
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
@@ -1347,6 +1495,12 @@ private fun CourseNoteGroupCard(
                     group.title.contains("首次病程") ||
                         group.blocks.any { it.sectionKey == SectionKeys.CASE_SUMMARY || it.sectionKey == SectionKeys.DX_BASIS }
                     )
+                val isDailyCourse = group.stage == RecordStage.COURSE && !isFirstCourse && (
+                    group.title.contains("日常") ||
+                        (group.blocks.any { it.sectionKey == SectionKeys.ROUND_SUBJ } &&
+                            group.blocks.any { it.sectionKey == SectionKeys.ROUND_PLAN } &&
+                            group.blocks.none { it.sectionKey == SectionKeys.ROUND_ANALYSIS })
+                    )
                 val isDischargeAssess = group.stage == RecordStage.ASSESSMENT && (
                     group.blocks.any { it.sectionKey == SectionKeys.DISCHARGE_ASSESS } ||
                         group.title.contains("出院")
@@ -1395,6 +1549,137 @@ private fun CourseNoteGroupCard(
                         .padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
+                    if (isDailyCourse) {
+                        var dailyVoiceDraft by remember(group.groupId) { mutableStateOf("") }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = ExpressiveAccents.Teal.copy(alpha = 0.09f),
+                            border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.24f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "日常病程一句话口述 · AI 拆填 3 块",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = ExpressiveAccents.Teal,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = when (patientCareLevel) {
+                                            PatientCareLevel.CRITICAL -> cs.error.copy(alpha = 0.14f)
+                                            PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange.copy(alpha = 0.16f)
+                                            PatientCareLevel.NORMAL -> ExpressiveAccents.Teal.copy(alpha = 0.16f)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = careLevelBadge,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = when (patientCareLevel) {
+                                                PatientCareLevel.CRITICAL -> cs.error
+                                                PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
+                                                PatientCareLevel.NORMAL -> ExpressiveAccents.Teal
+                                            },
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = dailyVoiceDraft,
+                                    onValueChange = { dailyVoiceDraft = it },
+                                    enabled = !aiGeneratingThis,
+                                    placeholder = {
+                                        Text("例：今天胸闷好转能平卧，昨夜尿量1800，BP 126/74 HR 68齐，双肺啰音消，复查BNP 420钾4.1，呋塞米改口服20mg qd…")
+                                    },
+                                    minLines = 2,
+                                    maxLines = 5,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    BlockTinyAction(AirkeyIcons.Image, "补辅助检查", enabled = !aiGeneratingThis) {
+                                        onOpenCourseLabsIntake()
+                                    }
+                                    Spacer(Modifier.weight(1f))
+                                    if (aiGeneratingThis) {
+                                        Surface(
+                                            onClick = { onCancelBatchAi() },
+                                            shape = CircleShape,
+                                            color = cs.errorContainer
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(13.dp),
+                                                    strokeWidth = 1.8.dp,
+                                                    color = cs.onErrorContainer
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
+                                            }
+                                        }
+                                    } else {
+                                        OrionCompactAiSplitButton(
+                                            primaryLabel = "AI 拆填3块",
+                                            aiConfigured = aiConfigured,
+                                            externalAiRelayTag = externalAiRelayTag,
+                                            enabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || !aiConfigured),
+                                            pickerEnabled = !otherAiBusy && dailyVoiceDraft.isNotBlank(),
+                                            containerColor = ExpressiveAccents.Teal,
+                                            contentColor = Color.White,
+                                            unconfiguredLabel = "配 AI",
+                                            onPrimaryClick = {
+                                                if (!aiConfigured) onOpenAiSettings() else onTriggerDailySplitAi(dailyVoiceDraft)
+                                            },
+                                            onOpenPicker = { onTriggerDailySplitExternal(dailyVoiceDraft) }
+                                        )
+                                    }
+                                }
+                                if (aiErrorText != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
+                                        Text(
+                                            text = "关闭",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = cs.primary,
+                                            modifier = Modifier.clickable { onDismissBatchAiError() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else if (canUndoThis) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "已拆填入下方 3 块，请核对后逐块发电脑",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ExpressiveAccents.safeText(cs.isLightSurface),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = "整批撤销",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = cs.primary,
+                                            modifier = Modifier.clip(CircleShape).clickable { onUndoBatchAi() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (groupAiBannerInfo != null) {
                         val (bannerTitle, bannerSub) = groupAiBannerInfo
                         Surface(
@@ -1643,15 +1928,61 @@ private fun PatientBlockCard(
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
                     ) {
                         Text(
                             text = if (block.content.isBlank()) "待录入" else "${block.content.length} 字",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant
                         )
+                        when (block.sendStatus) {
+                            BlockSendStatus.SENT_UP_TO_DATE -> {
+                                val fg = ExpressiveAccents.safeText(cs.isLightSurface)
+                                Surface(shape = CircleShape, color = ExpressiveAccents.Safe.copy(alpha = 0.16f)) {
+                                    Text(
+                                        text = "已发 ✓",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = fg,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            BlockSendStatus.MODIFIED_AFTER_SEND -> {
+                                val fg = ExpressiveAccents.cautionText(cs.isLightSurface)
+                                Surface(shape = CircleShape, color = ExpressiveAccents.Caution.copy(alpha = 0.18f)) {
+                                    Text(
+                                        text = "改后未重发",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = fg,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            BlockSendStatus.EMPTY_POSITIVE_OPTIONAL -> {
+                                Surface(shape = CircleShape, color = ExpressiveAccents.Teal.copy(alpha = 0.12f)) {
+                                    Text(
+                                        text = "无阳性 · 免改 HIS",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ExpressiveAccents.Teal,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            BlockSendStatus.UNSENT -> {
+                                Surface(shape = CircleShape, color = cs.surfaceContainerHigh) {
+                                    Text(
+                                        text = "未发",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            BlockSendStatus.EMPTY -> Unit
+                        }
                         if (showStageTag) {
-                            val stageBadgeText = if (block.stage == RecordStage.COURSE && block.courseDate.isNotBlank()) {
+                            val stageBadgeText = if (block.stage.isDatedMultiRecord && block.courseDate.isNotBlank()) {
                                 val md = block.courseDate.trim().let { d ->
                                     if (d.length >= 10 && d[4] == '-') d.substring(5, 10) else d.take(5)
                                 }

@@ -69,18 +69,26 @@ import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** 手机 AI 接力识图内置快捷提示词预设 */
+/** 手机 AI 接力识图内置快捷提示词预设（覆盖检验、超声/内镜/心电/影像、处方用药与通用 OCR） */
 private enum class VisionPromptPreset(
     val label: String,
     val prompt: String
 ) {
+    CLINICAL_LAB(
+        label = "化验报告 (标↑/↓)",
+        prompt = "请阅读图片中的化验检验报告，按病历书写规范「检查日期 + 项目名称 + 关键异常数值及单位（标明↑/↓）+ 重要阴性参考」提炼为可直接录入病历的精炼纯文本；模糊或看不清的数值请标注「【模糊待核】」，严禁编造或猜数。仅输出纯文本结果，不要开场白或 Markdown 符号。"
+    ),
+    CLINICAL_IMAGING(
+        label = "心电/超声/内镜/影像",
+        prompt = "请阅读图片中的心电图、超声（心超/血管/腹部）、内镜或CT/MRI/造影检查报告，按「检查日期 + 检查项目 + 核心阳性/关键测量值（如LVEF、心腔大小、狭窄程度、病变部位大小）+ 报告提示/结论」整理为可直接录入病历的精炼纯文本；看不清处标「【模糊待核】」，严禁编造。仅输出纯文本结果，不要开场白或 Markdown 符号。"
+    ),
+    CLINICAL_MEDS(
+        label = "药盒/处方/用药清单",
+        prompt = "请识别图片中的药盒、处方或外院出院带药清单，逐药按「通用名 + 规格 + 每次剂量 + 用药频次/途径」整理为清晰的病历用药清单纯文本；看不清剂量或规格请标注「【待核对】」，严禁猜数。仅输出纯文本结果，不要开场白或 Markdown 符号。"
+    ),
     OCR(
         label = "精准转文字 (OCR)",
         prompt = "请精准提取并转录图片中的全部文字、数值、单位与表格内容，保持清晰分段与原有逻辑，不要编造或遗漏任何内容。请仅直接输出最终纯文本结果，不要添加开场白、结束语或 Markdown 格式符号。"
-    ),
-    CLINICAL_LAB(
-        label = "提取化验 / 检查结果",
-        prompt = "请阅读图片中的检验或检查报告，按病历书写标准格式「检查日期 + 项目名称 + 关键异常数值及单位（标明↑/↓）+ 重要阴性/核心结论」提炼为可直接录入病历的精炼纯文本；看不清或模糊的数值请标注「【模糊待核】」，严禁编造或猜数。请仅直接输出纯文本结果，不要添加开场白或 Markdown 符号。"
     ),
     CUSTOM(
         label = "自定义提示词",
@@ -333,6 +341,8 @@ fun InboxImageDetailSheet(
 @Composable
 fun VisionAiRelaySheet(
     initialImages: List<ReceivedClipboardItem>,
+    defaultClinicalPreset: Boolean = false,
+    targetLabel: String = "",
     onDispatch: (selectedImages: List<ReceivedClipboardItem>, app: ExternalAiApp, prompt: String, copyOnly: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -342,10 +352,11 @@ fun VisionAiRelaySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val installedMap = remember(context) { ExternalAiRelayHelper.installedStates(context) }
 
+    val initialPreset = if (defaultClinicalPreset) VisionPromptPreset.CLINICAL_LAB else VisionPromptPreset.OCR
     var selectedImages by remember(initialImages) { mutableStateOf(initialImages) }
-    var activePreset by remember { mutableStateOf(VisionPromptPreset.OCR) }
+    var activePreset by remember(defaultClinicalPreset) { mutableStateOf(initialPreset) }
     var customPromptSaved by remember { mutableStateOf(PcClipboardStore.getVisionAiCustomPrompt(context)) }
-    var promptText by remember { mutableStateOf(VisionPromptPreset.OCR.prompt) }
+    var promptText by remember(defaultClinicalPreset) { mutableStateOf(initialPreset.prompt) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -362,7 +373,11 @@ fun VisionAiRelaySheet(
         ) {
             OrionSheetHeader(
                 title = if (selectedImages.size <= 1) "手机 AI 接力识图" else "多图 AI 接力识图（${selectedImages.size} 张）",
-                subtitle = "附带图片并复制提示词唤起手机 AI，复制结果切回 Airkey 即可自动回填或直发电脑",
+                subtitle = if (targetLabel.isNotBlank()) {
+                    "识别回程将一键追加到「$targetLabel」· 复制 AI 回复切回即可"
+                } else {
+                    "附带图片并复制提示词唤起手机 AI，复制结果切回 Airkey 即可自动回填或直发电脑"
+                },
                 icon = AirkeyIcons.AutoAwesome,
                 accent = ExpressiveAccents.Indigo
             )

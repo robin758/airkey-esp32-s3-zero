@@ -467,8 +467,11 @@ fun PendingExternalAiRelayBanner(
 @Composable
 fun ExternalAiRelayReturnSheet(
     preview: ExternalAiReturnPreview,
+    minimalMode: Boolean = true,
+    activePatientTitle: String? = null,
     onRefreshClipboard: () -> Unit,
     onConfirmApply: (editedPlainText: String, overwriteExistingOverride: Boolean?) -> Unit,
+    onApplyVisionClinical: ((destinationKind: String, text: String) -> Unit)? = null,
     onSendVisionTextToPc: ((editedPlainText: String) -> Unit)? = null,
     onSaveVisionTextAsBlock: ((editedPlainText: String) -> Unit)? = null,
     onDismissKeepWaiting: () -> Unit,
@@ -485,6 +488,7 @@ fun ExternalAiRelayReturnSheet(
     val initialOverwrite = when (val t = preview.relay.target) {
         is ExternalAiRelayTarget.AdmissionSplit -> t.overwriteExisting
         is ExternalAiRelayTarget.FirstCourseGenerate -> t.overwriteExisting
+        is ExternalAiRelayTarget.DailyCourseSplit -> t.overwriteExisting
         else -> true
     }
     var overwriteExisting by remember(preview.relay.id, preview.replyFingerprint) {
@@ -712,10 +716,13 @@ fun ExternalAiRelayReturnSheet(
                         }
                     }
                     OrionActionButton(
-                        text = when {
-                            preview.relay.expectJsonBlocks -> "填入 ${preview.parsedBlockMap.size} 块"
-                            preview.relay.target is ExternalAiRelayTarget.VisionExtract -> "填入输入框"
-                            else -> "一键回填"
+                        text = when (val t = preview.relay.target) {
+                            is ExternalAiRelayTarget.VisionExtract -> when {
+                                !minimalMode && t.preferredTargetLabel.isNotBlank() -> "追加到「${t.preferredTargetLabel.take(7)}」"
+                                !minimalMode && !activePatientTitle.isNullOrBlank() -> "追加到入院采集框"
+                                else -> "填入输入框"
+                            }
+                            else -> if (preview.relay.expectJsonBlocks) "填入 ${preview.parsedBlockMap.size} 块" else "一键回填"
                         },
                         icon = AirkeyIcons.ContentPasteGo,
                         enabled = canApply,
@@ -730,6 +737,30 @@ fun ExternalAiRelayReturnSheet(
                 }
 
                 if (preview.relay.target is ExternalAiRelayTarget.VisionExtract && canApply) {
+                    val vTarget = preview.relay.target
+                    if (!minimalMode && onApplyVisionClinical != null && !activePatientTitle.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (vTarget.preferredTargetKind != "admission_capture") {
+                                OrionActionButton(
+                                    text = "追加到采集框",
+                                    icon = AirkeyIcons.AutoAwesome,
+                                    tonal = true,
+                                    onClick = { onApplyVisionClinical("admission_capture", editedPlain) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            OrionActionButton(
+                                text = "追加到辅助检查",
+                                icon = AirkeyIcons.Description,
+                                tonal = true,
+                                onClick = { onApplyVisionClinical("admission_labs", editedPlain) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

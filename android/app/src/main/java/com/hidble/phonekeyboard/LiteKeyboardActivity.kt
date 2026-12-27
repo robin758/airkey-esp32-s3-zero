@@ -548,6 +548,23 @@ class LiteKeyboardActivity : ComponentActivity() {
                                                 }
                                             }
                                         },
+                                        onOpenAdmissionInboxOrVision = {
+                                            activePatient?.let { p ->
+                                                vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
+                                                    patientId = p.id,
+                                                    targetKind = "admission_capture",
+                                                    label = "入院统一语音采集"
+                                                )
+                                            }
+                                        },
+                                        onQuickProceedToFirstCourse = {
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
+                                                quickProceedToFirstCourse(latestPatient, activeDept.name, activeDisease)
+                                            }
+                                        },
                                         onTriggerAdmissionAiParse = {
                                             val latestPatient = activePatient?.let { cur ->
                                                 PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
@@ -602,6 +619,40 @@ class LiteKeyboardActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
+                                        onTriggerDailyCourseAiSplit = { grp, rawText ->
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
+                                                vm.requestDailyCourseAiSplit(
+                                                    context = this@LiteKeyboardActivity,
+                                                    patient = latestPatient,
+                                                    deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
+                                                    group = grp,
+                                                    rawCapture = rawText
+                                                )
+                                            }
+                                        },
+                                        onTriggerDailyCourseExternalAi = { grp, rawText ->
+                                            val latestPatient = activePatient?.let { cur ->
+                                                PatientNotesStore.state.value.patients.firstOrNull { it.id == cur.id } ?: cur
+                                            }
+                                            if (latestPatient != null && activeDept != null && activeDisease != null) {
+                                                vm.requestDailyCourseAiSplit(
+                                                    context = this@LiteKeyboardActivity,
+                                                    patient = latestPatient,
+                                                    deptDiseaseLabel = "${activeDept.name} · ${activeDisease.name}",
+                                                    group = grp,
+                                                    rawCapture = rawText,
+                                                    forceExternalPicker = true
+                                                )
+                                            }
+                                        },
+                                        onOpenCourseLabsIntake = { grp ->
+                                            activePatient?.let { p ->
+                                                openCourseLabsIntakePicker(p.id, grp)
+                                            }
+                                        },
                                         onCancelBatchAi = { vm.cancelBatchAi() },
                                         onUndoBatchAi = { vm.undoBatchAi(this@LiteKeyboardActivity) },
                                         onDismissBatchAiError = { vm.dismissBatchAiError() },
@@ -613,6 +664,13 @@ class LiteKeyboardActivity : ComponentActivity() {
                                             vm.courseSortAscending = !vm.courseSortAscending
                                         },
                                         onAddDatedRecord = { st -> vm.addDatedRecordStage = st },
+                                        onQuickAddTodayDailyCourse = {
+                                            activePatient?.let { p ->
+                                                if (activeDisease != null) {
+                                                    quickCreateTodayDailyCourse(p, activeDisease)
+                                                }
+                                            }
+                                        },
                                         onEditCourseMeta = { grp ->
                                             activePatient?.let { p -> vm.editingCourseGroup = p.id to grp }
                                         },
@@ -627,7 +685,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                                 )
                                             }
                                         },
-                                        onSendCourseGroup = { grp -> sendCourseGroupToPc(grp) },
+                                        onSendCourseGroup = { grp -> activePatient?.let { p -> sendCourseGroupToPc(p.id, grp) } },
                                         onDeleteCourseGroup = { grp ->
                                             activePatient?.let { p -> requestDeleteCourseGroup(p.id, grp) }
                                         },
@@ -639,6 +697,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onOpenPatientSwitcher = { vm.showPatientSwitcher = true },
                                         onEditCurrentPatient = {
                                             activePatient?.let { vm.patientMetaSheetMode = PatientMetaMode.Edit(it) }
+                                        },
+                                        onOpenCareLevelSheet = {
+                                            activePatient?.let { vm.careLevelQuickSheetPatientId = it.id }
                                         },
                                         onOpenTemplatePicker = {
                                             activePatient?.let { p ->
@@ -674,7 +735,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onPasteToBlock = { block ->
                                             activePatient?.let { p -> pasteClipboardIntoBlock(p.id, block) }
                                         },
-                                        onSendSingleBlock = { block -> sendBlockToPc(block) },
+                                        onSendSingleBlock = { block -> activePatient?.let { p -> sendBlockToPc(p.id, block) } },
                                         onMoveBlock = { block, delta, visibleIds ->
                                             activePatient?.let { p ->
                                                 PatientNotesStore.moveBlock(
@@ -720,6 +781,13 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         switchToTab(LiteTabs.INPUT)
                                     },
                                     onOpenPatientDetail = { patient -> vm.inspectingPatientId = patient.id },
+                                    onOpenCareLevelSheet = { patient -> vm.careLevelQuickSheetPatientId = patient.id },
+                                    onQuickAddDailyCourse = { patient ->
+                                        PatientNotesStore.selectPatient(this@LiteKeyboardActivity, patient.id)
+                                        val dis = ClinicalTemplateStore.findDisease(patient.departmentId, patient.diseaseId)
+                                        quickCreateTodayDailyCourse(patient, dis)
+                                        switchToTab(LiteTabs.INPUT)
+                                    },
                                     onExportSingleMarkdown = { patient ->
                                         launchExportMarkdown(
                                             fileName = PatientNotesStore.suggestedMarkdownFileName(patient),
@@ -954,8 +1022,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     vm.expandedBlockTarget = inspectingPatient.id to block.id
                                 },
                                 onCopyBlock = { block -> copyPlainText(block.content, block.title) },
-                                onSendBlock = { block -> sendBlockToPc(block) },
-                                onSendCourseGroup = { grp -> sendCourseGroupToPc(grp) },
+                                onSendBlock = { block -> sendBlockToPc(inspectingPatient.id, block) },
+                                onSendCourseGroup = { grp -> sendCourseGroupToPc(inspectingPatient.id, grp) },
                                 onSendAllBlocks = { sendBatchBlocksOfPatient(inspectingPatient, null) },
                                 onTogglePause = { vm.outputController.togglePauseOutput() },
                                 onEmergencyStop = { vm.outputController.stopOutput("已急停，所有按键已松开") }
@@ -996,6 +1064,22 @@ class LiteKeyboardActivity : ComponentActivity() {
                             val ctxPresence = remember(editorContextKey) {
                                 PatientNotesStore.computeBlockEditorContextPresence(expPatient, expBlock)
                             }
+                            val siblingBlocks = remember(expPatient.blocks, expBlock.id, expBlock.stage, expBlock.courseGroupId) {
+                                if (expBlock.stage.isDatedMultiRecord && expBlock.courseGroupId.isNotBlank()) {
+                                    expPatient.blocks.filter {
+                                        it.stage == expBlock.stage && it.courseGroupId == expBlock.courseGroupId
+                                    }
+                                } else {
+                                    expPatient.blocks.filter { it.stage == expBlock.stage }
+                                }
+                            }
+                            val curSiblingIdx = siblingBlocks.indexOfFirst { it.id == expBlock.id }
+                            val prevSibling = siblingBlocks.getOrNull(curSiblingIdx - 1)
+                            val nextSibling = siblingBlocks.getOrNull(curSiblingIdx + 1)
+                            val posLabel = if (curSiblingIdx >= 0 && siblingBlocks.size > 1) {
+                                "${curSiblingIdx + 1} / ${siblingBlocks.size}"
+                            } else null
+
                             ExpandedBlockEditorScreen(
                                 patientId = expPatient.id,
                                 patientTitle = expPatient.displayTitle,
@@ -1006,12 +1090,41 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 hasFirstCourseContext = ctxPresence.hasFirstCourse,
                                 hasSameGroupContext = ctxPresence.hasSameGroup,
                                 hasAllCoursesContext = ctxPresence.hasAllCourses,
+                                hasRecentCoursesContext = ctxPresence.hasRecentCourses,
                                 hasDischargeRecordContext = ctxPresence.hasDischargeRecord,
                                 hasDischargeCourseContext = ctxPresence.hasDischargeCourse,
                                 quickImportLabel = ctxPresence.quickImportLabel,
                                 quickImportText = ctxPresence.quickImportText,
                                 onQuickImportMissing = {
                                     showToast("尚未在入院或首次病程中录入对应内容，请先完善后再导入", false)
+                                },
+                                prevBlockTitle = prevSibling?.title,
+                                nextBlockTitle = nextSibling?.title,
+                                blockPositionLabel = posLabel,
+                                onNavigatePrev = prevSibling?.let { target ->
+                                    {
+                                        PatientNotesStore.flushAsync(this@LiteKeyboardActivity)
+                                        vm.dismissAiPolishError()
+                                        vm.preAiBackup = null
+                                        vm.expandedBlockTarget = expPatient.id to target.id
+                                    }
+                                },
+                                onNavigateNext = nextSibling?.let { target ->
+                                    {
+                                        PatientNotesStore.flushAsync(this@LiteKeyboardActivity)
+                                        vm.dismissAiPolishError()
+                                        vm.preAiBackup = null
+                                        vm.expandedBlockTarget = expPatient.id to target.id
+                                    }
+                                },
+                                onOpenInboxOrVision = {
+                                    vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
+                                        patientId = expPatient.id,
+                                        targetKind = "block",
+                                        blockId = expBlock.id,
+                                        courseGroupId = expBlock.courseGroupId,
+                                        label = expBlock.title
+                                    )
                                 },
                                 isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
@@ -1071,8 +1184,10 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         allCoursesContext = aiPayload.allCoursesContext,
                                         recentCoursesContext = aiPayload.recentCoursesContext,
                                         dischargeRecordContext = aiPayload.dischargeRecordContext,
+                                        structuredFindingsContext = aiPayload.structuredFindingsContext,
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
-                                        courseTitle = latestBlock.courseTitle
+                                        courseTitle = latestBlock.courseTitle,
+                                        careLevel = aiPayload.careLevel
                                     )
                                 },
                                 onAiExternalRelay = { draftText, qcItems ->
@@ -1105,8 +1220,10 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         allCoursesContext = aiPayload.allCoursesContext,
                                         recentCoursesContext = aiPayload.recentCoursesContext,
                                         dischargeRecordContext = aiPayload.dischargeRecordContext,
+                                        structuredFindingsContext = aiPayload.structuredFindingsContext,
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
                                         courseTitle = latestBlock.courseTitle,
+                                        careLevel = aiPayload.careLevel,
                                         forceExternalPicker = true
                                     )
                                 },
@@ -1117,7 +1234,12 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 onReadClipboard = { readSystemClipboardText(toastIfEmpty = true) },
                                 onCopyBlock = { txt -> copyPlainText(txt, expBlock.title) },
                                 onSendThisBlock = { txt ->
-                                    startOutputWithText(txt, taskTitle = "发送「${expBlock.title}」")
+                                    startOutputWithText(
+                                        rawText = txt,
+                                        taskTitle = "发送「${expBlock.title}」",
+                                        sentTrackPatientId = expPatient.id,
+                                        sentTrackBlockIds = listOf(expBlock.id)
+                                    )
                                 },
                                 onSendQuickKey = { key, label -> sendQuickControlKey(key, label) },
                                 onSendQuickMod = { combo, label -> sendQuickModCombo(combo, label) },
@@ -1126,7 +1248,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 onTogglePause = { vm.outputController.togglePauseOutput() },
                                 onEmergencyStop = { vm.outputController.stopOutput("已急停，所有按键已松开") },
                                 onClose = {
-                                    PatientNotesStore.flushSync(this@LiteKeyboardActivity)
+                                    PatientNotesStore.flushAsync(this@LiteKeyboardActivity)
                                     vm.cancelAiPolish()
                                     vm.dismissAiPolishError()
                                     vm.preAiBackup = null
@@ -1391,17 +1513,17 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 lastAutoAppliedOs = "WIN"
                             }
                         },
-                        onSwitchToGbkAndSend = { rawText, taskTitle ->
+                        onSwitchToGbkAndSend = { rawText, taskTitle, trackPid, trackBids ->
                             vm.pendingHookFallbackSend = null
                             vm.hookFallbackConfirmedThisSession = false
                             PcClipboardStore.setWinPreferredUnicodeMode(this@LiteKeyboardActivity, TypingEngine.MODE_GBK)
                             applyUnicodeMode(TypingEngine.MODE_GBK)
-                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true)
+                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true, sentTrackPatientId = trackPid, sentTrackBlockIds = trackBids)
                         },
-                        onConfirmHookFallbackSend = { rawText, taskTitle ->
+                        onConfirmHookFallbackSend = { rawText, taskTitle, trackPid, trackBids ->
                             vm.pendingHookFallbackSend = null
                             vm.hookFallbackConfirmedThisSession = true
-                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true)
+                            startOutputWithText(rawText, taskTitle, bypassHookGuard = true, sentTrackPatientId = trackPid, sentTrackBlockIds = trackBids)
                         },
                         onChangeSpeed = { applySpeed(it) },
                         onToggleAutoSwitchEncoding = { applyAutoSwitchEncodingEnabled(it) },
@@ -1419,6 +1541,19 @@ class LiteKeyboardActivity : ComponentActivity() {
                             vm.onManualQuickTextChange(TextFieldValue(txt, TextRange(txt.length)))
                             switchToTab(LiteTabs.INPUT)
                             startOutputWithText(txt, "发送识图提取结果")
+                        },
+                        inboxItems = clipboardItems,
+                        onTakePhotoForClinicalIntake = { intakeTarget ->
+                            safCoordinator.launchTakePhotoForVision { capturedImgs ->
+                                vm.pendingVisionIntakeTarget = intakeTarget
+                                vm.pendingVisionAiRelayImages = capturedImgs
+                            }
+                        },
+                        onPickGalleryForClinicalIntake = { intakeTarget ->
+                            safCoordinator.launchPickGalleryImagesForVision { pickedImgs ->
+                                vm.pendingVisionIntakeTarget = intakeTarget
+                                vm.pendingVisionAiRelayImages = pickedImgs
+                            }
                         },
                         onSavePhrases = { savePhrases(it) },
                         onReadClipboardText = { readSystemClipboardText(toastIfEmpty = false) },
@@ -1878,7 +2013,9 @@ class LiteKeyboardActivity : ComponentActivity() {
     private fun startOutputWithText(
         rawText: String,
         taskTitle: String = "正在输入到电脑",
-        bypassHookGuard: Boolean = false
+        bypassHookGuard: Boolean = false,
+        sentTrackPatientId: String? = null,
+        sentTrackBlockIds: List<String> = emptyList()
     ) {
         // 防乱码守护：当无双向剪贴板助手在线且底层仍停在兜底「钩子翻译」时，
         // 首次发送前先拦一道确认，防止在未运行钩子脚本的电脑（尤其医院裸机 Windows）上打出乱码。
@@ -1896,7 +2033,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                 vm.pendingHookFallbackSend = PendingHookFallbackSend(
                     rawText = rawText,
                     taskTitle = taskTitle,
-                    detectedOs = currentEffectiveDetectedOs()
+                    detectedOs = currentEffectiveDetectedOs(),
+                    sentTrackPatientId = sentTrackPatientId,
+                    sentTrackBlockIds = sentTrackBlockIds
                 )
                 return
             }
@@ -1913,25 +2052,120 @@ class LiteKeyboardActivity : ComponentActivity() {
             singleLineSafeEnabled = singleLineSafeEnabled,
             fallbackDeviceName = rememberedDevice?.name,
             onNotConnected = { openConnectionActivity() },
-            onToast = vm::emitToast
+            onToast = vm::emitToast,
+            onCompleted = if (!sentTrackPatientId.isNullOrBlank() && sentTrackBlockIds.isNotEmpty()) {
+                { success ->
+                    if (success) {
+                        PatientNotesStore.markBlocksSent(this, sentTrackPatientId, sentTrackBlockIds)
+                    }
+                }
+            } else null
         )
     }
 
-    private fun sendBlockToPc(block: PatientBlock) {
+    private fun quickCreateTodayDailyCourse(
+        patient: PatientRecord,
+        disease: com.hidble.phonekeyboard.clinical.DiseaseNode
+    ) {
+        val dailyPreset = ClinicalTemplateCatalog.COURSE_TYPE_PRESETS.firstOrNull { it.templateKind == "daily" }
+            ?: ClinicalTemplateCatalog.COURSE_TYPE_PRESETS.first()
+        val templates = ClinicalTemplateCatalog.blocksForCoursePreset(disease, dailyPreset)
+        val (newGroupId, created) = PatientNotesStore.addCourseNote(
+            context = this,
+            patientId = patient.id,
+            courseDate = PatientNotesStore.currentCourseDateTimeString(),
+            courseTitle = dailyPreset.title,
+            templates = templates
+        )
+        vm.selectedWorkspaceStage = RecordStage.COURSE
+        vm.expandedCourseGroupId = newGroupId
+        showToast("已新建今日「日常病程记录」（${created.size} 块 · ${patient.careLevelBadgeText}），可直接口述拆填或逐块编辑", false)
+    }
+
+    private fun quickProceedToFirstCourse(
+        patient: PatientRecord,
+        deptName: String,
+        disease: com.hidble.phonekeyboard.clinical.DiseaseNode
+    ) {
+        val existingFirst = PatientNotesStore.findFirstCourseGroup(patient)
+        if (existingFirst != null) {
+            vm.selectedWorkspaceStage = RecordStage.COURSE
+            vm.expandedCourseGroupId = existingFirst.groupId
+            showToast("已切至「${existingFirst.title}」，可核对或点顶部 AI 生成", false)
+            return
+        }
+        val firstPreset = ClinicalTemplateCatalog.COURSE_TYPE_PRESETS.first()
+        val templates = ClinicalTemplateCatalog.blocksForCoursePreset(disease, firstPreset)
+        val (newGroupId, _) = PatientNotesStore.addCourseNote(
+            context = this,
+            patientId = patient.id,
+            courseDate = PatientNotesStore.currentCourseDateTimeString(),
+            courseTitle = firstPreset.title,
+            templates = templates
+        )
+        vm.selectedWorkspaceStage = RecordStage.COURSE
+        vm.expandedCourseGroupId = newGroupId
+        val refreshedPatient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patient.id } ?: return
+        val newGroup = PatientNotesStore.extractCourseGroups(refreshedPatient, ascending = true)
+            .firstOrNull { it.groupId == newGroupId } ?: return
+        vm.requestFirstCourseAiGenerate(
+            context = this,
+            patient = refreshedPatient,
+            deptDiseaseLabel = "$deptName · ${disease.name}",
+            group = newGroup
+        )
+    }
+
+    private fun openCourseLabsIntakePicker(patientId: String, group: CourseNoteGroup) {
+        val existingLabs = group.blocks.firstOrNull {
+            it.sectionKey == SectionKeys.ROUND_LABS || it.title.contains("辅助检查")
+        }
+        val targetBlock = existingLabs ?: PatientNotesStore.addBlock(
+            context = this,
+            patientId = patientId,
+            title = "辅助检查",
+            stage = group.stage,
+            docCategoryTitle = group.title,
+            sectionKey = SectionKeys.ROUND_LABS,
+            courseGroupId = group.groupId,
+            courseDate = group.dateText,
+            courseTitle = group.title
+        )
+        vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
+            patientId = patientId,
+            targetKind = "course_labs",
+            blockId = targetBlock.id,
+            courseGroupId = group.groupId,
+            label = "${group.title} · ${targetBlock.title}"
+        )
+    }
+
+    private fun sendBlockToPc(patientId: String, block: PatientBlock) {
         if (block.content.isBlank()) {
             showToast("「${block.title}」正文为空", false)
             return
         }
-        startOutputWithText(block.content, taskTitle = "发送「${block.title}」")
+        startOutputWithText(
+            rawText = block.content,
+            taskTitle = "发送「${block.title}」",
+            sentTrackPatientId = patientId,
+            sentTrackBlockIds = listOf(block.id)
+        )
     }
 
-    private fun sendCourseGroupToPc(group: CourseNoteGroup) {
+    private fun sendCourseGroupToPc(patientId: String, group: CourseNoteGroup) {
         val combined = PatientNotesStore.formatCourseGroupForTyping(group)
         if (combined.isBlank()) {
             showToast("「${group.title}」暂无可发送的正文内容", false)
             return
         }
-        startOutputWithText(combined, taskTitle = "发送「${group.title}」")
+        val sentIds = group.blocks.filter { it.content.isNotBlank() }.map { it.id }
+        startOutputWithText(
+            rawText = combined,
+            taskTitle = "发送「${group.title}」",
+            sentTrackPatientId = patientId,
+            sentTrackBlockIds = sentIds
+        )
     }
 
     private fun sendBatchBlocksOfPatient(patient: PatientRecord, stageFilter: RecordStage?) {
@@ -1946,7 +2180,15 @@ class LiteKeyboardActivity : ComponentActivity() {
         } else {
             "发送「${patient.displayTitle}」全部文书"
         }
-        startOutputWithText(combined, taskTitle = taskLabel)
+        val sentIds = patient.blocks
+            .filter { it.content.isNotBlank() && (stageFilter == null || it.stage == stageFilter) }
+            .map { it.id }
+        startOutputWithText(
+            rawText = combined,
+            taskTitle = taskLabel,
+            sentTrackPatientId = patient.id,
+            sentTrackBlockIds = sentIds
+        )
     }
 
     private fun copyOfflineScriptSource(option: OfflineScriptOption) {

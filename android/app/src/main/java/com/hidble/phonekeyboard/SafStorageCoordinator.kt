@@ -23,6 +23,72 @@ internal class SafStorageCoordinator(
     private val vmProvider: () -> LiteWorkspaceViewModel,
     private val onToast: (String, Boolean) -> Unit
 ) {
+    private var pendingCameraTempFile: File? = null
+    private var pendingCameraResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
+    private var pendingGalleryResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
+
+    private val takePictureLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        val tmpFile = pendingCameraTempFile
+        val callback = pendingCameraResultCallback
+        pendingCameraTempFile = null
+        pendingCameraResultCallback = null
+        if (!success || tmpFile == null || !tmpFile.exists()) {
+            tmpFile?.let { runCatching { it.delete() } }
+            return@registerForActivityResult
+        }
+        activity.lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                try {
+                    val uri = Uri.fromFile(tmpFile)
+                    val encoded = ClipboardImageHelper.encodeUriToJpeg(activity, uri) ?: return@withContext null
+                    PcClipboardStore.addLocalImportedImage(
+                        context = activity,
+                        jpegBytes = encoded.first,
+                        width = encoded.second,
+                        height = encoded.third,
+                        sourceTag = "拍照报告"
+                    )
+                } finally {
+                    runCatching { tmpFile.delete() }
+                }
+            }
+            if (imported != null) {
+                callback?.invoke(listOf(imported))
+            } else {
+                onToast("读取拍照图片失败，请重试", false)
+            }
+        }
+    }
+
+    private val pickGalleryImagesLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        val callback = pendingGalleryResultCallback
+        pendingGalleryResultCallback = null
+        if (uris.isNullOrEmpty()) return@registerForActivityResult
+        activity.lifecycleScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                uris.take(6).mapNotNull { uri ->
+                    val encoded = ClipboardImageHelper.encodeUriToJpeg(activity, uri) ?: return@mapNotNull null
+                    PcClipboardStore.addLocalImportedImage(
+                        context = activity,
+                        jpegBytes = encoded.first,
+                        width = encoded.second,
+                        height = encoded.third,
+                        sourceTag = "相册报告"
+                    )
+                }
+            }
+            if (imported.isNotEmpty()) {
+                callback?.invoke(imported)
+            } else {
+                onToast("读取所选图片失败，请重试", false)
+            }
+        }
+    }
+
     private val exportTemplatesLauncher = activity.registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -149,6 +215,36 @@ internal class SafStorageCoordinator(
             importTemplatesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         } catch (e: Exception) {
             onToast("无法调起系统文件选择器：${e.message}", true)
+        }
+    }
+
+    /** 调起系统相机拍摄纸质化验/报告单（通过系统相机 Intent + FileProvider，零 CAMERA 权限） */
+    fun launchTakePhotoForVision(onCaptured: (List<ReceivedClipboardItem>) -> Unit) {
+        val target = ClipboardImageHelper.createTempCameraCaptureTarget(activity)
+        if (target == null) {
+            onToast("无法创建临时拍照文件，请检查存储空间", true)
+            return
+        }
+        pendingCameraTempFile = target.first
+        pendingCameraResultCallback = onCaptured
+        try {
+            takePictureLauncher.launch(target.second)
+        } catch (e: Exception) {
+            pendingCameraTempFile = null
+            pendingCameraResultCallback = null
+            runCatching { target.first.delete() }
+            onToast("无法调起系统相机：${e.message}", true)
+        }
+    }
+
+    /** 调起系统相册多选化验/检查报告照片（最多 6 张，零存储权限） */
+    fun launchPickGalleryImagesForVision(onPicked: (List<ReceivedClipboardItem>) -> Unit) {
+        pendingGalleryResultCallback = onPicked
+        try {
+            pickGalleryImagesLauncher.launch("image/*")
+        } catch (e: Exception) {
+            pendingGalleryResultCallback = null
+            onToast("无法打开系统相册：${e.message}", true)
         }
     }
 

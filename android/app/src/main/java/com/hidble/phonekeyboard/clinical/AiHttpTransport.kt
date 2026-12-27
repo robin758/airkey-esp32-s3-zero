@@ -239,15 +239,15 @@ internal object AiHttpTransport {
             readTimeoutMs = readTimeoutMs,
             includeThinkingParams = includeThinking,
             includeResponseFormat = expectJsonObject,
+            includeTemperature = true,
             expectJsonObject = expectJsonObject
         )
         if (firstAttempt.isSuccess) return firstAttempt
 
         currentCoroutineContext().ensureActive()
         val err = firstAttempt.exceptionOrNull()
-        val shouldRetryClean = (includeThinking || expectJsonObject) &&
-            err is HttpStatusException &&
-            err.httpCode == 400
+        val shouldRetryClean = err is HttpStatusException &&
+            (err.httpCode == 400 || err.httpCode == 422)
         if (shouldRetryClean) {
             return executeChatRequest(
                 config = config,
@@ -256,6 +256,7 @@ internal object AiHttpTransport {
                 readTimeoutMs = readTimeoutMs,
                 includeThinkingParams = false,
                 includeResponseFormat = false,
+                includeTemperature = false,
                 expectJsonObject = expectJsonObject
             )
         }
@@ -271,6 +272,7 @@ internal object AiHttpTransport {
         readTimeoutMs: Int,
         includeThinkingParams: Boolean,
         includeResponseFormat: Boolean,
+        includeTemperature: Boolean,
         expectJsonObject: Boolean
     ): Result<String> {
         return try {
@@ -288,7 +290,7 @@ internal object AiHttpTransport {
                     put("model", config.model.trim())
                     put("messages", messages)
                     put("stream", false)
-                    if (!isReasonerModel && !thinkingActive) {
+                    if (includeTemperature && !isReasonerModel && !thinkingActive) {
                         put("temperature", config.temperature.toDouble())
                     }
                     if (maxTokens != null && !isReasonerModel && !thinkingActive) {
@@ -351,7 +353,11 @@ internal object AiHttpTransport {
                 val finishReason = firstChoice?.optNullableString("finish_reason").orEmpty()
                 val messageObj = firstChoice?.optJSONObject("message")
                 val text = messageObj?.optNullableString("content").orEmpty().trim()
+                val reasoningText = messageObj?.optNullableString("reasoning_content").orEmpty().trim()
                 if (text.isEmpty()) {
+                    if (reasoningText.isNotEmpty()) {
+                        throw IllegalStateException("AI 思考过程消耗完输出上限未产出正文，请降低思考强度或改用非思考模型")
+                    }
                     throw IllegalStateException("AI 返回正文为空，请重试或更换模型")
                 }
                 if (AiResultParser.stripThinkingTags(text).isEmpty()) {

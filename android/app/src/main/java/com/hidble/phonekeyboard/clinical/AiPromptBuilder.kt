@@ -84,6 +84,50 @@ internal object AiPromptBuilder {
             clean.startsWith("沟通时间：___年___月___日")
     }
 
+    /** 单块润色专属微规则派发（替代大杂烩提示词，杜绝跨块规则串台） */
+    internal fun blockMicroRuleFor(
+        sectionKey: String,
+        stage: RecordStage,
+        blockTitle: String,
+        courseTitle: String = ""
+    ): String? = when {
+        sectionKey == SectionKeys.CHIEF_COMPLAINT || blockTitle == "主诉" ->
+            "主诉≤20字（主要症状/体征+持续时长，加重者注加重时间，须能推导第一初步诊断）。"
+        sectionKey == SectionKeys.HPI || blockTitle == "现病史" ->
+            "现病史按时间序写全起病诱因、症状特征演变、具鉴别意义阴性及院前诊治（仅简述影响诊疗的关键院前结论与药名剂量频次疗效，严禁把入院后结果倒写成院前），末尾参照「一般情况常规模板」精炼收尾并自动改写与前文阳性症状（尿少、黑便、纳差、失眠等）冲突的表述。"
+        stage == RecordStage.ADMISSION && sectionKey in ClinicalTemplateCatalog.STANDARDIZED_ADMISSION_KEYS ->
+            positiveOnlyFocusHintFor(sectionKey)
+        sectionKey == SectionKeys.PRELIM_DX || blockTitle == "初步诊断" || blockTitle.contains("入院诊断") ->
+            "初步诊断仅按主病在前、伴随病在后逐项编号列出诊断名称（未确诊写「××待查」），严禁加「初步诊断：」「入院诊断：」标题前缀、空栏位或括号解释。"
+        sectionKey == SectionKeys.LABS || sectionKey == SectionKeys.ROUND_LABS || blockTitle.contains("辅助检查") ->
+            "按「检查日期 + 机构/项目 + 关键异常数值及单位（标明↑/↓）+ 重要阴性/核心结论」结构化整理；完整保留非血检查（超声、内镜、影像、心电图、病理）关键结论，听写不清数值标「【待核对】」，严禁编造。"
+        sectionKey == SectionKeys.CASE_SUMMARY || blockTitle.contains("病例特点") ->
+            "高度浓缩病史主线、相关既往史/用药/过敏史与关键辅检，保留2–3行基本生命体征与以心肺、颈静脉、水肿为主的查体概括（房颤分写心率与脉率，SpO₂注吸氧情况），严禁照抄整段现病史。"
+        sectionKey == SectionKeys.ROUND_SUBJ ->
+            "保留当日完整简洁的症状演变与核心生命体征、心肺腹及双下肢查体（严格区分心率与心律，房颤分写心率与脉率，SpO₂注吸氧情况，保留必要的阴性体征如双肺呼吸音清、双下肢无水肿）。"
+        sectionKey == SectionKeys.PLAN ->
+            "首程诊疗计划按「1.护理监护饮食活动 → 2.拟完善检查目的与会诊 → 3.核心治疗方案及选择依据（含缺血/出血/容量风险考量）→ 4.观察指标、复查时机与病情告知」分点精炼组织。"
+        sectionKey == SectionKeys.DISCHARGE_ORDERS ->
+            "出院情况交代症状平稳、查体（心律齐等）及达出院标准；出院医嘱分点写全生活方式、逐药核对出院带药（通用名/规格/每次剂量/途径/频次/疗程）、门诊复诊与待回报告追踪及急症警示。"
+        else -> null
+    }
+
+    /** 估算鉴别诊断目标病种数量，用于动态放宽 maxTokens 防多病种（每病5–7条）截断 */
+    internal fun estimateDdxTargetCount(draft: String, prelimDxContext: String): Int {
+        val cleanDraft = draft.trim()
+        if (cleanDraft.isNotEmpty()) {
+            val tokens = cleanDraft
+                .split(Regex("[、,，;；\\n]+"))
+                .map { it.trim().replace(Regex("^\\d+[.、\\s]+"), "") }
+                .filter { it.isNotEmpty() }
+            if (tokens.isNotEmpty()) return tokens.size.coerceIn(1, 6)
+        }
+        val dxLines = prelimDxContext.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        return dxLines.size.coerceIn(1, 4)
+    }
+
     /** HIS 已内置正常阴性模板的入院分块：仅向 AI 传入精简的阳性采集要点，不喂常规否认长模板 */
     internal fun positiveOnlyFocusHintFor(sectionKey: String): String? = when (sectionKey) {
         SectionKeys.PAST_HISTORY ->
@@ -242,6 +286,7 @@ internal object AiPromptBuilder {
         hasFirstCourse: Boolean = false,
         hasSameGroupFindings: Boolean = false,
         hasAllCourses: Boolean = false,
+        hasRecentCourses: Boolean = false,
         hasDischargeRecord: Boolean = false,
         hasDischargeCourse: Boolean = false
     ): ResolvedAiPlan {
@@ -290,7 +335,7 @@ internal object AiPromptBuilder {
             autoIsCourseAnalysisOrPlan -> AiSceneModes.COURSE_ANALYSIS_PLAN
             autoIsAssessOrComm -> AiSceneModes.ASSESS_COMM
             autoIsDischargeCourse -> AiSceneModes.DISCHARGE_COURSE
-            autoIsFromAdmissionCapable && draft.isEmpty() && hasAdmission -> AiSceneModes.FIRST_COURSE
+            autoIsFromAdmissionCapable && hasAdmission -> AiSceneModes.FIRST_COURSE
             else -> AiSceneModes.BLOCK_POLISH
         }
 
@@ -321,7 +366,8 @@ internal object AiPromptBuilder {
             (isMidStayScopedAssessComm && hasSameGroupFindings)
         val defaultUseAllCourses = effectiveScene == AiSceneModes.DISCHARGE_COURSE ||
             (isDischargeScopedAssessComm && !hasDischargeCourse) ||
-            (isMidStayScopedAssessComm && hasAllCourses)
+            (isMidStayScopedAssessComm && hasAllCourses) ||
+            (effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN && hasRecentCourses)
         val defaultUseDischargeRecord = isDischargeScopedAssessComm || effectiveScene == AiSceneModes.DISCHARGE_COURSE
 
         val usePrelimDx = defaultUsePrelimDx || AiContextFlags.PRELIM_DX in extraFlags
@@ -406,14 +452,22 @@ internal object AiPromptBuilder {
             if (usePrelimDx) add("初步诊断" to hasPrelimDx)
             if (useDischargeRecord) add("出院记录" to hasDischargeRecord)
             if (useAllCourses) {
-                val label = if (isMidStayScopedAssessComm && AiContextFlags.ALL_COURSES !in extraFlags) {
-                    "近期病程"
+                val label = if (
+                    (isMidStayScopedAssessComm || effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN) &&
+                    AiContextFlags.ALL_COURSES !in extraFlags
+                ) {
+                    "前次病程"
                 } else {
                     "精简病程轴"
                 }
-                add(label to hasAllCourses)
+                val ready = if (effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN && AiContextFlags.ALL_COURSES !in extraFlags) {
+                    hasRecentCourses
+                } else {
+                    hasAllCourses
+                }
+                add(label to ready)
             }
-            if (useFirstCourse && (!useAllCourses || isMidStayScopedAssessComm)) {
+            if (useFirstCourse && (!useAllCourses || isMidStayScopedAssessComm || effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN)) {
                 val fcLabel = if (effectiveScene == AiSceneModes.DDX && isRoundLikeDdx) "首程原鉴别" else "首程精简基线"
                 if (hasFirstCourse) add(fcLabel to true)
                 else if (hasAdmission) add("入院精简(兜底)" to true)
@@ -461,15 +515,18 @@ internal object AiPromptBuilder {
         allCoursesContext: String = "",
         recentCoursesContext: String = "",
         dischargeRecordContext: String = "",
+        structuredFindingsContext: String = "",
         hasDischargeCourse: Boolean = false,
-        courseTitle: String = ""
+        courseTitle: String = "",
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL
     ): Result<AiPromptPayload> {
         val draft = rawDraft.trim()
         val hasAdm = admissionContext.isNotBlank()
         val hasPrelimDx = prelimDxContext.isNotBlank()
         val hasFirstCourse = firstCourseContext.isNotBlank()
         val hasCourseFindings = currentCourseFindings.isNotBlank()
-        val hasAllCourses = allCoursesContext.isNotBlank() || recentCoursesContext.isNotBlank()
+        val hasRecentCourses = recentCoursesContext.isNotBlank()
+        val hasAllCourses = allCoursesContext.isNotBlank() || hasRecentCourses || structuredFindingsContext.isNotBlank()
         val hasDischargeRec = dischargeRecordContext.isNotBlank()
         val effectiveHasDischargeCourse = hasDischargeCourse || dischargeRecordContext.contains("诊疗经过")
         val extraFlags = AiContextFlags.sanitize(aiContextFlags).toSet()
@@ -487,6 +544,7 @@ internal object AiPromptBuilder {
             hasFirstCourse = hasFirstCourse,
             hasSameGroupFindings = hasCourseFindings,
             hasAllCourses = hasAllCourses,
+            hasRecentCourses = hasRecentCourses,
             hasDischargeRecord = hasDischargeRec,
             hasDischargeCourse = effectiveHasDischargeCourse
         )
@@ -649,14 +707,19 @@ internal object AiPromptBuilder {
                         appendLine("【本次记录已录入的当日症状、查体与新辅助检查】")
                         appendLine(currentCourseFindings.trim())
                     }
+                    if (hasRecentCourses) {
+                        appendLine()
+                        appendLine("【前次病程 / 查房 / 介入会诊进展（供体现连续演变）】")
+                        appendLine(recentCoursesContext.trim())
+                    }
                     val subTypeHint = when {
                         sectionKey == SectionKeys.ROUND_ANALYSIS ||
                             (blockTitle.contains("分析") && !blockTitle.contains("计划")) ->
-                            "上级查房「病情分析与诊断依据」（约100–180字，只写今日新变化/新检查意义与诊断维持或修正依据，禁复述已写查体）"
+                            "上级查房「病情分析与诊断依据」（约120–200字，只写今日新变化/新检查意义、风险评估与诊断维持或修正依据，禁复述已写查体）"
                         courseTitle.contains("日常") || (blockTitle.contains("分析") && blockTitle.contains("计划")) ->
-                            "日常病程「病情分析与诊疗计划」（约80–150字，紧凑合并今日病情判断与处置调整）"
+                            "日常病程「病情分析与诊疗计划」 · 当前患者病情分级：${careLevel.aiHint}"
                         else ->
-                            "上级查房「诊疗计划」（约100–160字，分点写继续/调整方案及理由、待回结果、复查监测与复评时间）"
+                            "上级查房「诊疗计划」（约110–180字，分点写继续/调整方案及理由、待回结果、复查监测与紧急复评触发条件）"
                     }
                     appendLine()
                     appendLine("【本次子类型】$subTypeHint")
@@ -695,6 +758,11 @@ internal object AiPromptBuilder {
                         appendLine()
                         appendLine("【本模块精简要求】")
                         appendLine(cleanHint)
+                    }
+                    if (draft.isNotEmpty()) {
+                        appendLine()
+                        appendLine("【医生补充要点或现有草稿（请优先融合保留）】")
+                        appendLine(draft)
                     }
                     val rule = config.firstCoursePrompt.trim()
                     if (rule.isNotEmpty()) {
@@ -780,14 +848,19 @@ internal object AiPromptBuilder {
                 }
 
                 AiSceneModes.DISCHARGE_COURSE -> {
+                    if (structuredFindingsContext.isNotBlank()) {
+                        appendLine()
+                        appendLine("【入院初次及住院历次辅助检查专项汇总（血检请对比入院初次与出院前最近复查；影像/超声/内镜/心电/病理等非血检查一律全部纳入、勿遗漏）】")
+                        appendLine(structuredFindingsContext.trim())
+                    }
                     if (plan.useAdmission && hasAdm) {
                         appendLine()
                         appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
-                    if (plan.useAllCourses && hasAllCourses) {
+                    if (plan.useAllCourses && hasAllCourses && allCoursesContext.isNotBlank()) {
                         appendLine()
-                        appendLine("【住院期间精简病程时间轴（已剔除鉴别诊断）】")
+                        appendLine("【住院期间精简病程与特殊文书时间轴（已剔除鉴别诊断）】")
                         appendLine(allCoursesContext.trim())
                     }
                     if (plan.useDischargeRecord && hasDischargeRec) {
@@ -845,8 +918,14 @@ internal object AiPromptBuilder {
                         appendLine("【参考：本次同组已录入其他分块】")
                         appendLine(currentCourseFindings.trim())
                     }
+                    val microRule = blockMicroRuleFor(sectionKey, stage, blockTitle, courseTitle)
+                    if (!microRule.isNullOrBlank()) {
+                        appendLine()
+                        appendLine("【本模块专属规则】")
+                        appendLine(microRule)
+                    }
                     val cleanHint = compactTemplateHintForBlockPolish(templateHint, draft, sectionKey)
-                    if (cleanHint.isNotBlank()) {
+                    if (cleanHint.isNotBlank() && cleanHint != microRule) {
                         appendLine()
                         appendLine("【本模块书写要点】")
                         appendLine(cleanHint)
@@ -875,17 +954,26 @@ internal object AiPromptBuilder {
         }
 
         val sceneMaxTokens = when (plan.sceneId) {
-            AiSceneModes.DX_BASIS -> 950
-            AiSceneModes.DDX -> if (isRoundLikeDdx) 650 else 2400
-            AiSceneModes.COURSE_ANALYSIS_PLAN -> 650
-            AiSceneModes.FIRST_COURSE -> 800
-            AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
-                AssessCommSubType.MID_COMM -> 550
-                AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 750
-                else -> 800
+            AiSceneModes.DX_BASIS -> 1200
+            AiSceneModes.DDX -> if (isRoundLikeDdx) {
+                900
+            } else {
+                val targetCount = estimateDdxTargetCount(draft, prelimDxContext)
+                (targetCount * 750).coerceIn(2400, 4200)
             }
-            AiSceneModes.DISCHARGE_COURSE -> 1100
-            else -> if (draft.isNotEmpty()) (draft.length * 2).coerceIn(600, 1400) else 900
+            AiSceneModes.COURSE_ANALYSIS_PLAN -> when (careLevel) {
+                com.hidble.phonekeyboard.PatientCareLevel.CRITICAL -> 950
+                com.hidble.phonekeyboard.PatientCareLevel.SERIOUS -> 800
+                com.hidble.phonekeyboard.PatientCareLevel.NORMAL -> 700
+            }
+            AiSceneModes.FIRST_COURSE -> 1000
+            AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
+                AssessCommSubType.MID_COMM -> 600
+                AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 850
+                else -> 900
+            }
+            AiSceneModes.DISCHARGE_COURSE -> 1800
+            else -> if (draft.isNotEmpty()) (draft.length * 2).coerceIn(650, 1600) else 950
         }
 
         return Result.success(
@@ -940,7 +1028,7 @@ internal object AiPromptBuilder {
             AiPromptPayload(
                 systemPrompt = config.systemPrompt.trim(),
                 userPrompt = userPrompt,
-                maxTokens = 2000,
+                maxTokens = 3200,
                 expectJsonObject = true
             )
         )
@@ -1005,7 +1093,69 @@ internal object AiPromptBuilder {
             AiPromptPayload(
                 systemPrompt = config.systemPrompt.trim(),
                 userPrompt = userPrompt,
-                maxTokens = 1400,
+                maxTokens = 2200,
+                expectJsonObject = true
+            )
+        )
+    }
+
+    /** 日常病程「一句话口述 → 自动拆填 3 个独立分块（症状与体征 / 辅助检查 / 病情分析与诊疗计划）」 */
+    fun buildDailyCourseSplitPrompt(
+        config: AiPolishConfig,
+        deptDiseaseLabel: String,
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel,
+        rawCapture: String,
+        firstCourseContext: String,
+        recentCoursesContext: String,
+        existingLabsContext: String,
+        targets: List<CourseTargetBlock>
+    ): Result<AiPromptPayload> {
+        val capture = rawCapture.trim()
+        if (capture.isEmpty()) {
+            return Result.failure(IllegalStateException("请先在日常病程语音框中口述今日病情变化、查体或调药要点"))
+        }
+        val userPrompt = buildString {
+            appendLine("【任务】将医生口述的今日日常病程变化，按规范拆解并填入「症状与体征」「辅助检查」「病情分析与诊疗计划」3 个独立分块。")
+            appendLine("【科室与病种】$deptDiseaseLabel")
+            appendLine("【患者当前病情分级】${careLevel.aiHint}")
+            if (firstCourseContext.isNotBlank()) {
+                appendLine()
+                appendLine("【患者首程 / 入院精简基线】")
+                appendLine(firstCourseContext.trim())
+            }
+            if (recentCoursesContext.isNotBlank()) {
+                appendLine()
+                appendLine("【前次病程 / 查房 / 介入会诊进展（供写出连续变化）】")
+                appendLine(recentCoursesContext.trim())
+            }
+            if (existingLabsContext.isNotBlank()) {
+                appendLine()
+                appendLine("【本次病程已录入的辅助检查（供分析计划结合参考）】")
+                appendLine(existingLabsContext.trim())
+            }
+            appendLine()
+            appendLine("【医生口述的今日变化、查体、新化验与调药要点】")
+            appendLine(capture)
+            appendLine()
+            appendLine("【目标分块与规则】")
+            appendLine("1. key=\"round_subj\"（症状与体征）：自动纠正语音同音错字与改口；写清今日一般情况、核心症状较前变化、实测生命体征（SpO₂注吸氧情况，房颤分写心率与脉率，严格区分心率与心律）及心肺腹双下肢查体（保留简洁必要的阴性描述，未测数值留「___」勿编造）。")
+            appendLine("2. key=\"round_labs\"（辅助检查）：仅当上方口述明确提到今日新回报检验/心电图/超声/内镜/影像结果时，按「日期+项目+数值单位（标↑/↓）+结论」整理输出；若口述未提新化验则必须输出空字符串 \"\"（保护已有粘贴结果，严禁编造）。")
+            appendLine("3. key=\"round_plan\"（病情分析与诊疗计划）：严格按患者当前病情分级（${careLevel.aiHint}），结合首程基线、前次进展与今日查体/新辅检写明病情判断、疗效观察、继续或调药理由及复查/风险预警。")
+            val rule = config.courseAnalysisPlanPrompt.trim()
+            if (rule.isNotEmpty()) {
+                appendLine()
+                appendLine("【病程分析与诊疗计划总规则】")
+                appendLine(rule)
+            }
+            val keyListText = targets.joinToString("、") { "\"${it.sectionKey}\"" }
+            appendLine()
+            appendLine("【程序自动填回格式要求】严格仅输出一个合法的 JSON 对象，键名为 $keyListText，键值为纯文本字符串（无新辅助检查时 \"round_labs\" 输出 \"\"，不要 Markdown # 或 **，不要在 JSON 外输出任何解释）。")
+        }
+        return Result.success(
+            AiPromptPayload(
+                systemPrompt = config.systemPrompt.trim(),
+                userPrompt = userPrompt,
+                maxTokens = 1600,
                 expectJsonObject = true
             )
         )

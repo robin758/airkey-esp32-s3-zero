@@ -110,10 +110,23 @@ sealed class ExternalAiRelayTarget {
         val overwriteExisting: Boolean
     ) : ExternalAiRelayTarget()
 
-    /** 多图 / 单图识图转文字与内容提取（回程支持填入输入、直接发往电脑或存为新块） */
+    /** 日常病程一句话口述拆填 3 块（症状与体征 / 辅助检查 / 病情分析与诊疗计划） */
+    data class DailyCourseSplit(
+        val patientId: String,
+        val groupId: String,
+        val groupTitle: String,
+        val targets: List<CourseTargetBlock>,
+        val overwriteExisting: Boolean
+    ) : ExternalAiRelayTarget()
+
+    /** 多图 / 单图识图转文字与内容提取（支持记忆临床发起目标，回程一键追加到采集框 / 辅助检查 / 当前块 / 直发电脑） */
     data class VisionExtract(
         val imageCount: Int = 1,
-        val imageIds: List<Long> = emptyList()
+        val imageIds: List<Long> = emptyList(),
+        val preferredPatientId: String = "",
+        val preferredBlockId: String = "",
+        val preferredTargetKind: String = "",
+        val preferredTargetLabel: String = ""
     ) : ExternalAiRelayTarget()
 }
 
@@ -139,7 +152,8 @@ data class ExternalAiReturnPreview(
     val parsedBlockMap: Map<String, String>,
     val blockKeyToTitle: Map<String, String>,
     val sourceLabel: String,
-    val replyFingerprint: String
+    val replyFingerprint: String,
+    val explicitEmptyKeys: Set<String> = emptySet()
 )
 
 /** 用户在快捷接力面板中可做出的单次派发选择 */
@@ -248,8 +262,26 @@ object ExternalAiRelayHelper {
         val fp = computeTextFingerprint(rawReply)
         return when (val t = relay.target) {
             is ExternalAiRelayTarget.AdmissionSplit -> {
-                val parsed = AiPolishClient.parseAdmissionJsonResult(rawReply, t.targets)
+                val parsed = AiPolishClient.parseAdmissionJsonResultDetailed(rawReply, t.targets)
                 val titleMap = t.targets.associate { it.sectionKey to it.title }
+                ExternalAiReturnPreview(
+                    relay = relay,
+                    rawReply = rawReply,
+                    cleanedPlainText = cleanExternalPlainReply(rawReply),
+                    parsedBlockMap = parsed.values,
+                    blockKeyToTitle = titleMap,
+                    sourceLabel = sourceLabel,
+                    replyFingerprint = fp,
+                    explicitEmptyKeys = parsed.explicitEmptyKeys
+                )
+            }
+
+            is ExternalAiRelayTarget.FirstCourseGenerate -> {
+                val parsed = AiPolishClient.parseFirstCourseJsonResult(rawReply, t.targets, t.fixedPrelimDx)
+                val titleMap = buildMap {
+                    t.targets.forEach { put(it.sectionKey, it.title) }
+                    put(SectionKeys.PRELIM_DX, "初步诊断")
+                }
                 ExternalAiReturnPreview(
                     relay = relay,
                     rawReply = rawReply,
@@ -261,12 +293,9 @@ object ExternalAiRelayHelper {
                 )
             }
 
-            is ExternalAiRelayTarget.FirstCourseGenerate -> {
-                val parsed = AiPolishClient.parseFirstCourseJsonResult(rawReply, t.targets, t.fixedPrelimDx)
-                val titleMap = buildMap {
-                    t.targets.forEach { put(it.sectionKey, it.title) }
-                    put(SectionKeys.PRELIM_DX, "初步诊断")
-                }
+            is ExternalAiRelayTarget.DailyCourseSplit -> {
+                val parsed = AiPolishClient.parseDailyCourseJsonResult(rawReply, t.targets)
+                val titleMap = t.targets.associate { it.sectionKey to it.title }
                 ExternalAiReturnPreview(
                     relay = relay,
                     rawReply = rawReply,
@@ -645,10 +674,30 @@ object ExternalAiRelayPersistence {
                         }
                     })
                 }
+                is ExternalAiRelayTarget.DailyCourseSplit -> {
+                    tObj.put("type", "daily_course")
+                    tObj.put("patientId", t.patientId)
+                    tObj.put("groupId", t.groupId)
+                    tObj.put("groupTitle", t.groupTitle)
+                    tObj.put("overwriteExisting", t.overwriteExisting)
+                    tObj.put("targets", JSONArray().apply {
+                        t.targets.forEach { ct ->
+                            put(JSONObject().apply {
+                                put("sectionKey", ct.sectionKey)
+                                put("title", ct.title)
+                                put("templateHint", ct.templateHint)
+                            })
+                        }
+                    })
+                }
                 is ExternalAiRelayTarget.VisionExtract -> {
                     tObj.put("type", "vision")
                     tObj.put("imageCount", t.imageCount)
                     tObj.put("imageIds", JSONArray(t.imageIds))
+                    if (t.preferredPatientId.isNotBlank()) tObj.put("preferredPatientId", t.preferredPatientId)
+                    if (t.preferredBlockId.isNotBlank()) tObj.put("preferredBlockId", t.preferredBlockId)
+                    if (t.preferredTargetKind.isNotBlank()) tObj.put("preferredTargetKind", t.preferredTargetKind)
+                    if (t.preferredTargetLabel.isNotBlank()) tObj.put("preferredTargetLabel", t.preferredTargetLabel)
                 }
             }
             put("target", tObj)
@@ -745,6 +794,28 @@ object ExternalAiRelayPersistence {
                     overwriteExisting = tObj.optBoolean("overwriteExisting", false)
                 )
             }
+            "daily_course" -> {
+                val tgtArr = tObj.optJSONArray("targets") ?: JSONArray()
+                val targets = buildList {
+                    for (i in 0 until tgtArr.length()) {
+                        val o = tgtArr.optJSONObject(i) ?: continue
+                        add(
+                            CourseTargetBlock(
+                                sectionKey = o.optString("sectionKey"),
+                                title = o.optString("title"),
+                                templateHint = o.optString("templateHint")
+                            )
+                        )
+                    }
+                }
+                ExternalAiRelayTarget.DailyCourseSplit(
+                    patientId = tObj.optString("patientId"),
+                    groupId = tObj.optString("groupId"),
+                    groupTitle = tObj.optString("groupTitle"),
+                    targets = targets,
+                    overwriteExisting = tObj.optBoolean("overwriteExisting", true)
+                )
+            }
             "vision" -> {
                 val idArr = tObj.optJSONArray("imageIds")
                 val ids = buildList {
@@ -757,7 +828,11 @@ object ExternalAiRelayPersistence {
                 }
                 ExternalAiRelayTarget.VisionExtract(
                     imageCount = tObj.optInt("imageCount", ids.size.coerceAtLeast(1)).coerceAtLeast(1),
-                    imageIds = ids
+                    imageIds = ids,
+                    preferredPatientId = tObj.optString("preferredPatientId", ""),
+                    preferredBlockId = tObj.optString("preferredBlockId", ""),
+                    preferredTargetKind = tObj.optString("preferredTargetKind", ""),
+                    preferredTargetLabel = tObj.optString("preferredTargetLabel", "")
                 )
             }
             else -> return null

@@ -186,6 +186,72 @@ object PcClipboardStore {
         history.firstOrNull { it.id == id }
     }
 
+    /** 将本机拍照或相册选取的化验/报告照片存入收件箱图片池，直接接入 AI 识图接力链路（零额外存储/相机权限） */
+    fun addLocalImportedImage(
+        context: Context,
+        jpegBytes: ByteArray,
+        width: Int,
+        height: Int,
+        sourceTag: String = "拍照"
+    ): ReceivedClipboardItem? {
+        if (jpegBytes.isEmpty()) return null
+        val appContext = context.applicationContext
+        initialize(appContext)
+        var createdItem: ReceivedClipboardItem? = null
+        var snapshotToPersist: List<ReceivedClipboardItem>? = null
+        var persistGen = 0L
+
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
+            lastGeneratedId = uniqueId
+            val imgName = "img_${uniqueId}.jpg"
+            val savedOk = runCatching {
+                val dst = File(ClipboardImageHelper.imagesDir(appContext), imgName)
+                val af = androidx.core.util.AtomicFile(dst)
+                val fos = af.startWrite()
+                try {
+                    fos.write(jpegBytes)
+                    fos.flush()
+                    af.finishWrite(fos)
+                } catch (t: Throwable) {
+                    af.failWrite(fos)
+                    throw t
+                }
+                true
+            }.onFailure {
+                Log.e(TAG, "Failed to save local imported image", it)
+            }.getOrDefault(false)
+            if (!savedOk) return null
+
+            val kb = (jpegBytes.size + 512) / 1024
+            val item = ReceivedClipboardItem(
+                id = uniqueId,
+                text = "[$sourceTag ${width}×${height} · ${kb.coerceAtLeast(1)} KB]",
+                timestampMs = now,
+                byteCount = jpegBytes.size,
+                imageFileName = imgName,
+                imageWidth = width,
+                imageHeight = height
+            )
+            history.add(0, item)
+            val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
+                items = history,
+                maxItems = MAX_HISTORY,
+                maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+            )
+            history.clear()
+            history.addAll(trimmed)
+            snapshotToPersist = trimmed
+            persistGen = ++historyWriteGen
+            createdItem = item
+        }
+
+        snapshotToPersist?.let { persistHistoryAsync(appContext, it, gen = persistGen) }
+        notifyListeners()
+        return createdItem
+    }
+
     fun lastError(): String? = synchronized(lock) { lastAssemblerError }
 
     fun isReceiveEnabled(context: Context): Boolean =

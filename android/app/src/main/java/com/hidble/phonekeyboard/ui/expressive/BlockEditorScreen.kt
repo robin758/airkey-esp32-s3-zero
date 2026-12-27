@@ -89,11 +89,18 @@ fun ExpandedBlockEditorScreen(
     hasFirstCourseContext: Boolean = false,
     hasSameGroupContext: Boolean = false,
     hasAllCoursesContext: Boolean = false,
+    hasRecentCoursesContext: Boolean = false,
     hasDischargeRecordContext: Boolean = false,
     hasDischargeCourseContext: Boolean = false,
     quickImportLabel: String? = null,
     quickImportText: String = "",
     onQuickImportMissing: (() -> Unit)? = null,
+    prevBlockTitle: String? = null,
+    nextBlockTitle: String? = null,
+    blockPositionLabel: String? = null,
+    onNavigatePrev: (() -> Unit)? = null,
+    onNavigateNext: (() -> Unit)? = null,
+    onOpenInboxOrVision: (() -> Unit)? = null,
     isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
@@ -190,6 +197,7 @@ fun ExpandedBlockEditorScreen(
         hasFirstCourseContext,
         hasSameGroupContext,
         hasAllCoursesContext,
+        hasRecentCoursesContext,
         hasDischargeRecordContext,
         hasDischargeCourseContext
     ) {
@@ -206,6 +214,7 @@ fun ExpandedBlockEditorScreen(
             hasFirstCourse = hasFirstCourseContext,
             hasSameGroupFindings = hasSameGroupContext,
             hasAllCourses = hasAllCoursesContext,
+            hasRecentCourses = hasRecentCoursesContext,
             hasDischargeRecord = hasDischargeRecordContext,
             hasDischargeCourse = hasDischargeCourseContext
         )
@@ -276,6 +285,12 @@ fun ExpandedBlockEditorScreen(
         quickImportLabel = quickImportLabel,
         quickImportText = quickImportText,
         onQuickImportMissing = onQuickImportMissing,
+        prevBlockTitle = prevBlockTitle,
+        nextBlockTitle = nextBlockTitle,
+        blockPositionLabel = blockPositionLabel,
+        onNavigatePrev = onNavigatePrev?.let { cb -> { flushDraftNow(); cb() } },
+        onNavigateNext = onNavigateNext?.let { cb -> { flushDraftNow(); cb() } },
+        onOpenInboxOrVision = onOpenInboxOrVision?.let { cb -> { flushDraftNow(); cb() } },
         isMacHost = isMacHost,
         phrases = phrases,
         outputProgress = outputProgress,
@@ -426,6 +441,12 @@ private fun ImmersiveTextEditorCore(
     quickImportLabel: String?,
     quickImportText: String,
     onQuickImportMissing: (() -> Unit)?,
+    prevBlockTitle: String? = null,
+    nextBlockTitle: String? = null,
+    blockPositionLabel: String? = null,
+    onNavigatePrev: (() -> Unit)? = null,
+    onNavigateNext: (() -> Unit)? = null,
+    onOpenInboxOrVision: (() -> Unit)? = null,
     isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
@@ -454,6 +475,28 @@ private fun ImmersiveTextEditorCore(
 ) {
     var showClearConfirm by remember(editorKey) { mutableStateOf(false) }
     var showCancelAiOnBackDialog by remember(editorKey) { mutableStateOf(false) }
+    var pendingPlaceholderSendText by remember(editorKey) { mutableStateOf<String?>(null) }
+
+    val placeholderRanges = remember(textValue.text) {
+        com.hidble.phonekeyboard.ClinicalContextAssembler.findPlaceholderRanges(textValue.text)
+    }
+
+    fun jumpToNextPlaceholder() {
+        if (placeholderRanges.isEmpty()) return
+        val cur = textValue.selection.end
+        val next = placeholderRanges.firstOrNull { it.first >= cur } ?: placeholderRanges.first()
+        onTextValueChange(
+            textValue.copy(selection = TextRange(next.first, (next.last + 1).coerceAtMost(textValue.text.length)))
+        )
+    }
+
+    fun requestSendWithPlaceholderCheck(txt: String) {
+        if (placeholderRanges.isNotEmpty()) {
+            pendingPlaceholderSendText = txt
+        } else {
+            onSendText(txt)
+        }
+    }
 
     fun requestCloseEditor() {
         if (aiPolishing) {
@@ -514,14 +557,14 @@ private fun ImmersiveTextEditorCore(
         }
     }
 
-    fun insertAtCursor(snippet: String) {
+    fun insertAtCursor(snippet: String, inline: Boolean = false) {
         val src = textValue.text
         val start = textValue.selection.start.coerceIn(0, src.length)
         val end = textValue.selection.end.coerceIn(0, src.length)
         val from = minOf(start, end)
         val to = maxOf(start, end)
         val replacingSelection = to > from
-        val prefix = if (!replacingSelection && from > 0 && src[from - 1] != ' ' && src[from - 1] != '\n') "\n" else ""
+        val prefix = if (!inline && !replacingSelection && from > 0 && src[from - 1] != ' ' && src[from - 1] != '\n') "\n" else ""
         val merged = src.substring(0, from) + prefix + snippet + src.substring(to)
         val cursor = from + prefix.length + snippet.length
         onTextValueChange(TextFieldValue(text = merged, selection = TextRange(cursor)))
@@ -595,7 +638,7 @@ private fun ImmersiveTextEditorCore(
                         onClick = {
                             if (textValue.text.isNotBlank() && !aiPolishing) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSendText(textValue.text)
+                                requestSendWithPlaceholderCheck(textValue.text)
                             }
                         },
                         enabled = textValue.text.isNotBlank() && !aiPolishing,
@@ -998,6 +1041,46 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
+                // 2.28 未填占位符（___ / 【待核对】）快捷定位条
+                if (placeholderRanges.isNotEmpty() && !editorLocked) {
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            jumpToNextPlaceholder()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = ExpressiveAccents.Caution.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.Warning,
+                                contentDescription = null,
+                                tint = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "检测到 ${placeholderRanges.size} 处「___ / 待核对」未填",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = ExpressiveAccents.cautionText(cs.isLightSurface),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "跳下一处 ›",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary
+                            )
+                        }
+                    }
+                }
+
                 // 2.3 下框：独立宽敞正文录入框
                 val minBoxHeight = if (imeVisible) 168.dp else 230.dp
                 Surface(
@@ -1070,13 +1153,19 @@ private fun ImmersiveTextEditorCore(
                         onTapPaste = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val clip = onReadClipboard()
-                            if (clip.isNotBlank()) insertAtCursor(clip)
+                            if (clip.isNotBlank()) insertAtCursor(clip, inline = true)
                         },
                         onLongPressPasteAndSend = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             handleLongPressPaste()
                         }
                     )
+                    if (onOpenInboxOrVision != null && !editorLocked) {
+                        CompactIconTextPill(AirkeyIcons.Image, "收件箱/识图") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenInboxOrVision()
+                        }
+                    }
                     if (textValue.text.isNotBlank() && !aiPolishing) {
                         CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1167,13 +1256,19 @@ private fun ImmersiveTextEditorCore(
                         onTapPaste = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             val clip = onReadClipboard()
-                            if (clip.isNotBlank()) insertAtCursor(clip)
+                            if (clip.isNotBlank()) insertAtCursor(clip, inline = true)
                         },
                         onLongPressPasteAndSend = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             handleLongPressPaste()
                         }
                     )
+                    if (onOpenInboxOrVision != null && !editorLocked) {
+                        CompactIconTextPill(AirkeyIcons.Image, "收件箱/识图") {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenInboxOrVision()
+                        }
+                    }
                     if (textValue.text.isNotBlank() && !aiPolishing) {
                         CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1256,6 +1351,61 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
+                // 连续翻块条（‹ 上一块 | 3/8 | 下一块 ›，贴合 HIS 逐框粘贴节奏）
+                if ((onNavigatePrev != null || onNavigateNext != null) && !aiPolishing) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNavigatePrev?.invoke()
+                            },
+                            enabled = onNavigatePrev != null && !prevBlockTitle.isNullOrBlank(),
+                            shape = CircleShape,
+                            color = cs.surfaceContainerHigh,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (!prevBlockTitle.isNullOrBlank()) "‹ ${prevBlockTitle.take(6)}" else "‹ 已是首块",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (!prevBlockTitle.isNullOrBlank()) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (!blockPositionLabel.isNullOrBlank()) {
+                            Text(
+                                text = blockPositionLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.primary
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNavigateNext?.invoke()
+                            },
+                            enabled = onNavigateNext != null && !nextBlockTitle.isNullOrBlank(),
+                            shape = CircleShape,
+                            color = if (!nextBlockTitle.isNullOrBlank()) cs.secondaryContainer else cs.surfaceContainerHigh,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (!nextBlockTitle.isNullOrBlank()) "${nextBlockTitle.take(6)} ›" else "已是末块 ›",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (!nextBlockTitle.isNullOrBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
                 if (onAiPolish != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1282,7 +1432,7 @@ private fun ImmersiveTextEditorCore(
                             text = "发送到电脑",
                             icon = AirkeyIcons.Send,
                             enabled = textValue.text.isNotBlank() && !aiPolishing,
-                            onClick = { onSendText(textValue.text) },
+                            onClick = { requestSendWithPlaceholderCheck(textValue.text) },
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             modifier = Modifier.weight(1.04f)
                         )
@@ -1292,12 +1442,30 @@ private fun ImmersiveTextEditorCore(
                         text = sendButtonLabel,
                         icon = AirkeyIcons.Send,
                         enabled = textValue.text.isNotBlank(),
-                        onClick = { onSendText(textValue.text) },
+                        onClick = { requestSendWithPlaceholderCheck(textValue.text) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
+    }
+
+    pendingPlaceholderSendText?.let { pendingTxt ->
+        OrionConfirmDialog(
+            title = "仍有 ${placeholderRanges.size} 处待填占位符",
+            message = "正文中还包含「___」或「【待核对】」，建议补全后再发入医院 HIS；如确定现在发送也可直接继续。",
+            confirmLabel = "去定位修改",
+            onConfirm = {
+                pendingPlaceholderSendText = null
+                jumpToNextPlaceholder()
+            },
+            onDismiss = { pendingPlaceholderSendText = null },
+            secondaryLabel = "仍要发送",
+            onSecondary = {
+                pendingPlaceholderSendText = null
+                onSendText(pendingTxt)
+            }
+        )
     }
 
     if (showClearConfirm) {

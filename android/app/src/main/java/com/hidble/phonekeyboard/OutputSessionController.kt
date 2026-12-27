@@ -193,6 +193,7 @@ class OutputSessionController(
     private var activeOutputIsOfflineDeploy = false
     private var activeOfflineAutoDeployMode = OfflineAutoDeployMode.NONE
     private var activeOfflineSentAnyKeys = false
+    private var activeOnOutputCompleted: ((Boolean) -> Unit)? = null
 
     private var cachedOfflineScriptOptions: List<OfflineScriptOption>? = null
 
@@ -257,7 +258,8 @@ class OutputSessionController(
         singleLineSafeEnabled: Boolean = false,
         fallbackDeviceName: String?,
         onNotConnected: () -> Unit,
-        onToast: (String, Boolean) -> Unit
+        onToast: (String, Boolean) -> Unit,
+        onCompleted: ((Boolean) -> Unit)? = null
     ) {
         if (outputControl != null) {
             onToast("当前已有输出任务在进行，请先暂停或急停", false)
@@ -318,6 +320,7 @@ class OutputSessionController(
         outputControl = control
         activeOutputIsBoard = terminal.isBoard
         activeOutputIsOfflineDeploy = false
+        activeOnOutputCompleted = onCompleted
         gbkProbeActive = false
         val targetDevice = when {
             terminal.isBoard -> BoardLink.connectedName() ?: fallbackDeviceName
@@ -1292,6 +1295,8 @@ class OutputSessionController(
 
     private fun finishOutput(generation: Int, success: Boolean, message: String) {
         if (generation != outputGeneration) return
+        val completedCallback = activeOnOutputCompleted
+        activeOnOutputCompleted = null
         outputControl = null
         sendJob = null
         gbkProbeActive = false
@@ -1306,6 +1311,7 @@ class OutputSessionController(
             message = message,
             tone = if (success) StatusTone.SUCCESS else StatusTone.DANGER
         )
+        completedCallback?.invoke(success)
     }
 
     private fun describeAssetStats(context: Context, assetPath: String, fallback: String): String {

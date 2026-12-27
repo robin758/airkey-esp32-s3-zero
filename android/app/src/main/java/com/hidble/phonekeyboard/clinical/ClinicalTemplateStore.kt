@@ -436,8 +436,12 @@ object ClinicalTemplateStore {
         val parsed = prepareImportDepartments(rawJson)
         val app = context.applicationContext
         initialize(app)
-        val existingIds = synchronized(lock) { _departments.value.map { it.id }.toSet() }
-        val conflicts = parsed.filter { it.id in existingIds }.map { it.name }.distinct()
+        val (existingIds, existingNames) = synchronized(lock) {
+            _departments.value.map { it.id }.toSet() to _departments.value.map { it.name.trim() }.toSet()
+        }
+        val conflicts = parsed.filter { it.id in existingIds || it.name.trim() in existingNames }
+            .map { it.name }
+            .distinct()
         return TemplateImportPreview(departments = parsed, conflictingDeptNames = conflicts)
     }
 
@@ -455,8 +459,17 @@ object ClinicalTemplateStore {
             val byId = _departments.value.associateBy { it.id }.toMutableMap()
             var importedCount = 0
             safeIncoming.forEach { dept ->
-                val exists = byId.containsKey(dept.id)
-                if (!exists || policy == TemplateImportConflictPolicy.OVERWRITE) {
+                val sameNameExistingId = byId.values.firstOrNull { it.name.trim() == dept.name.trim() }?.id
+                val existingId = when {
+                    byId.containsKey(dept.id) -> dept.id
+                    sameNameExistingId != null -> sameNameExistingId
+                    else -> null
+                }
+                if (existingId == null) {
+                    byId[dept.id] = dept
+                    importedCount++
+                } else if (policy == TemplateImportConflictPolicy.OVERWRITE) {
+                    if (existingId != dept.id) byId.remove(existingId)
                     byId[dept.id] = dept
                     importedCount++
                 } else {

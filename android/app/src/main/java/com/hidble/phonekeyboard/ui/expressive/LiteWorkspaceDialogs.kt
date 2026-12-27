@@ -51,8 +51,8 @@ fun LiteWorkspaceDialogsHost(
     aiConfig: AiPolishConfig,
     onSelectUnicodeMode: (Int) -> Unit,
     onRememberWinPreferredMode: (Int) -> Unit = {},
-    onSwitchToGbkAndSend: (rawText: String, taskTitle: String) -> Unit = { _, _ -> },
-    onConfirmHookFallbackSend: (rawText: String, taskTitle: String) -> Unit = { _, _ -> },
+    onSwitchToGbkAndSend: (rawText: String, taskTitle: String, trackPatientId: String?, trackBlockIds: List<String>) -> Unit = { _, _, _, _ -> },
+    onConfirmHookFallbackSend: (rawText: String, taskTitle: String, trackPatientId: String?, trackBlockIds: List<String>) -> Unit = { _, _, _, _ -> },
     onChangeSpeed: (Int) -> Unit,
     onToggleAutoSwitchEncoding: (Boolean) -> Unit,
     onToggleInstantPaste: (Boolean) -> Unit,
@@ -66,6 +66,9 @@ fun LiteWorkspaceDialogsHost(
     onSaveInboxImageToGallery: (ReceivedClipboardItem) -> Unit = {},
     onShareInboxImage: (ReceivedClipboardItem) -> Unit = {},
     onSendVisionTextToPc: (String) -> Unit = {},
+    inboxItems: List<ReceivedClipboardItem> = emptyList(),
+    onTakePhotoForClinicalIntake: (com.hidble.phonekeyboard.ClinicalIntakeTarget) -> Unit = {},
+    onPickGalleryForClinicalIntake: (com.hidble.phonekeyboard.ClinicalIntakeTarget) -> Unit = {},
     onSavePhrases: (List<String>) -> Unit,
     onReadClipboardText: () -> String,
     onOpenAiSettings: () -> Unit,
@@ -246,12 +249,70 @@ fun LiteWorkspaceDialogsHost(
         }
     }
 
+    vm.clinicalInboxPickerTarget?.let { intakeTarget ->
+        ClinicalInboxQuickPickSheet(
+            target = intakeTarget,
+            inboxItems = inboxItems,
+            onTakePhoto = {
+                vm.clinicalInboxPickerTarget = null
+                onTakePhotoForClinicalIntake(intakeTarget)
+            },
+            onPickGallery = {
+                vm.clinicalInboxPickerTarget = null
+                onPickGalleryForClinicalIntake(intakeTarget)
+            },
+            onLaunchVisionForInboxImages = { chosenImgs ->
+                vm.clinicalInboxPickerTarget = null
+                vm.pendingVisionIntakeTarget = intakeTarget
+                vm.pendingVisionAiRelayImages = chosenImgs
+            },
+            onAppendRawText = { rawTxt ->
+                vm.clinicalInboxPickerTarget = null
+                vm.applyVisionTextToClinicalDestination(
+                    context = context,
+                    destinationKind = intakeTarget.targetKind,
+                    text = rawTxt,
+                    preferredPatientId = intakeTarget.patientId,
+                    preferredBlockId = intakeTarget.blockId
+                )
+            },
+            onDismiss = { vm.clinicalInboxPickerTarget = null }
+        )
+    }
+
+    vm.careLevelQuickSheetPatientId?.let { pid ->
+        val targetPatient = patientState.patients.firstOrNull { it.id == pid }
+        if (targetPatient == null) {
+            vm.careLevelQuickSheetPatientId = null
+        } else {
+            PatientCareLevelQuickSheet(
+                patient = targetPatient,
+                onSave = { level, intervalDays, archived ->
+                    PatientNotesStore.updatePatientCareAndArchive(
+                        context = context,
+                        patientId = targetPatient.id,
+                        careLevel = level,
+                        courseIntervalDays = intervalDays,
+                        archived = archived
+                    )
+                    vm.careLevelQuickSheetPatientId = null
+                    val label = if (archived) "已归档（停止日常病程提醒）" else "已设为「${level.label}」"
+                    onShowToast(label, false)
+                },
+                onDismiss = { vm.careLevelQuickSheetPatientId = null }
+            )
+        }
+    }
+
     vm.pendingVisionAiRelayImages?.let { images ->
         if (images.isEmpty()) {
             vm.pendingVisionAiRelayImages = null
+            vm.pendingVisionIntakeTarget = null
         } else {
             VisionAiRelaySheet(
                 initialImages = images,
+                defaultClinicalPreset = !minimalMode || vm.pendingVisionIntakeTarget != null,
+                targetLabel = vm.pendingVisionIntakeTarget?.label.orEmpty(),
                 onDispatch = { chosen, app, prompt, copyOnly ->
                     vm.launchVisionAiRelay(
                         context = context,
@@ -261,7 +322,10 @@ fun LiteWorkspaceDialogsHost(
                         copyOnly = copyOnly
                     )
                 },
-                onDismiss = { vm.pendingVisionAiRelayImages = null }
+                onDismiss = {
+                    vm.pendingVisionAiRelayImages = null
+                    vm.pendingVisionIntakeTarget = null
+                }
             )
         }
     }
@@ -558,7 +622,7 @@ fun LiteWorkspaceDialogsHost(
             departments = departments,
             suggestedCode = sugCode,
             suggestedBed = sugBed,
-            onConfirm = { code, bed, note, deptId, diseaseId ->
+            onConfirm = { code, bed, note, deptId, diseaseId, careLevel, archived ->
                 when (mode) {
                     is PatientMetaMode.Create -> {
                         val created = PatientNotesStore.createPatient(
@@ -568,12 +632,13 @@ fun LiteWorkspaceDialogsHost(
                             note = note,
                             departmentId = deptId,
                             diseaseId = diseaseId,
-                            allowBlankBed = true
+                            allowBlankBed = true,
+                            careLevel = careLevel
                         )
                         vm.patientMetaSheetMode = null
                         vm.selectedWorkspaceStage = null
                         vm.expandedCourseGroupId = null
-                        onShowToast("已新建「${created.displayTitle}」", false)
+                        onShowToast("已新建「${created.displayTitle}」（${created.careLevelBadgeText}）", false)
                         if (mode.switchToInputAfter) {
                             onSwitchToTab(LiteTabs.INPUT)
                         }
@@ -586,7 +651,9 @@ fun LiteWorkspaceDialogsHost(
                             bedNumber = bed,
                             note = note,
                             departmentId = deptId,
-                            diseaseId = diseaseId
+                            diseaseId = diseaseId,
+                            careLevel = careLevel,
+                            archived = archived
                         )
                         vm.patientMetaSheetMode = null
                         onShowToast("患者信息已更新", false)
@@ -826,6 +893,8 @@ fun LiteWorkspaceDialogsHost(
     vm.pendingExternalAiReturn?.let { preview ->
         ExternalAiRelayReturnSheet(
             preview = preview,
+            minimalMode = minimalMode,
+            activePatientTitle = activePatient?.displayTitle,
             onRefreshClipboard = {
                 val clip = onReadClipboardText()
                 vm.openExternalAiReturnFromClipboard(clip)
@@ -834,7 +903,18 @@ fun LiteWorkspaceDialogsHost(
                 vm.applyExternalAiReturn(
                     context = context,
                     editedPlainText = editedPlain,
-                    overwriteExistingOverride = overwriteOverride
+                    overwriteExistingOverride = overwriteOverride,
+                    minimalMode = minimalMode
+                )
+            },
+            onApplyVisionClinical = { destKind, editedPlain ->
+                val vTarget = preview.relay.target as? com.hidble.phonekeyboard.clinical.ExternalAiRelayTarget.VisionExtract
+                vm.applyVisionTextToClinicalDestination(
+                    context = context,
+                    destinationKind = destKind,
+                    text = editedPlain,
+                    preferredPatientId = vTarget?.preferredPatientId.orEmpty(),
+                    preferredBlockId = vTarget?.preferredBlockId.orEmpty()
                 )
             },
             onSendVisionTextToPc = { editedPlain ->
@@ -911,7 +991,7 @@ fun LiteWorkspaceDialogsHost(
                     vm.showOfflineDeploySheet = true
                 },
                 onSecondary = {
-                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle)
+                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle, pending.sentTrackPatientId, pending.sentTrackBlockIds)
                 },
                 onDismiss = { vm.pendingHookFallbackSend = null }
             )
@@ -928,10 +1008,10 @@ fun LiteWorkspaceDialogsHost(
                 secondaryLabel = "已开钩子，继续",
                 dismissLabel = "取消",
                 onConfirm = {
-                    onSwitchToGbkAndSend(pending.rawText, pending.taskTitle)
+                    onSwitchToGbkAndSend(pending.rawText, pending.taskTitle, pending.sentTrackPatientId, pending.sentTrackBlockIds)
                 },
                 onSecondary = {
-                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle)
+                    onConfirmHookFallbackSend(pending.rawText, pending.taskTitle, pending.sentTrackPatientId, pending.sentTrackBlockIds)
                 },
                 onDismiss = { vm.pendingHookFallbackSend = null }
             )

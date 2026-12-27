@@ -316,13 +316,37 @@ class ExternalAiRelayTest {
             ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(firstCourse))
         )
 
+        val dailyCourse = quick.copy(
+            id = "r-daily",
+            expectJsonBlocks = true,
+            target = ExternalAiRelayTarget.DailyCourseSplit(
+                patientId = "p4",
+                groupId = "g4",
+                groupTitle = "日常病程记录",
+                targets = listOf(
+                    CourseTargetBlock(SectionKeys.ROUND_SUBJ, "症状与体征", ""),
+                    CourseTargetBlock(SectionKeys.ROUND_LABS, "辅助检查", ""),
+                    CourseTargetBlock(SectionKeys.ROUND_PLAN, "病情分析与诊疗计划", "")
+                ),
+                overwriteExisting = true
+            )
+        )
+        assertEquals(
+            dailyCourse,
+            ExternalAiRelayPersistence.deserialize(ExternalAiRelayPersistence.serialize(dailyCourse))
+        )
+
         val vision = quick.copy(
             id = "r-vision",
             sceneLabel = "多图识图提取（3 张图）",
             expectJsonBlocks = false,
             target = ExternalAiRelayTarget.VisionExtract(
                 imageCount = 3,
-                imageIds = listOf(101L, 102L, 103L)
+                imageIds = listOf(101L, 102L, 103L),
+                preferredPatientId = "p4",
+                preferredBlockId = "b_labs",
+                preferredTargetKind = "course_labs",
+                preferredTargetLabel = "日常病程记录 · 辅助检查"
             )
         )
         assertEquals(
