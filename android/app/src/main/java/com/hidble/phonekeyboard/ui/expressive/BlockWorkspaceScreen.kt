@@ -194,6 +194,9 @@ fun BlockWorkspaceScreen(
             datedGroupsByStage[selectedStage].orEmpty()
         } else emptyList()
     }
+    val hasFirstCourse = remember(patient?.blocks) {
+        patient?.let { PatientNotesStore.findFirstCourseGroup(it) != null } ?: false
+    }
 
     val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
@@ -520,7 +523,6 @@ fun BlockWorkspaceScreen(
             // 4.5 入院栏目顶部：可折叠「入院病史统一语音采集框」（床边一口气语音采集 + 化验单识图 → AI 拆解）
             if (selectedStage == RecordStage.ADMISSION) {
                 val hasFilledAdm = visibleBlocks.any { it.content.isNotBlank() }
-                val hasFirstCourse = remember(patient.blocks) { PatientNotesStore.findFirstCourseGroup(patient) != null }
                 item(key = "admission_unified_capture") {
                     AdmissionUnifiedCaptureCard(
                         patientId = patient.id,
