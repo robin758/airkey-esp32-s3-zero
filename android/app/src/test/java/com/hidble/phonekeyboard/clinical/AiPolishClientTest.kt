@@ -163,8 +163,8 @@ class AiPolishClientTest {
             payload.userPrompt.contains(ClinicalTemplateCatalog.CASE_SUMMARY_PE_TEMPLATE)
         )
         assertTrue(
-            "First course rule should require retaining 2-3 line PE summary",
-            payload.userPrompt.contains("2–3行基本生命体征")
+            "First course rule should require retaining 2-3 line complete negative+positive PE summary",
+            payload.userPrompt.contains("阴性+阳性完整简短版") && payload.userPrompt.contains("2–3行覆盖")
         )
     }
 
