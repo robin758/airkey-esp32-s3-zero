@@ -411,9 +411,10 @@ internal class ClinicalAiCoordinator(
             is ExternalAiLaunchResult.LaunchedViaShare -> {
                 updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
+                val doneVerb = if (request.expectJsonBlocks) "自动拆填" else "自动回填"
                 onToast(
                     if (validImages.isNotEmpty()) {
-                        "已附带 ${validImages.size} 张图并复制提示词发往 ${launchRes.appLabel}；若框内无字直接粘贴即可，生成后复制切回自动拆填"
+                        "已附带 ${validImages.size} 张图并复制提示词发往 ${launchRes.appLabel}；若框内无字直接粘贴即可，生成后复制切回即$doneVerb"
                     } else {
                         "已复制并发送至 ${launchRes.appLabel}，生成后点「复制」或「分享回 Airkey」"
                     },
@@ -1077,6 +1078,7 @@ internal class ClinicalAiCoordinator(
         courseTitle: String = "",
         careLevel: PatientCareLevel = PatientCareLevel.NORMAL,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = emptyList(),
         onToast: (String, Boolean) -> Unit = onEmitToast
     ) {
         if (aiPolishing) return
@@ -1086,7 +1088,8 @@ internal class ClinicalAiCoordinator(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
+        val validImages = attachedImages.filter { it.isImage }
+        if (!forceExternalPicker && validImages.isEmpty() && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             onOpenAiSettings(cfg.cachedModels, null)
             onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
@@ -1106,10 +1109,11 @@ internal class ClinicalAiCoordinator(
             hasAllCourses = allCoursesContext.isNotBlank() || recentCoursesContext.isNotBlank() || structuredFindingsContext.isNotBlank(),
             hasRecentCourses = recentCoursesContext.isNotBlank(),
             hasDischargeRecord = dischargeRecordContext.isNotBlank(),
-            hasDischargeCourse = hasDischargeCourse
+            hasDischargeCourse = hasDischargeCourse,
+            attachedImageCount = validImages.size
         )
-        if (!resolvedPlan.allowEmptyDraft && rawDraft.isBlank()) {
-            onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容后再点击 AI", false)
+        if (!resolvedPlan.allowEmptyDraft && rawDraft.isBlank() && validImages.isEmpty()) {
+            onToast(resolvedPlan.missingInputTip ?: "请先在下方正文框输入内容或挂载照片后再点击 AI", false)
             return
         }
         val startedUpdatedAtMs = PatientNotesStore.state.value.patients
@@ -1149,7 +1153,7 @@ internal class ClinicalAiCoordinator(
             )
         }
 
-        if (forceExternalPicker || cfg.isExternalRelayMode) {
+        if (forceExternalPicker || cfg.isExternalRelayMode || validImages.isNotEmpty()) {
             val payload = AiPolishClient.buildClinicalBlockPrompt(
                 config = cfg,
                 deptDiseaseLabel = deptDiseaseLabel,
@@ -1172,13 +1176,19 @@ internal class ClinicalAiCoordinator(
                 structuredFindingsContext = structuredFindingsContext,
                 hasDischargeCourse = hasDischargeCourse,
                 courseTitle = courseTitle,
-                careLevel = careLevel
+                careLevel = careLevel,
+                attachedImageCount = validImages.size
             ).getOrElse { err ->
                 onToast(err.message ?: "生成病历提示词失败", false)
                 return
             }
+            val sceneTag = if (validImages.isNotEmpty()) {
+                "病历块 · $blockTitle（附 ${validImages.size} 张照片）"
+            } else {
+                "病历块 · $blockTitle"
+            }
             val request = PendingExternalAiPickerRequest(
-                sceneLabel = "病历块 · $blockTitle",
+                sceneLabel = sceneTag,
                 promptText = payload.toExternalSingleMessage(),
                 expectJsonBlocks = false,
                 target = ExternalAiRelayTarget.SingleBlock(
@@ -1189,9 +1199,11 @@ internal class ClinicalAiCoordinator(
                     originalDraft = rawDraft,
                     batchScopeTag = null
                 ),
-                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+                apiFallbackAction = if (cfg.isApiConfigured && validImages.isEmpty()) runViaApi else null,
+                attachedImages = validImages
             )
-            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            val mustShowPicker = forceExternalPicker || (validImages.isNotEmpty() && !cfg.isExternalRelayMode)
+            routeExternalAiRequest(context, cfg, request, forcePicker = mustShowPicker, onToast = onToast)
             return
         }
 

@@ -90,7 +90,7 @@ object PcClipboardStore {
     private const val KEY_PIXEL_PET_MOTION_MODE = "pixel_pet_motion_mode_v1"
     private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
     private const val KEY_VISION_AI_CUSTOM_PROMPT = "vision_ai_custom_prompt_v1"
-    private const val MAX_HISTORY = 20
+    private const val MAX_HISTORY = 100
     private const val MAX_CLIP_BYTES = ClipboardCodecV2.V2_MAX_WIRE_BYTES
     private const val MAX_HISTORY_TOTAL_BYTES = ClipboardCodecV2.MAX_HISTORY_TOTAL_BYTES
 

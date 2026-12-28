@@ -1127,7 +1127,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenInboxOrVision = {
-                                    vm.clinicalIntakeStagedImages = emptyList()
+                                    vm.clinicalIntakeStagedImages = vm.blockAttachedImages["${expPatient.id}:${expBlock.id}"].orEmpty()
                                     vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
                                         patientId = expPatient.id,
                                         targetKind = "block",
@@ -1135,6 +1135,10 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         courseGroupId = expBlock.courseGroupId,
                                         label = expBlock.title
                                     )
+                                },
+                                attachedImages = vm.blockAttachedImages["${expPatient.id}:${expBlock.id}"].orEmpty(),
+                                onRemoveAttachedImage = { imgId ->
+                                    vm.removeBlockAttachment(expPatient.id, expBlock.id, imgId)
                                 },
                                 isMacHost = effectiveDetectedOs == "MAC",
                                 phrases = phrases,
@@ -1197,7 +1201,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         structuredFindingsContext = aiPayload.structuredFindingsContext,
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
                                         courseTitle = latestBlock.courseTitle,
-                                        careLevel = aiPayload.careLevel
+                                        careLevel = aiPayload.careLevel,
+                                        attachedImages = vm.blockAttachedImages["${latestPatient.id}:${latestBlock.id}"].orEmpty()
                                     )
                                 },
                                 onAiExternalRelay = { draftText, qcItems ->
@@ -1234,7 +1239,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         hasDischargeCourse = aiPayload.hasDischargeCourse,
                                         courseTitle = latestBlock.courseTitle,
                                         careLevel = aiPayload.careLevel,
-                                        forceExternalPicker = true
+                                        forceExternalPicker = true,
+                                        attachedImages = vm.blockAttachedImages["${latestPatient.id}:${latestBlock.id}"].orEmpty()
                                     )
                                 },
                                 onCancelAiPolish = { vm.cancelAiPolish() },

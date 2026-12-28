@@ -252,13 +252,16 @@ fun LiteWorkspaceDialogsHost(
     }
 
     vm.clinicalInboxPickerTarget?.let { intakeTarget ->
+        val isSingleBlock = intakeTarget.targetKind == "block" && intakeTarget.blockId.isNotBlank()
         val supportsCombined = intakeTarget.targetKind == "admission_capture" ||
+            isSingleBlock ||
             (intakeTarget.targetKind == "course_labs" && intakeTarget.courseGroupId.isNotBlank())
         ClinicalInboxQuickPickSheet(
             target = intakeTarget,
             inboxItems = inboxItems,
             stagedImages = vm.clinicalIntakeStagedImages,
             supportsCombinedAiAttach = supportsCombined,
+            isSingleBlockTarget = isSingleBlock,
             onTakePhotoAdd = {
                 onTakePhotoForClinicalIntake(intakeTarget)
             },
@@ -275,14 +278,22 @@ fun LiteWorkspaceDialogsHost(
                 vm.clinicalIntakeStagedImages = emptyList()
             },
             onAttachForCombinedAi = { chosenImgs ->
-                if (intakeTarget.targetKind == "admission_capture") {
-                    vm.setAdmissionAttachments(intakeTarget.patientId, chosenImgs)
-                } else if (intakeTarget.targetKind == "course_labs" && intakeTarget.courseGroupId.isNotBlank()) {
-                    vm.setDailyCourseAttachments(intakeTarget.courseGroupId, chosenImgs)
+                when {
+                    intakeTarget.targetKind == "admission_capture" -> {
+                        vm.setAdmissionAttachments(intakeTarget.patientId, chosenImgs)
+                        onShowToast("已挂载 ${chosenImgs.size} 张报告图，点 AI 拆块即可与口述文字一步发往手机 AI", true)
+                    }
+                    isSingleBlock -> {
+                        vm.setBlockAttachments(intakeTarget.patientId, intakeTarget.blockId, chosenImgs)
+                        onShowToast("已挂载 ${chosenImgs.size} 张照片，点下方 AI 按钮即可随本块上下文一步发往手机 AI", true)
+                    }
+                    intakeTarget.targetKind == "course_labs" && intakeTarget.courseGroupId.isNotBlank() -> {
+                        vm.setDailyCourseAttachments(intakeTarget.courseGroupId, chosenImgs)
+                        onShowToast("已挂载 ${chosenImgs.size} 张报告图，点 AI 拆块即可与口述文字一步发往手机 AI", true)
+                    }
                 }
                 vm.clinicalIntakeStagedImages = emptyList()
                 vm.clinicalInboxPickerTarget = null
-                onShowToast("已挂载 ${chosenImgs.size} 张报告图，点 AI 拆块即可与口述文字一步发往手机 AI", true)
             },
             onLaunchVisionForStagedImages = { chosenImgs ->
                 vm.clinicalIntakeStagedImages = emptyList()

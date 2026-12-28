@@ -77,6 +77,11 @@ internal object AiPromptBuilder {
         return clean.startsWith("固定结构：") && clean.length < 160
     }
 
+    private fun isGenericFirstCoursePlanHint(hint: String): Boolean {
+        val clean = hint.trim()
+        return clean.startsWith("1. 护理与监测：二级护理，清淡易消化饮食")
+    }
+
     private fun isBuiltInAssessCommTemplate(hint: String): Boolean {
         val clean = hint.trim()
         if (clean.isEmpty()) return true
@@ -292,27 +297,33 @@ internal object AiPromptBuilder {
         hasAllCourses: Boolean = false,
         hasRecentCourses: Boolean = false,
         hasDischargeRecord: Boolean = false,
-        hasDischargeCourse: Boolean = false
+        hasDischargeCourse: Boolean = false,
+        attachedImageCount: Int = 0
     ): ResolvedAiPlan {
         val normalizedMode = AiSceneModes.normalize(aiSceneMode)
         val extraFlags = AiContextFlags.sanitize(aiContextFlags).toSet()
         val isCustomBound = normalizedMode != AiSceneModes.AUTO || extraFlags.isNotEmpty()
         val draft = draftText.trim()
         val combinedTitle = "$courseTitle $blockTitle"
+        val hasAttachedImages = attachedImageCount > 0
 
+        val autoIsFirstCoursePlan = sectionKey == SectionKeys.PLAN ||
+            (stage == RecordStage.COURSE && courseTitle.contains("首次病程") && blockTitle.contains("诊疗计划"))
         val autoIsDxBasis = sectionKey == SectionKeys.DX_BASIS ||
             (sectionKey != SectionKeys.ROUND_ANALYSIS && blockTitle.contains("诊断依据") && !blockTitle.contains("病情分析"))
         val autoIsDdx = sectionKey == SectionKeys.DDX ||
             sectionKey == SectionKeys.ROUND_DDX ||
             blockTitle.contains("鉴别诊断")
-        val autoIsCourseAnalysisOrPlan = sectionKey == SectionKeys.ROUND_ANALYSIS ||
-            sectionKey == SectionKeys.ROUND_PLAN ||
-            (stage == RecordStage.COURSE && sectionKey == SectionKeys.FREE && (
-                blockTitle.contains("病情分析") ||
-                    blockTitle.contains("查房分析") ||
-                    blockTitle.contains("诊疗计划") ||
-                    blockTitle.contains("处理意见")
-                ))
+        val autoIsCourseAnalysisOrPlan = !autoIsFirstCoursePlan && (
+            sectionKey == SectionKeys.ROUND_ANALYSIS ||
+                sectionKey == SectionKeys.ROUND_PLAN ||
+                (stage == RecordStage.COURSE && sectionKey == SectionKeys.FREE && (
+                    blockTitle.contains("病情分析") ||
+                        blockTitle.contains("查房分析") ||
+                        blockTitle.contains("诊疗计划") ||
+                        blockTitle.contains("处理意见")
+                    ))
+            )
         val autoIsFromAdmissionCapable = sectionKey in setOf(SectionKeys.CASE_SUMMARY, SectionKeys.PRELIM_DX) ||
             (stage == RecordStage.COURSE && sectionKey == SectionKeys.FREE &&
                 (blockTitle.contains("病例特点") || blockTitle == "初步诊断"))
@@ -334,6 +345,7 @@ internal object AiPromptBuilder {
 
         val effectiveScene = when {
             normalizedMode != AiSceneModes.AUTO -> normalizedMode
+            autoIsFirstCoursePlan -> AiSceneModes.FIRST_COURSE
             autoIsDxBasis -> AiSceneModes.DX_BASIS
             autoIsDdx -> AiSceneModes.DDX
             autoIsCourseAnalysisOrPlan -> AiSceneModes.COURSE_ANALYSIS_PLAN
@@ -355,6 +367,8 @@ internal object AiPromptBuilder {
 
         val defaultUsePrelimDx = effectiveScene == AiSceneModes.DX_BASIS ||
             effectiveScene == AiSceneModes.DDX ||
+            effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN ||
+            autoIsFirstCoursePlan ||
             assessCommSubType == AssessCommSubType.DISCHARGE_ASSESS
         val defaultUseAdmission = effectiveScene == AiSceneModes.DX_BASIS ||
             (effectiveScene == AiSceneModes.DDX && !isRoundLikeDdx && !hasFirstCourse) ||
@@ -366,6 +380,7 @@ internal object AiPromptBuilder {
             (effectiveScene == AiSceneModes.DDX && (isRoundLikeDdx || hasFirstCourse)) ||
             (effectiveScene == AiSceneModes.ASSESS_COMM && !isDischargeScopedAssessComm)
         val defaultUseSameGroup = effectiveScene == AiSceneModes.COURSE_ANALYSIS_PLAN ||
+            autoIsFirstCoursePlan ||
             (effectiveScene == AiSceneModes.DDX && isRoundLikeDdx) ||
             (isMidStayScopedAssessComm && hasSameGroupFindings)
         val defaultUseAllCourses = effectiveScene == AiSceneModes.DISCHARGE_COURSE ||
@@ -388,15 +403,18 @@ internal object AiPromptBuilder {
             (useAllCourses && hasAllCourses) ||
             (useDischargeRecord && hasDischargeRecord)
 
-        val missingTip = if (draft.isEmpty()) {
+        val missingTip = if (draft.isEmpty() && !hasAttachedImages) {
             when (effectiveScene) {
                 AiSceneModes.DX_BASIS -> if (hasPrelimDx || hasAdmission || hasAnyBoundContext) null
                 else "请先填写「初步诊断」或完善入院记录后再生成诊断依据"
-                AiSceneModes.COURSE_ANALYSIS_PLAN -> if (hasSameGroupFindings || hasFirstCourse || hasAdmission || hasAnyBoundContext) null
-                else "请先录入当日症状查体/辅助检查、新医嘱要点或完善首次病程后再点击 AI"
+                AiSceneModes.COURSE_ANALYSIS_PLAN -> if (hasPrelimDx || hasSameGroupFindings || hasFirstCourse || hasAdmission || hasAnyBoundContext) null
+                else "请先录入当日症状查体/辅助检查、挂载照片、输入主诊断或完善首次病程后再点击 AI"
                 AiSceneModes.DDX -> if (hasAdmission || hasFirstCourse || hasPrelimDx || hasAnyBoundContext) null
                 else "请先完善入院记录或在正文框输入拟鉴别疾病后再点击 AI"
-                AiSceneModes.FIRST_COURSE -> if (hasAdmission) null
+                AiSceneModes.FIRST_COURSE -> if (autoIsFirstCoursePlan) {
+                    if (hasPrelimDx || hasAdmission || hasSameGroupFindings || hasAnyBoundContext) null
+                    else "请先填写初步诊断/入院病史，或直接在此框输入主诊断（亦可挂载照片）后再生成计划"
+                } else if (hasAdmission) null
                 else "请先完善入院记录或在此语音输入内容后再点击 AI"
                 AiSceneModes.ASSESS_COMM -> if (hasAnyBoundContext) null
                 else if (isDischargeScopedAssessComm) "请先完善出院记录或住院病程后再点击 AI 生成"
@@ -405,14 +423,18 @@ internal object AiPromptBuilder {
                 else "请先完善入院记录或住院病程记录后再汇总生成诊疗经过"
                 else -> if (extraFlags.isNotEmpty() && hasAnyBoundContext) null
                 else if (autoIsFromAdmissionCapable) "请先完善入院记录或在此语音输入内容后再点击 AI"
-                else "请先在下方正文框语音输入或填入内容后再 AI 润色"
+                else "请先在下方正文框语音输入、填入内容或挂载照片后再点 AI"
             }
         } else null
 
         val ruleLabel = when (effectiveScene) {
             AiSceneModes.DX_BASIS -> "⑤ 依初步诊断精炼生成「诊断依据」"
             AiSceneModes.DDX -> if (isRoundLikeDdx) "⑥ 查房鉴别 · 递进缩小范围" else "⑥ 鉴别诊断 · 精炼展开"
-            AiSceneModes.COURSE_ANALYSIS_PLAN -> "⑦ 查房/病程 · 精炼分析与计划"
+            AiSceneModes.COURSE_ANALYSIS_PLAN -> if (courseTitle.contains("日常") || (blockTitle.contains("分析") && blockTitle.contains("计划"))) {
+                "⑦ 日常病程 · 按活跃问题写（变→因→效→调）"
+            } else {
+                "⑦ 查房分析/计划 · 依指南纠偏（验→改→拍→防）"
+            }
             AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
                 AssessCommSubType.ADMIT_ASSESS -> "⑧ 入院评估 · 依首程精炼生成"
                 AssessCommSubType.MID_ASSESS -> "⑧ 病情/术前评估 · 依近期进展生成"
@@ -423,7 +445,11 @@ internal object AiPromptBuilder {
                 null -> "⑧ 评估与医患沟通 · 依病历精炼生成"
             }
             AiSceneModes.DISCHARGE_COURSE -> "⑨ 出院诊疗经过 · 精炼汇总病程"
-            AiSceneModes.FIRST_COURSE -> "④ 首次病程 · 依入院精炼生成"
+            AiSceneModes.FIRST_COURSE -> if (autoIsFirstCoursePlan) {
+                "④ 首程诊疗计划 · 依主诊断与指南生成（保→查→治→盯）"
+            } else {
+                "④ 首次病程 · 依入院精炼生成"
+            }
             else -> "② 单块病历 · 通用精炼润色"
         }
 
@@ -448,8 +474,12 @@ internal object AiPromptBuilder {
                 draft.isNotEmpty() -> "AI 润色鉴别"
                 else -> "AI 生成鉴别"
             }
-            AiSceneModes.FIRST_COURSE -> "AI 依入院生成"
-            else -> if (draft.isEmpty() && extraFlags.isNotEmpty() && hasAnyBoundContext) "AI 依前文生成" else "AI 润色"
+            AiSceneModes.FIRST_COURSE -> if (autoIsFirstCoursePlan) {
+                if (hasPrelimDx || draft.isNotEmpty()) "AI 依诊断生成计划" else "AI 生成首程计划"
+            } else {
+                "AI 依入院生成"
+            }
+            else -> if (draft.isEmpty() && (hasAttachedImages || (extraFlags.isNotEmpty() && hasAnyBoundContext))) "AI 依资料生成" else "AI 润色"
         }
 
         val contextStatuses = buildList {
@@ -522,7 +552,8 @@ internal object AiPromptBuilder {
         structuredFindingsContext: String = "",
         hasDischargeCourse: Boolean = false,
         courseTitle: String = "",
-        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL,
+        attachedImageCount: Int = 0
     ): Result<AiPromptPayload> {
         val draft = rawDraft.trim()
         val hasAdm = admissionContext.isNotBlank()
@@ -550,13 +581,16 @@ internal object AiPromptBuilder {
             hasAllCourses = hasAllCourses,
             hasRecentCourses = hasRecentCourses,
             hasDischargeRecord = hasDischargeRec,
-            hasDischargeCourse = effectiveHasDischargeCourse
+            hasDischargeCourse = effectiveHasDischargeCourse,
+            attachedImageCount = attachedImageCount
         )
 
-        if (draft.isEmpty() && !plan.allowEmptyDraft) {
-            return Result.failure(IllegalStateException(plan.missingInputTip ?: "请先输入正文后再点击 AI"))
+        if (draft.isEmpty() && attachedImageCount <= 0 && !plan.allowEmptyDraft) {
+            return Result.failure(IllegalStateException(plan.missingInputTip ?: "请先输入正文或挂载照片后再点击 AI"))
         }
 
+        val isFirstCoursePlan = sectionKey == SectionKeys.PLAN ||
+            (stage == RecordStage.COURSE && courseTitle.contains("首次病程") && blockTitle.contains("诊疗计划"))
         val isRoundLikeDdx = sectionKey == SectionKeys.ROUND_DDX ||
             (stage == RecordStage.COURSE && !courseTitle.contains("首次病程") && !blockTitle.contains("首次病程") &&
                 (sectionKey == SectionKeys.DDX || blockTitle.contains("鉴别诊断")))
@@ -572,6 +606,11 @@ internal object AiPromptBuilder {
                 appendLine("【所属记录】$courseTitle")
             }
             appendLine("【当前病历模块】$blockTitle")
+            if (attachedImageCount > 0) {
+                appendLine()
+                appendLine("【随附现场照片综合解读要求（共 $attachedImageCount 张，可能包含患者症状/查体记录、床旁生命体征/监护仪、出入量、检验化验单、心电/超声/内镜/CT/MRI报告或今日医嘱）】")
+                appendLine("请先完整识别全部随附照片中的关键临床信息，再与下方病历上下文及医生输入融合（遇冲突以照片实测报告数值及医生最新输入为准，看不清处标「【模糊待核】」，严禁编造未拍到的检查数值或未下达的具体药物剂量），最终仅输出本模块可直接录入 HIS 的规范纯文本正文。")
+            }
 
             when (plan.sceneId) {
                 AiSceneModes.DX_BASIS -> {
@@ -701,9 +740,9 @@ internal object AiPromptBuilder {
                         appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
-                    if (plan.usePrelimDx && hasPrelimDx && AiContextFlags.PRELIM_DX in extraFlags) {
+                    if (plan.usePrelimDx && hasPrelimDx) {
                         appendLine()
-                        appendLine("【当前初步诊断】")
+                        appendLine("【当前主诊断 / 初步诊断（请结合该诊断最新权威临床诊疗指南分析与调整）】")
                         appendLine(prelimDxContext.trim())
                     }
                     if (plan.useSameGroup && hasCourseFindings) {
@@ -719,11 +758,11 @@ internal object AiPromptBuilder {
                     val subTypeHint = when {
                         sectionKey == SectionKeys.ROUND_ANALYSIS ||
                             (blockTitle.contains("分析") && !blockTitle.contains("计划")) ->
-                            "上级查房「病情分析与诊断依据」（约120–200字，只写今日新变化/新检查意义、风险评估与诊断维持或修正依据，禁复述已写查体）"
+                            "上级查房「病情分析与诊断依据」（约120–210字，结合最新诊疗指南与新回报验证初诊/揪出诱因、评疗效与风险并说明诊断维持或修正依据，禁复述已写查体或照搬首程）"
                         courseTitle.contains("日常") || (blockTitle.contains("分析") && blockTitle.contains("计划")) ->
-                            "日常病程「病情分析与诊疗计划」 · 当前患者病情分级：${careLevel.aiHint}"
+                            "日常病程「病情分析与诊疗计划」（按活跃问题写 POMR：提炼1–3个活跃问题，每题紧扣「变→因→效→调」追问原发病/药物作用/隐匿诱因三条因果链） · 当前患者病情分级：${careLevel.aiHint}"
                         else ->
-                            "上级查房「诊疗计划」（约110–180字，分点写继续/调整方案及理由、待回结果、复查监测与紧急复评触发条件）"
+                            "上级查房「诊疗计划」（约130–210字，采用「验→改→拍→防」结合主诊断最新临床指南分点写清维持/调药理由、待回与操作会诊拍板、并发症警戒线与复评触发条件，禁照搬首程）"
                     }
                     appendLine()
                     appendLine("【本次子类型】$subTypeHint")
@@ -735,7 +774,7 @@ internal object AiPromptBuilder {
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
-                        appendLine("【医生录入的当日变化、新医嘱要点或现有草稿】")
+                        appendLine("【医生录入的当日变化、主诊断补充、新医嘱要点或现有草稿】")
                         appendLine(draft)
                     }
                     val rule = config.courseAnalysisPlanPrompt.trim()
@@ -747,25 +786,46 @@ internal object AiPromptBuilder {
                 }
 
                 AiSceneModes.FIRST_COURSE -> {
+                    if (plan.usePrelimDx && hasPrelimDx) {
+                        appendLine()
+                        appendLine(
+                            if (isFirstCoursePlan) {
+                                "【当前主诊断 / 初步诊断（请以此诊断对应的最新权威诊疗指南与基础医学逻辑起草首程计划）】"
+                            } else {
+                                "【当前初步诊断】"
+                            }
+                        )
+                        appendLine(prelimDxContext.trim())
+                    }
                     if (hasAdm) {
                         appendLine()
                         appendLine("【患者入院精简资料】")
                         appendLine(admissionContext.trim())
                     }
-                    if (plan.usePrelimDx && hasPrelimDx) {
+                    if (plan.useSameGroup && hasCourseFindings) {
                         appendLine()
-                        appendLine("【当前初步诊断】")
-                        appendLine(prelimDxContext.trim())
+                        appendLine("【首次病程同组已录入其他分块（如病例特点等）】")
+                        appendLine(currentCourseFindings.trim())
+                    }
+                    if (isFirstCoursePlan) {
+                        appendLine()
+                        appendLine("【本次子类型】首次病程「诊疗计划」（约180–280字，结合主诊断最新权威临床诊疗指南、本例入院真实病史体征与已获检查，按「保→查→治→盯」四段个体化生成：①保：个体化护理监护吸氧饮食活动出入量；②查：定诊断/找诱因排鉴别/核用药安全底线及会诊目的；③治：先核查出血过敏血压肾功血钾等禁忌前提再写指南治本方向与对症支持，未下达的具体药只写方向与药物大类、严禁编造毫克数与频次；④盯：监测指标、复查时机、紧急复评红旗触发条件与病情告知）")
                     }
                     val cleanHint = stripUiActionHints(stripReferenceExamples(templateHint.trim()))
-                    if (cleanHint.isNotBlank() && !isUiGuidanceOnlyHint(cleanHint)) {
+                    if (cleanHint.isNotBlank() && !isUiGuidanceOnlyHint(cleanHint) && !(isFirstCoursePlan && isGenericFirstCoursePlanHint(cleanHint))) {
                         appendLine()
                         appendLine("【本模块精简要求】")
                         appendLine(cleanHint)
                     }
                     if (draft.isNotEmpty()) {
                         appendLine()
-                        appendLine("【医生补充要点或现有草稿（请优先融合保留）】")
+                        appendLine(
+                            if (isFirstCoursePlan) {
+                                "【医生直接输入的主诊断、医嘱关键词或补充说明（请优先围绕此处主诊断与已开要点结合指南生成）】"
+                            } else {
+                                "【医生补充要点或现有草稿（请优先融合保留）】"
+                            }
+                        )
                         appendLine(draft)
                     }
                     val rule = config.firstCoursePrompt.trim()
@@ -966,11 +1026,11 @@ internal object AiPromptBuilder {
                 (targetCount * 750).coerceIn(2400, 4200)
             }
             AiSceneModes.COURSE_ANALYSIS_PLAN -> when (careLevel) {
-                com.hidble.phonekeyboard.PatientCareLevel.CRITICAL -> 950
-                com.hidble.phonekeyboard.PatientCareLevel.SERIOUS -> 800
-                com.hidble.phonekeyboard.PatientCareLevel.NORMAL -> 700
+                com.hidble.phonekeyboard.PatientCareLevel.CRITICAL -> 1450
+                com.hidble.phonekeyboard.PatientCareLevel.SERIOUS -> 1250
+                com.hidble.phonekeyboard.PatientCareLevel.NORMAL -> 1050
             }
-            AiSceneModes.FIRST_COURSE -> 1000
+            AiSceneModes.FIRST_COURSE -> 1200
             AiSceneModes.ASSESS_COMM -> when (assessCommSubType) {
                 AssessCommSubType.MID_COMM -> 600
                 AssessCommSubType.ADMIT_ASSESS, AssessCommSubType.MID_ASSESS, AssessCommSubType.DISCHARGE_ASSESS -> 850
@@ -1160,14 +1220,14 @@ internal object AiPromptBuilder {
             }
             if (attachedImageCount > 0) {
                 appendLine()
-                appendLine("【随附检查/检验报告图片（共 $attachedImageCount 张，可能混杂化验单、心电、超声、内镜或影像）】")
-                appendLine("请将全部图片中的检验异常值（日期+项目+数值单位标↑/↓）与器械/影像/超声/内镜结论完整整理进 \"round_labs\" 分块（看不清处标「【模糊待核】」，严禁编造），并在 \"round_plan\" 中结合这些新回报结果写出临床意义与下一步调整。")
+                appendLine("【随附现场照片综合解读要求（共 $attachedImageCount 张，可能包含患者今日症状/查体笔记、床旁生命体征/监护仪/出入量、检验化验单、心电/超声/内镜/CT/MRI报告或今日医嘱）】")
+                appendLine("请完整识别全部照片信息并与上方口述融合（遇冲突以照片实测报告数值及医生最新口述为准，看不清处标「【模糊待核】」，严禁编造未拍到的数值或未下达的具体剂量）：将症状/体征/生命体征与出入量整理进 \"round_subj\"，将血检异常值与非血检查结论完整整理进 \"round_labs\"，并在 \"round_plan\" 中按「按活跃问题写 POMR：变→因→效→调」结合首程基线与前次进展推理因果、生成规范诊疗计划。")
             }
             appendLine()
             appendLine("【目标分块与规则】")
-            appendLine("1. key=\"round_subj\"（症状与体征）：自动纠正语音同音错字与改口；写清今日一般情况、核心症状较前变化、实测生命体征（SpO₂注吸氧情况，房颤分写心率与脉率，严格区分心率与心律）及心肺腹双下肢查体（保留简洁必要的阴性描述，未测数值留「___」勿编造）。")
+            appendLine("1. key=\"round_subj\"（症状与体征）：自动纠正语音同音错字与改口${if (attachedImageCount > 0) "并融合照片中的实测生命体征/查体/出入量" else ""}；写清今日一般情况、核心症状较前变化、实测生命体征（SpO₂注吸氧情况，房颤分写心率与脉率，严格区分心率与心律）及心肺腹双下肢查体（保留简洁必要的阴性描述，未测数值留「___」勿编造）。")
             appendLine("2. key=\"round_labs\"（辅助检查）：${if (attachedImageCount > 0) "综合提取随附图片与口述中的今日新回报检验及心电/超声/内镜/影像结果，按「日期+项目+关键异常数值单位（标↑/↓）+核心结论」清晰分类输出；" else "仅当上方口述明确提到今日新回报检验/心电图/超声/内镜/影像结果时，按「日期+项目+数值单位（标↑/↓）+结论」整理输出；若口述未提新化验则必须输出空字符串 \"\"（保护已有粘贴结果，严禁编造）。"}")
-            appendLine("3. key=\"round_plan\"（病情分析与诊疗计划）：严格按患者当前病情分级（${careLevel.aiHint}），结合首程基线、前次进展与今日查体/新辅检写明病情判断、疗效观察、继续或调药理由及复查/风险预警。")
+            appendLine("3. key=\"round_plan\"（病情分析与诊疗计划）：采用普通病房「按活跃问题写 POMR：提炼今日1–3个活跃问题（主病 + 新冒出的异常或药物副反应 + 波动的基础病，平稳基础病不硬凑）」，每题按「变→因（沿原发病进展/药物作用/隐匿新诱因三条因果链分析）→效→调（理由+下次复查验证时间）」写出因果闭环，并严格匹配患者当前病情分级（${careLevel.aiHint}）。")
             val rule = config.courseAnalysisPlanPrompt.trim()
             if (rule.isNotEmpty()) {
                 appendLine()
@@ -1182,7 +1242,7 @@ internal object AiPromptBuilder {
             AiPromptPayload(
                 systemPrompt = config.systemPrompt.trim(),
                 userPrompt = userPrompt,
-                maxTokens = 1600,
+                maxTokens = 2200,
                 expectJsonObject = true
             )
         )

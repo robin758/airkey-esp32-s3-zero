@@ -70,7 +70,7 @@ internal class SafStorageCoordinator(
         if (uris.isNullOrEmpty()) return@registerForActivityResult
         activity.lifecycleScope.launch {
             val imported = withContext(Dispatchers.IO) {
-                uris.take(9).mapNotNull { uri ->
+                uris.mapNotNull { uri ->
                     val encoded = ClipboardImageHelper.encodeUriToJpeg(activity, uri) ?: return@mapNotNull null
                     PcClipboardStore.addLocalImportedImage(
                         context = activity,
@@ -237,7 +237,7 @@ internal class SafStorageCoordinator(
         }
     }
 
-    /** 调起系统相册多选化验/检查报告照片（最多 9 张，零存储权限） */
+    /** 调起系统相册多选化验/检查报告照片（不限张数，零存储权限） */
     fun launchPickGalleryImagesForVision(onPicked: (List<ReceivedClipboardItem>) -> Unit) {
         pendingGalleryResultCallback = onPicked
         try {

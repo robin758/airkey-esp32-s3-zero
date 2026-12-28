@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hidble.phonekeyboard.BlockExternalSyncEvent
 import com.hidble.phonekeyboard.PatientBlock
+import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.clinical.AiPolishClient
 import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
@@ -101,6 +102,8 @@ fun ExpandedBlockEditorScreen(
     onNavigatePrev: (() -> Unit)? = null,
     onNavigateNext: (() -> Unit)? = null,
     onOpenInboxOrVision: (() -> Unit)? = null,
+    attachedImages: List<ReceivedClipboardItem> = emptyList(),
+    onRemoveAttachedImage: (Long) -> Unit = {},
     isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
@@ -199,7 +202,8 @@ fun ExpandedBlockEditorScreen(
         hasAllCoursesContext,
         hasRecentCoursesContext,
         hasDischargeRecordContext,
-        hasDischargeCourseContext
+        hasDischargeCourseContext,
+        attachedImages.size
     ) {
         AiPolishClient.resolveBlockAiPlan(
             blockTitle = block.title,
@@ -216,7 +220,8 @@ fun ExpandedBlockEditorScreen(
             hasAllCourses = hasAllCoursesContext,
             hasRecentCourses = hasRecentCoursesContext,
             hasDischargeRecord = hasDischargeRecordContext,
-            hasDischargeCourse = hasDischargeCourseContext
+            hasDischargeCourse = hasDischargeCourseContext,
+            attachedImageCount = attachedImages.size
         )
     }
 
@@ -236,12 +241,14 @@ fun ExpandedBlockEditorScreen(
         }
     }
     val smartPlaceholder = when {
+        block.sectionKey == SectionKeys.PLAN ->
+            "可留空直接点下方「$aiActionLabel」（自动结合初步诊断、入院病史与指南生成「保→查→治→盯」个体化首程计划），也可直接在此输入主诊断/医嘱要点或点「附照片/识图」挂载报告照后点 AI；若需通用底稿可点上方「填入正文」…"
         resolvedPlan.sceneId == AiSceneModes.DX_BASIS ->
             "修改或确认「初步诊断」后，点下方「$aiActionLabel」即可依据当前最新初步诊断与入院采集信息逐条生成诊断依据…"
         resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN && (hasSameGroupContext || hasFirstCourseContext) ->
-            "可在此填入今日新变化、新医嘱要点，点下方「$aiActionLabel」即可自动结合首程基线与本次已录症状查体、辅助检查生成正文…"
+            "可在此填入今日新变化、主诊断补充或医嘱要点，或点「附照片/识图」直接拍患者症状/体征/检验/检查照片，点下方「$aiActionLabel」结合指南与病历一键生成…"
         resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN ->
-            "在此输入今日病情变化与新医嘱要点，点下方「$aiActionLabel」即可结合首程生成规范的病情分析或诊疗计划…"
+            "在此输入今日病情变化与新医嘱要点，或点「附照片/识图」拍症状/体征/检验/检查照片，点下方「$aiActionLabel」结合首程生成规范分析或计划…"
         block.sectionKey == SectionKeys.ROUND_LABS ->
             "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果…"
         resolvedPlan.sceneId == AiSceneModes.DDX && quickImportLabel != null ->
@@ -291,6 +298,8 @@ fun ExpandedBlockEditorScreen(
         onNavigatePrev = onNavigatePrev?.let { cb -> { flushDraftNow(); cb() } },
         onNavigateNext = onNavigateNext?.let { cb -> { flushDraftNow(); cb() } },
         onOpenInboxOrVision = onOpenInboxOrVision?.let { cb -> { flushDraftNow(); cb() } },
+        attachedImages = attachedImages,
+        onRemoveAttachedImage = onRemoveAttachedImage,
         isMacHost = isMacHost,
         phrases = phrases,
         outputProgress = outputProgress,
@@ -447,6 +456,8 @@ private fun ImmersiveTextEditorCore(
     onNavigatePrev: (() -> Unit)? = null,
     onNavigateNext: (() -> Unit)? = null,
     onOpenInboxOrVision: (() -> Unit)? = null,
+    attachedImages: List<ReceivedClipboardItem> = emptyList(),
+    onRemoveAttachedImage: (Long) -> Unit = {},
     isMacHost: Boolean,
     phrases: List<String>,
     outputProgress: OutputProgressState,
@@ -1081,6 +1092,26 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
+                // 2.29 单块已挂载现场照片缩略图条（支持随本块上下文一步发往手机 AI，不限张数）
+                if (attachedImages.isNotEmpty() && onOpenInboxOrVision != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = ExpressiveAccents.Teal.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.24f))
+                    ) {
+                        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                            AttachedReportImagesStrip(
+                                images = attachedImages,
+                                accent = ExpressiveAccents.Teal,
+                                hintText = "已挂 ${attachedImages.size} 张照片 · 点 AI 将随本块上下文一步带图发手机 AI",
+                                onRemove = onRemoveAttachedImage,
+                                onAddMore = onOpenInboxOrVision
+                            )
+                        }
+                    }
+                }
+
                 // 2.3 下框：独立宽敞正文录入框
                 val minBoxHeight = if (imeVisible) 168.dp else 230.dp
                 Surface(
@@ -1134,16 +1165,22 @@ private fun ImmersiveTextEditorCore(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (onAiPolish != null) {
+                        val effectiveConfigured = aiConfigured || attachedImages.isNotEmpty()
+                        val effectiveCompactLabel = when {
+                            attachedImages.isNotEmpty() -> "带图(${attachedImages.size})"
+                            !externalAiRelayTag.isNullOrBlank() -> externalAiRelayTag
+                            else -> aiActionLabel
+                        }
                         AiPolishCompactPill(
-                            label = if (!externalAiRelayTag.isNullOrBlank()) externalAiRelayTag else aiActionLabel,
-                            isExternalRelay = !externalAiRelayTag.isNullOrBlank(),
-                            configured = aiConfigured,
+                            label = effectiveCompactLabel,
+                            isExternalRelay = attachedImages.isNotEmpty() || !externalAiRelayTag.isNullOrBlank(),
+                            configured = effectiveConfigured,
                             polishing = aiPolishing,
                             enabled = !outputProgress.active,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (aiPolishing) onCancelAiPolish()
-                                else if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
+                                else if (!effectiveConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             }
                         )
@@ -1161,7 +1198,10 @@ private fun ImmersiveTextEditorCore(
                         }
                     )
                     if (onOpenInboxOrVision != null && !editorLocked) {
-                        CompactIconTextPill(AirkeyIcons.Image, "收件箱/识图") {
+                        CompactIconTextPill(
+                            AirkeyIcons.Image,
+                            if (attachedImages.isEmpty()) "附照片/识图" else "照片(${attachedImages.size})"
+                        ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenInboxOrVision()
                         }
@@ -1264,7 +1304,10 @@ private fun ImmersiveTextEditorCore(
                         }
                     )
                     if (onOpenInboxOrVision != null && !editorLocked) {
-                        CompactIconTextPill(AirkeyIcons.Image, "收件箱/识图") {
+                        CompactIconTextPill(
+                            AirkeyIcons.Image,
+                            if (attachedImages.isEmpty()) "附照片/识图" else "照片(${attachedImages.size})"
+                        ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenInboxOrVision()
                         }
@@ -1407,20 +1450,21 @@ private fun ImmersiveTextEditorCore(
                 }
 
                 if (onAiPolish != null) {
+                    val effectiveConfigured = aiConfigured || attachedImages.isNotEmpty()
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OrionAiSplitActionButton(
-                            primaryLabel = aiActionLabel,
+                            primaryLabel = if (attachedImages.isNotEmpty()) "带图生成" else aiActionLabel,
                             loadingLabel = "处理中…",
-                            aiConfigured = aiConfigured,
+                            aiConfigured = effectiveConfigured,
                             externalAiRelayTag = externalAiRelayTag,
                             loading = aiPolishing,
                             enabled = !aiPolishing,
                             onPrimaryClick = {
-                                if (!aiConfigured) onOpenAiSettings(aiRuleSceneId)
+                                if (!effectiveConfigured) onOpenAiSettings(aiRuleSceneId)
                                 else onAiPolish(textValue.text, qcChecklist?.items.orEmpty())
                             },
                             onOpenPicker = onAiExternalRelay?.let { relayCb ->

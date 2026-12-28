@@ -94,7 +94,7 @@ fun ExternalAiAppPickerSheet(
         ) {
             OrionSheetHeader(
                 title = when {
-                    request.attachedImages.isNotEmpty() -> "带图发往手机 AI 一步拆填"
+                    request.attachedImages.isNotEmpty() -> if (request.expectJsonBlocks) "带图发往手机 AI 一步拆填" else "带图发往手机 AI 一步生成"
                     request.apiFallbackAction != null && !apiModelName.isNullOrBlank() -> "切换 AI / 手机接力"
                     else -> "选择手机 AI App 接力"
                 },
@@ -113,7 +113,11 @@ fun ExternalAiAppPickerSheet(
                         .padding(horizontal = 20.dp)
                 ) {
                     Text(
-                        text = "已挂载 ${request.attachedImages.size} 张报告图片：将随口述病史与拆块规则一次打包发给下方手机 AI App（纯文本 API 不支持看图），生成后复制回复切回即自动拆填各分块。",
+                        text = if (request.expectJsonBlocks) {
+                            "已挂载 ${request.attachedImages.size} 张照片：将随口述病史与拆块规则一次打包发给下方手机 AI App（纯文本 API 不支持看图），生成后复制回复切回即自动拆填各分块。"
+                        } else {
+                            "已挂载 ${request.attachedImages.size} 张照片：将随当前分块病历上下文与规则一次打包发给下方手机 AI App（纯文本 API 不支持看图），生成后复制回复切回即自动回填本块。"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = ExpressiveAccents.Teal,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)

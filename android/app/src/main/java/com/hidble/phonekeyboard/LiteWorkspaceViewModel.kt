@@ -250,6 +250,7 @@ class LiteWorkspaceViewModel(
     var clinicalIntakeStagedImages by mutableStateOf<List<ReceivedClipboardItem>>(emptyList())
     var admissionAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
     var dailyCourseAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
+    var blockAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
     var careLevelQuickSheetPatientId by mutableStateOf<String?>(null)
     var aiSettingsInitialSceneId by mutableStateOf<String?>(null)
         private set
@@ -440,6 +441,10 @@ class LiteWorkspaceViewModel(
         if (expandedBlockTarget?.first == patientId && expandedBlockTarget?.second in removedBlockIds) {
             expandedBlockTarget = null
         }
+        val removedKeys = removedBlockIds.map { "$patientId:$it" }.toSet()
+        if (removedKeys.any { it in blockAttachedImages }) {
+            blockAttachedImages = blockAttachedImages - removedKeys
+        }
         aiCoordinator.onBlocksRemoved(patientId, removedBlockIds)
     }
 
@@ -448,7 +453,6 @@ class LiteWorkspaceViewModel(
         val existingIds = clinicalIntakeStagedImages.map { it.id }.toHashSet()
         val merged = clinicalIntakeStagedImages.toMutableList()
         for (item in newItems) {
-            if (merged.size >= 9) break
             if (item.isImage && existingIds.add(item.id)) {
                 merged.add(item)
             }
@@ -461,11 +465,8 @@ class LiteWorkspaceViewModel(
         val cur = clinicalIntakeStagedImages
         clinicalIntakeStagedImages = if (cur.any { it.id == item.id }) {
             cur.filterNot { it.id == item.id }
-        } else if (cur.size < 9) {
-            cur + item
         } else {
-            emitToast("单批最多同时选择 9 张图片", false)
-            cur
+            cur + item
         }
     }
 
@@ -478,7 +479,6 @@ class LiteWorkspaceViewModel(
         val existingIds = cur.map { it.id }.toHashSet()
         val merged = cur.toMutableList()
         for (item in newItems) {
-            if (merged.size >= 9) break
             if (item.isImage && existingIds.add(item.id)) {
                 merged.add(item)
             }
@@ -487,7 +487,7 @@ class LiteWorkspaceViewModel(
     }
 
     fun setAdmissionAttachments(patientId: String, images: List<ReceivedClipboardItem>) {
-        val clean = images.filter { it.isImage }.distinctBy { it.id }.take(9)
+        val clean = images.filter { it.isImage }.distinctBy { it.id }
         admissionAttachedImages = if (clean.isEmpty()) {
             admissionAttachedImages - patientId
         } else {
@@ -501,7 +501,7 @@ class LiteWorkspaceViewModel(
     }
 
     fun setDailyCourseAttachments(groupId: String, images: List<ReceivedClipboardItem>) {
-        val clean = images.filter { it.isImage }.distinctBy { it.id }.take(9)
+        val clean = images.filter { it.isImage }.distinctBy { it.id }
         dailyCourseAttachedImages = if (clean.isEmpty()) {
             dailyCourseAttachedImages - groupId
         } else {
@@ -514,11 +514,28 @@ class LiteWorkspaceViewModel(
         setDailyCourseAttachments(groupId, next)
     }
 
+    fun setBlockAttachments(patientId: String, blockId: String, images: List<ReceivedClipboardItem>) {
+        val key = "$patientId:$blockId"
+        val clean = images.filter { it.isImage }.distinctBy { it.id }
+        blockAttachedImages = if (clean.isEmpty()) {
+            blockAttachedImages - key
+        } else {
+            blockAttachedImages + (key to clean)
+        }
+    }
+
+    fun removeBlockAttachment(patientId: String, blockId: String, imageId: Long) {
+        val key = "$patientId:$blockId"
+        val next = blockAttachedImages[key].orEmpty().filterNot { it.id == imageId }
+        setBlockAttachments(patientId, blockId, next)
+    }
+
     fun onPatientRemoved(patientId: String) {
         if (inspectingPatientId == patientId) inspectingPatientId = null
         if (expandedBlockTarget?.first == patientId) expandedBlockTarget = null
         if (careLevelQuickSheetPatientId == patientId) careLevelQuickSheetPatientId = null
         admissionAttachedImages = admissionAttachedImages - patientId
+        blockAttachedImages = blockAttachedImages.filterKeys { !it.startsWith("$patientId:") }
         aiCoordinator.onPatientRemoved(patientId)
     }
 
@@ -530,6 +547,7 @@ class LiteWorkspaceViewModel(
         careLevelQuickSheetPatientId = null
         admissionAttachedImages = emptyMap()
         dailyCourseAttachedImages = emptyMap()
+        blockAttachedImages = emptyMap()
         aiCoordinator.onAllPatientsCleared()
     }
 
@@ -627,13 +645,14 @@ class LiteWorkspaceViewModel(
         courseTitle: String = "",
         careLevel: PatientCareLevel = PatientCareLevel.NORMAL,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = blockAttachedImages["$patientId:$blockId"].orEmpty(),
         onToast: (String, Boolean) -> Unit = ::emitToast
     ) = aiCoordinator.startAiPolishForBlock(
         context, patientId, blockId, deptDiseaseLabel, blockTitle, templateHint, qcItems, rawDraft,
         stage, sectionKey, aiSceneMode, aiContextFlags, admissionContext, prelimDxContext,
         firstCourseContext, firstCourseDdxContext, currentCourseFindings, allCoursesContext,
         recentCoursesContext, dischargeRecordContext, structuredFindingsContext, hasDischargeCourse,
-        courseTitle, careLevel, forceExternalPicker, onToast
+        courseTitle, careLevel, forceExternalPicker, attachedImages, onToast
     )
 
     fun requestAdmissionAiParse(

@@ -22,7 +22,7 @@ object ClipboardCodecV2 {
     const val V2_MAX_PLAIN_BYTES: Int = 384 * 1024
     const val V2_MAX_CHUNKS: Int = 8192
     const val MAX_HISTORY_TOTAL_BYTES: Int = 2 * 1024 * 1024
-    const val MAX_HISTORY_IMAGE_BYTES: Int = 12 * 1024 * 1024
+    const val MAX_HISTORY_IMAGE_BYTES: Int = 64 * 1024 * 1024
 
     const val CLIP_FLAG_DEFLATE: Int = 0x01
     const val PASTE_FLAG_AUTO_PASTE: Int = 0x01

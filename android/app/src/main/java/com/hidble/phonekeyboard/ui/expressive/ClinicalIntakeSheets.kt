@@ -62,9 +62,9 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 临床采集多源选图与资料导入抽屉（服务入院统一采集框 / 辅助检查块 / 日常病程 / 出院诊疗经过）：
- * 1. 支持连续拍多张纸质报告 + 相册多选 + 电脑收件箱截图自由混搭进同一个「待选图片篮」（最多 9 张）；
- * 2. 在入院大框 / 日常病程 3 块口述框中，支持「挂载到输入框与口述文字一步发手机 AI 拆填」，也支持「仅单独识图提取文字」；
+ * 临床采集多源选图与资料导入抽屉（服务入院统一采集框 / 辅助检查块 / 日常病程 / 任意单块编辑页）：
+ * 1. 支持连续拍多张纸质报告 + 相册多选 + 电脑收件箱截图自由混搭进同一个「待选图片篮」（不限张数）；
+ * 2. 在入院大框 / 日常病程 3 块口述框 / 任意单块编辑页中，支持「挂载照片与正文/病历上下文一步发手机 AI 生成」，也支持「仅单独识图提取文字」；
  * 3. 单击电脑收件箱文字（如独立窗口复制的超声、内镜或检验报告）→ 免 AI 一键追加。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -74,6 +74,7 @@ fun ClinicalInboxQuickPickSheet(
     inboxItems: List<ReceivedClipboardItem>,
     stagedImages: List<ReceivedClipboardItem>,
     supportsCombinedAiAttach: Boolean = false,
+    isSingleBlockTarget: Boolean = false,
     onTakePhotoAdd: () -> Unit,
     onPickGalleryAdd: () -> Unit,
     onToggleInboxImage: (ReceivedClipboardItem) -> Unit,
@@ -90,10 +91,9 @@ fun ClinicalInboxQuickPickSheet(
     val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
-    val imageItems = remember(inboxItems) { inboxItems.filter { it.isImage }.take(18) }
+    val imageItems = remember(inboxItems) { inboxItems.filter { it.isImage } }
     val textItems = remember(inboxItems) { inboxItems.filter { !it.isImage && it.text.isNotBlank() }.take(10) }
     val stagedIds = remember(stagedImages) { stagedImages.map { it.id }.toSet() }
-    val canAddMore = stagedImages.size < 9
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -111,7 +111,7 @@ fun ClinicalInboxQuickPickSheet(
         ) {
             OrionSheetHeader(
                 title = "导入 / 挂载检验检查资料",
-                subtitle = "目标：${target.label.ifBlank { "当前病历" }} · 可连续拍多张并混选相册与电脑截图（最多 9 张）",
+                subtitle = "目标：${target.label.ifBlank { "当前病历" }} · 可连续拍多张并混选相册与电脑截图（不限张数）",
                 icon = AirkeyIcons.Image,
                 accent = ExpressiveAccents.Ocean
             )
@@ -122,7 +122,7 @@ fun ClinicalInboxQuickPickSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 1. 纸质报告连续拍照 / 相册多选加图（零权限，全部汇入下方待选图片篮）
+                // 1. 纸质报告连续拍照 / 相册多选加图（零权限，不限张数，全部汇入下方待选图片篮）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -132,7 +132,6 @@ fun ClinicalInboxQuickPickSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onTakePhotoAdd()
                         },
-                        enabled = canAddMore,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(AirkeyIcons.Image, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -148,7 +147,6 @@ fun ClinicalInboxQuickPickSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPickGalleryAdd()
                         },
-                        enabled = canAddMore,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(AirkeyIcons.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -176,7 +174,7 @@ fun ClinicalInboxQuickPickSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "已加入待处理图片篮（${stagedImages.size}/9 张，可继续连拍或点选下方截图）",
+                                    text = "已加入待处理图片篮（共 ${stagedImages.size} 张，可继续连拍或点选下方截图）",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = ExpressiveAccents.Indigo,
                                     modifier = Modifier.weight(1f)
@@ -321,14 +319,19 @@ fun ClinicalInboxQuickPickSheet(
                     }
                 }
 
-                // 2.5 图片篮动作按钮（支持与口述一步合并发 AI 拆填，或先单独识图提取文字）
+                // 2.5 图片篮动作按钮（支持与口述/本块上下文一步合并发 AI，或先单独识图提取文字）
                 if (stagedImages.isNotEmpty() || imageItems.isNotEmpty()) {
                     if (supportsCombinedAiAttach) {
                         OrionActionButton(
-                            text = if (stagedImages.isEmpty()) {
-                                "拍照、选相册或勾选截图，与口述一步发 AI 拆填"
-                            } else {
-                                "挂载这 ${stagedImages.size} 张图（与口述文字一步发手机 AI 拆填）"
+                            text = when {
+                                stagedImages.isEmpty() && isSingleBlockTarget ->
+                                    "拍照、选相册或勾选截图，与当前分块一步发手机 AI 生成"
+                                stagedImages.isEmpty() ->
+                                    "拍照、选相册或勾选截图，与口述一步发 AI 拆填"
+                                isSingleBlockTarget ->
+                                    "挂载这 ${stagedImages.size} 张图（与本块上下文一步发手机 AI）"
+                                else ->
+                                    "挂载这 ${stagedImages.size} 张图（与口述文字一步发手机 AI 拆填）"
                             },
                             icon = AirkeyIcons.AutoAwesome,
                             enabled = stagedImages.isNotEmpty(),

@@ -131,6 +131,7 @@ object AiPolishStore {
     private const val KEY_PROMPT_DDX_PER_DISEASE_MIGRATED_V5 = "prompt_ddx_per_disease_v5_migrated"
     private const val KEY_PROMPT_CLINICAL_V6_MIGRATED = "prompt_clinical_v6_migrated"
     private const val KEY_PROMPT_CLINICAL_V7_MIGRATED = "prompt_clinical_v7_migrated"
+    private const val KEY_PROMPT_CLINICAL_V8_MIGRATED = "prompt_clinical_v8_migrated"
 
     const val DEFAULT_BASE_URL = "https://api.deepseek.com"
     const val DEFAULT_MODEL = "deepseek-chat"
@@ -194,6 +195,11 @@ object AiPolishStore {
     /** v6 旧版默认提示词对照表：无感升级至 v7（首程阴性+阳性完整简短查体 + 鉴别单点45–80字精简 + 评估沟通规范强化），绝不覆盖用户手改内容 */
     internal val LEGACY_V6_TO_V7_PROMPTS: Map<String, Pair<String, String>> by lazy {
         loadLegacyMigrationMap("legacyV6")
+    }
+
+    /** v7 旧版默认提示词对照表：无感升级至 v8（首程诊疗计划保查治盯指南生成 + 查房验改拍防 + 日常病程按活跃问题POMR因果闭环），绝不覆盖用户手改内容 */
+    internal val LEGACY_V7_TO_V8_PROMPTS: Map<String, Pair<String, String>> by lazy {
+        loadLegacyMigrationMap("legacyV7")
     }
 
     private const val LEGACY_AUTO_PROMPT_PREFIX = "你是一位严谨的临床住院医师病历书写规范助手。"
@@ -388,6 +394,20 @@ object AiPolishStore {
                     }
                 }
                 editor.putBoolean(KEY_PROMPT_CLINICAL_V7_MIGRATED, true).apply()
+            }
+
+            if (!prefs.getBoolean(KEY_PROMPT_CLINICAL_V8_MIGRATED, false)) {
+                val editor = prefs.edit()
+                LEGACY_V7_TO_V8_PROMPTS.forEach { (prefKey, pair) ->
+                    val (oldDefault, newDefault) = pair
+                    if (prefs.contains(prefKey)) {
+                        val stored = prefs.getString(prefKey, "").orEmpty().trim()
+                        if (stored == oldDefault.trim()) {
+                            editor.putString(prefKey, newDefault)
+                        }
+                    }
+                }
+                editor.putBoolean(KEY_PROMPT_CLINICAL_V8_MIGRATED, true).apply()
             }
 
             fun readScenePrompt(key: String, defaultValue: String): String =

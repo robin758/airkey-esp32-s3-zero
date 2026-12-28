@@ -375,4 +375,49 @@ class ClinicalTemplateSchemaTest {
         assertTrue("Case summary PE template must cover head/neck/lungs/heart/abdomen/limbs",
             peTpl.contains("头颅无畸形") && peTpl.contains("颈静脉无怒张") && peTpl.contains("双肺呼吸音清") && peTpl.contains("腹平软") && peTpl.contains("双下肢无明显水肿"))
     }
+
+    @Test
+    fun firstCoursePlanStartsBlankByDefaultAndMigratesLegacyPrefilledDefaultWithoutTouchingCustom() {
+        val freshPlan = ClinicalTemplateCatalog.buildFirstCoursePlanBlock("d")
+        assertTrue("Fresh first-course plan should start blank (prefillContent=false)", !freshPlan.prefillContent)
+        assertTrue("Fresh first-course plan should still retain general template in promptText for manual insert", freshPlan.promptText.contains("护理与监测"))
+
+        val baseDept = ClinicalTemplateCatalog.buildGeneralDepartment()
+        val baseDis = baseDept.diseases.first()
+        val legacyPrefilledDis = baseDis.copy(
+            categories = baseDis.categories.map { cat ->
+                if (cat.stage == RecordStage.COURSE && cat.title.contains("首次病程")) {
+                    cat.copy(blocks = cat.blocks.map { blk ->
+                        if (blk.sectionKey == SectionKeys.PLAN) blk.copy(prefillContent = true) else blk
+                    })
+                } else cat
+            }
+        )
+        val customPrefilledDis = baseDis.copy(
+            id = "dis_custom_plan",
+            name = "自定义计划科室",
+            isGeneral = false,
+            categories = baseDis.categories.map { cat ->
+                if (cat.stage == RecordStage.COURSE && cat.title.contains("首次病程")) {
+                    cat.copy(blocks = cat.blocks.map { blk ->
+                        if (blk.sectionKey == SectionKeys.PLAN) blk.copy(promptText = "医生自定义预填计划模板", prefillContent = true) else blk
+                    })
+                } else cat
+            }
+        )
+        val migrated = ClinicalTemplateStore.migrateLocalTemplates(
+            list = listOf(baseDept.copy(diseases = listOf(legacyPrefilledDis, customPrefilledDis))),
+            fromSchemaVersion = 5
+        )
+        val migratedGeneralPlan = migrated.first().diseases.first { it.isGeneral }
+            .categories.first { it.title.contains("首次病程") }
+            .blocks.first { it.sectionKey == SectionKeys.PLAN }
+        assertTrue("Untouched default prefilled plan should migrate to blank (prefillContent=false)", !migratedGeneralPlan.prefillContent)
+
+        val migratedCustomPlan = migrated.first().diseases.first { it.id == "dis_custom_plan" }
+            .categories.first { it.title.contains("首次病程") }
+            .blocks.first { it.sectionKey == SectionKeys.PLAN }
+        assertTrue("User-customized prefilled plan must stay prefilled", migratedCustomPlan.prefillContent)
+        assertEquals("医生自定义预填计划模板", migratedCustomPlan.promptText)
+    }
 }

@@ -96,7 +96,8 @@ object AiPolishClient {
         hasAllCourses: Boolean = false,
         hasRecentCourses: Boolean = false,
         hasDischargeRecord: Boolean = false,
-        hasDischargeCourse: Boolean = false
+        hasDischargeCourse: Boolean = false,
+        attachedImageCount: Int = 0
     ): ResolvedAiPlan = AiPromptBuilder.resolveBlockAiPlan(
         blockTitle = blockTitle,
         stage = stage,
@@ -112,7 +113,8 @@ object AiPolishClient {
         hasAllCourses = hasAllCourses,
         hasRecentCourses = hasRecentCourses,
         hasDischargeRecord = hasDischargeRecord,
-        hasDischargeCourse = hasDischargeCourse
+        hasDischargeCourse = hasDischargeCourse,
+        attachedImageCount = attachedImageCount
     )
 
     fun buildClinicalBlockPrompt(
@@ -137,7 +139,8 @@ object AiPolishClient {
         structuredFindingsContext: String = "",
         hasDischargeCourse: Boolean = false,
         courseTitle: String = "",
-        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL
+        careLevel: com.hidble.phonekeyboard.PatientCareLevel = com.hidble.phonekeyboard.PatientCareLevel.NORMAL,
+        attachedImageCount: Int = 0
     ): Result<AiPromptPayload> = AiPromptBuilder.buildClinicalBlockPrompt(
         config = config,
         deptDiseaseLabel = deptDiseaseLabel,
@@ -160,7 +163,8 @@ object AiPolishClient {
         structuredFindingsContext = structuredFindingsContext,
         hasDischargeCourse = hasDischargeCourse,
         courseTitle = courseTitle,
-        careLevel = careLevel
+        careLevel = careLevel,
+        attachedImageCount = attachedImageCount
     )
 
     suspend fun polishClinicalBlock(

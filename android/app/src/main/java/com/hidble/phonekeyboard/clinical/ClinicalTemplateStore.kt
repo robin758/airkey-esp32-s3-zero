@@ -43,7 +43,7 @@ object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
     private const val FILE_NAME = "airkey_template_tree_v1.json"
-    private const val CURRENT_SCHEMA_VERSION = 5
+    private const val CURRENT_SCHEMA_VERSION = 6
     private const val MAX_IMPORT_JSON_BYTES = 5 * 1024 * 1024
     private const val MAX_CORRUPT_BACKUPS = 3
 
@@ -646,7 +646,10 @@ object ClinicalTemplateStore {
                                         curPlan.promptText.startsWith("1. 护理监护饮食（") ||
                                         curPlan.promptText.startsWith("1. 一级护理、心电监护、半坐位")
                                     )
-                                if (isLegacyHintOnly) {
+                                val isLegacyPrefilledDefault = fromSchemaVersion < 6 &&
+                                    curPlan.prefillContent &&
+                                    curPlan.promptText.startsWith("1. 护理与监测：二级护理，清淡易消化饮食")
+                                if (isLegacyHintOnly || isLegacyPrefilledDefault) {
                                     nextBlocks[planIdx] = ClinicalTemplateCatalog.buildFirstCoursePlanBlock(dis.id).copy(id = curPlan.id)
                                 }
                             }

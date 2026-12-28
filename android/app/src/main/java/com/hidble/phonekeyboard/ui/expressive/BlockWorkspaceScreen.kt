@@ -972,9 +972,10 @@ private fun StageFilterPill(
 }
 
 @Composable
-private fun AttachedReportImagesStrip(
+internal fun AttachedReportImagesStrip(
     images: List<ReceivedClipboardItem>,
     accent: Color,
+    hintText: String? = null,
     onRemove: (Long) -> Unit,
     onAddMore: () -> Unit
 ) {
@@ -988,7 +989,7 @@ private fun AttachedReportImagesStrip(
             Icon(AirkeyIcons.Image, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(5.dp))
             Text(
-                text = "已挂 ${images.size} 张报告图 · 点 AI 将连同口述一步带图拆填",
+                text = hintText ?: "已挂 ${images.size} 张报告图 · 点 AI 将连同口述一步带图拆填",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = accent,
                 maxLines = 1,
@@ -1051,28 +1052,26 @@ private fun AttachedReportImagesStrip(
                     }
                 }
             }
-            if (images.size < 9) {
-                item(key = "att_add_more") {
-                    Surface(
-                        shape = RoundedCornerShape(13.dp),
-                        color = accent.copy(alpha = 0.1f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .size(62.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAddMore()
-                            }
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(AirkeyIcons.Add, contentDescription = "加报告图", tint = accent, modifier = Modifier.size(18.dp))
-                            Text("加图", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent)
+            item(key = "att_add_more") {
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = accent.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAddMore()
                         }
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(AirkeyIcons.Add, contentDescription = "加报告图", tint = accent, modifier = Modifier.size(18.dp))
+                        Text("加图", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent)
                     }
                 }
             }

@@ -650,4 +650,92 @@ class AiPolishClientTest {
         assertTrue(admitComm.userPrompt.contains("患方具体提问/关切"))
         assertTrue(admitComm.userPrompt.contains("患方签名："))
     }
+
+    @Test
+    fun legacyV7ToV8PromptMigrationCoversFirstCourseAndCourseAnalysisPlan() {
+        assertEquals(2, AiPolishStore.LEGACY_V7_TO_V8_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+            AiPolishStore.LEGACY_V7_TO_V8_PROMPTS["first_course_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_COURSE_ANALYSIS_PLAN_PROMPT,
+            AiPolishStore.LEGACY_V7_TO_V8_PROMPTS["course_analysis_plan_prompt"]?.second
+        )
+    }
+
+    @Test
+    fun firstCoursePlanGeneratesByMainDiagnosisHistoryAndGuidelinesOrDirectBoxDiagnosis() {
+        val genericPlanHint = ClinicalTemplateCatalog.buildFirstCoursePlanBlock("d").promptText
+        val planFromContext = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "诊疗计划",
+            templateHint = genericPlanHint,
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.PLAN,
+            courseTitle = "首次病程记录",
+            prelimDxContext = "1. 慢性心力衰竭急性加重",
+            admissionContext = "【主诉】反复气促3年，加重3天。"
+        ).getOrThrow()
+
+        assertTrue("First course plan should include main diagnosis", planFromContext.userPrompt.contains("慢性心力衰竭急性加重"))
+        assertTrue("First course plan should include admission history", planFromContext.userPrompt.contains("反复气促3年"))
+        assertTrue("First course plan should enforce 保→查→治→盯 + guideline logic", planFromContext.userPrompt.contains("保→查→治→盯") && planFromContext.userPrompt.contains("诊疗指南"))
+        assertFalse("Generic 二级护理 boilerplate hint must not be fed back to AI", planFromContext.userPrompt.contains("二级护理，清淡易消化饮食"))
+
+        // Doctor can also type main diagnosis directly into the blank box without prior admission record
+        val planFromDirectDraft = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "诊疗计划",
+            templateHint = genericPlanHint,
+            qcItems = emptyList(),
+            rawDraft = "非ST段抬高型心肌梗死，已给一级护理、阿司匹林",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.PLAN,
+            courseTitle = "首次病程记录"
+        ).getOrThrow()
+        assertTrue(planFromDirectDraft.userPrompt.contains("非ST段抬高型心肌梗死"))
+        assertTrue(planFromDirectDraft.userPrompt.contains("严禁编造"))
+    }
+
+    @Test
+    fun wardRoundLocksPrelimDxWithYanGaiPaiFangAndDailyUsesPomrAndUnlimitedPhotos() {
+        val roundPlan = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "诊疗计划",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.ROUND_PLAN,
+            courseTitle = "首次主治查房",
+            prelimDxContext = "1. 慢性心力衰竭急性加重",
+            firstCourseContext = "【首次病程 · 病例特点】68岁男性，气促不能平卧。",
+            currentCourseFindings = "【本次首次主治查房 · 辅助检查】胸部CT示双下肺炎性渗出，K+ 3.5 mmol/L。"
+        ).getOrThrow()
+        assertTrue("Ward round plan must always include prelimDx", roundPlan.userPrompt.contains("慢性心力衰竭急性加重"))
+        assertTrue("Ward round plan must use 验→改→拍→防 + guidelines", roundPlan.userPrompt.contains("验→改→拍→防") && roundPlan.userPrompt.contains("临床指南"))
+
+        // Single-block editor with >9 attached photos (e.g. 15 photos) and empty text draft must succeed
+        val dailyPlanWith15Photos = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "病情分析与诊疗计划",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.ROUND_PLAN,
+            courseTitle = "日常病程记录",
+            prelimDxContext = "1. 慢性心力衰竭急性加重",
+            attachedImageCount = 15
+        ).getOrThrow()
+        assertTrue("Daily plan should support >9 attached images without cap", dailyPlanWith15Photos.userPrompt.contains("共 15 张"))
+        assertTrue("Daily plan should instruct POMR problem-oriented causal loop", dailyPlanWith15Photos.userPrompt.contains("按活跃问题写 POMR") && dailyPlanWith15Photos.userPrompt.contains("变→因→效→调"))
+    }
 }

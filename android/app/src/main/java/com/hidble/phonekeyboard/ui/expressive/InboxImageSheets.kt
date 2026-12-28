@@ -434,7 +434,7 @@ fun VisionAiRelaySheet(
                             }
                         )
                     }
-                    if (selectedImages.size < 9 && onAddFromCamera != null) {
+                    if (onAddFromCamera != null) {
                         item(key = "add_camera") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -459,7 +459,7 @@ fun VisionAiRelaySheet(
                             }
                         }
                     }
-                    if (selectedImages.size < 9 && onAddFromGallery != null) {
+                    if (onAddFromGallery != null) {
                         item(key = "add_gallery") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
