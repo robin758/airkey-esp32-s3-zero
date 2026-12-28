@@ -5,6 +5,35 @@
 
 ---
 
+## 2026-12-28｜真机实测 7 项临床体验打磨：多源连拍带图一步拆填、全局滑动零顿挫、全端 AI 规则标注与临床规范 v7（Commits `b672831` + `b04a6b7` / `v4.20.0`）
+
+- **背景与真机实测反馈**：
+  - 用户体验 `v4.19.0` 后整理提交 7 项一线痛点与 5 张截图：① 患者卡片 `[普通·3天]` 标签下沉错位；② 极简首页、入院大框、日常 3 块拆填与卡片横幅缺少 AI 规则标注；③ 首次病程鉴别诊断点数达标但单条字数偏长；④ 开发摘要上下滑到顶/底及收件箱截图横条左右滑到底会“顿一下”；⑤ 检验与检查报告常混杂在一起，且拍纸质报告每次只能拍 1 张、无法连续连拍或混选相册/收件箱截图，也不能和口语录入文字合并一步发给手机 AI；⑥ 首程病例特点查体需保留完整简短的阴性+阳性查体（类似日常病程）；⑦ 需对照心内科与国家病历书写规范进一步优化评估与沟通模板。
+- **核心实现变更（纯 Android 端升级至 `v4.20.0` / `versionCode 40081`，双板已刷 `v4.18.0` 固件免重刷）**：
+  1. **患者卡片与顶栏标签对齐修复（`PatientsTabScreen.kt`、`BlockWorkspaceScreen.kt`）**：
+     - 定位原因为可点击 `Surface(onClick = ...)` 触发 Material 3 `48dp` 最小触控高度把标签往下顶偏并撑开下方留白；改为紧凑视觉 `Surface + .clip(CircleShape).clickable` 并配 `itemVerticalAlignment = Alignment.CenterVertically`，将统计信息独立成行紧贴下方。
+  2. **全局上下/左右滑动边界零顿挫（`ExpressiveTheme.kt`、`ExpressiveSharedParts.kt`、`DevlogDigestSheet.kt` 及全应用 `ModalBottomSheet`）**：
+     - 在 `AirkeyExpressiveTheme` 全局提供 `LocalOverscrollFactory provides null`，彻底消除 Android 12–15 `StretchOverscroll` 在边缘触发渲染层切换导致的顿挫；
+     - 新增 `rememberSheetSmoothNestedScroll()` 拦截 `onPostFling` 残余惯性（防止抽屉内部快速甩滑触顶/触底拉扯外层 `ModalBottomSheet` 拖拽状态机，静止慢拉仍可正常收起）并接入全部抽屉；
+     - `DevlogDigestSheet` 改用 `LazyColumn` 懒加载并补齐 `2026-12-27 v4.19.0` 与 `2026-12-28 v4.20.0` 摘要；`ClinicalInboxQuickPickSheet` 与 `VisionAiRelaySheet` 缩略图横条改为 `LazyRow` 懒加载。
+  3. **全端 AI 入口统一规则直达标签（`ExpressiveSharedParts.kt`、`BlockWorkspaceScreen.kt`、`KeyboardTabScreen.kt`、`InboxImageSheets.kt`）**：
+     - 新增统一组件 `AiRuleDirectBadge`，在极简输入首页（规则①）、入院统一语音采集框（规则③）、日常病程 3 块口述框（规则⑦）、首程/评估/沟通卡片横幅（规则④/⑧）补齐可点击直达「AI 配置」对应规则的标注条，并在识图面板明确标注当前识图规则与回填目标。
+  4. **混杂报告综合识图 + 连续连拍多源图片篮（最多 9 张）+「口述文字+报告图」一步发手机 AI 拆填（`InboxImageSheets.kt`、`ClinicalIntakeSheets.kt`、`SafStorageCoordinator.kt`、`AiPromptBuilder.kt`、`ExternalAiRelay.kt`、`ClinicalAiCoordinator.kt`、`LiteWorkspaceViewModel.kt`、`BlockWorkspaceScreen.kt`、`LiteWorkspaceDialogs.kt`、`LiteKeyboardActivity.kt`）**：
+     - 合并原分立的化验单与影像超声识图预设为默认 **`综合检验/检查提取`**（同时兼容混杂多页的血检验、心电/超声/内镜/CT/MRI/病理与用药诊断），保留药盒/处方、精准 OCR、自定义；
+     - 升级 `ClinicalInboxQuickPickSheet` 为「多源待选图片篮（最多 9 张）」：拍照后不关闭抽屉而是连续追加（可连拍多张），并可自由混选相册多图（上限提至 9 张）与电脑收件箱截图；`VisionAiRelaySheet` 同步增加 `+ 继续拍` / `+ 加相册`；
+     - 入院统一语音采集框与日常病程 3 块口述框支持直接挂载多张报告图（支持仅挂图或口述+图片融合），点击手机 AI 接力时经 `ExternalAiRelayHelper.launchExternalAppWithImages()` 一次打包图片与完整 JSON 拆块规则发往手机 AI，复制 JSON 回复切回即一步填完各分块（纯文本 API 模式挂图时自动弹窗引导切手机 AI 一步带图拆填）；`PendingExternalAiRelay` 新增 `attachedImageIds` 持久化以支持重发。
+  5. **临床 AI 提示词 v7 与评估/沟通规范模板升级（`ai_prompts.json`、`AiPolishStore.kt`、`clinical_templates.json`、`ClinicalTemplateCatalog.kt`、`ClinicalTemplateStore.kt`、`AiPromptBuilder.kt`）**：
+     - 首程「鉴别诊断」维持每目标疾病 5–7 个点，新增单条字数硬约束 **1–2 句、约 45–80 字**并保留危重致命疾病红线；
+     - 首程「病例特点」明确强制保留 **阴性 + 阳性完整简短版查体**（覆盖生命体征/SpO₂、头颈口唇颈静脉、双肺、心脏、腹部及双下肢，类似日常病程查体风格，异常前置替换、其余补全简短阴性）；
+     - 对照心内科+国家病历规范为 `病情变化评估` 与 `术前/操作前评估` 配独立专属模板，完善四维评估子项与 4 大沟通模板（含患方具体提问/医师答复与文末双方签署栏）；新增 `AiPolishStore` 无损 `v6→v7` 迁移与 `ClinicalTemplateStore` `schemaVersion 4→5` 无损升级；补充 6 项 JVM 回归单测（Android 总单测增至 **14 组 112 项**）。
+  6. **CI 踩坑与即时修复**：首次提交 `b672831` 固件、PC 与 `lint-lite` 全绿，仅 `AiPolishClientTest` 第 165 行旧单测仍断言旧文案 `"2–3行基本生命体征"`，于 Commit `b04a6b7` 更新断言为新版阴性+阳性完整查体规则后全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机实测）**：
+  - `Build Airkey Android APK`（Commit `b04a6b7`，Run `52219815088`）：**全绿**（`build-lite-apk` **2m11s** + 并行 `lint-lite` **1m01s** `0 errors`，**14 组 112 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.20.0.apk`（`versionCode 40081`，7,422,405 B，单 `classes.dex`，SHA-256 `62b545341951510678e1df5c2d1ad5df65de667d69d3c6c4501f090c1d2176d3`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `b672831`，Run `52219224301`）：**一次全绿**（`host-unit-tests` **5s** + 双 Profile 全过），产出 `Airkey-FW-v4.20.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `7a428df69100743e812f947cf501c3093a59ad55d357e9df01d003ca7f1d7013`，功能与双板已刷 `v4.18.0` 100% 一致，免重刷）与 `Airkey-FW-v4.20.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `864beb320d7c737570e01c24972515dfd8f3ade4b380c236ca4f7fcda07d28c3`）；
+  - `Verify PC Scripts`（Commit `b672831`，Run `52219224335`）：**一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **22s**；本机 macOS `--macos-native` 实跑全过）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-27｜临床工作流全周期微重构、AI 提示词 v6、病情分级日常病程与出院检验检查自动汇总（Commits `e092a56` + `33985b9` / `v4.19.0`）
 
 - **背景与临床痛点**：
