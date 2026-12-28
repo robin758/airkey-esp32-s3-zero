@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-28｜首程/首次查房/日常诊疗计划规则 v8、取消 9 张图片上限与单块直挂照片发手机 AI（Commits `ecf7370` + `3bd1410` / `v4.21.0`）
+
+- **背景与临床需求**：
+  - 结合住院医师普通病房真实临床推演时间轴（第 1 天首程「保→查→治→盯」→ 第 2 天首次上级查房「验→改→拍→防」→ 第 3 天起日常病程按活跃问题 POMR「变→因→效→调」），针对性补齐 3 项核心能力：① 新建首次病程「诊疗计划」改为默认留空（不再强塞通用“二级护理”预填稿，仍保留「填入正文」入口），支持留空依主诊断＋入院病史或框内直输主诊断，结合最新临床诊疗指南个体化起草计划；② 首次查房与日常病程升级指南纠偏与按活跃问题因果闭环；③ 全面解除 9 张图片数量上限，并在任意单块编辑页打通直接挂载现场照片（症状/体征/生命体征/检验/检查/医嘱）一步发往手机 AI。
+- **核心实现变更（纯 Android 端升级至 `v4.21.0` / `versionCode 40082`，双板已刷 `v4.18.0` 固件免重刷）**：
+  1. **首程「诊疗计划」默认留空与指南驱动「保→查→治→盯」生成（`clinical_templates.json`、`ClinicalTemplateStore.kt`、`AiPromptBuilder.kt`、`ai_prompts.json`、`AiPolishStore.kt`）**：
+     - 移除 `_fc_plan` 的 `prefill: true`，升级 `ClinicalTemplateStore` `schemaVersion 5→6` 无损将未手改的内置预填默认计划转为留空（用户自定义模板 100% 保留）；
+     - `AiPromptBuilder` 将 `SectionKeys.PLAN` 路由至规则④并自动带入「当前初步诊断 + 入院精简资料 + 同组病例特点」，过滤内置通用“二级护理”提示防回喂，同时支持空框生成与框内直输主诊断/医嘱要点；加入明确安全护栏（结合权威临床诊疗指南给出方案方向、药物大类与禁忌核查前提，绝不编造未下达的具体毫克数与频次）。
+  2. **首次查房「验→改→拍→防」& 日常病程普通病房 POMR「变→因→效→调」（`ai_prompts.json`、`AiPromptBuilder.kt`、`ClinicalContextAssembler.kt`、`AiPolishStore.kt`）**：
+     - `COURSE_ANALYSIS_PLAN` 开启 `defaultUsePrelimDx = true` 必带主诊断，强化上级查房结合主诊断最新诊疗指南与 48–72h 新回报验证初诊、揪出诱因、给出维持/调药理由及拍板操作/警戒红线；
+     - 日常病程单块与 3 块拆填升级为提炼今日 1–3 个活跃问题（主病 + 新异常/药物副反应 + 波动基础病），每题按「变→因（沿原发病进展/药物作用/隐匿诱因三条因果链分析）→效→调（理由+复查验证时间）」写出严密因果闭环，并扩充多模态读图指令覆盖症状/体征、监护仪/生命体征/出入量、化验单、影像与医嘱；新增 `AiPolishStore` 无损 `v7→v8` 自动迁移，同步放宽 `maxTokens`（日常拆填至 2200、单块 1050–1450）。
+  3. **全面解除图片张数上限并打通单块编辑页直挂照片一步发手机 AI（`ClipboardCodecV2.kt`、`PcClipboardStore.kt`、`SafStorageCoordinator.kt`、`LiteWorkspaceViewModel.kt`、`ClinicalAiCoordinator.kt`、`ClinicalIntakeSheets.kt`、`InboxImageSheets.kt`、`ExternalAiRelaySheets.kt`、`BlockWorkspaceScreen.kt`、`BlockEditorScreen.kt`、`LiteWorkspaceDialogs.kt`、`LiteKeyboardActivity.kt`）**：
+     - 清除全部 9 张/18 张图片硬上限，并将 `PcClipboardStore.MAX_HISTORY` 扩至 `100`、`ClipboardCodecV2.MAX_HISTORY_IMAGE_BYTES` 扩至 `64 MiB`，防止大批量连拍期间淘汰先拍的照片文件；
+     - 新增 `blockAttachedImages` 状态与清理逻辑，在 `BlockEditorScreen` 复用 `AttachedReportImagesStrip`（`LazyRow`），开放「附照片/识图」按钮直接挂载任意数量照片，点击「带图生成」即携本块完整上下文、规则与全部照片一步发往手机 AI（即使正文框为空或未配 DeepSeek API Key 也可直接发起）；
+     - 补充 4 项 JVM 回归单测（`AiPolishClientTest` + `ClinicalTemplateSchemaTest`，Android 总单测增至 **14 组 116 项**）；首次提交 `ecf7370` 在 `ClinicalTemplateStore.kt` 迁移辅助方法内误引外层参数 `fromSchemaVersion`，于 Commit `3bd1410` 拆出独立 `upgradeLegacyPrefilledFirstCoursePlan` 后全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机实测）**：
+  - `Build Airkey Android APK`（Commit `3bd1410`，Run `52295036811`）：**全绿**（`build-lite-apk` **2m0s** + 并行 `lint-lite` **2m50s** `0 errors`，**14 组 116 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.21.0.apk`（`versionCode 40082`，7,440,469 B，单 `classes.dex`，SHA-256 `aaa33f4871fccdd8f76494995a78496034449757e226566e310710052076cf49`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `ecf7370`，Run `52294465184`）：**一次全绿**（`host-unit-tests` **5s** + `keyboard_only` **1m8s** + `bidirectional_hid` **1m22s**），产出 `Airkey-FW-v4.21.0-zero_4mb-bidirectional_hid-merged.bin`（829,920 B，SHA-256 `da608ef4461e84103f17c01c8c3afb8e32a67c86b08dc073f43d2a411fad98fa`，功能与双板已刷 `v4.18.0` 100% 一致，免重刷）与 `Airkey-FW-v4.21.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `5665e3ca1da44b200a9469164e58106edc85581dbdc5334888ddbdb26fd1626e`）；
+  - `Verify PC Scripts`（Commit `ecf7370`，Run `52294465141`）：**一次全绿**（Ubuntu + Windows PowerShell 5.1 全过；本机 macOS `--macos-native` 实跑全过）；三端产物已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-28｜真机实测 7 项临床体验打磨：多源连拍带图一步拆填、全局滑动零顿挫、全端 AI 规则标注与临床规范 v7（Commits `b672831` + `b04a6b7` / `v4.20.0`）
 
 - **背景与真机实测反馈**：
