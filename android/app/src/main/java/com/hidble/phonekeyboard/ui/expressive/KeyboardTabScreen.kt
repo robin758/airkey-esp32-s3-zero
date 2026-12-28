@@ -106,7 +106,7 @@ fun KeyboardTabScreen(
     onAiExternalRelay: () -> Unit = {},
     onCancelAiPolish: () -> Unit,
     onUndoAiPolish: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onDismissAiError: () -> Unit,
     onPasteTap: () -> Unit,
     onPasteLongPress: () -> Unit,
@@ -326,7 +326,7 @@ fun KeyboardTabScreen(
                 } else if (aiError != null) {
                     AiInlineErrorBanner(
                         errorMessage = aiError,
-                        onOpenSettings = onOpenAiSettings,
+                        onOpenSettings = { onOpenAiSettings("quick") },
                         onDismiss = onDismissAiError,
                         verticalPadding = 7.dp
                     )
@@ -501,31 +501,40 @@ fun KeyboardTabScreen(
             label = "action_zone"
         ) { isSending ->
             if (!isSending) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OrionAiSplitActionButton(
-                        primaryLabel = "AI 润色",
-                        loadingLabel = "润色中…",
-                        aiConfigured = aiConfigured,
-                        externalAiRelayTag = externalAiRelayTag,
-                        loading = aiPolishing,
-                        enabled = !aiPolishing,
-                        onPrimaryClick = {
-                            if (!aiConfigured) onOpenAiSettings() else onAiPolish()
-                        },
-                        onOpenPicker = onAiExternalRelay,
-                        modifier = Modifier.weight(0.96f)
-                    )
-                    OrionActionButton(
-                        text = "发送到电脑",
-                        icon = AirkeyIcons.Send,
-                        enabled = !aiPolishing,
-                        onClick = onSendPrimary,
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        modifier = Modifier.weight(1.04f)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OrionAiSplitActionButton(
+                            primaryLabel = "AI 润色",
+                            loadingLabel = "润色中…",
+                            aiConfigured = aiConfigured,
+                            externalAiRelayTag = externalAiRelayTag,
+                            loading = aiPolishing,
+                            enabled = !aiPolishing,
+                            onPrimaryClick = {
+                                if (!aiConfigured) onOpenAiSettings("quick") else onAiPolish()
+                            },
+                            onOpenPicker = onAiExternalRelay,
+                            modifier = Modifier.weight(0.96f)
+                        )
+                        OrionActionButton(
+                            text = "发送到电脑",
+                            icon = AirkeyIcons.Send,
+                            enabled = !aiPolishing,
+                            onClick = onSendPrimary,
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            modifier = Modifier.weight(1.04f)
+                        )
+                    }
+                    AiRuleDirectBadge(
+                        ruleLabel = "① 快速输入 · 语音纠错润色（不带患者上下文）",
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAiSettings("quick")
+                        }
                     )
                 }
             } else {

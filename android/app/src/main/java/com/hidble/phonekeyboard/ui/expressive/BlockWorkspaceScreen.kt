@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -58,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +77,7 @@ import com.hidble.phonekeyboard.PatientBlock
 import com.hidble.phonekeyboard.PatientCareLevel
 import com.hidble.phonekeyboard.PatientNotesStore
 import com.hidble.phonekeyboard.PatientRecord
+import com.hidble.phonekeyboard.ReceivedClipboardItem
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -120,11 +124,15 @@ fun BlockWorkspaceScreen(
     aiBatchErrorTag: String?,
     aiBatchErrorMessage: String?,
     canUndoBatchTag: String?,
+    admissionAttachedImages: List<ReceivedClipboardItem> = emptyList(),
+    dailyAttachedImagesByGroup: Map<String, List<ReceivedClipboardItem>> = emptyMap(),
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
     onUpdateAdmissionCapture: (patientId: String, raw: String) -> Unit,
     onPasteAdmissionCapture: () -> Unit,
     onOpenAdmissionInboxOrVision: () -> Unit = {},
+    onRemoveAdmissionAttachedImage: (Long) -> Unit = {},
+    onRemoveDailyAttachedImage: (groupId: String, imageId: Long) -> Unit = { _, _ -> },
     onQuickProceedToFirstCourse: () -> Unit = {},
     onTriggerAdmissionAiParse: () -> Unit,
     onTriggerAdmissionExternalAi: () -> Unit = {},
@@ -136,7 +144,7 @@ fun BlockWorkspaceScreen(
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onToggleCourseExpand: (String) -> Unit,
     onToggleCourseSortOrder: () -> Unit,
     onAddDatedRecord: (RecordStage) -> Unit,
@@ -384,37 +392,41 @@ fun BlockWorkspaceScreen(
                                         else -> ExpressiveAccents.Teal
                                     }
                                     Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onOpenCareLevelSheet()
-                                        },
                                         shape = CircleShape,
-                                        color = careAccent.copy(alpha = 0.14f)
+                                        color = careAccent.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onOpenCareLevelSheet()
+                                            }
                                     ) {
                                         Text(
                                             text = if (patient.archived) "已归档" else patient.careLevelBadgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = careAccent,
                                             maxLines = 1,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
                                     if (dueStatus.isDue && !patient.archived) {
                                         val dueColor = if (dueStatus.isUrgent) cs.error else ExpressiveAccents.cautionText(cs.isLightSurface)
                                         Surface(
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onQuickAddTodayDailyCourse()
-                                            },
                                             shape = CircleShape,
-                                            color = dueColor.copy(alpha = 0.14f)
+                                            color = dueColor.copy(alpha = 0.14f),
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onQuickAddTodayDailyCourse()
+                                                }
                                         ) {
                                             Text(
                                                 text = dueStatus.badgeText,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = dueColor,
                                                 maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
                                     } else {
@@ -527,6 +539,7 @@ fun BlockWorkspaceScreen(
                     AdmissionUnifiedCaptureCard(
                         patientId = patient.id,
                         captureText = patient.admissionRawCapture,
+                        attachedImages = admissionAttachedImages,
                         hasFilledAdmissionBlocks = hasFilledAdm,
                         aiConfigured = aiConfigured,
                         externalAiRelayTag = externalAiRelayTag,
@@ -537,6 +550,7 @@ fun BlockWorkspaceScreen(
                         onCaptureChange = onUpdateAdmissionCapture,
                         onPaste = onPasteAdmissionCapture,
                         onOpenInboxOrVision = onOpenAdmissionInboxOrVision,
+                        onRemoveAttachedImage = onRemoveAdmissionAttachedImage,
                         onClear = { onUpdateAdmissionCapture(patient.id, "") },
                         onTriggerParse = onTriggerAdmissionAiParse,
                         onTriggerExternalRelay = onTriggerAdmissionExternalAi,
@@ -773,6 +787,8 @@ fun BlockWorkspaceScreen(
                             onTriggerExternalRelay = { onTriggerGroupExternalAi(group) },
                             onTriggerDailySplitAi = { rawText -> onTriggerDailyCourseAiSplit(group, rawText) },
                             onTriggerDailySplitExternal = { rawText -> onTriggerDailyCourseExternalAi(group, rawText) },
+                            dailyAttachedImages = dailyAttachedImagesByGroup[group.groupId].orEmpty(),
+                            onRemoveDailyAttachedImage = { imgId -> onRemoveDailyAttachedImage(group.groupId, imgId) },
                             onOpenCourseLabsIntake = { onOpenCourseLabsIntake(group) },
                             onCancelBatchAi = onCancelBatchAi,
                             onUndoBatchAi = onUndoBatchAi,
@@ -955,11 +971,121 @@ private fun StageFilterPill(
     }
 }
 
+@Composable
+private fun AttachedReportImagesStrip(
+    images: List<ReceivedClipboardItem>,
+    accent: Color,
+    onRemove: (Long) -> Unit,
+    onAddMore: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(AirkeyIcons.Image, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "已挂 ${images.size} 张报告图 · 点 AI 将连同口述一步带图拆填",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(images, key = { _, img -> "att_${img.id}" }) { idx, img ->
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .border(1.2.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(13.dp))
+                ) {
+                    InboxImageThumbnail(
+                        item = img,
+                        maxEdgePx = 200,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = accent,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(3.dp)
+                            .size(17.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "${idx + 1}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                            .size(18.dp)
+                            .clip(CircleShape)
+                            .background(cs.surface.copy(alpha = 0.9f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onRemove(img.id)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.Close,
+                            contentDescription = "移除报告图",
+                            tint = cs.onSurface,
+                            modifier = Modifier.size(11.dp)
+                        )
+                    }
+                }
+            }
+            if (images.size < 9) {
+                item(key = "att_add_more") {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = accent.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddMore()
+                            }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(AirkeyIcons.Add, contentDescription = "加报告图", tint = accent, modifier = Modifier.size(18.dp))
+                            Text("加图", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AdmissionUnifiedCaptureCard(
     patientId: String,
     captureText: String,
+    attachedImages: List<ReceivedClipboardItem> = emptyList(),
     hasFilledAdmissionBlocks: Boolean,
     aiConfigured: Boolean,
     externalAiRelayTag: String? = null,
@@ -970,13 +1096,14 @@ private fun AdmissionUnifiedCaptureCard(
     onCaptureChange: (patientId: String, raw: String) -> Unit,
     onPaste: () -> Unit,
     onOpenInboxOrVision: () -> Unit = {},
+    onRemoveAttachedImage: (Long) -> Unit = {},
     onClear: () -> Unit,
     onTriggerParse: () -> Unit,
     onTriggerExternalRelay: () -> Unit = {},
     onCancel: () -> Unit,
     onUndo: () -> Unit,
     onDismissError: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onRegisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> },
     onUnregisterDraftFlusher: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
@@ -1114,13 +1241,25 @@ private fun AdmissionUnifiedCaptureCard(
                         onValueChange = { localCapture = it },
                         enabled = !parsing,
                         placeholder = {
-                            Text("对照纸质笔记与化验单一次性语音口述主诉、现病史、阳性既往/个人/家族史、查体与辅检；AI 会自动纠语音错字并拆填下方各块（常规阴性块留空免改 HIS）…")
+                            Text("对照纸质笔记与化验单一次性语音口述主诉、现病史、阳性既往/个人/家族史、查体与辅检；也可直接点下方「附报告图/识图」连拍或混选多张化验影像单一起发给手机 AI 一步拆填…")
                         },
                         minLines = 4,
                         maxLines = 8,
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (attachedImages.isNotEmpty()) {
+                        AttachedReportImagesStrip(
+                            images = attachedImages,
+                            accent = ExpressiveAccents.Indigo,
+                            onRemove = onRemoveAttachedImage,
+                            onAddMore = {
+                                flushCaptureNow()
+                                onOpenInboxOrVision()
+                            }
+                        )
+                    }
 
                     if (parsing) {
                         Surface(
@@ -1184,7 +1323,7 @@ private fun AdmissionUnifiedCaptureCard(
                                         .clip(CircleShape)
                                         .clickable {
                                             onDismissError()
-                                            onOpenAiSettings()
+                                            onOpenAiSettings("admission")
                                         }
                                         .padding(horizontal = 6.dp, vertical = 3.dp)
                                 )
@@ -1246,10 +1385,15 @@ private fun AdmissionUnifiedCaptureCard(
                             flushCaptureNow()
                             onPaste()
                         })
-                        BlockTinyAction(AirkeyIcons.Image, "识图/收件箱", enabled = !parsing, onClick = {
-                            flushCaptureNow()
-                            onOpenInboxOrVision()
-                        })
+                        BlockTinyAction(
+                            AirkeyIcons.Image,
+                            if (attachedImages.isEmpty()) "附报告图/识图" else "报告图(${attachedImages.size})",
+                            enabled = !parsing,
+                            onClick = {
+                                flushCaptureNow()
+                                onOpenInboxOrVision()
+                            }
+                        )
                         if (localCapture.isNotEmpty() && !parsing) {
                             BlockTinyAction(AirkeyIcons.Clear, "清空", enabled = true, onClick = {
                                 if (localCapture.length >= 10) {
@@ -1286,17 +1430,17 @@ private fun AdmissionUnifiedCaptureCard(
                             }
                         } else {
                             OrionCompactAiSplitButton(
-                                primaryLabel = "AI 拆块",
-                                aiConfigured = aiConfigured,
+                                primaryLabel = if (attachedImages.isNotEmpty()) "带图拆块" else "AI 拆块",
+                                aiConfigured = aiConfigured || attachedImages.isNotEmpty(),
                                 externalAiRelayTag = externalAiRelayTag,
-                                enabled = !otherAiBusy && (localCapture.isNotBlank() || !aiConfigured),
-                                pickerEnabled = !otherAiBusy && localCapture.isNotBlank(),
+                                enabled = !otherAiBusy && (localCapture.isNotBlank() || attachedImages.isNotEmpty() || !aiConfigured),
+                                pickerEnabled = !otherAiBusy && (localCapture.isNotBlank() || attachedImages.isNotEmpty()),
                                 containerColor = cs.primary,
                                 contentColor = cs.onPrimary,
                                 unconfiguredLabel = "配置 AI",
                                 onPrimaryClick = {
                                     flushCaptureNow()
-                                    if (!aiConfigured) onOpenAiSettings() else onTriggerParse()
+                                    if (!aiConfigured && attachedImages.isEmpty()) onOpenAiSettings("admission") else onTriggerParse()
                                 },
                                 onOpenPicker = {
                                     flushCaptureNow()
@@ -1305,6 +1449,15 @@ private fun AdmissionUnifiedCaptureCard(
                             )
                         }
                     }
+
+                    AiRuleDirectBadge(
+                        ruleLabel = "③ 入院大框 · AI 拆解填入各块（HIS 增量阳性模式）",
+                        accent = ExpressiveAccents.Indigo,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAiSettings("admission")
+                        }
+                    )
 
                     Text(
                         text = "提示：HIS 增量阳性模式——既往/个人/婚育/家族史及查体仅提炼阳性与异常项，无阳性自动留空免改 HIS；点「识图/收件箱」可拍纸质化验单或拉电脑截图并入采集。",
@@ -1359,11 +1512,13 @@ private fun CourseNoteGroupCard(
     onTriggerExternalRelay: () -> Unit = {},
     onTriggerDailySplitAi: (String) -> Unit = {},
     onTriggerDailySplitExternal: (String) -> Unit = {},
+    dailyAttachedImages: List<ReceivedClipboardItem> = emptyList(),
+    onRemoveDailyAttachedImage: (Long) -> Unit = {},
     onOpenCourseLabsIntake: () -> Unit = {},
     onCancelBatchAi: () -> Unit,
     onUndoBatchAi: () -> Unit,
     onDismissBatchAiError: () -> Unit,
-    onOpenAiSettings: () -> Unit,
+    onOpenAiSettings: (sceneId: String?) -> Unit,
     onToggleExpand: () -> Unit,
     onEditMeta: () -> Unit,
     onAddSubBlock: () -> Unit,
@@ -1607,12 +1762,24 @@ private fun CourseNoteGroupCard(
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                if (dailyAttachedImages.isNotEmpty()) {
+                                    AttachedReportImagesStrip(
+                                        images = dailyAttachedImages,
+                                        accent = ExpressiveAccents.Teal,
+                                        onRemove = onRemoveDailyAttachedImage,
+                                        onAddMore = onOpenCourseLabsIntake
+                                    )
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
-                                    BlockTinyAction(AirkeyIcons.Image, "补辅助检查", enabled = !aiGeneratingThis) {
+                                    BlockTinyAction(
+                                        AirkeyIcons.Image,
+                                        if (dailyAttachedImages.isEmpty()) "附报告图/辅检" else "报告图(${dailyAttachedImages.size})",
+                                        enabled = !aiGeneratingThis
+                                    ) {
                                         onOpenCourseLabsIntake()
                                     }
                                     Spacer(Modifier.weight(1f))
@@ -1637,21 +1804,33 @@ private fun CourseNoteGroupCard(
                                         }
                                     } else {
                                         OrionCompactAiSplitButton(
-                                            primaryLabel = "AI 拆填3块",
-                                            aiConfigured = aiConfigured,
+                                            primaryLabel = if (dailyAttachedImages.isNotEmpty()) "带图拆3块" else "AI 拆填3块",
+                                            aiConfigured = aiConfigured || dailyAttachedImages.isNotEmpty(),
                                             externalAiRelayTag = externalAiRelayTag,
-                                            enabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || !aiConfigured),
-                                            pickerEnabled = !otherAiBusy && dailyVoiceDraft.isNotBlank(),
+                                            enabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty() || !aiConfigured),
+                                            pickerEnabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty()),
                                             containerColor = ExpressiveAccents.Teal,
                                             contentColor = Color.White,
                                             unconfiguredLabel = "配 AI",
                                             onPrimaryClick = {
-                                                if (!aiConfigured) onOpenAiSettings() else onTriggerDailySplitAi(dailyVoiceDraft)
+                                                if (!aiConfigured && dailyAttachedImages.isEmpty()) {
+                                                    onOpenAiSettings("course_analysis_plan")
+                                                } else {
+                                                    onTriggerDailySplitAi(dailyVoiceDraft)
+                                                }
                                             },
                                             onOpenPicker = { onTriggerDailySplitExternal(dailyVoiceDraft) }
                                         )
                                     }
                                 }
+                                AiRuleDirectBadge(
+                                    ruleLabel = "⑦ 查房与日常病程 · 病情分级 3 块拆填",
+                                    accent = ExpressiveAccents.Teal,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenAiSettings("course_analysis_plan")
+                                    }
+                                )
                                 if (aiErrorText != null) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
@@ -1684,6 +1863,17 @@ private fun CourseNoteGroupCard(
 
                     if (groupAiBannerInfo != null) {
                         val (bannerTitle, bannerSub) = groupAiBannerInfo
+                        val bannerSceneId = if (isFirstCourse) "first_course" else "assess_comm"
+                        val bannerRuleLabel = when {
+                            isFirstCourse -> "④ 首次病程 · 联动入院生成核心块"
+                            isAdmissionAssess -> "⑧ 评估与医患沟通 · 入院四维评估"
+                            isMidStayAssess -> "⑧ 评估与医患沟通 · 病情/术前四维评估"
+                            isDischargeAssess -> "⑧ 评估与医患沟通 · 出院四维评估"
+                            isAdmissionComm -> "⑧ 评估与医患沟通 · 入院首次谈话"
+                            isMidStayComm -> "⑧ 评估与医患沟通 · 结果回报/变化沟通"
+                            isDischargeComm -> "⑧ 评估与医患沟通 · 出院前谈话"
+                            else -> "⑧ 评估与医患沟通"
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
@@ -1747,12 +1937,20 @@ private fun CourseNoteGroupCard(
                                             contentColor = Color.White,
                                             unconfiguredLabel = "配 AI",
                                             onPrimaryClick = {
-                                                if (!aiConfigured) onOpenAiSettings() else onTriggerFirstCourseAi()
+                                                if (!aiConfigured) onOpenAiSettings(bannerSceneId) else onTriggerFirstCourseAi()
                                             },
                                             onOpenPicker = onTriggerExternalRelay
                                         )
                                     }
                                 }
+                                AiRuleDirectBadge(
+                                    ruleLabel = bannerRuleLabel,
+                                    accent = ExpressiveAccents.Indigo,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenAiSettings(bannerSceneId)
+                                    }
+                                )
                                 if (aiErrorText != null) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
@@ -1764,7 +1962,7 @@ private fun CourseNoteGroupCard(
                                                 .clip(CircleShape)
                                                 .clickable {
                                                     onDismissBatchAiError()
-                                                    onOpenAiSettings()
+                                                    onOpenAiSettings(bannerSceneId)
                                                 }
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         )

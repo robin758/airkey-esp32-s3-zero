@@ -7,6 +7,7 @@ import android.graphics.Color as AndroidColor
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -141,10 +143,13 @@ fun AirkeyExpressiveTheme(
         }
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colors,
-        motionScheme = MotionScheme.expressive(),
-        typography = AirkeyExpressiveTypography,
-        content = content
-    )
+    // 全局关闭 Android 12+ 系统边缘拉伸回弹（StretchOverscroll），彻底消除上下/左右滑到尽头时的渲染层切换顿挫
+    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        MaterialExpressiveTheme(
+            colorScheme = colors,
+            motionScheme = MotionScheme.expressive(),
+            typography = AirkeyExpressiveTypography,
+            content = content
+        )
+    }
 }

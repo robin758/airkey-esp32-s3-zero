@@ -5,12 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -57,75 +60,81 @@ fun DevlogDigestSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    OrionModalSheet(onDismiss = onDismiss, spacedBy = 12.dp, bottomPadding = 22.dp) {
-            OrionSheetHeader(
-                title = "开发摘要",
-                subtitle = "Airkey $appVersionLabel · 共 ${AirkeyDevlogDigests.entries.size} 个开发日记录",
-                icon = AirkeyIcons.Article,
-                accent = ExpressiveAccents.Ocean
-            )
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                AirkeyDevlogDigests.entries.forEachIndexed { index, entry ->
-                    val isLatest = index == 0
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (isLatest) cs.surfaceContainerHigh else cs.surfaceContainer,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isLatest) cs.primary.copy(alpha = 0.28f) else cs.outlineVariant.copy(alpha = 0.22f)
-                        )
+    OrionModalSheet(onDismiss = onDismiss, scrollable = false, spacedBy = 12.dp, bottomPadding = 16.dp) {
+        OrionSheetHeader(
+            title = "开发摘要",
+            subtitle = "Airkey $appVersionLabel · 共 ${AirkeyDevlogDigests.entries.size} 个开发日记录",
+            icon = AirkeyIcons.Article,
+            accent = ExpressiveAccents.Ocean
+        )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            itemsIndexed(
+                items = AirkeyDevlogDigests.entries,
+                key = { idx, item -> "${item.date}_$idx" }
+            ) { index, entry ->
+                val isLatest = index == 0
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (isLatest) cs.surfaceContainerHigh else cs.surfaceContainer,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isLatest) cs.primary.copy(alpha = 0.28f) else cs.outlineVariant.copy(alpha = 0.22f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (isLatest) cs.primaryContainer else cs.surfaceContainerHighest
-                                ) {
-                                    Text(
-                                        text = entry.date,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isLatest) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isLatest) cs.primaryContainer else cs.surfaceContainerHighest
+                            ) {
                                 Text(
-                                    text = entry.headline,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.onSurface,
-                                    modifier = Modifier.weight(1f)
+                                    text = entry.date,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isLatest) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                entry.highlights.forEach { bullet ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                                        Box(
-                                            modifier = Modifier
-                                                .padding(top = 7.dp)
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isLatest) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.55f))
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = bullet,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = cs.onSurfaceVariant,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = entry.headline,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            entry.highlights.forEach { bullet ->
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 7.dp)
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isLatest) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.55f))
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = bullet,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
     }
 }

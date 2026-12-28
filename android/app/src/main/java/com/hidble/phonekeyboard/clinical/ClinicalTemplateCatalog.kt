@@ -152,8 +152,8 @@ object ClinicalTemplateCatalog {
 
     val ASSESSMENT_TYPE_PRESETS: List<CourseTypePreset> = listOf(
         CourseTypePreset("assess_admit", "入院评估", "入院当天完成", "admit_assess"),
-        CourseTypePreset("assess_change", "病情变化评估", "病情波动或方案调整", "admit_assess"),
-        CourseTypePreset("assess_preop", "术前 / 操作前评估", "有创操作或手术前", "admit_assess"),
+        CourseTypePreset("assess_change", "病情变化评估", "病情波动或方案调整", "change_assess"),
+        CourseTypePreset("assess_preop", "术前 / 操作前评估", "有创操作或手术前", "preop_assess"),
         CourseTypePreset("assess_discharge", "出院评估", "出院前 / 出院24h内", "discharge_assess")
     )
 
@@ -202,13 +202,20 @@ object ClinicalTemplateCatalog {
         return when (stage) {
             RecordStage.COURSE -> blocksForCoursePreset(disease, preset)
             RecordStage.ASSESSMENT -> {
-                val cat = if (preset.templateKind == "discharge_assess") {
-                    disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("出院") }
-                        ?: buildDischargeAssessCategory(disease.id, disease.name)
-                } else {
-                    disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("入院") }
-                        ?: disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT }
-                        ?: loadCategory("admission_assess", disease.id, disease.name)
+                val cat = when (preset.templateKind) {
+                    "discharge_assess" ->
+                        disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("出院") }
+                            ?: buildDischargeAssessCategory(disease.id, disease.name)
+                    "change_assess" ->
+                        disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("变化") }
+                            ?: loadCategory("change_assess", disease.id, disease.name)
+                    "preop_assess" ->
+                        disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && (it.title.contains("术前") || it.title.contains("操作")) }
+                            ?: loadCategory("preop_assess", disease.id, disease.name)
+                    else ->
+                        disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT && it.title.contains("入院") }
+                            ?: disease.categories.firstOrNull { it.stage == RecordStage.ASSESSMENT }
+                            ?: loadCategory("admission_assess", disease.id, disease.name)
                 }
                 cat.blocks
             }
@@ -272,6 +279,7 @@ object ClinicalTemplateCatalog {
 
     fun buildDailyCourseCategory(d: String): DocCategoryNode = loadCategory("daily", d)
     fun buildWardRoundCategory(d: String, diseaseName: String): DocCategoryNode = loadCategory("ward_round", d, diseaseName)
+    fun buildAdmissionAssessCategory(d: String, diseaseName: String): DocCategoryNode = loadCategory("admission_assess", d, diseaseName)
     fun buildDischargeAssessCategory(d: String, diseaseName: String): DocCategoryNode = loadCategory("discharge_assess", d, diseaseName)
     fun buildCommunicationCategory(d: String): DocCategoryNode = loadCategory("comm", d)
     fun buildDischargeOrdersBlock(d: String): BlockTemplateNode =

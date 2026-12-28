@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -854,6 +855,7 @@ fun DepartmentEditSheet(
     var name by remember(editingDept?.id) { mutableStateOf(editingDept?.name.orEmpty()) }
     var cloneSourceId by remember(editingDept?.id) { mutableStateOf<String?>(null) }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -862,6 +864,7 @@ fun DepartmentEditSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
@@ -978,6 +981,7 @@ fun DiseaseEditSheet(
     var blueprintDeptId by remember(editingDisease?.id, targetDept.id) { mutableStateOf(targetDept.id) }
     val blueprintDept = allDepartments.firstOrNull { it.id == blueprintDeptId } ?: targetDept
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -986,6 +990,7 @@ fun DiseaseEditSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
@@ -1121,6 +1126,7 @@ fun CreateDocCategorySheet(
     var deadlineHint by remember(editingCategory?.id) { mutableStateOf(editingCategory?.deadlineHint.orEmpty()) }
     var stage by remember(editingCategory?.id) { mutableStateOf(editingCategory?.stage ?: RecordStage.COURSE) }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1129,6 +1135,7 @@ fun CreateDocCategorySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()
@@ -1240,6 +1247,7 @@ fun EditBlockTemplateSheet(
         )
     }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -1248,6 +1256,7 @@ fun EditBlockTemplateSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()

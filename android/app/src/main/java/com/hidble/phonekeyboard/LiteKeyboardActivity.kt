@@ -468,7 +468,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         },
                                         onCancelAiPolish = { vm.cancelAiPolish() },
                                         onUndoAiPolish = { vm.undoQuickAiPolish() },
-                                        onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                                        onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                         onDismissAiError = { vm.dismissAiPolishError() },
                                         onPasteTap = { pasteFromSystemClipboard(autoSend = false) },
                                         onPasteLongPress = { pasteFromSystemClipboard(autoSend = true) },
@@ -527,6 +527,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         aiBatchErrorTag = scopedErrTag,
                                         aiBatchErrorMessage = scopedErrMsg,
                                         canUndoBatchTag = scopedUndoTag,
+                                        admissionAttachedImages = activePatient?.let { vm.admissionAttachedImages[it.id].orEmpty() }.orEmpty(),
+                                        dailyAttachedImagesByGroup = vm.dailyCourseAttachedImages,
                                         bottomPadding = dockBottomPadding,
                                         onSelectStage = {
                                             vm.selectedWorkspaceStage = it
@@ -550,12 +552,19 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         },
                                         onOpenAdmissionInboxOrVision = {
                                             activePatient?.let { p ->
+                                                vm.clinicalIntakeStagedImages = vm.admissionAttachedImages[p.id].orEmpty()
                                                 vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
                                                     patientId = p.id,
                                                     targetKind = "admission_capture",
                                                     label = "入院统一语音采集"
                                                 )
                                             }
+                                        },
+                                        onRemoveAdmissionAttachedImage = { imgId ->
+                                            activePatient?.let { p -> vm.removeAdmissionAttachment(p.id, imgId) }
+                                        },
+                                        onRemoveDailyAttachedImage = { gid, imgId ->
+                                            vm.removeDailyCourseAttachment(gid, imgId)
                                         },
                                         onQuickProceedToFirstCourse = {
                                             val latestPatient = activePatient?.let { cur ->
@@ -656,7 +665,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onCancelBatchAi = { vm.cancelBatchAi() },
                                         onUndoBatchAi = { vm.undoBatchAi(this@LiteKeyboardActivity) },
                                         onDismissBatchAiError = { vm.dismissBatchAiError() },
-                                        onOpenAiSettings = { vm.openAiSettings(aiConfig.cachedModels) },
+                                        onOpenAiSettings = { sceneId -> vm.openAiSettings(aiConfig.cachedModels, sceneId) },
                                         onToggleCourseExpand = { gid ->
                                             vm.expandedCourseGroupId = if (vm.expandedCourseGroupId == gid) null else gid
                                         },
@@ -1118,6 +1127,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenInboxOrVision = {
+                                    vm.clinicalIntakeStagedImages = emptyList()
                                     vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
                                         patientId = expPatient.id,
                                         targetKind = "block",
@@ -1543,16 +1553,31 @@ class LiteKeyboardActivity : ComponentActivity() {
                             startOutputWithText(txt, "发送识图提取结果")
                         },
                         inboxItems = clipboardItems,
-                        onTakePhotoForClinicalIntake = { intakeTarget ->
+                        onTakePhotoForClinicalIntake = { _ ->
                             safCoordinator.launchTakePhotoForVision { capturedImgs ->
-                                vm.pendingVisionIntakeTarget = intakeTarget
-                                vm.pendingVisionAiRelayImages = capturedImgs
+                                vm.appendStagedIntakeImages(capturedImgs)
+                                showToast(
+                                    "已拍第 ${vm.clinicalIntakeStagedImages.size} 张，可继续连拍或加相册/收件箱图，选完点下方按钮即可",
+                                    true
+                                )
                             }
                         },
-                        onPickGalleryForClinicalIntake = { intakeTarget ->
+                        onPickGalleryForClinicalIntake = { _ ->
                             safCoordinator.launchPickGalleryImagesForVision { pickedImgs ->
-                                vm.pendingVisionIntakeTarget = intakeTarget
-                                vm.pendingVisionAiRelayImages = pickedImgs
+                                vm.appendStagedIntakeImages(pickedImgs)
+                                showToast("已加入相册图片（共 ${vm.clinicalIntakeStagedImages.size} 张），可继续增删", false)
+                            }
+                        },
+                        onTakePhotoForVisionSheet = {
+                            safCoordinator.launchTakePhotoForVision { capturedImgs ->
+                                vm.appendPendingVisionImages(capturedImgs)
+                                showToast("已追加拍照图片（共 ${vm.pendingVisionAiRelayImages?.size ?: 0} 张）", false)
+                            }
+                        },
+                        onPickGalleryForVisionSheet = {
+                            safCoordinator.launchPickGalleryImagesForVision { pickedImgs ->
+                                vm.appendPendingVisionImages(pickedImgs)
+                                showToast("已追加相册图片（共 ${vm.pendingVisionAiRelayImages?.size ?: 0} 张）", false)
                             }
                         },
                         onSavePhrases = { savePhrases(it) },
@@ -2131,6 +2156,7 @@ class LiteKeyboardActivity : ComponentActivity() {
             courseDate = group.dateText,
             courseTitle = group.title
         )
+        vm.clinicalIntakeStagedImages = vm.dailyCourseAttachedImages[group.groupId].orEmpty()
         vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
             patientId = patientId,
             targetKind = "course_labs",

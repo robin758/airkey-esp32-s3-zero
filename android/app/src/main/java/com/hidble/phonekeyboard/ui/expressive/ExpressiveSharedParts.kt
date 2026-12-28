@@ -1,5 +1,6 @@
 package com.hidble.phonekeyboard.ui.expressive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,13 +29,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 
 private object SegmentedShapeCache {
@@ -156,6 +162,65 @@ fun AiInlineErrorBanner(
     }
 }
 
+/**
+ * 拦截底部抽屉内快速甩滑触顶/触底时的残余 fling 惯性，避免速度泄漏到 ModalBottomSheet 外层拖拽状态机造成「顿一下」；
+ * 静止状态下从顶部正常慢速下滑仍可自然关闭抽屉。
+ */
+@Composable
+fun rememberSheetSmoothNestedScroll(): NestedScrollConnection = remember {
+    object : NestedScrollConnection {
+        override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
+    }
+}
+
+/** 统一轻量 AI 规则直达标签（全应用所有触发 AI 的卡片/工作台共用，点击直达对应规则查看或微调） */
+@Composable
+fun AiRuleDirectBadge(
+    ruleLabel: String,
+    accent: Color = ExpressiveAccents.Indigo,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = accent.copy(alpha = 0.08f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = AirkeyIcons.AutoAwesome,
+                contentDescription = "当前 AI 规则",
+                tint = accent,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = "AI 规则：$ruleLabel",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "查看/调整 ›",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
+        }
+    }
+}
+
 /** 统一底部抽屉容器（全应用 ModalBottomSheet 复用，保持 M3 Expressive 容器色与导航栏避让一致） */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -168,6 +233,7 @@ fun OrionModalSheet(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -175,6 +241,7 @@ fun OrionModalSheet(
     ) {
         val mod = Modifier
             .fillMaxWidth()
+            .nestedScroll(smoothNestedScroll)
             .let { if (scrollable) it.verticalScroll(rememberScrollState()) else it }
             .let { if (useImePadding) it.imePadding() else it }
             .navigationBarsPadding()

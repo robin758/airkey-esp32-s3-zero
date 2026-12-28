@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -58,30 +62,38 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 临床采集快捷拉取抽屉（服务入院统一采集框 / 辅助检查块 / 日常病程 / 出院诊疗经过）：
- * 1. 一键调起系统相机拍纸质化验单，或从相册选图 → 直进手机 AI 识图并回填回原处；
- * 2. 直接勾选电脑收件箱里的 HIS 截图 → 发给手机 AI 识图并回填回原处；
- * 3. 单击电脑收件箱里的文字条目（如独立窗口复制的超声、内镜或检验报告）→ 免 AI 一键追加。
+ * 临床采集多源选图与资料导入抽屉（服务入院统一采集框 / 辅助检查块 / 日常病程 / 出院诊疗经过）：
+ * 1. 支持连续拍多张纸质报告 + 相册多选 + 电脑收件箱截图自由混搭进同一个「待选图片篮」（最多 9 张）；
+ * 2. 在入院大框 / 日常病程 3 块口述框中，支持「挂载到输入框与口述文字一步发手机 AI 拆填」，也支持「仅单独识图提取文字」；
+ * 3. 单击电脑收件箱文字（如独立窗口复制的超声、内镜或检验报告）→ 免 AI 一键追加。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ClinicalInboxQuickPickSheet(
     target: ClinicalIntakeTarget,
     inboxItems: List<ReceivedClipboardItem>,
-    onTakePhoto: () -> Unit,
-    onPickGallery: () -> Unit,
-    onLaunchVisionForInboxImages: (List<ReceivedClipboardItem>) -> Unit,
+    stagedImages: List<ReceivedClipboardItem>,
+    supportsCombinedAiAttach: Boolean = false,
+    onTakePhotoAdd: () -> Unit,
+    onPickGalleryAdd: () -> Unit,
+    onToggleInboxImage: (ReceivedClipboardItem) -> Unit,
+    onRemoveStagedImage: (Long) -> Unit,
+    onClearStagedImages: () -> Unit,
+    onAttachForCombinedAi: (List<ReceivedClipboardItem>) -> Unit = {},
+    onLaunchVisionForStagedImages: (List<ReceivedClipboardItem>) -> Unit,
     onAppendRawText: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
-    val imageItems = remember(inboxItems) { inboxItems.filter { it.isImage }.take(12) }
+    val imageItems = remember(inboxItems) { inboxItems.filter { it.isImage }.take(18) }
     val textItems = remember(inboxItems) { inboxItems.filter { !it.isImage && it.text.isNotBlank() }.take(10) }
-    var selectedImageIds by remember(target) { mutableStateOf<Set<Long>>(emptySet()) }
+    val stagedIds = remember(stagedImages) { stagedImages.map { it.id }.toSet() }
+    val canAddMore = stagedImages.size < 9
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -91,14 +103,15 @@ fun ClinicalInboxQuickPickSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OrionSheetHeader(
-                title = "导入化验 / 超声 / 影像资料",
-                subtitle = "目标：${target.label.ifBlank { "当前病历" }} · 支持拍纸质单、选相册或直接拉电脑收件箱",
+                title = "导入 / 挂载检验检查资料",
+                subtitle = "目标：${target.label.ifBlank { "当前病历" }} · 可连续拍多张并混选相册与电脑截图（最多 9 张）",
                 icon = AirkeyIcons.Image,
                 accent = ExpressiveAccents.Ocean
             )
@@ -109,7 +122,7 @@ fun ClinicalInboxQuickPickSheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 1. 纸质报告拍照 / 相册选图（零权限）
+                // 1. 纸质报告连续拍照 / 相册多选加图（零权限，全部汇入下方待选图片篮）
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -117,31 +130,131 @@ fun ClinicalInboxQuickPickSheet(
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTakePhoto()
+                            onTakePhotoAdd()
                         },
+                        enabled = canAddMore,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(AirkeyIcons.Image, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("拍纸质报告识图", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            text = if (stagedImages.isEmpty()) "拍纸质报告" else "继续拍一张",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                     }
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onPickGallery()
+                            onPickGalleryAdd()
                         },
+                        enabled = canAddMore,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(AirkeyIcons.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("相册选图识图", fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text("相册加图", fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
 
-                // 2. 电脑收件箱截图（可多选 → AI 识图）
+                // 1.5 已选图片篮（展示拍照 + 相册 + 电脑收件箱混合勾选的全部图片，支持移除/清空）
+                if (stagedImages.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ExpressiveAccents.Indigo.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.24f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "已加入待处理图片篮（${stagedImages.size}/9 张，可继续连拍或点选下方截图）",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = ExpressiveAccents.Indigo,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "清空",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.error,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onClearStagedImages() }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                itemsIndexed(stagedImages, key = { _, img -> "staged_${img.id}" }) { idx, img ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .border(1.5.dp, ExpressiveAccents.Indigo.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                    ) {
+                                        InboxImageThumbnail(
+                                            item = img,
+                                            maxEdgePx = 240,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = ExpressiveAccents.Indigo,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp)
+                                                .size(19.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "${idx + 1}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = cs.onPrimary
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(cs.surface.copy(alpha = 0.88f))
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onRemoveStagedImage(img.id)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = AirkeyIcons.Close,
+                                                contentDescription = "移除此图",
+                                                tint = cs.onSurface,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. 电脑收件箱截图（LazyRow 懒加载防左右滑动卡顿，点选直接加入/移出上方图片篮）
                 Text(
                     text = if (imageItems.isNotEmpty()) {
-                        "电脑收件箱截图（点选 1–6 张去 AI 识图）"
+                        "电脑收件箱截图（点选加入上方图片篮，与拍照/相册混合发送）"
                     } else {
                         "电脑收件箱截图（暂无，在电脑按 Win+Shift+S 截图会自动传到此处）"
                     },
@@ -150,14 +263,12 @@ fun ClinicalInboxQuickPickSheet(
                 )
 
                 if (imageItems.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        imageItems.forEach { img ->
-                            val picked = img.id in selectedImageIds
+                        items(imageItems, key = { it.id }) { img ->
+                            val picked = img.id in stagedIds
                             Box(
                                 modifier = Modifier
                                     .size(88.dp)
@@ -168,11 +279,7 @@ fun ClinicalInboxQuickPickSheet(
                                     )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        selectedImageIds = if (picked) {
-                                            selectedImageIds - img.id
-                                        } else if (selectedImageIds.size < 6) {
-                                            selectedImageIds + img.id
-                                        } else selectedImageIds
+                                        onToggleInboxImage(img)
                                     }
                             ) {
                                 InboxImageThumbnail(
@@ -212,19 +319,48 @@ fun ClinicalInboxQuickPickSheet(
                             }
                         }
                     }
+                }
 
-                    val chosenList = imageItems.filter { it.id in selectedImageIds }
-                    OrionActionButton(
-                        text = if (chosenList.isEmpty()) {
-                            "勾选上方截图，一键发给手机 AI 识图"
-                        } else {
-                            "识图提取已选 ${chosenList.size} 张截图 → 追加到目标"
-                        },
-                        icon = AirkeyIcons.AutoAwesome,
-                        enabled = chosenList.isNotEmpty(),
-                        onClick = { onLaunchVisionForInboxImages(chosenList) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                // 2.5 图片篮动作按钮（支持与口述一步合并发 AI 拆填，或先单独识图提取文字）
+                if (stagedImages.isNotEmpty() || imageItems.isNotEmpty()) {
+                    if (supportsCombinedAiAttach) {
+                        OrionActionButton(
+                            text = if (stagedImages.isEmpty()) {
+                                "拍照、选相册或勾选截图，与口述一步发 AI 拆填"
+                            } else {
+                                "挂载这 ${stagedImages.size} 张图（与口述文字一步发手机 AI 拆填）"
+                            },
+                            icon = AirkeyIcons.AutoAwesome,
+                            enabled = stagedImages.isNotEmpty(),
+                            onClick = { onAttachForCombinedAi(stagedImages) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (stagedImages.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onLaunchVisionForStagedImages(stagedImages)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(AirkeyIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("或仅单独识图提取文字 → 追加到输入框", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    } else {
+                        OrionActionButton(
+                            text = if (stagedImages.isEmpty()) {
+                                "拍照、选相册或勾选截图，一键发给手机 AI 综合识图"
+                            } else {
+                                "综合识图提取已选 ${stagedImages.size} 张图 → 追加到目标"
+                            },
+                            icon = AirkeyIcons.AutoAwesome,
+                            enabled = stagedImages.isNotEmpty(),
+                            onClick = { onLaunchVisionForStagedImages(stagedImages) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
                 // 3. 电脑收件箱文字（直接复制的超声 / 内镜 / 化验结果，单击免 AI 追加）
@@ -307,6 +443,7 @@ fun PatientCareLevelQuickSheet(
     var archived by remember(patient.id) { mutableStateOf(patient.archived) }
     val dueInfo = remember(patient) { ClinicalContextAssembler.computeCourseDueStatus(patient) }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -315,6 +452,7 @@ fun PatientCareLevelQuickSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 24.dp),

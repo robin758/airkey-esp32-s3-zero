@@ -43,7 +43,7 @@ object ClinicalTemplateStore {
 
     private const val TAG = "ClinicalTemplateStore"
     private const val FILE_NAME = "airkey_template_tree_v1.json"
-    private const val CURRENT_SCHEMA_VERSION = 4
+    private const val CURRENT_SCHEMA_VERSION = 5
     private const val MAX_IMPORT_JSON_BYTES = 5 * 1024 * 1024
     private const val MAX_CORRUPT_BACKUPS = 3
 
@@ -627,6 +627,17 @@ object ClinicalTemplateStore {
                                     nextBlocks.add(ClinicalTemplateCatalog.buildFirstCoursePrelimDxBlock(dis.id))
                                 }
                             }
+                            val summaryIdx = nextBlocks.indexOfFirst { it.sectionKey == SectionKeys.CASE_SUMMARY || it.title == "病例特点" }
+                            if (summaryIdx >= 0) {
+                                val curSummary = nextBlocks[summaryIdx]
+                                val isLegacyCaseSummary = ClinicalTemplateCatalog.isLegacyDefaultCaseSummaryPrompt(curSummary.promptText) ||
+                                    (curSummary.promptText.contains("查体概括常规模板：") &&
+                                        curSummary.promptText.contains("心肺腹与双下肢常规概括") &&
+                                        !curSummary.promptText.contains("头颅无畸形"))
+                                if (isLegacyCaseSummary) {
+                                    nextBlocks[summaryIdx] = curSummary.copy(promptText = ClinicalTemplateCatalog.DEFAULT_CASE_SUMMARY_PROMPT)
+                                }
+                            }
                             val planIdx = nextBlocks.indexOfFirst { it.sectionKey == SectionKeys.PLAN || it.title == "诊疗计划" }
                             if (planIdx >= 0) {
                                 val curPlan = nextBlocks[planIdx]
@@ -677,13 +688,16 @@ object ClinicalTemplateStore {
                             afterWardRound
                         }
 
-                        // 4. 医患沟通记录无损升级：将未手改的旧版「提示语」块升级为可直接编辑发电脑的标准预设话术底稿 + 细化入院/出院沟通语义键
+                        // 4. 医患沟通记录与评估模板无损升级：将未手改的旧版默认沟通/评估底稿同步至心内+国家病历规范最新版（绝不覆写用户自定义文案）
                         val afterComm = if (afterDaily.stage == RecordStage.COMMUNICATION && afterDaily.title.contains("沟通")) {
                             val freshComm = ClinicalTemplateCatalog.buildCommunicationCategory(dis.id).blocks
                             val upgradedCommBlocks = afterDaily.blocks.map { blk ->
-                                val legacyHint = !blk.prefillContent && (
+                                val isLegacyBuiltInComm = (!blk.prefillContent && (
                                     blk.promptText.startsWith("每次必写：") ||
                                         blk.promptText.startsWith("提示：实际时间与")
+                                    )) || (
+                                    blk.promptText.startsWith("沟通时间：___年___月___日 ___:___    沟通对象：【患者本人 / 家属（关系：___）】") &&
+                                        !blk.promptText.contains("患方签名：")
                                     )
                                 val matchedFresh = when {
                                     blk.id.endsWith("_comm_1") || blk.title.contains("入院首次") -> freshComm.getOrNull(0)
@@ -692,7 +706,7 @@ object ClinicalTemplateStore {
                                     blk.id.endsWith("_comm_4") || blk.title.contains("出院前") -> freshComm.getOrNull(3)
                                     else -> null
                                 }
-                                if (matchedFresh != null && legacyHint) {
+                                if (matchedFresh != null && isLegacyBuiltInComm) {
                                     matchedFresh.copy(id = blk.id, title = blk.title)
                                 } else if (matchedFresh != null && blk.sectionKey == SectionKeys.COMM && matchedFresh.sectionKey != SectionKeys.COMM) {
                                     blk.copy(sectionKey = matchedFresh.sectionKey)
@@ -701,6 +715,22 @@ object ClinicalTemplateStore {
                                 }
                             }
                             if (upgradedCommBlocks == afterDaily.blocks) afterDaily else afterDaily.copy(blocks = upgradedCommBlocks)
+                        } else if (afterDaily.stage == RecordStage.ASSESSMENT) {
+                            val freshCat = if (afterDaily.title.contains("出院")) {
+                                ClinicalTemplateCatalog.buildDischargeAssessCategory(dis.id, dis.name)
+                            } else {
+                                ClinicalTemplateCatalog.buildAdmissionAssessCategory(dis.id, dis.name)
+                            }
+                            val freshBlk = freshCat.blocks.firstOrNull()
+                            val upgradedAssessBlocks = afterDaily.blocks.map { blk ->
+                                val isLegacyAssess = freshBlk != null &&
+                                    blk.promptText.startsWith("提示（") &&
+                                    !blk.promptText.contains("概况：")
+                                if (isLegacyAssess && freshBlk != null) {
+                                    freshBlk.copy(id = blk.id, title = blk.title)
+                                } else blk
+                            }
+                            if (upgradedAssessBlocks == afterDaily.blocks) afterDaily else afterDaily.copy(blocks = upgradedAssessBlocks)
                         } else {
                             afterDaily
                         }

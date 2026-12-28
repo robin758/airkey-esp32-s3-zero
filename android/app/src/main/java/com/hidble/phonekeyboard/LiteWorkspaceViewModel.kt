@@ -87,7 +87,8 @@ data class PendingExternalAiPickerRequest(
     val promptText: String,
     val expectJsonBlocks: Boolean,
     val target: ExternalAiRelayTarget,
-    val apiFallbackAction: (() -> Unit)? = null
+    val apiFallbackAction: (() -> Unit)? = null,
+    val attachedImages: List<ReceivedClipboardItem> = emptyList()
 )
 
 sealed class PendingAiFillConfirm {
@@ -97,7 +98,8 @@ sealed class PendingAiFillConfirm {
         val rawCapture: String,
         val templates: List<BlockTemplateNode>,
         val filledCount: Int,
-        val forceExternalPicker: Boolean = false
+        val forceExternalPicker: Boolean = false,
+        val attachedImages: List<ReceivedClipboardItem> = emptyList()
     ) : PendingAiFillConfirm()
 
     data class FirstCourseGenerate(
@@ -245,6 +247,9 @@ class LiteWorkspaceViewModel(
     var pendingHookFallbackSend by mutableStateOf<PendingHookFallbackSend?>(null)
     var hookFallbackConfirmedThisSession by mutableStateOf(false)
     var clinicalInboxPickerTarget by mutableStateOf<ClinicalIntakeTarget?>(null)
+    var clinicalIntakeStagedImages by mutableStateOf<List<ReceivedClipboardItem>>(emptyList())
+    var admissionAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
+    var dailyCourseAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
     var careLevelQuickSheetPatientId by mutableStateOf<String?>(null)
     var aiSettingsInitialSceneId by mutableStateOf<String?>(null)
         private set
@@ -438,10 +443,82 @@ class LiteWorkspaceViewModel(
         aiCoordinator.onBlocksRemoved(patientId, removedBlockIds)
     }
 
+    fun appendStagedIntakeImages(newItems: List<ReceivedClipboardItem>) {
+        if (newItems.isEmpty()) return
+        val existingIds = clinicalIntakeStagedImages.map { it.id }.toHashSet()
+        val merged = clinicalIntakeStagedImages.toMutableList()
+        for (item in newItems) {
+            if (merged.size >= 9) break
+            if (item.isImage && existingIds.add(item.id)) {
+                merged.add(item)
+            }
+        }
+        clinicalIntakeStagedImages = merged
+    }
+
+    fun toggleStagedIntakeImage(item: ReceivedClipboardItem) {
+        if (!item.isImage) return
+        val cur = clinicalIntakeStagedImages
+        clinicalIntakeStagedImages = if (cur.any { it.id == item.id }) {
+            cur.filterNot { it.id == item.id }
+        } else if (cur.size < 9) {
+            cur + item
+        } else {
+            emitToast("单批最多同时选择 9 张图片", false)
+            cur
+        }
+    }
+
+    fun removeStagedIntakeImage(imageId: Long) {
+        clinicalIntakeStagedImages = clinicalIntakeStagedImages.filterNot { it.id == imageId }
+    }
+
+    fun appendPendingVisionImages(newItems: List<ReceivedClipboardItem>) {
+        val cur = pendingVisionAiRelayImages ?: return
+        val existingIds = cur.map { it.id }.toHashSet()
+        val merged = cur.toMutableList()
+        for (item in newItems) {
+            if (merged.size >= 9) break
+            if (item.isImage && existingIds.add(item.id)) {
+                merged.add(item)
+            }
+        }
+        pendingVisionAiRelayImages = merged
+    }
+
+    fun setAdmissionAttachments(patientId: String, images: List<ReceivedClipboardItem>) {
+        val clean = images.filter { it.isImage }.distinctBy { it.id }.take(9)
+        admissionAttachedImages = if (clean.isEmpty()) {
+            admissionAttachedImages - patientId
+        } else {
+            admissionAttachedImages + (patientId to clean)
+        }
+    }
+
+    fun removeAdmissionAttachment(patientId: String, imageId: Long) {
+        val next = admissionAttachedImages[patientId].orEmpty().filterNot { it.id == imageId }
+        setAdmissionAttachments(patientId, next)
+    }
+
+    fun setDailyCourseAttachments(groupId: String, images: List<ReceivedClipboardItem>) {
+        val clean = images.filter { it.isImage }.distinctBy { it.id }.take(9)
+        dailyCourseAttachedImages = if (clean.isEmpty()) {
+            dailyCourseAttachedImages - groupId
+        } else {
+            dailyCourseAttachedImages + (groupId to clean)
+        }
+    }
+
+    fun removeDailyCourseAttachment(groupId: String, imageId: Long) {
+        val next = dailyCourseAttachedImages[groupId].orEmpty().filterNot { it.id == imageId }
+        setDailyCourseAttachments(groupId, next)
+    }
+
     fun onPatientRemoved(patientId: String) {
         if (inspectingPatientId == patientId) inspectingPatientId = null
         if (expandedBlockTarget?.first == patientId) expandedBlockTarget = null
         if (careLevelQuickSheetPatientId == patientId) careLevelQuickSheetPatientId = null
+        admissionAttachedImages = admissionAttachedImages - patientId
         aiCoordinator.onPatientRemoved(patientId)
     }
 
@@ -451,6 +528,8 @@ class LiteWorkspaceViewModel(
         selectedWorkspaceStage = null
         expandedCourseGroupId = null
         careLevelQuickSheetPatientId = null
+        admissionAttachedImages = emptyMap()
+        dailyCourseAttachedImages = emptyMap()
         aiCoordinator.onAllPatientsCleared()
     }
 
@@ -563,8 +642,9 @@ class LiteWorkspaceViewModel(
         deptDiseaseLabel: String,
         disease: DiseaseNode,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = admissionAttachedImages[patient.id].orEmpty(),
         onToast: (String, Boolean) -> Unit = ::emitToast
-    ) = aiCoordinator.requestAdmissionAiParse(context, patient, deptDiseaseLabel, disease, forceExternalPicker, onToast)
+    ) = aiCoordinator.requestAdmissionAiParse(context, patient, deptDiseaseLabel, disease, forceExternalPicker, attachedImages, onToast)
 
     fun executeAdmissionAiParse(
         context: Context,
@@ -574,8 +654,9 @@ class LiteWorkspaceViewModel(
         templates: List<BlockTemplateNode>,
         overwriteExisting: Boolean,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = admissionAttachedImages[patientId].orEmpty(),
         onToast: (String, Boolean) -> Unit = ::emitToast
-    ) = aiCoordinator.executeAdmissionAiParse(context, patientId, deptDiseaseLabel, rawCapture, templates, overwriteExisting, forceExternalPicker, onToast)
+    ) = aiCoordinator.executeAdmissionAiParse(context, patientId, deptDiseaseLabel, rawCapture, templates, overwriteExisting, forceExternalPicker, attachedImages, onToast)
 
     fun requestFirstCourseAiGenerate(
         context: Context,
@@ -604,8 +685,9 @@ class LiteWorkspaceViewModel(
         group: CourseNoteGroup,
         rawCapture: String,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = dailyCourseAttachedImages[group.groupId].orEmpty(),
         onToast: (String, Boolean) -> Unit = ::emitToast
-    ) = aiCoordinator.requestDailyCourseAiSplit(context, patient, deptDiseaseLabel, group, rawCapture, forceExternalPicker, onToast)
+    ) = aiCoordinator.requestDailyCourseAiSplit(context, patient, deptDiseaseLabel, group, rawCapture, forceExternalPicker, attachedImages, onToast)
 
     fun requestDatedGroupAiGenerate(
         context: Context,

@@ -231,12 +231,14 @@ object AiPolishClient {
         config: AiPolishConfig,
         deptDiseaseLabel: String,
         rawCapture: String,
-        targets: List<AdmissionTargetBlock>
+        targets: List<AdmissionTargetBlock>,
+        attachedImageCount: Int = 0
     ): Result<AiPromptPayload> = AiPromptBuilder.buildAdmissionSplitPrompt(
         config = config,
         deptDiseaseLabel = deptDiseaseLabel,
         rawCapture = rawCapture,
-        targets = targets
+        targets = targets,
+        attachedImageCount = attachedImageCount
     )
 
     fun parseAdmissionJsonResult(
@@ -298,7 +300,8 @@ object AiPolishClient {
         firstCourseContext: String,
         recentCoursesContext: String,
         existingLabsContext: String,
-        targets: List<CourseTargetBlock>
+        targets: List<CourseTargetBlock>,
+        attachedImageCount: Int = 0
     ): Result<AiPromptPayload> = AiPromptBuilder.buildDailyCourseSplitPrompt(
         config = config,
         deptDiseaseLabel = deptDiseaseLabel,
@@ -307,7 +310,8 @@ object AiPolishClient {
         firstCourseContext = firstCourseContext,
         recentCoursesContext = recentCoursesContext,
         existingLabsContext = existingLabsContext,
-        targets = targets
+        targets = targets,
+        attachedImageCount = attachedImageCount
     )
 
     fun parseDailyCourseJsonResult(

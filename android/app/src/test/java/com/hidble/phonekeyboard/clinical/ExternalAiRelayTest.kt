@@ -272,6 +272,7 @@ class ExternalAiRelayTest {
         val admission = quick.copy(
             id = "r-adm",
             expectJsonBlocks = true,
+            attachedImageIds = listOf(501L, 502L),
             target = ExternalAiRelayTarget.AdmissionSplit(
                 patientId = "p2",
                 templates = listOf(

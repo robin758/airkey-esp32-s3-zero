@@ -351,4 +351,28 @@ class ClinicalTemplateSchemaTest {
             migratedV1.first().diseases.first().categories.first().blocks.first().promptText
         )
     }
+
+    @Test
+    fun assessmentPresetsReturnDedicatedTemplatesAndCommIncludesSignatures() {
+        val general = ClinicalTemplateCatalog.buildGeneralDepartment().diseases.first()
+        val changePreset = ClinicalTemplateCatalog.ASSESSMENT_TYPE_PRESETS.first { it.id == "assess_change" }
+        val preopPreset = ClinicalTemplateCatalog.ASSESSMENT_TYPE_PRESETS.first { it.id == "assess_preop" }
+
+        val changeBlock = ClinicalTemplateCatalog.blocksForDatedPreset(general, RecordStage.ASSESSMENT, changePreset).first()
+        val preopBlock = ClinicalTemplateCatalog.blocksForDatedPreset(general, RecordStage.ASSESSMENT, preopPreset).first()
+
+        assertTrue("Change assess should have dedicated template", changeBlock.promptText.contains("再次病情评估"))
+        assertTrue("Preop assess should have dedicated template", preopBlock.promptText.contains("围术期计划评估"))
+
+        val commBlocks = general.categories.first { it.stage == RecordStage.COMMUNICATION }.blocks
+        assertEquals(4, commBlocks.size)
+        commBlocks.forEach { blk ->
+            assertTrue("Comm block ${blk.title} must include signature footer", blk.promptText.contains("患方签名："))
+        }
+        assertTrue("Admission comm must include patient question slot", commBlocks[0].promptText.contains("患方询问"))
+
+        val peTpl = ClinicalTemplateCatalog.CASE_SUMMARY_PE_TEMPLATE
+        assertTrue("Case summary PE template must cover head/neck/lungs/heart/abdomen/limbs",
+            peTpl.contains("头颅无畸形") && peTpl.contains("颈静脉无怒张") && peTpl.contains("双肺呼吸音清") && peTpl.contains("腹平软") && peTpl.contains("双下肢无明显水肿"))
+    }
 }

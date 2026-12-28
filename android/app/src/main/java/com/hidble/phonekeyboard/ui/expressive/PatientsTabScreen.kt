@@ -511,16 +511,18 @@ fun PatientsTabScreen(
                                 }
                                 val dueInfo = dueStatusMap[patient.id]
                                 FlowRow(
-                                    modifier = Modifier.padding(top = 3.dp),
+                                    modifier = Modifier.padding(top = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Surface(shape = CircleShape, color = cs.secondaryContainer) {
                                         Text(
                                             text = "$deptName · $disName",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = cs.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
                                     val careAccent = when {
@@ -529,19 +531,23 @@ fun PatientsTabScreen(
                                         patient.careLevel == PatientCareLevel.SERIOUS -> ExpressiveAccents.Orange
                                         else -> ExpressiveAccents.Teal
                                     }
+                                    // 使用非 interactive Surface + clickable，避免 M3 48dp 最小触控高度把标签往下顶偏导致错位
                                     Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onOpenCareLevelSheet(patient)
-                                        },
                                         shape = CircleShape,
-                                        color = careAccent.copy(alpha = 0.14f)
+                                        color = careAccent.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onOpenCareLevelSheet(patient)
+                                            }
                                     ) {
                                         Text(
                                             text = if (patient.archived) "已归档" else patient.careLevelBadgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = careAccent,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                         )
                                     }
                                     if (!patient.archived && dueInfo != null && dueInfo.badgeText.isNotBlank()) {
@@ -551,16 +557,18 @@ fun PatientsTabScreen(
                                             else -> cs.onSurfaceVariant
                                         }
                                         Surface(
-                                            onClick = {
-                                                if (dueInfo.isDue) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    onQuickAddDailyCourse(patient)
-                                                } else {
-                                                    onOpenCareLevelSheet(patient)
-                                                }
-                                            },
                                             shape = CircleShape,
-                                            color = if (dueInfo.isDue) dueColor.copy(alpha = 0.14f) else cs.surfaceContainerHigh
+                                            color = if (dueInfo.isDue) dueColor.copy(alpha = 0.14f) else cs.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    if (dueInfo.isDue) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onQuickAddDailyCourse(patient)
+                                                    } else {
+                                                        onOpenCareLevelSheet(patient)
+                                                    }
+                                                }
                                         ) {
                                             Text(
                                                 text = dueInfo.badgeText,
@@ -568,16 +576,18 @@ fun PatientsTabScreen(
                                                     fontWeight = if (dueInfo.isDue) FontWeight.Bold else FontWeight.Medium
                                                 ),
                                                 color = dueColor,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = "${patient.blocks.size}块 · ${patient.totalChars}字 · ${timeFmt.format(Date(patient.updatedAtMs))}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = cs.onSurfaceVariant
-                                    )
                                 }
+                                Text(
+                                    text = "${patient.blocks.size}块 · ${patient.totalChars}字 · ${timeFmt.format(Date(patient.updatedAtMs))}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
                             }
                             Icon(
                                 imageVector = AirkeyIcons.Edit,

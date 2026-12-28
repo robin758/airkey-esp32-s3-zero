@@ -536,4 +536,118 @@ class AiPolishClientTest {
         assertTrue("Non-empty draft in case summary must still route to first course and include draft", caseSummaryPayload.userPrompt.contains("重点突出房颤病史"))
         assertTrue(caseSummaryPayload.userPrompt.contains("患者入院精简资料"))
     }
+
+    @Test
+    fun legacyV6ToV7PromptMigrationCoversFirstCourseDdxAndAssessComm() {
+        assertEquals(3, AiPolishStore.LEGACY_V6_TO_V7_PROMPTS.size)
+        assertEquals(
+            AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT,
+            AiPolishStore.LEGACY_V6_TO_V7_PROMPTS["first_course_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_DDX_PROMPT,
+            AiPolishStore.LEGACY_V6_TO_V7_PROMPTS["ddx_prompt"]?.second
+        )
+        assertEquals(
+            AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT,
+            AiPolishStore.LEGACY_V6_TO_V7_PROMPTS["assess_comm_prompt"]?.second
+        )
+    }
+
+    @Test
+    fun ddxPromptEnforcesConcisePerItemLengthWhilePreservingSafetyRedLine() {
+        val payload = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "鉴别诊断",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "扩张型心肌病、慢性心功能不全",
+            stage = RecordStage.COURSE,
+            sectionKey = SectionKeys.DDX,
+            courseTitle = "首次病程记录",
+            prelimDxContext = "1. 扩张型心肌病\n2. 慢性心功能不全",
+            admissionContext = "【主诉】气促3年，加重3天"
+        ).getOrThrow()
+
+        assertTrue("DDX should limit each item to 1-2 sentences / 45-80 chars", payload.userPrompt.contains("45–80"))
+        assertTrue("DDX should preserve 5-7 items per target disease", payload.userPrompt.contains("5–7 个"))
+        assertTrue("DDX should preserve high-risk disease safety red line", payload.userPrompt.contains("严禁仅凭单一阴性症状"))
+    }
+
+    @Test
+    fun firstCourseCaseSummaryRequiresCompleteNegativeAndPositiveConcisePe() {
+        val fcRule = AiPolishStore.DEFAULT_FIRST_COURSE_PROMPT
+        assertTrue("First course prompt must mandate negative+positive concise PE", fcRule.contains("阴性+阳性完整简短版"))
+        assertTrue("First course prompt must cover head/neck/lungs/heart/abdomen/limbs", fcRule.contains("头颈") && fcRule.contains("双下肢水肿"))
+        val micro = AiPromptBuilder.blockMicroRuleFor(SectionKeys.CASE_SUMMARY, RecordStage.COURSE, "病例特点").orEmpty()
+        assertTrue("Case summary micro rule must also enforce negative+positive concise PE", micro.contains("阴性+阳性完整简短版"))
+    }
+
+    @Test
+    fun admissionAndDailySplitPromptsSupportAttachedMixedReportImagesWithOptionalEmptyDraft() {
+        val admPayload = AiPolishClient.buildAdmissionSplitPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            rawCapture = "",
+            targets = listOf(
+                AdmissionTargetBlock(SectionKeys.CHIEF_COMPLAINT, "主诉", "", false),
+                AdmissionTargetBlock(SectionKeys.LABS, "实验室及器械检查", "", false)
+            ),
+            attachedImageCount = 3
+        ).getOrThrow()
+        assertTrue(admPayload.expectJsonObject)
+        assertTrue("Admission prompt should describe attached mixed report images", admPayload.userPrompt.contains("共 3 张"))
+        assertTrue("Admission prompt should mention both blood labs and non-blood exams", admPayload.userPrompt.contains("心电/超声/内镜/CT/MRI"))
+
+        val dailyPayload = AiPolishClient.buildDailyCourseSplitPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            careLevel = com.hidble.phonekeyboard.PatientCareLevel.SERIOUS,
+            rawCapture = "",
+            firstCourseContext = "【首次病程】心衰",
+            recentCoursesContext = "",
+            existingLabsContext = "",
+            targets = listOf(
+                CourseTargetBlock(SectionKeys.ROUND_SUBJ, "症状与体征", ""),
+                CourseTargetBlock(SectionKeys.ROUND_LABS, "辅助检查", ""),
+                CourseTargetBlock(SectionKeys.ROUND_PLAN, "病情分析与诊疗计划", "")
+            ),
+            attachedImageCount = 2
+        ).getOrThrow()
+        assertTrue(dailyPayload.expectJsonObject)
+        assertTrue("Daily split prompt should embed attached image count", dailyPayload.userPrompt.contains("共 2 张"))
+        assertTrue("Daily split with images should instruct writing into round_labs", dailyPayload.userPrompt.contains("\"round_labs\""))
+    }
+
+    @Test
+    fun assessCommPromptsAlignWithCardiologyAndNationalSpec() {
+        val admitAssess = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "入院评估（四维）",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.ASSESSMENT,
+            sectionKey = SectionKeys.ADMISSION_ASSESS,
+            firstCourseContext = "【病例特点】胸痛2小时"
+        ).getOrThrow()
+        assertTrue(admitAssess.userPrompt.contains("考虑诊断"))
+        assertTrue(admitAssess.userPrompt.contains("预期目标、观察指标及复评时间"))
+
+        val admitComm = AiPolishClient.buildClinicalBlockPrompt(
+            config = AiPolishConfig(),
+            deptDiseaseLabel = "通用科室 · 通用模板",
+            blockTitle = "医患沟通 · 入院首次谈话",
+            templateHint = "",
+            qcItems = emptyList(),
+            rawDraft = "",
+            stage = RecordStage.COMMUNICATION,
+            sectionKey = SectionKeys.COMM_ADMIT,
+            firstCourseContext = "【病例特点】胸痛2小时"
+        ).getOrThrow()
+        assertTrue(admitComm.userPrompt.contains("患方具体提问/关切"))
+        assertTrue(admitComm.userPrompt.contains("患方签名："))
+    }
 }

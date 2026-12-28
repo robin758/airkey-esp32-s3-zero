@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -76,6 +77,7 @@ fun ExternalAiAppPickerSheet(
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -84,21 +86,40 @@ fun ExternalAiAppPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OrionSheetHeader(
-                title = if (request.apiFallbackAction != null && !apiModelName.isNullOrBlank()) {
-                    "切换 AI / 手机接力"
-                } else {
-                    "选择手机 AI App 接力"
+                title = when {
+                    request.attachedImages.isNotEmpty() -> "带图发往手机 AI 一步拆填"
+                    request.apiFallbackAction != null && !apiModelName.isNullOrBlank() -> "切换 AI / 手机接力"
+                    else -> "选择手机 AI App 接力"
                 },
                 subtitle = "${request.sceneLabel} · 已拼好上下文（${request.promptText.length} 字）",
                 icon = AirkeyIcons.PhoneAndroid,
                 accent = ExpressiveAccents.Indigo
             )
+
+            if (request.attachedImages.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = ExpressiveAccents.Teal.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                ) {
+                    Text(
+                        text = "已挂载 ${request.attachedImages.size} 张报告图片：将随口述病史与拆块规则一次打包发给下方手机 AI App（纯文本 API 不支持看图），生成后复制回复切回即自动拆填各分块。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ExpressiveAccents.Teal,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
 
             // 2×2 四大常用 AI App 卡片
             Column(
@@ -495,6 +516,7 @@ fun ExternalAiRelayReturnSheet(
         mutableStateOf(initialOverwrite)
     }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismissKeepWaiting,
         sheetState = sheetState,
@@ -503,6 +525,7 @@ fun ExternalAiRelayReturnSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 22.dp),
@@ -822,6 +845,7 @@ fun IncomingSharedTextSheet(
         mutableStateOf(ExternalAiRelayHelper.cleanExternalPlainReply(rawSharedText))
     }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -830,6 +854,7 @@ fun IncomingSharedTextSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 22.dp),

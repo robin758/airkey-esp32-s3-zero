@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,21 +72,17 @@ import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** 手机 AI 接力识图内置快捷提示词预设（覆盖检验、超声/内镜/心电/影像、处方用药与通用 OCR） */
+/** 手机 AI 接力识图内置快捷提示词预设（默认综合检验/检查一体提取，兼容混杂多页报告） */
 private enum class VisionPromptPreset(
     val label: String,
     val prompt: String
 ) {
-    CLINICAL_LAB(
-        label = "化验报告 (标↑/↓)",
-        prompt = "请阅读图片中的化验检验报告，按病历书写规范「检查日期 + 项目名称 + 关键异常数值及单位（标明↑/↓）+ 重要阴性参考」提炼为可直接录入病历的精炼纯文本；模糊或看不清的数值请标注「【模糊待核】」，严禁编造或猜数。仅输出纯文本结果，不要开场白或 Markdown 符号。"
-    ),
-    CLINICAL_IMAGING(
-        label = "心电/超声/内镜/影像",
-        prompt = "请阅读图片中的心电图、超声（心超/血管/腹部）、内镜或CT/MRI/造影检查报告，按「检查日期 + 检查项目 + 核心阳性/关键测量值（如LVEF、心腔大小、狭窄程度、病变部位大小）+ 报告提示/结论」整理为可直接录入病历的精炼纯文本；看不清处标「【模糊待核】」，严禁编造。仅输出纯文本结果，不要开场白或 Markdown 符号。"
+    CLINICAL_COMBINED(
+        label = "综合检验/检查提取",
+        prompt = "请综合阅读图片中的各类医疗检验与检查报告（可能混杂血化验、心电图、超声、内镜、CT/MRI、造影、病理或诊断用药清单），自动分类并整理为可直接录入病历的精炼纯文本：\n1. 检验（血/尿/体液）：按「检查日期 + 项目名称 + 关键异常数值及单位（标明↑/↓）+ 重要阴性参考」提炼；\n2. 器械/影像/病理（心电/超声/内镜/CT/MRI等）：按「检查日期 + 检查项目 + 核心阳性/关键测量值（如LVEF、心腔大小、狭窄程度、病变部位大小）+ 报告提示/结论」完整保留；\n3. 模糊或看不清的数值请标注「【模糊待核】」，严禁编造或猜数。仅输出纯文本结果，不要开场白或 Markdown 符号。"
     ),
     CLINICAL_MEDS(
-        label = "药盒/处方/用药清单",
+        label = "药盒/处方",
         prompt = "请识别图片中的药盒、处方或外院出院带药清单，逐药按「通用名 + 规格 + 每次剂量 + 用药频次/途径」整理为清晰的病历用药清单纯文本；看不清剂量或规格请标注「【待核对】」，严禁猜数。仅输出纯文本结果，不要开场白或 Markdown 符号。"
     ),
     OCR(
@@ -156,6 +155,7 @@ fun InboxImageDetailSheet(
     val sizeText = remember(item.byteCount) { ClipboardImageHelper.formatSizeKb(item.byteCount) }
     val dimText = if (item.imageWidth > 0 && item.imageHeight > 0) "${item.imageWidth}×${item.imageHeight} · $sizeText" else sizeText
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -164,6 +164,7 @@ fun InboxImageDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .navigationBarsPadding()
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -343,6 +344,9 @@ fun VisionAiRelaySheet(
     initialImages: List<ReceivedClipboardItem>,
     defaultClinicalPreset: Boolean = false,
     targetLabel: String = "",
+    onAddFromCamera: (() -> Unit)? = null,
+    onAddFromGallery: (() -> Unit)? = null,
+    onRemoveImage: ((Long) -> Unit)? = null,
     onDispatch: (selectedImages: List<ReceivedClipboardItem>, app: ExternalAiApp, prompt: String, copyOnly: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -350,9 +354,10 @@ fun VisionAiRelaySheet(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     val installedMap = remember(context) { ExternalAiRelayHelper.installedStates(context) }
 
-    val initialPreset = if (defaultClinicalPreset) VisionPromptPreset.CLINICAL_LAB else VisionPromptPreset.OCR
+    val initialPreset = if (defaultClinicalPreset) VisionPromptPreset.CLINICAL_COMBINED else VisionPromptPreset.OCR
     var selectedImages by remember(initialImages) { mutableStateOf(initialImages) }
     var activePreset by remember(defaultClinicalPreset) { mutableStateOf(initialPreset) }
     var customPromptSaved by remember { mutableStateOf(PcClipboardStore.getVisionAiCustomPrompt(context)) }
@@ -366,6 +371,7 @@ fun VisionAiRelaySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(bottom = 22.dp),
@@ -388,14 +394,35 @@ fun VisionAiRelaySheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(11.dp)
             ) {
-                // 1. 已选图片横向缩略图条
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                // 0. 透明标注当前识图规则与回填去向
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ExpressiveAccents.Indigo.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.22f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(AirkeyIcons.AutoAwesome, contentDescription = null, tint = ExpressiveAccents.Indigo, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "识图规则：${activePreset.label}" + if (targetLabel.isNotBlank()) " → 回填至「$targetLabel」" else " · 下方提示词可直接改",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = ExpressiveAccents.Indigo,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // 1. 已选图片横向懒加载缩略图条 + 继续拍照/相册加图
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    selectedImages.forEachIndexed { idx, img ->
+                    itemsIndexed(selectedImages, key = { _, img -> img.id }) { idx, img ->
                         SelectedVisionThumb(
                             item = img,
                             orderNumber = idx + 1,
@@ -403,8 +430,59 @@ fun VisionAiRelaySheet(
                             size = 76.dp,
                             onRemove = {
                                 selectedImages = selectedImages.filterNot { it.id == img.id }
+                                onRemoveImage?.invoke(img.id)
                             }
                         )
+                    }
+                    if (selectedImages.size < 9 && onAddFromCamera != null) {
+                        item(key = "add_camera") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = cs.primaryContainer.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAddFromCamera()
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(AirkeyIcons.Add, contentDescription = "继续拍照", tint = cs.primary, modifier = Modifier.size(20.dp))
+                                    Text("继续拍", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.primary)
+                                }
+                            }
+                        }
+                    }
+                    if (selectedImages.size < 9 && onAddFromGallery != null) {
+                        item(key = "add_gallery") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = cs.surfaceContainerHigh,
+                                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .size(76.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onAddFromGallery()
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(AirkeyIcons.FileUpload, contentDescription = "相册加图", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                    Text("加相册", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium), color = cs.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
 

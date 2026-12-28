@@ -373,6 +373,7 @@ internal class ClinicalAiCoordinator(
         onToast: (String, Boolean) -> Unit = onEmitToast
     ) {
         val cfg = AiPolishStore.current(context.applicationContext)
+        val validImages = request.attachedImages.filter { it.isImage }
         val relay = PendingExternalAiRelay(
             targetApp = app,
             targetAppLabel = if (copyOnly) "外部 AI" else app.label,
@@ -380,15 +381,27 @@ internal class ClinicalAiCoordinator(
             promptText = request.promptText,
             promptFingerprint = ExternalAiRelayHelper.computeTextFingerprint(request.promptText),
             expectJsonBlocks = request.expectJsonBlocks,
-            target = request.target
+            target = request.target,
+            attachedImageIds = validImages.map { it.id }
         )
-        val launchRes = ExternalAiRelayHelper.launchExternalApp(
-            context = context,
-            app = app,
-            promptText = request.promptText,
-            preferShareIntent = cfg.preferShareIntentForRelay,
-            copyOnly = copyOnly
-        )
+        val launchRes = if (validImages.isNotEmpty()) {
+            ExternalAiRelayHelper.launchExternalAppWithImages(
+                context = context,
+                app = app,
+                imageItems = validImages,
+                promptText = request.promptText,
+                copyOnly = copyOnly
+            )
+        } else {
+            ExternalAiRelayHelper.launchExternalApp(
+                context = context,
+                app = app,
+                promptText = request.promptText,
+                preferShareIntent = cfg.preferShareIntentForRelay,
+                copyOnly = copyOnly
+            )
+        }
+        val imgTip = if (validImages.isNotEmpty()) "（含 ${validImages.size} 张报告图）" else ""
         when (launchRes) {
             is ExternalAiLaunchResult.ClipboardFailed -> {
                 onToast(launchRes.reason, true)
@@ -398,22 +411,29 @@ internal class ClinicalAiCoordinator(
             is ExternalAiLaunchResult.LaunchedViaShare -> {
                 updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
-                onToast("已复制并发送至 ${launchRes.appLabel}，生成后点「复制」或「分享回 Airkey」", true)
+                onToast(
+                    if (validImages.isNotEmpty()) {
+                        "已附带 ${validImages.size} 张图并复制提示词发往 ${launchRes.appLabel}；若框内无字直接粘贴即可，生成后复制切回自动拆填"
+                    } else {
+                        "已复制并发送至 ${launchRes.appLabel}，生成后点「复制」或「分享回 Airkey」"
+                    },
+                    true
+                )
             }
 
             is ExternalAiLaunchResult.LaunchedViaAppMain -> {
                 updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
-                onToast("提示词已复制并打开 ${launchRes.appLabel}，粘贴发送后复制回复切回即可", true)
+                onToast("提示词$imgTip 已复制并打开 ${launchRes.appLabel}，粘贴发送后复制回复切回即可", true)
             }
 
             is ExternalAiLaunchResult.OpenedSystemChooser -> {
                 updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
                 val msg = if (launchRes.fallbackFromAppLabel != null) {
-                    "未检测到本机安装 ${launchRes.fallbackFromAppLabel}，已复制提示词并打开系统分享"
+                    "未检测到本机安装 ${launchRes.fallbackFromAppLabel}，已复制提示词$imgTip 并打开系统分享"
                 } else {
-                    "提示词已复制，请选择 AI App 发送，生成后复制或分享回 Airkey"
+                    "提示词$imgTip 已复制，请选择 AI App 发送，生成后复制或分享回 Airkey"
                 }
                 onToast(msg, true)
             }
@@ -421,7 +441,7 @@ internal class ClinicalAiCoordinator(
             ExternalAiLaunchResult.CopiedOnly -> {
                 updatePendingExternalAiRelay(context, relay)
                 pendingExternalAiReturn = null
-                onToast("提示词已复制（${request.promptText.length} 字），粘贴到任意 AI App 后复制回复切回即可", true)
+                onToast("提示词$imgTip 已复制（${request.promptText.length} 字），粘贴到任意 AI App 后复制回复切回即可", true)
             }
         }
     }
@@ -586,12 +606,16 @@ internal class ClinicalAiCoordinator(
                 return
             }
         }
+        val restoredAttached = if (relay.attachedImageIds.isNotEmpty()) {
+            relay.attachedImageIds.mapNotNull { PcClipboardStore.findById(it) }.filter { it.isImage }
+        } else emptyList()
         val request = PendingExternalAiPickerRequest(
             sceneLabel = relay.sceneLabel,
             promptText = relay.promptText,
             expectJsonBlocks = relay.expectJsonBlocks,
             target = relay.target,
-            apiFallbackAction = null
+            apiFallbackAction = null,
+            attachedImages = restoredAttached
         )
         dispatchExternalAiRelay(
             context = context,
@@ -1290,6 +1314,7 @@ internal class ClinicalAiCoordinator(
         deptDiseaseLabel: String,
         disease: DiseaseNode,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = emptyList(),
         onToast: (String, Boolean) -> Unit = onEmitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
@@ -1298,14 +1323,15 @@ internal class ClinicalAiCoordinator(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
-            onOpenAiSettings(cfg.cachedModels, null)
+        val validImages = attachedImages.filter { it.isImage }
+        if (!forceExternalPicker && validImages.isEmpty() && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
+            onOpenAiSettings(cfg.cachedModels, "admission")
             onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val raw = patient.admissionRawCapture.trim()
-        if (raw.isEmpty()) {
-            onToast("请先在上方统一语音采集框录入或粘贴病史内容", false)
+        if (raw.isEmpty() && validImages.isEmpty()) {
+            onToast("请先在上方统一语音采集框录入病史，或挂载报告图片", false)
             return
         }
         val templates = ClinicalTemplateCatalog.admissionBlocksForDisease(disease)
@@ -1317,7 +1343,8 @@ internal class ClinicalAiCoordinator(
                 rawCapture = raw,
                 templates = templates,
                 filledCount = existingFilled,
-                forceExternalPicker = forceExternalPicker
+                forceExternalPicker = forceExternalPicker,
+                attachedImages = validImages
             )
         } else {
             executeAdmissionAiParse(
@@ -1328,6 +1355,7 @@ internal class ClinicalAiCoordinator(
                 templates = templates,
                 overwriteExisting = true,
                 forceExternalPicker = forceExternalPicker,
+                attachedImages = validImages,
                 onToast = onToast
             )
         }
@@ -1341,10 +1369,12 @@ internal class ClinicalAiCoordinator(
         templates: List<BlockTemplateNode>,
         overwriteExisting: Boolean,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = emptyList(),
         onToast: (String, Boolean) -> Unit = onEmitToast
     ) {
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
+        val validImages = attachedImages.filter { it.isImage }
         val targets = templates.map { tpl ->
             AdmissionTargetBlock(
                 sectionKey = tpl.sectionKey.ifBlank { tpl.title },
@@ -1401,18 +1431,24 @@ internal class ClinicalAiCoordinator(
             }
         }
 
-        if (forceExternalPicker || cfg.isExternalRelayMode) {
+        if (forceExternalPicker || cfg.isExternalRelayMode || validImages.isNotEmpty()) {
             val payload = AiPolishClient.buildAdmissionSplitPrompt(
                 config = cfg,
                 deptDiseaseLabel = deptDiseaseLabel,
                 rawCapture = rawCapture,
-                targets = targets
+                targets = targets,
+                attachedImageCount = validImages.size
             ).getOrElse { err ->
                 onToast(err.message ?: "生成入院拆块提示词失败", false)
                 return
             }
+            val sceneTag = if (validImages.isNotEmpty()) {
+                "规则③ 入院拆解（口述 + ${validImages.size} 张报告图 · JSON）"
+            } else {
+                "规则③ 入院大框拆解（JSON 多块）"
+            }
             val request = PendingExternalAiPickerRequest(
-                sceneLabel = "入院大框拆解（JSON 多块）",
+                sceneLabel = sceneTag,
                 promptText = payload.toExternalSingleMessage(),
                 expectJsonBlocks = true,
                 target = ExternalAiRelayTarget.AdmissionSplit(
@@ -1421,9 +1457,12 @@ internal class ClinicalAiCoordinator(
                     targets = targets,
                     overwriteExisting = overwriteExisting
                 ),
-                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+                // 挂载了图片时纯文本 API 无法读图，直接引导通过手机 AI App（Gemini/GPT/DeepSeek/豆包）一步带图拆填
+                apiFallbackAction = if (cfg.isApiConfigured && validImages.isEmpty()) runViaApi else null,
+                attachedImages = validImages
             )
-            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            val mustShowPicker = forceExternalPicker || (validImages.isNotEmpty() && !cfg.isExternalRelayMode)
+            routeExternalAiRequest(context, cfg, request, forcePicker = mustShowPicker, onToast = onToast)
             return
         }
 
@@ -1597,7 +1636,7 @@ internal class ClinicalAiCoordinator(
         runViaApi()
     }
 
-    /** 日常病程「一句话口述今日变化 → AI 自动拆填 3 个独立分块（症状与体征 / 辅助检查 / 病情分析与诊疗计划）」 */
+    /** 日常病程「一句话口述（可选挂载报告图） → AI 自动拆填 3 个独立分块（症状与体征 / 辅助检查 / 病情分析与诊疗计划）」 */
     fun requestDailyCourseAiSplit(
         context: Context,
         patient: PatientRecord,
@@ -1605,6 +1644,7 @@ internal class ClinicalAiCoordinator(
         group: CourseNoteGroup,
         rawCapture: String,
         forceExternalPicker: Boolean = false,
+        attachedImages: List<ReceivedClipboardItem> = emptyList(),
         onToast: (String, Boolean) -> Unit = onEmitToast
     ) {
         if (aiBatchBusyScope != null || isPatientAiBusy(patient.id)) {
@@ -1613,14 +1653,15 @@ internal class ClinicalAiCoordinator(
         }
         val app = context.applicationContext
         val cfg = AiPolishStore.current(app)
-        if (!forceExternalPicker && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
+        val validImages = attachedImages.filter { it.isImage }
+        if (!forceExternalPicker && validImages.isEmpty() && !cfg.isExternalRelayMode && !cfg.isApiConfigured) {
             onOpenAiSettings(cfg.cachedModels, AiSceneModes.COURSE_ANALYSIS_PLAN)
             onToast("请先配置 API Key，或切换为「手机 AI 接力」模式", false)
             return
         }
         val cleanCapture = rawCapture.trim()
-        if (cleanCapture.isEmpty()) {
-            onToast("请先口述或输入今日症状变化、查体数值或调药要点", false)
+        if (cleanCapture.isEmpty() && validImages.isEmpty()) {
+            onToast("请先口述今日症状变化、查体或调药要点，或挂载报告图片", false)
             return
         }
         val targets = listOf(
@@ -1686,7 +1727,7 @@ internal class ClinicalAiCoordinator(
             }
         }
 
-        if (forceExternalPicker || cfg.isExternalRelayMode) {
+        if (forceExternalPicker || cfg.isExternalRelayMode || validImages.isNotEmpty()) {
             val payload = AiPolishClient.buildDailyCourseSplitPrompt(
                 config = cfg,
                 deptDiseaseLabel = deptDiseaseLabel,
@@ -1695,13 +1736,19 @@ internal class ClinicalAiCoordinator(
                 firstCourseContext = firstCourseSummary,
                 recentCoursesContext = recentCoursesSummary,
                 existingLabsContext = existingLabs,
-                targets = targets
+                targets = targets,
+                attachedImageCount = validImages.size
             ).getOrElse { err ->
                 onToast(err.message ?: "生成日常病程拆块提示词失败", false)
                 return
             }
+            val sceneTag = if (validImages.isNotEmpty()) {
+                "规则⑦ 日常病程拆填 3 块（口述 + ${validImages.size} 张报告图 · ${patient.careLevel.shortLabel}档）"
+            } else {
+                "规则⑦ 日常病程拆填 3 块（${patient.careLevel.shortLabel}档）"
+            }
             val request = PendingExternalAiPickerRequest(
-                sceneLabel = "日常病程拆填 3 块（${patient.careLevel.shortLabel}档）",
+                sceneLabel = sceneTag,
                 promptText = payload.toExternalSingleMessage(),
                 expectJsonBlocks = true,
                 target = ExternalAiRelayTarget.DailyCourseSplit(
@@ -1711,9 +1758,11 @@ internal class ClinicalAiCoordinator(
                     targets = targets,
                     overwriteExisting = true
                 ),
-                apiFallbackAction = if (cfg.isApiConfigured) runViaApi else null
+                apiFallbackAction = if (cfg.isApiConfigured && validImages.isEmpty()) runViaApi else null,
+                attachedImages = validImages
             )
-            routeExternalAiRequest(context, cfg, request, forcePicker = forceExternalPicker, onToast = onToast)
+            val mustShowPicker = forceExternalPicker || (validImages.isNotEmpty() && !cfg.isExternalRelayMode)
+            routeExternalAiRequest(context, cfg, request, forcePicker = mustShowPicker, onToast = onToast)
             return
         }
 

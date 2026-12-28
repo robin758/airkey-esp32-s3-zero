@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -354,6 +355,7 @@ fun AddCourseNoteSheet(
     val totalSelected = chosenTemplates.size + customTitles.size + if (customDraft.trim().isNotEmpty()) 1 else 0
     val triggerAutoAi = supportsAutoAiComm && autoAiComm
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -362,6 +364,7 @@ fun AddCourseNoteSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .imePadding()
                 .navigationBarsPadding()
         ) {
@@ -675,6 +678,7 @@ fun EditCourseMetaSheet(
     var dateText by remember(group.groupId) { mutableStateOf(group.dateText) }
     var titleText by remember(group.groupId) { mutableStateOf(group.title) }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -683,6 +687,7 @@ fun EditCourseMetaSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .navigationBarsPadding()

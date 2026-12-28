@@ -69,6 +69,8 @@ fun LiteWorkspaceDialogsHost(
     inboxItems: List<ReceivedClipboardItem> = emptyList(),
     onTakePhotoForClinicalIntake: (com.hidble.phonekeyboard.ClinicalIntakeTarget) -> Unit = {},
     onPickGalleryForClinicalIntake: (com.hidble.phonekeyboard.ClinicalIntakeTarget) -> Unit = {},
+    onTakePhotoForVisionSheet: () -> Unit = {},
+    onPickGalleryForVisionSheet: () -> Unit = {},
     onSavePhrases: (List<String>) -> Unit,
     onReadClipboardText: () -> String,
     onOpenAiSettings: () -> Unit,
@@ -250,23 +252,46 @@ fun LiteWorkspaceDialogsHost(
     }
 
     vm.clinicalInboxPickerTarget?.let { intakeTarget ->
+        val supportsCombined = intakeTarget.targetKind == "admission_capture" ||
+            (intakeTarget.targetKind == "course_labs" && intakeTarget.courseGroupId.isNotBlank())
         ClinicalInboxQuickPickSheet(
             target = intakeTarget,
             inboxItems = inboxItems,
-            onTakePhoto = {
-                vm.clinicalInboxPickerTarget = null
+            stagedImages = vm.clinicalIntakeStagedImages,
+            supportsCombinedAiAttach = supportsCombined,
+            onTakePhotoAdd = {
                 onTakePhotoForClinicalIntake(intakeTarget)
             },
-            onPickGallery = {
-                vm.clinicalInboxPickerTarget = null
+            onPickGalleryAdd = {
                 onPickGalleryForClinicalIntake(intakeTarget)
             },
-            onLaunchVisionForInboxImages = { chosenImgs ->
+            onToggleInboxImage = { img ->
+                vm.toggleStagedIntakeImage(img)
+            },
+            onRemoveStagedImage = { id ->
+                vm.removeStagedIntakeImage(id)
+            },
+            onClearStagedImages = {
+                vm.clinicalIntakeStagedImages = emptyList()
+            },
+            onAttachForCombinedAi = { chosenImgs ->
+                if (intakeTarget.targetKind == "admission_capture") {
+                    vm.setAdmissionAttachments(intakeTarget.patientId, chosenImgs)
+                } else if (intakeTarget.targetKind == "course_labs" && intakeTarget.courseGroupId.isNotBlank()) {
+                    vm.setDailyCourseAttachments(intakeTarget.courseGroupId, chosenImgs)
+                }
+                vm.clinicalIntakeStagedImages = emptyList()
+                vm.clinicalInboxPickerTarget = null
+                onShowToast("已挂载 ${chosenImgs.size} 张报告图，点 AI 拆块即可与口述文字一步发往手机 AI", true)
+            },
+            onLaunchVisionForStagedImages = { chosenImgs ->
+                vm.clinicalIntakeStagedImages = emptyList()
                 vm.clinicalInboxPickerTarget = null
                 vm.pendingVisionIntakeTarget = intakeTarget
                 vm.pendingVisionAiRelayImages = chosenImgs
             },
             onAppendRawText = { rawTxt ->
+                vm.clinicalIntakeStagedImages = emptyList()
                 vm.clinicalInboxPickerTarget = null
                 vm.applyVisionTextToClinicalDestination(
                     context = context,
@@ -276,7 +301,10 @@ fun LiteWorkspaceDialogsHost(
                     preferredBlockId = intakeTarget.blockId
                 )
             },
-            onDismiss = { vm.clinicalInboxPickerTarget = null }
+            onDismiss = {
+                vm.clinicalIntakeStagedImages = emptyList()
+                vm.clinicalInboxPickerTarget = null
+            }
         )
     }
 
@@ -313,6 +341,11 @@ fun LiteWorkspaceDialogsHost(
                 initialImages = images,
                 defaultClinicalPreset = !minimalMode || vm.pendingVisionIntakeTarget != null,
                 targetLabel = vm.pendingVisionIntakeTarget?.label.orEmpty(),
+                onAddFromCamera = onTakePhotoForVisionSheet,
+                onAddFromGallery = onPickGalleryForVisionSheet,
+                onRemoveImage = { id ->
+                    vm.pendingVisionAiRelayImages = vm.pendingVisionAiRelayImages?.filterNot { it.id == id }
+                },
                 onDispatch = { chosen, app, prompt, copyOnly ->
                     vm.launchVisionAiRelay(
                         context = context,
@@ -813,7 +846,8 @@ fun LiteWorkspaceDialogsHost(
                     when (req) {
                         is PendingAiFillConfirm.AdmissionParse -> vm.executeAdmissionAiParse(
                             context, req.patientId, req.deptDiseaseLabel, req.rawCapture, req.templates,
-                            overwriteExisting = overwrite, forceExternalPicker = req.forceExternalPicker
+                            overwriteExisting = overwrite, forceExternalPicker = req.forceExternalPicker,
+                            attachedImages = req.attachedImages
                         )
                         is PendingAiFillConfirm.FirstCourseGenerate -> vm.executeFirstCourseAiGenerate(
                             context, req.patientId, req.deptDiseaseLabel, req.group, req.admissionSummary,
@@ -900,6 +934,13 @@ fun LiteWorkspaceDialogsHost(
                 vm.openExternalAiReturnFromClipboard(clip)
             },
             onConfirmApply = { editedPlain, overwriteOverride ->
+                when (val t = preview.relay.target) {
+                    is com.hidble.phonekeyboard.clinical.ExternalAiRelayTarget.AdmissionSplit ->
+                        vm.setAdmissionAttachments(t.patientId, emptyList())
+                    is com.hidble.phonekeyboard.clinical.ExternalAiRelayTarget.DailyCourseSplit ->
+                        vm.setDailyCourseAttachments(t.groupId, emptyList())
+                    else -> Unit
+                }
                 vm.applyExternalAiReturn(
                     context = context,
                     editedPlainText = editedPlain,

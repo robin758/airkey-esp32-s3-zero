@@ -43,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -223,11 +224,17 @@ fun PcSetupWizardSheet(
     val canUseClipboardHelper = hasBidirectionalFirmware && !(!boardState.connected && phoneHidConnected)
     val activeDeployOption = activeDeployOptionId?.let { optionById[it] }
 
+    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = cs.surfaceContainerLow
     ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .nestedScroll(smoothNestedScroll)
+        ) {
         BackHandler(enabled = activeDeployOption != null || showAllScriptsMode) {
             if (activeDeployOption != null) {
                 activeDeployOptionId = null
@@ -420,6 +427,7 @@ fun PcSetupWizardSheet(
                 }
                 }
             }
+        }
         }
     }
 }

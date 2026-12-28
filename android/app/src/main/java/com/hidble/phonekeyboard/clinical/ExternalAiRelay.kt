@@ -141,7 +141,8 @@ data class PendingExternalAiRelay(
     val promptFingerprint: String,
     val expectJsonBlocks: Boolean,
     val target: ExternalAiRelayTarget,
-    val dismissedClipFingerprint: String? = null
+    val dismissedClipFingerprint: String? = null,
+    val attachedImageIds: List<Long> = emptyList()
 )
 
 /** 回程确认弹窗使用的结构化预览数据 */
@@ -613,6 +614,9 @@ object ExternalAiRelayPersistence {
             if (relay.dismissedClipFingerprint != null) {
                 put("dismissedClipFingerprint", relay.dismissedClipFingerprint)
             }
+            if (relay.attachedImageIds.isNotEmpty()) {
+                put("attachedImageIds", JSONArray(relay.attachedImageIds))
+            }
             val tObj = JSONObject()
             when (val t = relay.target) {
                 is ExternalAiRelayTarget.QuickInput -> {
@@ -837,6 +841,15 @@ object ExternalAiRelayPersistence {
             }
             else -> return null
         }
+        val attachedIdArr = root.optJSONArray("attachedImageIds")
+        val attachedIds = buildList {
+            if (attachedIdArr != null) {
+                for (i in 0 until attachedIdArr.length()) {
+                    val v = attachedIdArr.optLong(i, -1L)
+                    if (v > 0L) add(v)
+                }
+            }
+        }
         return PendingExternalAiRelay(
             id = root.optString("id", UUID.randomUUID().toString()),
             createdAtMs = root.optLong("createdAtMs", 0L),
@@ -849,7 +862,8 @@ object ExternalAiRelayPersistence {
             target = target,
             dismissedClipFingerprint = if (root.has("dismissedClipFingerprint") && !root.isNull("dismissedClipFingerprint")) {
                 root.optString("dismissedClipFingerprint")
-            } else null
+            } else null,
+            attachedImageIds = attachedIds
         )
     }
 }
