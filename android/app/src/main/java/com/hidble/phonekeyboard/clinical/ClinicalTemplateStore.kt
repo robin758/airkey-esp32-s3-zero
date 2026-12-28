@@ -534,12 +534,40 @@ object ClinicalTemplateStore {
         } else {
             listOf(ClinicalTemplateCatalog.buildGeneralDepartment()) + afterPrune
         }
-        return if (fromSchemaVersion < 4) {
+        val afterV4 = if (fromSchemaVersion < 4) {
             upgradeLegacyHpiAndCaseSummaryTemplates(withGeneral)
         } else {
             withGeneral
         }
+        return if (fromSchemaVersion < 6) {
+            upgradeLegacyPrefilledFirstCoursePlan(afterV4)
+        } else {
+            afterV4
+        }
     }
+
+    /** v5 → v6 无损迁移：将未手改的内置默认预填首程「诊疗计划」切换为默认留空（保留通用底稿供一键填入），绝不覆盖用户自定义模板 */
+    private fun upgradeLegacyPrefilledFirstCoursePlan(list: List<DepartmentNode>): List<DepartmentNode> =
+        list.map { dept ->
+            dept.copy(
+                diseases = dept.diseases.map { dis ->
+                    dis.copy(
+                        categories = dis.categories.map { cat ->
+                            if (cat.stage != RecordStage.COURSE || !cat.title.contains("首次病程")) cat
+                            else {
+                                val upgradedBlocks = cat.blocks.map { blk ->
+                                    val isUntouchedDefaultPlan = (blk.sectionKey == SectionKeys.PLAN || blk.title == "诊疗计划") &&
+                                        blk.prefillContent &&
+                                        blk.promptText.startsWith("1. 护理与监测：二级护理，清淡易消化饮食")
+                                    if (isUntouchedDefaultPlan) blk.copy(prefillContent = false) else blk
+                                }
+                                if (upgradedBlocks == cat.blocks) cat else cat.copy(blocks = upgradedBlocks)
+                            }
+                        }
+                    )
+                }
+            )
+        }
 
     /** v3 → v4 无损迁移：仅升级仍与旧版默认完全一致的现病史与病例特点模板，绝不覆盖用户自定义模板 */
     private fun upgradeLegacyHpiAndCaseSummaryTemplates(list: List<DepartmentNode>): List<DepartmentNode> =
@@ -646,10 +674,7 @@ object ClinicalTemplateStore {
                                         curPlan.promptText.startsWith("1. 护理监护饮食（") ||
                                         curPlan.promptText.startsWith("1. 一级护理、心电监护、半坐位")
                                     )
-                                val isLegacyPrefilledDefault = fromSchemaVersion < 6 &&
-                                    curPlan.prefillContent &&
-                                    curPlan.promptText.startsWith("1. 护理与监测：二级护理，清淡易消化饮食")
-                                if (isLegacyHintOnly || isLegacyPrefilledDefault) {
+                                if (isLegacyHintOnly) {
                                     nextBlocks[planIdx] = ClinicalTemplateCatalog.buildFirstCoursePlanBlock(dis.id).copy(id = curPlan.id)
                                 }
                             }
