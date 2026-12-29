@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.28.0","Clip-V2"
+VER,PT="4.29.0","Clip-V2"
 VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
 IMGH=b"\xffAKIMG\x01"
 _ISEQ=0
@@ -188,9 +188,9 @@ class Hid:
    s.io.c.CFRunLoopRunInMode(s.io.dm,min(0.05,rem),True)
  def hello(s,sec=12):b=bytearray(mkf(0x20,s.mid(),sec,meta=2));b[6]=2;s.wf(bytes(b))
  def ack(s,mid,st,ln=0):s.wf(mkf(0x21,mid,ln&65535,meta=st))
- def poll(s):
+ def poll(s,to=0.03):
   if s.rm:raise RuntimeError("Unplugged")
-  if not s.pq:s.io.c.CFRunLoopRunInMode(s.io.dm,0.03,True)
+  if not s.pq:s.io.c.CFRunLoopRunInMode(s.io.dm,to,True)
   if s.rm:raise RuntimeError("Unplugged")
   o=[]
   while s.pq:o.append(s.pq.popleft())
@@ -291,38 +291,70 @@ class Hid:
     try:s.hello(12)
     except:pass
 _PB=None
-def rimg(hint_txt=""):
+_IMG_T=frozenset(("public.png","public.tiff","public.jpeg","NeXT TIFF v4.0 pasteboard type"))
+_BAD_T=frozenset(("public.utf8-plain-text","NSStringPboardType","public.file-url","NSFilenamesPboardType","public.html","Apple HTML pasteboard type","public.rtf","NeXT Rich Text Format v1.0 pasteboard type","public.url","NSURLPboardType"))
+QMAX=24
+def is_pure_snip(ts):return bool(ts) and bool(_IMG_T.intersection(ts)) and not _BAD_T.intersection(ts)
+def img_sig(raw):return ((zlib.crc32(raw)&0xFFFFFFFF) or 1) if raw else 0
+class SQ:
+ def __init__(s,mx=QMAX):s.mx=mx;s.q=deque();s.lk=threading.Lock();s.busy=False
+ def enq(s,it):
+  with s.lk:
+   if len(s.q)>=s.mx:return False,len(s.q)
+   s.q.append(it);return True,len(s.q)+(1 if s.busy else 0)
+ def pop(s):
+  with s.lk:
+   if not s.q:return None,0
+   s.busy=True;return s.q.popleft(),len(s.q)
+ def done(s):
+  with s.lk:s.busy=False;return len(s.q)
+ def clear(s):
+  with s.lk:n=len(s.q);s.q.clear();return n
+def _pbr(fn,df):
  global _PB
  try:
   if _PB is None:
    o=ct.CDLL("/usr/lib/libobjc.dylib");ct.CDLL(FW+"AppKit.framework/AppKit")
-   bind(o,[("objc_getClass",[ct.c_char_p],vp),("sel_registerName",[ct.c_char_p],vp)])
-   mp0=ct.CFUNCTYPE(vp,vp,vp)(("objc_msgSend",o));mp1=ct.CFUNCTYPE(vp,vp,vp,vp)(("objc_msgSend",o))
-   mp1s=ct.CFUNCTYPE(vp,vp,vp,ct.c_char_p)(("objc_msgSend",o));mu0=ct.CFUNCTYPE(ul,vp,vp)(("objc_msgSend",o))
-   _PB=(mp0,mp1,mp1s,mu0,o.objc_getClass(b"NSPasteboard"),o.objc_getClass(b"NSString"),o.sel_registerName(b"generalPasteboard"),o.sel_registerName(b"stringWithUTF8String:"),o.sel_registerName(b"dataForType:"),o.sel_registerName(b"bytes"),o.sel_registerName(b"length"))
-  mp0,mp1,mp1s,mu0,pbc,nsc,sgp,ssu,sdt,sbt,sln=_PB;pb=mp0(pbc,sgp)
-  if not pb:return None,None
-  # 若在 Finder 复制单张图片文件（pbpaste 常只返回文件名），优先识别为传图
-  fn_d=mp1(pb,sdt,mp1s(nsc,ssu,b"NSFilenamesPboardType"))
-  if fn_d:
-   fln=mu0(fn_d,sln);fptr=mp0(fn_d,sbt)
-   if fptr and 0<fln<=65536:
-    try:
-     paths=plistlib.loads(ct.string_at(fptr,fln))
-     if isinstance(paths,list) and len(paths)==1 and isinstance(paths[0],str):
-      fp=paths[0];ex=os.path.splitext(fp)[1].lower()
-      if ex in(".png",".jpg",".jpeg",".heic",".bmp",".tiff",".webp") and os.path.isfile(fp) and os.path.getsize(fp)<=26214400:
-       if not hint_txt or hint_txt.strip()==os.path.basename(fp):
-        return open(fp,"rb").read(),ex
-    except:pass
-  if hint_txt:return None,None
+   bind(o,[("objc_getClass",[ct.c_char_p],vp),("sel_registerName",[ct.c_char_p],vp),("objc_autoreleasePoolPush",[],vp),("objc_autoreleasePoolPop",[vp],None)])
+   M=lambda r,*a:ct.CFUNCTYPE(r,vp,vp,*a)(("objc_msgSend",o))
+   S=o.sel_registerName
+   _PB=(o,M(vp),M(vp,vp),M(vp,ct.c_char_p),M(vp,ul),M(ul),M(lg),M(ct.c_char_p),o.objc_getClass(b"NSPasteboard"),o.objc_getClass(b"NSString"),S(b"generalPasteboard"),S(b"stringWithUTF8String:"),S(b"dataForType:"),S(b"bytes"),S(b"length"),S(b"changeCount"),S(b"types"),S(b"count"),S(b"objectAtIndex:"),S(b"UTF8String"))
+  c=_PB;ap=c[0].objc_autoreleasePoolPush()
+  try:
+   pb=c[1](c[8],c[10])
+   return fn(c,pb) if pb else df
+  finally:c[0].objc_autoreleasePoolPop(ap)
+ except:return df
+def pb_cc():return _pbr(lambda c,pb:int(c[6](pb,c[15])),0)
+def pb_types():
+ def _f(c,pb):
+  ts=c[1](pb,c[16])
+  if not ts:return ()
+  return tuple(b.decode("utf-8","ignore") for i in range(c[5](ts,c[17])) for it in(c[4](ts,c[18],i),) for b in(c[7](it,c[19]) if it else None,) if b)
+ return _pbr(_f,())
+def rimg(hint_txt="",pure=False):
+ def _f(c,pb):
+  _,mp0,mp1,mp1s,_,mu0,_,_,_,nsc,_,ssu,sdt,sbt,sln,*_=c
+  if not pure:
+   fn_d=mp1(pb,sdt,mp1s(nsc,ssu,b"NSFilenamesPboardType"))
+   if fn_d:
+    fln=mu0(fn_d,sln);fptr=mp0(fn_d,sbt)
+    if fptr and 0<fln<=65536:
+     try:
+      paths=plistlib.loads(ct.string_at(fptr,fln))
+      if isinstance(paths,list) and len(paths)==1 and isinstance(paths[0],str):
+       fp=paths[0];ex=os.path.splitext(fp)[1].lower()
+       if ex in(".png",".jpg",".jpeg",".heic",".bmp",".tiff",".webp") and os.path.isfile(fp) and os.path.getsize(fp)<=26214400:
+        if not hint_txt or hint_txt.strip()==os.path.basename(fp):return open(fp,"rb").read(),ex
+     except:pass
+   if hint_txt:return None,None
   for uti,ex in((b"public.png",".png"),(b"public.tiff",".tiff"),(b"public.jpeg",".jpg")):
    d=mp1(pb,sdt,mp1s(nsc,ssu,uti))
    if d:
     ln=mu0(d,sln);ptr=mp0(d,sbt)
     if ptr and 0<ln<=33554432:return ct.string_at(ptr,ln),ex
- except:pass
- return None,None
+  return None,None
+ return _pbr(_f,(None,None))
 def _sips_wh(path):
  out=sp.check_output(["/usr/bin/sips","-g","pixelWidth","-g","pixelHeight",path],text=True,stderr=sp.DEVNULL,timeout=5.0)
  w=h=0
@@ -362,12 +394,6 @@ def pack_img(jpg,w,h,part_cap):
   sl=jpg[i*part_cap:(i+1)*part_cap]
   out.append(IMGH+struct.pack("<BHBBHHH",0,iid,i,pt,w,h,tc)+sl)
  return out
-def send_clip(h,renew=False):
- tx=rclip();im,ex=rimg(tx)
- if im:
-  print("[IMG] Compressing & sending HD image...",flush=True);ntf("Airkey Sync","Sending HD image...")
-  return h.send_img(im,ex,renew)
- return h.send(tx,renew)
 def uenv():e=dict(os.environ);e.pop("LC_ALL",None);e["LANG"]="en_US.UTF-8";e["LC_CTYPE"]="UTF-8";return e
 def rclip():
  try:return sp.run(["pbpaste","-Prefer","txt"],capture_output=True,env=uenv(),timeout=2.0).stdout.decode("utf-8","replace")
@@ -455,23 +481,34 @@ def main():
  for sg in(signal.SIGINT,signal.SIGTERM):signal.signal(sg,lambda *_:st.__setitem__(0,True))
  if hasattr(signal,"SIGHUP"):signal.signal(signal.SIGHUP,lambda *_:st.__setitem__(0,True))
  hk=HK();hok=hk.open();ax=axok()
- print(f"Airkey macOS Sync v{VER} ({PT}) Ready ([Ctrl+Opt+C] send, [s] clip, [p] ping, [q] quit).",flush=True)
- if hok and not ax:print("Tip: Cmd+C then Ctrl+Opt+C (or enable Accessibility for Terminal for 1-step copy+send).",flush=True)
- elif not hok:print("Warn: Ctrl+Opt+C unavailable (use [s]+Enter).",flush=True)
- h=None;asm=PA();hb=tr=ht=0.0
- try:
-  while not st[0]:
-   now=time.monotonic()
-   if h is None:
-    if now-tr>=1.5:
-     tr=now;c=Hid()
-     try:c.open();c.hello(12);h=c;asm.R();hb=now;print("[ONLINE]",flush=True)
-     except Exception:c.close()
-    time.sleep(0.08)
-   else:
+ print(f"Airkey macOS Sync v{VER} ({PT}) Ready ([Ctrl+Opt+C] send, Auto Img ON, [a] auto-img, [s] clip, [p] ping, [q] quit).",flush=True)
+ if hok and not ax:print("Tip: Cmd+Ctrl+Shift+4 auto-sends snips; or Cmd+C then Ctrl+Opt+C (enable Accessibility for 1-step copy+send).",flush=True)
+ elif not hok:print("Warn: Ctrl+Opt+C unavailable (Cmd+Ctrl+Shift+4 auto-img & [s]+Enter still work).",flush=True)
+ sq=SQ();ping_ev=threading.Event();dedup=[0,0.0]
+ def drop():
+  sq.clear()
+  with sq.lk:dedup[0]=0
+  sq.done()
+ def hid_loop():
+  h=None;asm=PA();hb=tr=0.0
+  try:
+   while not st[0]:
+    now=time.monotonic()
+    if h is None:
+     it,_=sq.pop()
+     if it:
+      _,_,_,au,tag=it;drop()
+      print(f"[{tag}] {'Skip: ' if au else ''}No ESP32",flush=True)
+      if tag=="HK":ntf("Airkey Fail","No ESP32")
+     if ping_ev.is_set():ping_ev.clear();print("[PING] Offline",flush=True)
+     if now-tr>=1.5:
+      tr=now;c=Hid()
+      try:c.open();c.hello(12);h=c;asm.R();hb=now;print("[ONLINE]",flush=True)
+      except Exception:c.close()
+     time.sleep(0.05);continue
     try:
      if now-hb>=4.0:h.hello(12);hb=now
-     for pf in h.poll():
+     for pf in h.poll(0.0 if sq.q else 0.03):
       ev=asm.feed(pf)
       if not ev:continue
       if ev[0]=="OK":
@@ -485,48 +522,87 @@ def main():
         if ch:print(f"[PASTE-MANUAL] {len(tx)} chars (Cmd+V)",flush=True);ntf("Airkey Clip","Focus changed; press Cmd+V")
         else:print(f"[PASTE] {len(pl)}B",flush=True)
       else:h.ack(ev[1],ev[2],0)
+     if ping_ev.is_set():ping_ev.clear();print(f"[PING] {h.ping()}",flush=True)
+     it,rem=sq.pop()
+     if it:
+      kind,pl,ex,au,tag=it
+      try:
+       if kind=="img":print(f"[{tag}] Sending HD image{f' ({rem+1} left)' if rem else ''}...",flush=True);ok,m=h.send_img(pl,ex,True)
+       else:ok,m=h.send(pl,True)
+       asm.R()
+       if ok:
+        hb=time.monotonic();rem2=sq.done();sm=f"{m} (Q:{rem2})" if rem2 else m
+        print(f"[{tag}] {sm}",flush=True)
+        if (not au) or rem2==0:ntf("Airkey Auto Sent" if au else "Airkey OK",sm)
+       else:
+        fatal=m in("No ESP32","NoPhone","OldApp");sil=au and fatal
+        if fatal:drop()
+        else:sq.done()
+        print(f"[{tag}] {'Skip: ' if sil else ''}{m}",flush=True)
+        if not sil:ntf("Airkey Auto Fail" if au else "Airkey Fail",m)
+      except Exception:drop();raise
     except Exception as e:
      print(f"[OFFLINE] {e}",flush=True)
      if h:h.close();h=None
+  finally:
+   sq.clear()
+   if h:
+    try:h.hello(0)
+    except:pass
+    h.close()
+ wt=threading.Thread(target=hid_loop,daemon=True);wt.start()
+ auto_img=True;lseq=pseq=pb_cc();dbt=ht=0.0
+ def enq_item(kind,pl,ex,au,tag):
+  ok,qn=sq.enq((kind,pl,ex,au,tag))
+  if not ok:print(f"[{tag}] Queue full ({QMAX})",flush=True);ntf("Airkey",f"Queue full ({QMAX})")
+  elif qn>1:print(f"[{tag}] Queued ({qn})",flush=True)
+ def cap_manual(tag,do_copy):
+  nonlocal lseq,pseq,dbt
+  dbt=0.0
+  if do_copy and axok() and not cmdc():
+   print(f"[{tag}] Release hotkey and retry",flush=True);ntf("Airkey","Release Ctrl+Opt+C and retry");return
+  lseq=pseq=pb_cc();tx=rclip();im,ex=rimg(tx)
+  if im:
+   sg=img_sig(im)
+   with sq.lk:dedup[0]=sg;dedup[1]=time.monotonic()
+   enq_item("img",im,ex,False,tag)
+  elif tx:enq_item("txt",tx,"",False,tag)
+  else:
+   print(f"[{tag}] Empty",flush=True)
+   if tag=="HK":ntf("Airkey Fail","Empty")
+ try:
+  while not st[0]:
+   now=time.monotonic()
+   if auto_img:
+    cc=pb_cc()
+    if cc!=lseq:
+     if cc!=pseq:pseq=cc;dbt=now+0.09
+     elif now>=dbt:
+      lseq=cc;dbt=0.0
+      if is_pure_snip(pb_types()):
+       im,ex=rimg("",pure=True)
+       if im:
+        sg=img_sig(im)
+        with sq.lk:
+         dup=sg!=0 and sg==dedup[0] and (now-dedup[1])<15.0
+         if not dup:dedup[0]=sg;dedup[1]=now
+        if not dup:enq_item("img",im,ex,True,"AUTO")
    if hk.poll() and now-ht>=0.35:
-    ht=now
-    if h:
-     try:
-      if axok() and not cmdc():print("[HK] Release hotkey and retry",flush=True);ntf("Airkey","Release Ctrl+Opt+C and retry")
-      else:
-       ok,m=send_clip(h,True);asm.R()
-       if ok:hb=time.monotonic()
-       print(f"[HK] {m}",flush=True);ntf("Airkey OK" if ok else "Airkey Fail",m)
-     except Exception as e:
-      print(f"[OFFLINE] {e}",flush=True);ntf("Airkey Offline",str(e))
-      if h:h.close();h=None
-    else:print("[HK] No ESP32",flush=True)
-   r,_,_=select.select([sys.stdin],[],[],0)
+    ht=now;cap_manual("HK",True)
+   try:r,_,_=select.select([sys.stdin],[],[],0.04)
+   except (InterruptedError,ValueError,OSError):r=[]
    if r:
     raw=sys.stdin.readline()
     if not raw:break
     ln=raw.strip().lower()
     if ln in("q","quit"):break
-    if ln=="p":
-     if not h:print("[PING] Offline",flush=True)
-     else:
-      try:print(f"[PING] {h.ping()}",flush=True)
-      except Exception as e:print(f"[OFFLINE] {e}",flush=True);h.close();h=None
-    elif ln=="s" and h:
-     try:
-      ok,m=send_clip(h,True);asm.R()
-      if ok:hb=time.monotonic()
-      print(m,flush=True)
-     except Exception as e:
-      print(f"[OFFLINE] {e}",flush=True)
-      if h:h.close();h=None
+    if ln=="a":auto_img=not auto_img;lseq=pseq=pb_cc();dbt=0.0;print(f"[AUTO] Auto Img {'ON' if auto_img else 'OFF'}",flush=True)
+    elif ln=="p":ping_ev.set()
+    elif ln=="s":cap_manual("CLIP",False)
  except KeyboardInterrupt:pass
  finally:
-  hk.close()
-  if h:
-   try:h.hello(0)
-   except:pass
-   h.close()
+  st[0]=True;hk.close()
+  wt.join(2.5)
   try:lk.close()
   except:pass
  return 0

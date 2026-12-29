@@ -1,5 +1,13 @@
 [
   {
+    "date": "2026-12-30",
+    "headline": "v4.29.0 macOS 截屏自动入队 24 张 FIFO 排队 + 本地 Gradle 8.13 同源预检根治云端红灯",
+    "highlights": [
+      "macOS 剪贴板助手对齐 Windows 完整体验（v4.29.0，免重刷固件、换用新版 Airkey_Clipboard_Mac.command 即生效）：新增零权限 NSPasteboard.changeCount 截屏监听（90ms 防抖 + 15 秒指纹去重 + 自动屏蔽 Word/浏览器/Finder 文件防误发，终端输入 a 可随时切换 Auto Img ON/OFF），Cmd+Ctrl+Shift+4 截完直接毫秒级抓进 24 张内存 FIFO 队列，独立 HID 后台线程按顺序 3 车道稳传，手动 Ctrl+Opt+C / [s] 共用队列不卡顿、连截不丢图。",
+      "根治云端 Android 编译频发失败：在 android/ 补齐锁定 8.13 的官方 Gradle Wrapper（隔离系统 Gradle 版本漂移），新增 scripts/prepush_check.sh 一键在本地完成版本资产、PC 原生、固件 C99 与 Android Kotlin 编译 + 124 条 JVM 单测预检，云端工作流同源切至 ./gradlew 并补齐超时护栏。"
+    ]
+  },
+  {
     "date": "2026-12-29",
     "headline": "v4.28.0 Windows 连续截图自动排队 + 传图中防误切下一位 + 分块列表去发送状态文字",
     "highlights": [

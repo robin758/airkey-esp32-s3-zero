@@ -101,6 +101,41 @@ def test_mac_clipboard_logic(native: bool) -> None:
         rebuilt += pk[18:]
     assert rebuilt == fake_jpg
 
+    # Auto-snip pure-image UTI filtering, byte-signature dedup & 24-item FIFO queue
+    assert ns["is_pure_snip"](("public.png",)) is True
+    assert ns["is_pure_snip"](("public.tiff", "NeXT TIFF v4.0 pasteboard type")) is True
+    assert ns["is_pure_snip"](("public.jpeg",)) is True
+    assert ns["is_pure_snip"](()) is False
+    assert ns["is_pure_snip"](("public.utf8-plain-text",)) is False
+    assert ns["is_pure_snip"](("public.png", "public.utf8-plain-text")) is False
+    assert ns["is_pure_snip"](("public.png", "public.file-url", "NSFilenamesPboardType")) is False
+    assert ns["is_pure_snip"](("public.png", "public.html")) is False
+    assert ns["is_pure_snip"](("public.tiff", "public.rtf")) is False
+    assert ns["is_pure_snip"](("public.tiff", "public.url")) is False
+
+    assert ns["img_sig"](b"") == 0
+    big_a = bytes((i * 37) % 256 for i in range(20000))
+    big_b = bytearray(big_a); big_b[10000] ^= 0x5A
+    assert ns["img_sig"](big_a) == ns["img_sig"](big_a) != 0
+    assert ns["img_sig"](big_a) != ns["img_sig"](bytes(big_b))
+
+    sq = ns["SQ"]()
+    assert sq.mx == 24
+    ok1, cnt1 = sq.enq(("img", b"1", ".png", True, "AUTO"))
+    assert ok1 and cnt1 == 1
+    it1, rem1 = sq.pop()
+    assert it1[1] == b"1" and rem1 == 0
+    for idx in range(24):
+        ok_i, cnt_i = sq.enq(("img", f"{idx}".encode(), ".png", True, "AUTO"))
+        assert ok_i and cnt_i == idx + 2  # +1 in-flight item while busy=True
+    ok_ov, cnt_ov = sq.enq(("img", b"overflow", ".png", True, "AUTO"))
+    assert not ok_ov and cnt_ov == 24
+    assert sq.done() == 24
+    it2, rem2 = sq.pop()
+    assert it2[1] == b"0" and rem2 == 23
+    assert sq.clear() == 23
+    assert sq.done() == 0 and sq.pop() == (None, 0)
+
     if native:
         # Live macOS /usr/bin/sips HD downscale + JPEG encoding test
         def _mk_png(w: int, h: int) -> bytes:
@@ -117,9 +152,21 @@ def test_mac_clipboard_logic(native: bool) -> None:
         out = subprocess.check_output([str(p), "--version"], text=True).strip()
         assert ns["VER"] in out and ns["PT"] in out, f"Unexpected --version: {out}"
         assert ns["fpid"]() >= 0
+        assert isinstance(ns["pb_cc"](), int) and ns["pb_cc"]() >= 0
+        pts = ns["pb_types"]()
+        assert isinstance(pts, tuple) and all(isinstance(x, str) for x in pts)
         io_inst = ns["IO"]()
         assert io_inst.i.IOHIDManagerCreate is not None
         assert io_inst.i.IOHIDDeviceRegisterRemovalCallback is not None
+        # Verify CFRunLoopGetCurrent + CFRunLoopRunInMode work cleanly on a background worker thread
+        import threading
+        rl_ok = []
+        def _bg_rl():
+            rl = io_inst.c.CFRunLoopGetCurrent()
+            io_inst.c.CFRunLoopRunInMode(io_inst.dm, 0.005, True)
+            rl_ok.append(bool(rl))
+        t_rl = threading.Thread(target=_bg_rl); t_rl.start(); t_rl.join(2.0)
+        assert rl_ok == [True], "Background CFRunLoop smoke failed"
         hk = ns["HK"]()
         if hk.open():
             assert hk.poll() is False

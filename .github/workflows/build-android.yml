@@ -51,10 +51,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.13
+      - name: Set up Gradle (via repo Gradle 8.13 Wrapper)
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
-        with:
-          gradle-version: '8.13'
 
       - name: Verify version, offline assets, pet sprites and auto-deploy sync
         run: |
@@ -66,7 +64,7 @@ jobs:
 
       - name: Run JVM unit tests (lite, isolated from signing secrets)
         working-directory: android
-        run: gradle testLiteUnitTest --stacktrace
+        run: ./gradlew testLiteUnitTest --stacktrace
 
       - name: Configure Release Keystore (strict partial-secret guard)
         id: signing
@@ -109,7 +107,7 @@ jobs:
           AIRKEY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           AIRKEY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           AIRKEY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle assembleLite --stacktrace
+        run: ./gradlew assembleLite --stacktrace
 
       - name: Cleanup temporary keystore
         if: always()
@@ -213,14 +211,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Gradle 8.13
+      - name: Set up Gradle (via repo Gradle 8.13 Wrapper)
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
-        with:
-          gradle-version: '8.13'
 
       - name: Run Android Lint (lite variant, parallel gate)
         working-directory: android
-        run: gradle lintLite --stacktrace
+        run: ./gradlew lintLite --stacktrace
 
       - name: Upload Android Lint report on failure
         if: failure()
