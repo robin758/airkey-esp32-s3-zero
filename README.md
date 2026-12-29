@@ -9,7 +9,7 @@ Android 手机（Airkey 双向临床版）
     ▲│  BLE GATT 0x1234（0x1235 写命令 / 0x1236 状态 / 0x1237 双向剪贴板回传）
     │▼
 Waveshare ESP32-S3-Zero（ESP32-S3FH4R2，4MB Flash + 2MB Quad PSRAM）
-    ▲│  原生 USB HID（免驱：接口 0 标准键盘 + 可选接口 1 64B Vendor Raw HID）
+    ▲│  原生 USB HID（免驱：接口 0 标准键盘 + 可选接口 1–3 三车道并行 64B Vendor Raw HID）
     │▼
 Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Control+Option+C 一键回传）
 ```

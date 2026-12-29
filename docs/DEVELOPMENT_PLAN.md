@@ -10,7 +10,7 @@
 
 1. **严格隔离两套固件 Profile（不破坏纯单向安全基线）**：
    - **`keyboard_only`（纯单向标准键盘）**：仅枚举 1 个标准 `HID Keyboard Device`（单接口、零额外数据口），100% 维持医院内网单向录入边界，同时原生支持 `Windows · GBK` 与 `UMOD:4` 纯键盘翻译钩子协议。
-   - **`bidirectional_hid`（个人电脑 / 经授权环境）**：使用独立 USB VID/PID `0x303A:0x4012`，扩展接口 1 为标准 `Vendor Raw HID 64B`（`UsagePage 0xFF00`，无 U 盘/MTP/串口）与 BLE `0x1237`，提供电脑→手机剪贴板回传与手机→电脑瞬发粘贴。
+   - **`bidirectional_hid`（个人电脑 / 经授权环境）**：使用独立 USB VID/PID `0x303A:0x4012`，扩展接口 1–3 为 3 车道并行标准 `Vendor Raw HID 64B`（`UsagePage 0xFF00/0xFF01/0xFF02`，无 U 盘/MTP/串口）与 BLE `0x1237`，提供电脑→手机图文剪贴板极速回传与手机→电脑瞬发粘贴。
 2. **标准协议、向下兼容、禁止隐蔽绕过**：
    - USB 侧全部归属标准 `HIDClass`，不采用任何试图绕过企业/医院端点防泄漏（DLP）管控的隐蔽信道手段；
    - BLE 侧独立扩展 `0x1237` 并保留 `0x1235/0x1236` 原协议与 `MAC_HEX` 兼容空操作，老版本 App 仍可平滑连接基础打字。
@@ -105,4 +105,4 @@ flowchart LR
 | 跨版本 APK 覆盖安装报「签名不同 (-7)」 | 未配固定签名密钥时 GitHub Actions 每次生成临时随机 Debug Keystore | 仓库已配置 4 项 `ANDROID_KEYSTORE_*` 固定 Release Keystore 私密变量（30 年有效期），首次卸载旧临时签名版装入 `v4.15.3` 固定签名版后，后续升版永久免卸载覆盖升级 |
 | 老旧 Windows 离线部署队列溢出或记事本卡顿 | 传统 `conhost.exe` 逐字 GDI 绘字慢，高速滚键灌爆消息队列导致假完成与 `[FAIL]` | 升级空白 `cmd` 19 行零回显 `ReadKey($true)` 接收器（每行仅打 `.`）+ 4.2s PS 等待 + 自动 7 档无滚键逐行单批（老机失败可手调 5 档重试）+ 急停自动补发 `Esc` 排空残键 |
 | Windows Beta UTF-8 导致 GBK 全问号 `?` / 目标电脑管控第 2 USB 接口 | CP65001 不解析 GBK Alt 码；极严管控仅放行纯标准键盘 | 日常**默认首选**双向剪贴板助手 V2（绕过编码、免权限）；无法使用剪贴板助手时展开兜底方案 `UMOD:4` 纯键盘翻译钩子 V3（严守 `keyboard_only` 单接口基线） |
-| macOS 钩子需要辅助功能权限 / Android 后台剪贴板受限 | `CGEventTap` 受系统 TCC 保护；Android 10+ 限制后台写剪贴板 | Mac 日常首选**免辅助功能权限**的双向剪贴板助手；Android 前台自动写剪贴板 + 后台按 ID 传递一键复制隐私通知 + 收件箱原子持久化 100 条历史（独立 64 MiB 图片预算） |
+| macOS 钩子需要辅助功能权限 / Android 后台剪贴板受限 | `CGEventTap` 受系统 TCC 保护；Android 10+ 限制后台写剪贴板 | Mac 日常首选**免辅助功能权限**的双向剪贴板助手；Android 前台自动写剪贴板 + 后台按 ID 传递一键复制隐私通知 + 收件箱原子持久化（图片不设条数与体积自动淘汰上限、仅 `<200 MB` 剩余空间拒写，文字独立 300 条 / 8 MiB 预算） |
