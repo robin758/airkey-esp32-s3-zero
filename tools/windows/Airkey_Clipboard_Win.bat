@@ -1,5 +1,5 @@
 @echo off
-if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.27.0 Clip-V2&exit /b 0)
+if /i "%~1"=="--version" (echo Airkey_Clipboard_Win v4.28.0 Clip-V2&exit /b 0)
 chcp 65001 >nul
 setlocal DisableDelayedExpansion
 set "F=%~f0"
@@ -8,10 +8,10 @@ exit /b 0
 ###AKC###
 $ErrorActionPreference="Stop"
 $cs=@'
-using System;using System.Diagnostics;using System.Drawing;using System.Drawing.Drawing2D;using System.Drawing.Imaging;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
+using System;using System.Collections.Generic;using System.Diagnostics;using System.Drawing;using System.Drawing.Drawing2D;using System.Drawing.Imaging;using System.IO;using System.IO.Compression;using System.Runtime.InteropServices;using System.Text;using System.Threading;using System.Windows.Forms;using Microsoft.Win32.SafeHandles;
 namespace AKC{
 public static class H{
-public const string VER="4.27.0",PT="Clip-V2";
+public const string VER="4.28.0",PT="Clip-V2";
 public const ushort VID=0x303A,PID=0x4012,UP=0xFF00;
 public const int V1M=32768,MW=131072,MP=393216,IMGP=122880,IMGMX=6;
 public static readonly UTF8Encoding U8=new UTF8Encoding(false,true);
@@ -306,7 +306,8 @@ public sealed class W:Form{
 [DllImport("user32.dll")]static extern uint MapVirtualKey(uint c,uint m);
 [DllImport("user32.dll")]static extern uint SendInput(uint n,INP[] p,int cb);
 static INP Ki(ushort vk,bool up){INP i=new INP();i.t=1;i.u.k.v=vk;i.u.k.s=(ushort)(MapVirtualKey(vk,0)&255);i.u.k.f=up?2u:0u;return i;}
-readonly NotifyIcon tr;readonly ToolStripMenuItem tg,ai,st;readonly System.Windows.Forms.Timer dbt;EventWaitHandle sev;RegisteredWaitHandle rwh;int busy,lsig,ltick;uint lseq;volatile bool stop,pen=true,aimg=true;Thread th;
+sealed class Qi{public string tx;public Image im;public bool au;}
+readonly NotifyIcon tr;readonly ToolStripMenuItem tg,ai,st;readonly System.Windows.Forms.Timer dbt;readonly object qlk=new object();readonly Queue<Qi> sq=new Queue<Qi>();bool qon;EventWaitHandle sev;RegisteredWaitHandle rwh;int busy;volatile int lsig,ltick;uint lseq;volatile bool stop,pen=true,aimg=true;Thread th;
 static ToolStripMenuItem Mi(string t,EventHandler c){var m=new ToolStripMenuItem(t);if(c!=null)m.Click+=c;return m;}
 public W(){
 ShowInTaskbar=false;Opacity=0;FormBorderStyle=(FormBorderStyle)5;WindowState=(FormWindowState)1;Size=Size.Empty;
@@ -329,6 +330,7 @@ if(!hk)Tip("Airkey","Ctrl+Alt+C busy; use tray",2,true);
 }
 protected override void OnFormClosing(FormClosingEventArgs e){
 H.StopReq=true;stop=true;dbt.Stop();dbt.Dispose();RemoveClipboardFormatListener(Handle);UnregisterHotKey(Handle,1);
+lock(qlk){while(sq.Count>0){var d=sq.Dequeue();if(d.im!=null)d.im.Dispose();}}
 if(rwh!=null){try{rwh.Unregister(null);}catch{}rwh=null;}
 if(sev!=null){try{sev.Dispose();}catch{}sev=null;}
 if(th!=null){try{th.Join(1200);}catch{}th=null;}
@@ -360,27 +362,44 @@ if(!stop)Thread.Sleep(800);
 }
 protected override void WndProc(ref Message m){if(m.Msg==0x0312&&m.WParam.ToInt32()==1)Trig(true);else if(m.Msg==0x031D&&aimg&&!stop){dbt.Stop();dbt.Start();}base.WndProc(ref m);}
 void Tip(string t,string s,int ic,bool pop){if(stop||IsDisposed)return;try{if(IsHandleCreated)BeginInvoke(new Action(delegate{if(stop||IsDisposed)return;string m=string.IsNullOrEmpty(s)?" ":s,x=t+": "+m,v="Airkey v"+H.VER+" | "+m;st.Text=x.Length>72?x.Substring(0,72):x;tr.Text=v.Length>63?v.Substring(0,63):v;if(pop){tr.BalloonTipTitle=t;tr.BalloonTipText=m;tr.BalloonTipIcon=(ToolTipIcon)ic;tr.ShowBalloonTip(1500);}}));}catch{}}
-void AutoTrig(){
-uint sq=GetClipboardSequenceNumber();if(sq==lseq||!H.IsPureSnip())return;
-if(Interlocked.CompareExchange(ref busy,1,0)!=0)return;
-lseq=sq;
-var wk=new Thread(new ThreadStart(delegate{
-try{
-if(!H.IsPureSnip())return;
-using(var im=H.GetClipImg()){
-if(im==null)return;
-int sg=H.ImgSig(im),now=Environment.TickCount;
-if(sg!=0&&sg==lsig&&unchecked((uint)(now-ltick))<15000u)return;
-Tip("Airkey","Auto sending image...",1,false);
-string msg;bool ok=H.SendAny(null,im,pen,out msg);
-if(ok){lsig=sg;ltick=Environment.TickCount;Tip("Auto Sent",msg,1,true);}
-else{bool sil=(msg=="No ESP32"||msg=="NoPhone"||msg=="OldApp"||msg=="Cancelled");Tip(sil?"Auto Skip":"Auto Fail",msg,sil?1:3,!sil);}
+bool Enq(Qi it,out int cnt){
+lock(qlk){if(sq.Count>=24){cnt=sq.Count;return false;}sq.Enqueue(it);cnt=sq.Count+(qon?1:0);if(!qon){qon=true;Interlocked.Exchange(ref busy,1);ThreadPool.QueueUserWorkItem(delegate{Drain();});}return true;}
 }
-}catch(Exception ex){Tip("Auto Fail",ex.Message,3,true);}finally{Interlocked.Exchange(ref busy,0);}
-})){IsBackground=true};wk.SetApartmentState(ApartmentState.STA);wk.Start();
+void Drain(){
+try{
+while(!stop){
+Qi it;int rem;
+lock(qlk){if(sq.Count==0){qon=false;Interlocked.Exchange(ref busy,0);return;}it=sq.Dequeue();rem=sq.Count;}
+Interlocked.Exchange(ref busy,1);
+try{
+Tip("Airkey",(it.au?"Auto ":"")+"Sending"+(rem>0?(" ("+(rem+1)+" left)"):"")+"...",1,false);
+string msg;bool ok=H.SendAny(it.tx,it.im,pen,out msg);
+lock(qlk){rem=sq.Count;}
+if(ok){
+string s=rem>0?(msg+" (Q:"+rem+")"):msg;
+Tip(it.au?"Auto Sent":"Sent",s,1,rem==0||!it.au);
+}else{
+bool fatal=(msg=="No ESP32"||msg=="NoPhone"||msg=="OldApp"||msg=="Cancelled");
+bool sil=it.au&&fatal;
+if(fatal){lock(qlk){while(sq.Count>0){var d=sq.Dequeue();if(d.im!=null)d.im.Dispose();}}lsig=0;}
+Tip(sil?"Auto Skip":(it.au?"Auto Fail":"Fail"),msg,sil?1:3,!sil);
+}
+}catch(Exception ex){Tip(it.au?"Auto Fail":"Fail",ex.Message,3,true);}
+finally{if(it.im!=null)it.im.Dispose();}
+}
+}finally{lock(qlk){qon=false;while(sq.Count>0){var d=sq.Dequeue();if(d.im!=null)d.im.Dispose();}Interlocked.Exchange(ref busy,0);}}
+}
+void AutoTrig(){
+uint csq=GetClipboardSequenceNumber();if(csq==lseq||!H.IsPureSnip())return;
+lseq=csq;
+Image im=H.GetClipImg();if(im==null)return;
+int sg=H.ImgSig(im),now=Environment.TickCount;
+if(sg!=0&&sg==lsig&&unchecked((uint)(now-ltick))<15000u){im.Dispose();return;}
+lsig=sg;ltick=now;
+int qn;if(!Enq(new Qi{im=im,au=true},out qn)){im.Dispose();Tip("Auto Skip","Queue full (24)",2,true);return;}
+if(qn>1)Tip("Airkey","Queued ("+qn+")",1,false);
 }
 void Trig(bool doCopy){
-if(Interlocked.CompareExchange(ref busy,1,0)!=0){Tip("Airkey","Busy...",1,true);return;}
 var wk=new Thread(new ThreadStart(delegate{
 try{
 bool uipi=false;
@@ -388,18 +407,22 @@ if(doCopy){
 for(int w=0;w<400&&(((GetAsyncKeyState(0x12)&0x8000)!=0)||((GetAsyncKeyState(0x11)&0x8000)!=0));w+=20)Thread.Sleep(20);
 int cb=Marshal.SizeOf(typeof(INP));
 if((GetAsyncKeyState(0xA4)&0x8000)!=0||(GetAsyncKeyState(0xA5)&0x8000)!=0){SendInput(2,new INP[]{Ki(0xA4,true),Ki(0xA5,true)},cb);Thread.Sleep(20);}
-uint sq=GetClipboardSequenceNumber();
+uint csq=GetClipboardSequenceNumber();
 uint d1=SendInput(2,new INP[]{Ki(0x11,false),Ki(0x43,false)},cb);Thread.Sleep(25);
 uint d2=SendInput(2,new INP[]{Ki(0x43,true),Ki(0x11,true)},cb);
 uipi=(d1<2||d2<2);
-if(!uipi){for(int p=0;p<300&&GetClipboardSequenceNumber()==sq;p+=25)Thread.Sleep(25);Thread.Sleep(20);}
+if(!uipi){for(int p=0;p<300&&GetClipboardSequenceNumber()==csq;p+=25)Thread.Sleep(25);Thread.Sleep(20);}
 }
 lseq=GetClipboardSequenceNumber();
-string tx=H.GetClip();bool hasTx=!string.IsNullOrEmpty(tx)&&tx.Trim().Length>0;string msg;bool ok;
-if(hasTx){ok=H.SendAny(tx,null,pen,out msg);}
-else{using(var im=H.GetClipImg()){if(im!=null){Tip("Airkey","Sending image...",1,false);ok=H.SendAny(null,im,pen,out msg);if(ok){lsig=H.ImgSig(im);ltick=Environment.TickCount;}}else if(!string.IsNullOrEmpty(tx)){ok=H.SendAny(tx,null,pen,out msg);}else{ok=false;msg=uipi?"UIPI Blocked":"Empty ("+H.ClipDiag()+")";}}}
-Tip(ok?"Sent":"Fail",msg,ok?1:3,true);
-}catch(Exception ex){Tip("Fail",ex.Message,3,true);}finally{Interlocked.Exchange(ref busy,0);}
+string tx=H.GetClip();bool hasTx=!string.IsNullOrEmpty(tx)&&tx.Trim().Length>0;int qn;
+if(hasTx){if(!Enq(new Qi{tx=tx,au=false},out qn))Tip("Fail","Queue full (24)",2,true);else if(qn>1)Tip("Airkey","Queued ("+qn+")",1,false);}
+else{
+Image im=H.GetClipImg();
+if(im!=null){lsig=H.ImgSig(im);ltick=Environment.TickCount;if(!Enq(new Qi{im=im,au=false},out qn)){im.Dispose();Tip("Fail","Queue full (24)",2,true);}else if(qn>1)Tip("Airkey","Queued ("+qn+")",1,false);}
+else if(!string.IsNullOrEmpty(tx)){if(!Enq(new Qi{tx=tx,au=false},out qn))Tip("Fail","Queue full (24)",2,true);}
+else Tip("Fail",uipi?"UIPI Blocked":"Empty ("+H.ClipDiag()+")",3,true);
+}
+}catch(Exception ex){Tip("Fail",ex.Message,3,true);}
 })){IsBackground=true};wk.SetApartmentState(ApartmentState.STA);wk.Start();
 }
 }

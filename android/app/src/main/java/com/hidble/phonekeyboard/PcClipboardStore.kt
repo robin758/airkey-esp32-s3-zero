@@ -713,12 +713,19 @@ object PcClipboardStore {
         }
     }
 
-    /** 切换下一位患者：仅当当前组已收到内容（或续收旧组）时推进到新编号，空袋绝不浪费编号 */
+    private fun isTransferInProgressLocked(): Boolean =
+        activeMsgId >= 0 || imageAssembler.hasPendingAssembly()
+
+    /** 切换下一位患者：仅当当前无在途接收且当前组已收到内容（或续收旧组）时推进到新编号，传图中/空袋点击无效 */
     fun advanceToNextBatch(context: Context, nowMs: Long = System.currentTimeMillis()): Pair<ActiveInboxBatch, Boolean> {
         val appContext = context.applicationContext
         initialize(appContext)
         synchronized(lock) {
             val cur = _activeBatch.value
+            if (isTransferInProgressLocked()) {
+                val fallback = cur ?: startBatchCollection(appContext, nowMs)
+                return fallback to false
+            }
             if (cur != null && cur.itemCount <= 0 && !cur.isResumedExisting) {
                 return cur to false
             }

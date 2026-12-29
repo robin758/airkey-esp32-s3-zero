@@ -1613,12 +1613,10 @@ private fun CourseNoteGroupCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val sentSuffix = if (allFilledSent) " · ✓ 已发" else ""
                     Text(
-                        text = "${group.filledCount}/${group.blocks.size} 块 · ${group.totalChars} 字$sentSuffix",
+                        text = "${group.filledCount}/${group.blocks.size} 块 · ${group.totalChars} 字",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (allFilledSent) ExpressiveAccents.safeText(cs.isLightSurface)
-                        else if (group.filledCount > 0) cs.onSurfaceVariant
+                        color = if (group.filledCount > 0) cs.onSurfaceVariant
                         else cs.onSurfaceVariant.copy(alpha = 0.7f),
                         maxLines = 1
                     )
@@ -2252,27 +2250,6 @@ private fun PatientBlockCard(
                             color = cs.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1
                         )
-                        when (block.sendStatus) {
-                            BlockSendStatus.SENT_UP_TO_DATE -> Text(
-                                text = "· ✓ 已发",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                color = ExpressiveAccents.safeText(cs.isLightSurface),
-                                maxLines = 1
-                            )
-                            BlockSendStatus.MODIFIED_AFTER_SEND -> Text(
-                                text = "· 改后未重发",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = ExpressiveAccents.cautionText(cs.isLightSurface),
-                                maxLines = 1
-                            )
-                            BlockSendStatus.UNSENT -> Text(
-                                text = "· 未发",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.primary,
-                                maxLines = 1
-                            )
-                            else -> Unit
-                        }
                     }
 
                     Spacer(Modifier.width(6.dp))

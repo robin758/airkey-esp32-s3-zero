@@ -817,17 +817,17 @@ fun InboxTabScreen(
             }
 
             // 1.5 分包采集控制条（仅主动开启时滑出，平时零占屏；支持切页/熄屏持续归集）
+            val isReceivingNow = rxProgress != null && (rxProgress?.totalWireBytes ?: 0) > 0
             activeBatch?.let { curBatch ->
                 item(key = "active_batch_bar", span = { GridItemSpan(maxLineSpan) }) {
                     ActiveBatchCollectionBar(
                         batch = curBatch,
+                        isReceiving = isReceivingNow,
                         onRename = { renamingBatch = curBatch.batchId to curBatch.label },
                         onNextPatient = {
                             val (next, advanced) = PcClipboardStore.advanceToNextBatch(context)
                             if (advanced) {
                                 onShowMessage("已切至下一位：${next.label}")
-                            } else {
-                                onShowMessage("当前「${next.label}」还未收到内容，无需切换")
                             }
                         },
                         onStop = {
@@ -2111,17 +2111,20 @@ private data class QuadInboxBanner(
 private fun formatClipTime(ts: Long, fmt: SimpleDateFormat): String =
     if (ts > 0L) fmt.format(Date(ts)) else "刚刚"
 
-/** 顶部分包采集控制条（单层无嵌套、仅主动开启时展示，平时零视觉噪音） */
+/** 顶部分包采集控制条（单层无嵌套、仅主动开启时展示，平时零视觉噪音；传图中/未收齐时「下一位」禁用、「结束」始终可用） */
 @Composable
 private fun ActiveBatchCollectionBar(
     batch: ActiveInboxBatch,
+    isReceiving: Boolean,
     onRename: () -> Unit,
     onNextPatient: () -> Unit,
     onStop: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val canAdvance = !isReceiving && (batch.itemCount > 0 || batch.isResumedExisting)
     val countText = when {
+        isReceiving -> "正在接收图片，传完后可切下一位"
         batch.itemCount <= 0 -> "等待电脑截图自动归入"
         batch.imageCount > 0 && batch.textCount > 0 -> "已收 ${batch.imageCount} 图 · ${batch.textCount} 文"
         batch.imageCount > 0 -> "已收 ${batch.imageCount} 张图"
@@ -2156,7 +2159,7 @@ private fun ActiveBatchCollectionBar(
                         Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(ExpressiveAccents.Safe)
+                            .background(if (isReceiving) ExpressiveAccents.Caution else ExpressiveAccents.Safe)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
@@ -2186,16 +2189,19 @@ private fun ActiveBatchCollectionBar(
             Spacer(Modifier.width(6.dp))
             Surface(
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onNextPatient()
+                    if (canAdvance) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNextPatient()
+                    }
                 },
+                enabled = canAdvance,
                 shape = CircleShape,
-                color = cs.primary
+                color = if (canAdvance) cs.primary else cs.surfaceContainerHighest.copy(alpha = 0.7f)
             ) {
                 Text(
-                    text = "下一位 ▸",
+                    text = if (isReceiving) "接收中…" else "下一位 ▸",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = cs.onPrimary,
+                    color = if (canAdvance) cs.onPrimary else cs.onSurfaceVariant.copy(alpha = 0.55f),
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                 )
