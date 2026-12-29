@@ -250,7 +250,9 @@ class LiteWorkspaceViewModel(
     var clinicalIntakeStagedImages by mutableStateOf<List<ReceivedClipboardItem>>(emptyList())
     var admissionAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
     var dailyCourseAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
+    var dailyCourseDrafts by mutableStateOf<Map<String, String>>(emptyMap())
     var blockAttachedImages by mutableStateOf<Map<String, List<ReceivedClipboardItem>>>(emptyMap())
+    var autoAdvanceAfterBlockSend by mutableStateOf(false)
     var careLevelQuickSheetPatientId by mutableStateOf<String?>(null)
     var aiSettingsInitialSceneId by mutableStateOf<String?>(null)
         private set
@@ -266,6 +268,11 @@ class LiteWorkspaceViewModel(
         if (activeDraftFlushers[key] === flusher) {
             activeDraftFlushers.remove(key)
         }
+    }
+
+    fun updateDailyCourseDraft(groupId: String, raw: String) {
+        if (groupId.isBlank()) return
+        dailyCourseDrafts = if (raw.isEmpty()) dailyCourseDrafts - groupId else dailyCourseDrafts + (groupId to raw)
     }
 
     fun flushPendingDrafts() {

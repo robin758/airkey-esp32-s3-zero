@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -97,7 +100,7 @@ private val blockPaletteAccents = listOf(
  * 精简清爽的临床分块工作台（Tab 0「输入」）：
  * 顶部双链路药丸 → 无患者时直接引导新建；有患者时展示患者卡 + 6 栏目筛选胶囊（入院/病程/评估/沟通/出院/其他）+ 分块列表。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun BlockWorkspaceScreen(
     patient: PatientRecord?,
@@ -126,9 +129,11 @@ fun BlockWorkspaceScreen(
     canUndoBatchTag: String?,
     admissionAttachedImages: List<ReceivedClipboardItem> = emptyList(),
     dailyAttachedImagesByGroup: Map<String, List<ReceivedClipboardItem>> = emptyMap(),
+    dailyVoiceDraftsByGroup: Map<String, String> = emptyMap(),
     bottomPadding: PaddingValues,
     onSelectStage: (RecordStage?) -> Unit,
     onUpdateAdmissionCapture: (patientId: String, raw: String) -> Unit,
+    onUpdateDailyVoiceDraft: (groupId: String, raw: String) -> Unit = { _, _ -> },
     onPasteAdmissionCapture: () -> Unit,
     onOpenAdmissionInboxOrVision: () -> Unit = {},
     onRemoveAdmissionAttachedImage: (Long) -> Unit = {},
@@ -493,30 +498,36 @@ fun BlockWorkspaceScreen(
                 }
             }
 
-            // 3. 6 栏目阶段筛选条（全部 / 入院 / 病程 / 评估 / 沟通 / 出院 / 其他）
-            item(key = "stage_filter_row") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+            // 3. 6 栏目阶段筛选条（吸顶固定，滑至任意分块随时一键切栏目）
+            stickyHeader(key = "stage_filter_row") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = cs.background
                 ) {
-                    StageFilterPill(
-                        label = "全部 (${patient.blocks.size})",
-                        selected = selectedStage == null,
-                        onClick = { onSelectStage(null) }
-                    )
-                    RecordStage.entries.forEach { st ->
-                        val count = if (st.isDatedMultiRecord) {
-                            datedGroupsByStage[st]?.size ?: 0
-                        } else {
-                            patient.blocks.count { it.stage == st }
-                        }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
                         StageFilterPill(
-                            label = if (count > 0) "${st.label} ($count)" else st.label,
-                            selected = selectedStage == st,
-                            onClick = { onSelectStage(st) }
+                            label = "全部 (${patient.blocks.size})",
+                            selected = selectedStage == null,
+                            onClick = { onSelectStage(null) }
                         )
+                        RecordStage.entries.forEach { st ->
+                            val count = if (st.isDatedMultiRecord) {
+                                datedGroupsByStage[st]?.size ?: 0
+                            } else {
+                                patient.blocks.count { it.stage == st }
+                            }
+                            StageFilterPill(
+                                label = if (count > 0) "${st.label} ($count)" else st.label,
+                                selected = selectedStage == st,
+                                onClick = { onSelectStage(st) }
+                            )
+                        }
                     }
                 }
             }
@@ -787,6 +798,8 @@ fun BlockWorkspaceScreen(
                             onTriggerExternalRelay = { onTriggerGroupExternalAi(group) },
                             onTriggerDailySplitAi = { rawText -> onTriggerDailyCourseAiSplit(group, rawText) },
                             onTriggerDailySplitExternal = { rawText -> onTriggerDailyCourseExternalAi(group, rawText) },
+                            dailyVoiceDraft = dailyVoiceDraftsByGroup[group.groupId].orEmpty(),
+                            onDailyVoiceDraftChange = { raw -> onUpdateDailyVoiceDraft(group.groupId, raw) },
                             dailyAttachedImages = dailyAttachedImagesByGroup[group.groupId].orEmpty(),
                             onRemoveDailyAttachedImage = { imgId -> onRemoveDailyAttachedImage(group.groupId, imgId) },
                             onOpenCourseLabsIntake = { onOpenCourseLabsIntake(group) },
@@ -1511,6 +1524,8 @@ private fun CourseNoteGroupCard(
     onTriggerExternalRelay: () -> Unit = {},
     onTriggerDailySplitAi: (String) -> Unit = {},
     onTriggerDailySplitExternal: (String) -> Unit = {},
+    dailyVoiceDraft: String = "",
+    onDailyVoiceDraftChange: (String) -> Unit = {},
     dailyAttachedImages: List<ReceivedClipboardItem> = emptyList(),
     onRemoveDailyAttachedImage: (Long) -> Unit = {},
     onOpenCourseLabsIntake: () -> Unit = {},
@@ -1706,29 +1721,53 @@ private fun CourseNoteGroupCard(
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     if (isDailyCourse) {
-                        var dailyVoiceDraft by remember(group.groupId) { mutableStateOf("") }
+                        var dailyVoiceExpanded by remember(group.groupId) {
+                            mutableStateOf(
+                                group.filledCount == 0 ||
+                                    dailyVoiceDraft.isNotBlank() ||
+                                    dailyAttachedImages.isNotEmpty()
+                            )
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
                             color = ExpressiveAccents.Teal.copy(alpha = 0.09f),
                             border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.24f))
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            dailyVoiceExpanded = !dailyVoiceExpanded
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "日常病程一句话口述 · AI 拆填 3 块",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = ExpressiveAccents.Teal,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = "日常病程一句话口述 · AI 拆填 3 块",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = ExpressiveAccents.Teal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!dailyVoiceExpanded) {
+                                            Text(
+                                                text = if (dailyVoiceDraft.isNotBlank()) {
+                                                    "已暂存 ${dailyVoiceDraft.length} 字 · 点开继续补充或重新拆填"
+                                                } else {
+                                                    "已填 ${group.filledCount}/${group.blocks.size} 块 · 点开可语音补充拆填"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cs.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(6.dp))
                                     Surface(
                                         shape = CircleShape,
                                         color = when (patientCareLevel) {
@@ -1748,112 +1787,133 @@ private fun CourseNoteGroupCard(
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                         )
                                     }
-                                }
-                                OutlinedTextField(
-                                    value = dailyVoiceDraft,
-                                    onValueChange = { dailyVoiceDraft = it },
-                                    enabled = !aiGeneratingThis,
-                                    placeholder = {
-                                        Text("例：今天胸闷好转能平卧，昨夜尿量1800，BP 126/74 HR 68齐，双肺啰音消，复查BNP 420钾4.1，呋塞米改口服20mg qd…")
-                                    },
-                                    minLines = 2,
-                                    maxLines = 5,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                if (dailyAttachedImages.isNotEmpty()) {
-                                    AttachedReportImagesStrip(
-                                        images = dailyAttachedImages,
-                                        accent = ExpressiveAccents.Teal,
-                                        onRemove = onRemoveDailyAttachedImage,
-                                        onAddMore = onOpenCourseLabsIntake
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = if (dailyVoiceExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
+                                        contentDescription = if (dailyVoiceExpanded) "收起口述框" else "展开口述框",
+                                        tint = ExpressiveAccents.Teal,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    BlockTinyAction(
-                                        AirkeyIcons.Image,
-                                        if (dailyAttachedImages.isEmpty()) "附报告图/辅检" else "报告图(${dailyAttachedImages.size})",
-                                        enabled = !aiGeneratingThis
+                                AnimatedVisibility(visible = dailyVoiceExpanded || aiGeneratingThis) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
-                                        onOpenCourseLabsIntake()
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    if (aiGeneratingThis) {
-                                        Surface(
-                                            onClick = { onCancelBatchAi() },
-                                            shape = CircleShape,
-                                            color = cs.errorContainer
+                                        OutlinedTextField(
+                                            value = dailyVoiceDraft,
+                                            onValueChange = onDailyVoiceDraftChange,
+                                            enabled = !aiGeneratingThis,
+                                            placeholder = {
+                                                Text("例：今天胸闷好转能平卧，昨夜尿量1800，BP 126/74 HR 68齐，双肺啰音消，复查BNP 420钾4.1，呋塞米改口服20mg qd…")
+                                            },
+                                            minLines = 2,
+                                            maxLines = 5,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (dailyAttachedImages.isNotEmpty()) {
+                                            AttachedReportImagesStrip(
+                                                images = dailyAttachedImages,
+                                                accent = ExpressiveAccents.Teal,
+                                                onRemove = onRemoveDailyAttachedImage,
+                                                onAddMore = onOpenCourseLabsIntake
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                                         ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                            BlockTinyAction(
+                                                AirkeyIcons.Image,
+                                                if (dailyAttachedImages.isEmpty()) "附报告图/辅检" else "报告图(${dailyAttachedImages.size})",
+                                                enabled = !aiGeneratingThis
                                             ) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(13.dp),
-                                                    strokeWidth = 1.8.dp,
-                                                    color = cs.onErrorContainer
+                                                onOpenCourseLabsIntake()
+                                            }
+                                            if (dailyVoiceDraft.isNotEmpty() && !aiGeneratingThis) {
+                                                BlockTinyAction(AirkeyIcons.Clear, "清空", enabled = true) {
+                                                    onDailyVoiceDraftChange("")
+                                                }
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            if (aiGeneratingThis) {
+                                                Surface(
+                                                    onClick = { onCancelBatchAi() },
+                                                    shape = CircleShape,
+                                                    color = cs.errorContainer
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(13.dp),
+                                                            strokeWidth = 1.8.dp,
+                                                            color = cs.onErrorContainer
+                                                        )
+                                                        Spacer(Modifier.width(5.dp))
+                                                        Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
+                                                    }
+                                                }
+                                            } else {
+                                                OrionCompactAiSplitButton(
+                                                    primaryLabel = if (dailyAttachedImages.isNotEmpty()) "带图拆3块" else "AI 拆填3块",
+                                                    aiConfigured = aiConfigured || dailyAttachedImages.isNotEmpty(),
+                                                    externalAiRelayTag = externalAiRelayTag,
+                                                    enabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty() || !aiConfigured),
+                                                    pickerEnabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty()),
+                                                    containerColor = ExpressiveAccents.Teal,
+                                                    contentColor = Color.White,
+                                                    unconfiguredLabel = "配 AI",
+                                                    onPrimaryClick = {
+                                                        if (!aiConfigured && dailyAttachedImages.isEmpty()) {
+                                                            onOpenAiSettings("course_analysis_plan")
+                                                        } else {
+                                                            onTriggerDailySplitAi(dailyVoiceDraft)
+                                                        }
+                                                    },
+                                                    onOpenPicker = { onTriggerDailySplitExternal(dailyVoiceDraft) }
                                                 )
-                                                Spacer(Modifier.width(5.dp))
-                                                Text("取消", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onErrorContainer)
                                             }
                                         }
-                                    } else {
-                                        OrionCompactAiSplitButton(
-                                            primaryLabel = if (dailyAttachedImages.isNotEmpty()) "带图拆3块" else "AI 拆填3块",
-                                            aiConfigured = aiConfigured || dailyAttachedImages.isNotEmpty(),
-                                            externalAiRelayTag = externalAiRelayTag,
-                                            enabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty() || !aiConfigured),
-                                            pickerEnabled = !otherAiBusy && (dailyVoiceDraft.isNotBlank() || dailyAttachedImages.isNotEmpty()),
-                                            containerColor = ExpressiveAccents.Teal,
-                                            contentColor = Color.White,
-                                            unconfiguredLabel = "配 AI",
-                                            onPrimaryClick = {
-                                                if (!aiConfigured && dailyAttachedImages.isEmpty()) {
-                                                    onOpenAiSettings("course_analysis_plan")
-                                                } else {
-                                                    onTriggerDailySplitAi(dailyVoiceDraft)
-                                                }
-                                            },
-                                            onOpenPicker = { onTriggerDailySplitExternal(dailyVoiceDraft) }
+                                        AiRuleDirectBadge(
+                                            ruleLabel = "⑦ 查房与日常病程 · 病情分级 3 块拆填",
+                                            accent = ExpressiveAccents.Teal,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onOpenAiSettings("course_analysis_plan")
+                                            }
                                         )
-                                    }
-                                }
-                                AiRuleDirectBadge(
-                                    ruleLabel = "⑦ 查房与日常病程 · 病情分级 3 块拆填",
-                                    accent = ExpressiveAccents.Teal,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenAiSettings("course_analysis_plan")
-                                    }
-                                )
-                                if (aiErrorText != null) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
-                                        Text(
-                                            text = "关闭",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = cs.primary,
-                                            modifier = Modifier.clickable { onDismissBatchAiError() }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                } else if (canUndoThis) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "已拆填入下方 3 块，请核对后逐块发电脑",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = ExpressiveAccents.safeText(cs.isLightSurface),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = "整批撤销",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = cs.primary,
-                                            modifier = Modifier.clip(CircleShape).clickable { onUndoBatchAi() }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
+                                        if (aiErrorText != null) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
+                                                Text(
+                                                    text = "关闭",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = cs.primary,
+                                                    modifier = Modifier.clickable { onDismissBatchAiError() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        } else if (canUndoThis) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "已拆填入下方 3 块，请核对后逐块发电脑",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ExpressiveAccents.safeText(cs.isLightSurface),
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "整批撤销",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = cs.primary,
+                                                    modifier = Modifier.clip(CircleShape).clickable { onUndoBatchAi() }.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2080,47 +2140,56 @@ private fun PatientBlockCard(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val (badgeBg, badgeFg) = expressiveTonalPair(accent)
+    var moreMenuExpanded by remember(block.id) { mutableStateOf(false) }
+    val isSentClean = block.sendStatus == BlockSendStatus.SENT_UP_TO_DATE
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onExpand()
+            },
+        shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (block.sendStatus == BlockSendStatus.MODIFIED_AFTER_SEND) {
+                ExpressiveAccents.Caution.copy(alpha = 0.45f)
+            } else {
+                cs.outlineVariant.copy(alpha = 0.28f)
+            }
+        )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // 块标题头：序号 + 标题 + 字数/阶段 + 放大 + 单块直发电脑
+            // 紧凑标题头：序号 + 标题与发送状态 + 单块直发 + ⋮ 更多菜单（低频改名/粘贴/调序/删除全收纳）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .background(badgeBg, ExpressiveShapes.Cookie6Sided),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = "${index + 1}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = badgeFg
                     )
                 }
-                Spacer(Modifier.width(9.dp))
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onRename() }
-                        .padding(vertical = 2.dp)
-                ) {
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
                     Text(
                         text = block.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = cs.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -2206,24 +2275,8 @@ private fun PatientBlockCard(
                     }
                 }
 
-                // 放大录入按钮
-                FilledTonalIconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExpand()
-                    },
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = AirkeyIcons.OpenInFull,
-                        contentDescription = "放大录入",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
                 Spacer(Modifier.width(6.dp))
-                // 单块直接发送按钮（无弹窗打断）
+                // 高频：单块直接发送按钮
                 FilledTonalIconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2235,83 +2288,128 @@ private fun PatientBlockCard(
                         containerColor = cs.primary,
                         contentColor = cs.onPrimary,
                         disabledContainerColor = cs.surfaceContainerHighest,
-                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.45f)
+                        disabledContentColor = cs.onSurfaceVariant.copy(alpha = 0.4f)
                     ),
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = AirkeyIcons.Send,
                         contentDescription = "发送此块到电脑",
-                        modifier = Modifier.size(17.dp)
+                        modifier = Modifier.size(16.dp)
                     )
+                }
+
+                Spacer(Modifier.width(4.dp))
+                // 低频管理收纳菜单（粘贴 / 改名 / 上移 / 下移 / 删除）
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                moreMenuExpanded = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.MoreVert,
+                            contentDescription = "更多块操作",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = moreMenuExpanded,
+                        onDismissRequest = { moreMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("粘贴剪贴板") },
+                            leadingIcon = { Icon(AirkeyIcons.ContentPaste, null, modifier = Modifier.size(18.dp)) },
+                            enabled = !sendingBusy,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onPaste()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("修改标题") },
+                            leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
+                            enabled = !sendingBusy,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onRename()
+                            }
+                        )
+                        if (canMoveUp) {
+                            DropdownMenuItem(
+                                text = { Text("上移一块") },
+                                leadingIcon = { Icon(AirkeyIcons.ArrowUpward, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onMoveUp()
+                                }
+                            )
+                        }
+                        if (canMoveDown) {
+                            DropdownMenuItem(
+                                text = { Text("下移一块") },
+                                leadingIcon = { Icon(AirkeyIcons.ArrowDownward, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onMoveDown()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("删除此块", color = cs.error) },
+                            leadingIcon = { Icon(AirkeyIcons.DeleteOutline, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                moreMenuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
                 }
             }
 
-            // 内容预览区（空正文但带模板提示时，轻柔展示提示预览；点击即进入上下分框录入界面）
+            // 紧凑正文预览区（已完成块缩 2 行弱化，待发/修改块 3 行聚焦，空块单行轻提示）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 68.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(cs.surfaceContainerLowest)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onExpand()
-                    }
-                    .padding(horizontal = 13.dp, vertical = 11.dp)
+                    .padding(horizontal = 11.dp, vertical = 8.dp)
             ) {
                 when {
                     block.content.isNotBlank() -> {
                         Text(
                             text = block.content,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurface,
-                            maxLines = 4,
+                            color = if (isSentClean) cs.onSurface.copy(alpha = 0.76f) else cs.onSurface,
+                            maxLines = if (isSentClean) 2 else 3,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                     block.templateHint.isNotBlank() -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = "点击打开对照模板语音录入「${block.title}」…",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = cs.primary
-                            )
-                            Text(
-                                text = "提示：${block.templateHint.replace('\n', ' ')}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant.copy(alpha = 0.72f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = "点击对照模板录入 · ${block.templateHint.replace('\n', ' ')}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     else -> {
                         Text(
-                            text = "点击放大录入「${block.title}」内容…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = cs.onSurfaceVariant.copy(alpha = 0.55f)
+                            text = "点击录入「${block.title}」…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant.copy(alpha = 0.55f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-            }
-
-            // 轻量底部操作条：粘贴 / 改名 / 调序 / 删除
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                BlockTinyAction(AirkeyIcons.ContentPaste, "粘贴", enabled = !sendingBusy, onClick = onPaste)
-                BlockTinyAction(AirkeyIcons.Edit, "改名", enabled = !sendingBusy, onClick = onRename)
-                Spacer(Modifier.weight(1f))
-                if (canMoveUp) {
-                    BlockIconTiny(AirkeyIcons.ArrowUpward, "上移", onClick = onMoveUp)
-                }
-                if (canMoveDown) {
-                    BlockIconTiny(AirkeyIcons.ArrowDownward, "下移", onClick = onMoveDown)
-                }
-                BlockIconTiny(AirkeyIcons.DeleteOutline, "删除块", tint = cs.error.copy(alpha = 0.8f), onClick = onDelete)
             }
         }
     }

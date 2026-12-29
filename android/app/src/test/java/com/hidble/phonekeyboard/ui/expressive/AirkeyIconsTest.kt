@@ -58,9 +58,9 @@ class AirkeyIconsTest {
     }
 
     @Test
-    fun allSeventyOneIconsParseAndCacheCleanly() {
+    fun allSeventyTwoIconsParseAndCacheCleanly() {
         val list = AirkeyIcons.all
-        assertEquals(71, list.size)
+        assertEquals(72, list.size)
         list.forEach { icon ->
             assertTrue("Icon ${icon.name} should have vector nodes", icon.root.size > 0)
             assertEquals(24f, icon.viewportWidth, 0.01f)

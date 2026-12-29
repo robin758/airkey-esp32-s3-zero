@@ -943,7 +943,7 @@ fun OrionEmptyState(
     }
 }
 
-/** 顶部双链路展示模型：始终明确区分「手机↔硬件」与「硬件↔电脑」两段状态 */
+/** 顶部双链路展示模型：正常连通态自动折叠为单行紧凑胶囊，异常/未连态展开双段诊断 */
 data class DualLinkDisplay(
     val leftTitle: String,
     val leftStatus: String,
@@ -952,7 +952,8 @@ data class DualLinkDisplay(
     val rightTitle: String,
     val rightStatus: String,
     val rightDotColor: Color,
-    val rightTextColor: Color
+    val rightTextColor: Color,
+    val compactHealthyLabel: String? = null
 )
 
 fun resolveDualLinkDisplay(
@@ -980,6 +981,12 @@ fun resolveDualLinkDisplay(
                 if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.onSurfaceVariant
             )
         }
+        val compactLabel = when {
+            boardState.usbMounted == true && boardState.clipboardSubscribed -> "蓝牙 · USB 双向"
+            boardState.usbMounted == true -> "蓝牙 · USB 已连"
+            boardState.usbMounted == null && boardState.clipboardSubscribed -> "蓝牙 · 双向就绪"
+            else -> null
+        }
         DualLinkDisplay(
             leftTitle = "手机↔硬件",
             leftStatus = "蓝牙已连",
@@ -988,7 +995,8 @@ fun resolveDualLinkDisplay(
             rightTitle = "硬件↔电脑",
             rightStatus = rightStatus,
             rightDotColor = rightDot,
-            rightTextColor = rightText
+            rightTextColor = rightText,
+            compactHealthyLabel = compactLabel
         )
     }
     phoneHidState.connected -> DualLinkDisplay(
@@ -999,7 +1007,8 @@ fun resolveDualLinkDisplay(
         rightTitle = "硬件桥接",
         rightStatus = "未使用",
         rightDotColor = cs.outline,
-        rightTextColor = cs.onSurfaceVariant
+        rightTextColor = cs.onSurfaceVariant,
+        compactHealthyLabel = "手机蓝牙直连"
     )
     silentReconnecting -> DualLinkDisplay(
         leftTitle = "手机↔硬件",
@@ -1023,7 +1032,7 @@ fun resolveDualLinkDisplay(
     )
 }
 
-/** 顶部双链路状态药丸（布局 A）：单行双层双段，左格手机↔硬件，右格硬件↔电脑 */
+/** 顶部双链路状态药丸：全连通态自动纤薄化为 38dp 单行胶囊，断连或异常态展开双段双层诊断 */
 @Composable
 fun DualLinkStatusPill(
     display: DualLinkDisplay,
@@ -1031,9 +1040,51 @@ fun DualLinkStatusPill(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val compactLabel = display.compactHealthyLabel
+    if (compactLabel != null) {
+        val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
+        Surface(
+            onClick = onClick,
+            modifier = modifier.heightIn(min = 38.dp),
+            shape = CircleShape,
+            color = cs.surfaceContainerHigh,
+            border = BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.32f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(ExpressiveAccents.Safe)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = compactLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = safeFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
+                    contentDescription = "查看连接详情",
+                    tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        return
+    }
+
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 46.dp),
         shape = RoundedCornerShape(22.dp),
         color = cs.surfaceContainerHigh,
         border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
@@ -1306,6 +1357,7 @@ fun TopDualLinkBar(
         else -> AirkeyIcons.Tune
     }
 
+    val isCompactBar = dualLink.compactHealthyLabel != null
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1324,20 +1376,23 @@ fun TopDualLinkBar(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onOpenQuickModeSheet()
             },
-            shape = RoundedCornerShape(22.dp),
+            shape = if (isCompactBar) CircleShape else RoundedCornerShape(22.dp),
             color = pillBg,
             border = pillBorder,
-            modifier = Modifier.heightIn(min = 48.dp)
+            modifier = Modifier.heightIn(min = if (isCompactBar) 38.dp else 46.dp)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.padding(
+                    horizontal = 12.dp,
+                    vertical = if (isCompactBar) 8.dp else 10.dp
+                ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = pillIcon,
                     contentDescription = "快速切换模式与速度",
                     tint = pillFg,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Spacer(Modifier.width(5.dp))
                 Text(

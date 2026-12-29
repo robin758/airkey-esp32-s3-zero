@@ -531,6 +531,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         canUndoBatchTag = scopedUndoTag,
                                         admissionAttachedImages = activePatient?.let { vm.admissionAttachedImages[it.id].orEmpty() }.orEmpty(),
                                         dailyAttachedImagesByGroup = vm.dailyCourseAttachedImages,
+                                        dailyVoiceDraftsByGroup = vm.dailyCourseDrafts,
                                         bottomPadding = dockBottomPadding,
                                         onSelectStage = {
                                             vm.selectedWorkspaceStage = it
@@ -538,6 +539,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         },
                                         onUpdateAdmissionCapture = { pid, raw ->
                                             PatientNotesStore.updateAdmissionRawCapture(this@LiteKeyboardActivity, pid, raw)
+                                        },
+                                        onUpdateDailyVoiceDraft = { gid, raw ->
+                                            vm.updateDailyCourseDraft(gid, raw)
                                         },
                                         onPasteAdmissionCapture = {
                                             val latestPatient = activePatient?.let { cur ->
@@ -1153,6 +1157,17 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         vm.expandedBlockTarget = expPatient.id to target.id
                                     }
                                 },
+                                autoAdvanceAfterSend = vm.autoAdvanceAfterBlockSend,
+                                onToggleAutoAdvance = if (siblingBlocks.size > 1) {
+                                    {
+                                        val next = !vm.autoAdvanceAfterBlockSend
+                                        vm.autoAdvanceAfterBlockSend = next
+                                        showToast(
+                                            if (next) "已开启连发：发完本块自动切到下一已填块" else "已关闭自动连发",
+                                            false
+                                        )
+                                    }
+                                } else null,
                                 onOpenInboxOrVision = {
                                     vm.clinicalIntakeStagedImages = vm.blockAttachedImages["${expPatient.id}:${expBlock.id}"].orEmpty()
                                     vm.clinicalInboxPickerTarget = ClinicalIntakeTarget(
@@ -2122,10 +2137,40 @@ class LiteKeyboardActivity : ComponentActivity() {
                 { success ->
                     if (success) {
                         PatientNotesStore.markBlocksSent(this, sentTrackPatientId, sentTrackBlockIds)
+                        if (sentTrackBlockIds.size == 1 && vm.autoAdvanceAfterBlockSend) {
+                            runOnUiThread {
+                                maybeAutoAdvanceExpandedBlock(sentTrackPatientId, sentTrackBlockIds.first())
+                            }
+                        }
                     }
                 }
             } else null
         )
+    }
+
+    private fun maybeAutoAdvanceExpandedBlock(patientId: String, sentBlockId: String) {
+        if (vm.expandedBlockTarget != (patientId to sentBlockId)) return
+        val patient = PatientNotesStore.state.value.patients.firstOrNull { it.id == patientId } ?: return
+        val curBlock = patient.blocks.firstOrNull { it.id == sentBlockId } ?: return
+        val siblings = if (curBlock.stage.isDatedMultiRecord && curBlock.courseGroupId.isNotBlank()) {
+            patient.blocks.filter {
+                it.stage == curBlock.stage && it.courseGroupId == curBlock.courseGroupId
+            }
+        } else {
+            patient.blocks.filter { it.stage == curBlock.stage }
+        }
+        val curIdx = siblings.indexOfFirst { it.id == sentBlockId }
+        if (curIdx < 0) return
+        val nextFilled = siblings.drop(curIdx + 1).firstOrNull { it.content.isNotBlank() }
+        if (nextFilled != null) {
+            PatientNotesStore.flushAsync(this)
+            vm.dismissAiPolishError()
+            vm.preAiBackup = null
+            vm.expandedBlockTarget = patientId to nextFilled.id
+            showToast("已发送，切至「${nextFilled.title}」", false)
+        } else {
+            showToast("本栏目已填分块已全部发送完毕", false)
+        }
     }
 
     private fun quickCreateTodayDailyCourse(
