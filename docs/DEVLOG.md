@@ -5,6 +5,27 @@
 
 ---
 
+## 2026-12-29｜方案 A1 电脑截图极速回传：3 车道并行纯 HID、异步重叠队列与单遍轻高清压图（Commit `39299e7` / `v4.22.0`）
+
+- **背景与实查瓶颈**：
+  - 逐段核查源码与硬件协议物理天花板后确认：原 `v4.18.0`–`v4.21.0` 架构下，蓝牙段已拉满 BLE 5.0 2M PHY + 251B DLE + MTU 517 + 零延时流式 Notify（实测上限 ~100–140 KB/s），但电脑→ESP32 的 USB 段受 Full-Speed 单 HID Interrupt OUT 端点物理死顶（64B/1ms = **58 KB/s 有效载荷**）且 Windows 为同步单帧 `WriteFile` 易漏帧，导致 120 KB 截图仅 USB 段就需 >2 秒，蓝牙大半时间在空等；同时 PC 端每次发图还有 `200ms` 防抖、重枚举 USB + `PingRaw` 握手及 `EncImg` 2–3 遍重复编码约 0.4 秒固定空耗。
+  - 核查 `esp_tinyusb` 源码确认其隐藏限制（`CFG_TUD_HID_EP_BUFSIZE` 默认锁死 64B，不适合硬上控制通道大包 Feature Report），但 ESP32-S3 DWC2 原生支持 5 个活跃 IN 端点且 `esp_tinyusb` 原生支持 `CONFIG_TINYUSB_HID_COUNT=4`——因此落地**更稳、100% 纯 HID 免驱的 3 车道并行方案 A1**。
+- **核心实现变更（三端同步升级至 `v4.22.0` / `versionCode 40083`，需重刷双向固件与换用新版 PC 脚本）**：
+  1. **ESP32-S3-Zero 3 车道并行纯 HID 与乱序流式重组（`sdkconfig.bidirectional_hid.defaults`、`bridge_internal.h`、`usb_keyboard.c`、`protocol_core.{h,c}`、`raw_hid_clip.c`、`test_protocol_core.c`）**：
+     - 启用 `CONFIG_TINYUSB_HID_COUNT=4`：保留接口 0（键盘 `0x81`）与接口 1（主控/双向 Raw HID 车道 0 `0xFF00` `0x02/0x82`，100% 向下兼容老脚本），新增接口 2/3（并行高速数据车道 `0xFF01`/`0xFF02`，`0x03/0x04` 64B Interrupt OUT 1ms + `0x83/0x84` 8B 规范占位 Interrupt IN 32ms，极省总线带宽与 DWC2 TX FIFO），3 车道合计理论 **174 KB/s** 彻底喂饱 BLE 5.0 2M PHY；同步将 `bcdDevice` 由 `0x0100` 升至 `0x0200` 触发 Windows PnP 干净刷新 4 接口枚举；
+     - `protocol_core` 新增 288 字节无堆分配乱序位图重组器 `airkey_clip_rx_map_init/place/complete`（覆盖 128 KiB / 2,260 帧，支持 3 车道乱序写入、重复包幂等与连续前沿 `contig_bytes` 实时推进喂给 BLE 流水线），`clip_status_flags` 置 `bit6 (0x40)` 宣告多车道支持；补齐 `test_protocol_core.c` 128 KiB 3 车道乱序/补洞/重复/错长 C99 ASan/UBSan 回归单测。
+  2. **Windows / macOS 异步多车道流水线 + 去前置空耗 + 单遍轻高清压图（`Airkey_Clipboard_Win.bat`、`Airkey_Clipboard_Mac.command`、`test_pc_scripts.ps1`）**：
+     - Windows（414 行）新增 `OpenLanes()` 发现 1–3 条车道、`WrPipe`（每车道 4 槽预钉选异步重叠 `WriteFile` 队列，结束/异常均 `CancelIoEx` + 阻塞回收杜绝释放期写坏内存）、常驻 TX 句柄/能力缓存（首传后免重复 USB 枚举与 `Ping` 握手，拔插/断错自动重置重试）+ `HidD_FlushQueue` 瞬清旧 `0xCC` 队列、`Win+Shift+S` 防抖缩至 **90ms**；`EncImg()` 改用 `HighQualityBilinear` 单遍首档策略（≤1440px 原尺寸 `q72`，>1440px 首档 `1600/q70`，95% 截图仅编 1 次），并在托盘 `Ping` 显示 `L:3`、成功气泡附 `[3L]`；
+     - macOS（533 行）同步支持 3 车道并发发帧、单遍 `/usr/bin/sips` 首档压图与 `L:3`/`[3L]` 状态回报；老 `v4.18.0` 固件无缝降级单车道异步模式。
+  3. **Android 收件箱高吞吐收包进度节流与 Deploy-V3 离线资产同步（`PcClipboardStore.kt`、`devlog_digests.json`、`Deploy_Airkey_*`）**：
+     - `PcClipboardStore.onBlePacket` 将进度 `StateFlow` 节流为每 8 包及首/尾包刷新，减少 140 KB/s 满速传图期间的 UI 频繁重组；`bump_version.py minor` 同步递增三端版本至 `v4.22.0`（`versionCode 40083`）并重打 4 份 Deploy-V3 资产（`Deploy_Airkey_Win.bat` 仅微增 11 行至 115 行）。
+- **云端 CI 验证与产物核验（三路一次全绿，待重刷双板固件实机测速）**：
+  - `Build ESP32-S3-Zero Firmware`（Run `52428793322`）：**一次全绿**（`host-unit-tests` **5s** + `keyboard_only` **1m3s** + `bidirectional_hid` **1m19s**），产出 `Airkey-FW-v4.22.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `d5ef921a01f40cbd825e94937db63854ad1507b8c2e7086f065315e1b353bb3e`，**需重刷开发板以激活 3 车道**）与 `Airkey-FW-v4.22.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `a9184b3e20240fce16b288c1322e4599e2ac4e8a909f451c5f18c92488c6ac60`）；
+  - `Verify PC Scripts`（Run `52428793318`）：**一次全绿**（Ubuntu **11s** + Windows PowerShell 5.1 **19s**，含小图 1280×720 原尺寸单遍压图与 C# 5.0 完整编译测试；本机 macOS `--macos-native` 实跑全过）；
+  - `Build Airkey Android APK`（Run `52428793317`）：**一次全绿**（`build-lite-apk` **2m24s** + 并行 `lint-lite` **2m28s** `0 errors`，**14 组 116 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.22.0.apk`（`versionCode 40083`，7,443,033 B，单 `classes.dex`，SHA-256 `e89a517cf64b9a45e9b275ca10489e7a3a8b6d5a3ac2e20d5bab22ba6225cf45`，APK v2 固定证书一致 `0A:E9:A0:B0:...`）；三端产物均已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-28｜首程/首次查房/日常诊疗计划规则 v8、取消 9 张图片上限与单块直挂照片发手机 AI（Commits `ecf7370` + `3bd1410` / `v4.21.0`）
 
 - **背景与临床需求**：

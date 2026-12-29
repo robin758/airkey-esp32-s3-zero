@@ -1,8 +1,8 @@
 # 架构设计与开发计划（双 Profile 固件 + 双向瞬发 + 跨平台翻译钩子）
 
-> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.21.0` 满速/瘦身/全栈审阅加固/固定签名正式版/USB↔BLE 流水线传图提速、收件箱批量删除、临床工作流全周期微重构、多源连拍带图一步拆填、全局滑动去顿挫、首程/首次查房/日常诊疗计划规则 v8 以及全面解除图片张数限制与任意单块直挂照片一步发手机 AI 均已合入 `main` 并通过云端 CI，两块开发板（`Airkey-B156` / `Airkey-C07E`）均已完成 `v4.18.0` 流式双向固件实机烧录与回读校验（与 `v4.21.0` 功能一致免重刷）**  
-> 更新日期：2026-12-28  
-> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.21.0 / versionCode 40082**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
+> 文档状态：**阶段 1–3 与 `v4.13.0`–`v4.22.0` 满速/瘦身/全栈审阅加固/固定签名正式版/USB↔BLE 流水线传图提速、收件箱批量删除、临床工作流全周期微重构、多源连拍带图一步拆填、全局滑动去顿挫、首程/首次查房/日常诊疗计划规则 v8、全面解除图片张数限制与任意单块直挂照片一步发手机 AI，以及 `v4.22.0` 方案 A1 3 车道并行纯 HID（174 KB/s）+ 异步重叠队列与单遍轻高清压图均已合入 `main` 并通过云端 CI（需重刷 `v4.22.0` 双向固件并换用新版 PC 脚本激活 3 车道提速）**  
+> 更新日期：2026-12-29  
+> 适用项目：`airkey-esp32-s3-zero`（Waveshare ESP32-S3-Zero + Android **Airkey v4.22.0 / versionCode 40083**；协议 `Clip-V2 / Hook-V3 / Deploy-V3` + `AKIMG` 高清图片分卷）
 
 ---
 
@@ -23,12 +23,12 @@
 flowchart LR
     PC_CLIP["PC 双向剪贴板助手（默认首选）\n(Airkey_Clipboard_Win / Mac · Clip-V2)"]
     PC_HOOK["PC 纯键盘翻译钩子（兜底备用）\n(Airkey_Hook_Win / Mac · Hook-V3)"]
-    USB_RAW["USB 接口 1: Vendor Raw HID\n(64B 报文, 0xCA 回传 / 0xCC 瞬发粘贴)"]
+    USB_RAW["USB 接口 1–3: 3 车道并行 Vendor Raw HID\n(0xFF00 主控 + 0xFF01/0xFF02 并发, 理论 174 KB/s)"]
     USB_KB["USB 接口 0: 标准 HID 键盘\n(GBK 10档滚键 / UMOD:4 Hook-V3 双键和弦)"]
     ESP["Waveshare ESP32-S3-Zero\n(TinyUSB 1000Hz + 128KB PSRAM + NimBLE)"]
     BLE_DOWN["BLE 0x1237 Indicate/Notify\n(MTU 517 分片 + CRC16 剪贴板回传)"]
     BLE_UP["BLE 0x1235 Write / 0x1236 Status\n(TEXTN / HOOKB / PASTE_B64 / STOP)"]
-    PHONE["Android 手机 · Airkey v4.21.0\n(固定签名 · 不限张数单块挂图 + 滑动零顿挫 + 临床 AI v8)"]
+    PHONE["Android 手机 · Airkey v4.22.0\n(固定签名 · 3 车道极速收图 + 单块挂图 + 临床 AI v8)"]
 
     PC_CLIP <-->|"0xCA 回传 / 0xCC 瞬发"| USB_RAW <--> ESP
     ESP -->|"0x1237 分片推送"| BLE_DOWN --> PHONE
@@ -38,7 +38,7 @@ flowchart LR
 
 ### USB 设备枚举说明
 - `keyboard_only`：仅枚举 1 个 `HID Keyboard Device`（无复合设备）。
-- `bidirectional_hid`：枚举为 `USB Composite Device`（独立 PID `0x4012` 防 Windows 描述符缓存冲突），下挂接口 0（标准键盘）与接口 1（`HID-compliant vendor-defined device`），无 `USBSTOR` 磁盘、无 `WPD/MTP`、无 `COM` 串口。
+- `bidirectional_hid`：枚举为 `USB Composite Device`（独立 PID `0x4012`、`bcdDevice=0x0200` 触发 PnP 干净刷新），下挂接口 0（标准键盘）与接口 1–3（3 车道 `HID-compliant vendor-defined device`：`0xFF00` 主控/双向 + `0xFF01`/`0xFF02` 64B OUT 1ms + 8B 占位 IN 32ms，100% 向下兼容老脚本），无 `USBSTOR` 磁盘、无 `WPD/MTP`、无 `COM` 串口。
 
 ---
 
@@ -77,21 +77,21 @@ flowchart LR
 
 ## 4. 分阶段开发里程碑
 
-- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与 USB↔BLE 流水线极速回传升级**：[x] 已完成（`v4.21.0` Run `52294465184`，功能与已刷入双板的 `v4.18.0` 100% 一致免重刷）
-  - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
-  - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + **`0xCA START` `'C','R'` 预置 CRC 真流水线边收边发 + 零延时 Notify** + **BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池** + `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别、NVS 避让打字写盘、2 分钟夜间息灯、`airkey_secure_zero()` 敏感擦除与 KVM 瞬断重置。
-- **阶段 2 · Windows / macOS 精简单源工具、自动截屏流式传图、Deploy-V3 离线资产与 CI 校验**：[x] 已完成（`v4.21.0` / `main` Run `52294465141`）
-  - 统一收口为 4 份单源极简脚本（75.4 KB / 1,218 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
-    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（331 行 / 29.5 KB，完整保留 V2 384 KiB 文本 + **`Win+Shift+S` `AddClipboardFormatListener` 200ms 零轮询自动发图含四道防误发护栏与托盘 `Auto Img ON/OFF` 开关** + **复用 Overlapped 写器 `H.Wr` + 流式 `'C','R'` START + 单卷优先 ≤118 KB 智能高清 `AKIMG` 分卷** + Win32 原生 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` 四层截图读取 + 新版自动接管旧托盘实例 + 托盘实时 `Status:` 诊断 + 防误贴 + `H.StopReq`）与 `Airkey_Clipboard_Mac.command`（流式 `'C','R'` START + 单卷优先 `NSPasteboard`/`sips` `AKIMG` 图片 + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + 秒级拔线感知）；
+- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与方案 A1 3 车道并行纯 HID 极速回传升级**：[x] 已完成（`v4.22.0` Run `52428793322`，**建议重刷双向固件激活 3 车道 174 KB/s USB 满速**）
+  - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`，覆盖 128 KiB 3 车道乱序重组、重复帧幂等与错长拦截），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
+  - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、**`CONFIG_TINYUSB_HID_COUNT=4` 3 车道并行纯 HID（`0xFF00`/`0xFF01`/`0xFF02`，理论 174 KB/s，288B 无堆乱序位图 + `bit6=0x40` 多车道宣告 + `bcdDevice=0x0200`）** + Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + `0xCA START` `'C','R'` 预置 CRC 真流水线边收边发 + 零延时 Notify + BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别、NVS 避让打字写盘、2 分钟夜间息灯、`airkey_secure_zero()` 敏感擦除与 KVM 瞬断重置。
+- **阶段 2 · Windows / macOS 精简单源工具、3 车道异步重叠队列、单遍轻高清压图、Deploy-V3 离线资产与 CI 校验**：[x] 已完成（`v4.22.0` / `main` Run `52428793318`）
+  - 统一收口为 4 份单源极简脚本（80.7 KB / 1,342 行，统一 `--version`，独立回归套件迁至 `scripts/test_pc_scripts.{py,ps1}`）：
+    - 双向剪贴板助手：`Airkey_Clipboard_Win.bat`（414 行 / 35.6 KB，完整保留 V2 384 KiB 文本 + **`Win+Shift+S` `AddClipboardFormatListener` 90ms 零轮询自动发图含四道防误发护栏与托盘 `Auto Img ON/OFF` 开关** + **3 车道 × 4 槽异步重叠 `WriteFile` 流水线 `WrPipe` + 常驻 TX 句柄/能力缓存免重枚举与 Ping + `HidD_FlushQueue` 瞬清旧队 + 单遍 `HighQualityBilinear` 轻高清压图** + Win32 原生 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` 四层截图读取 + 新版自动接管旧托盘实例 + 托盘实时 `Status:`/`L:3` 诊断 + 防误贴 + `H.StopReq`）与 `Airkey_Clipboard_Mac.command`（533 行，3 车道并发发帧 + 单遍 `sips` 轻高清压图 + 零权限 `NSWorkspace` 防误贴 + Carbon 全局热键 + 秒级拔线感知）；
     - 纯键盘翻译钩子 V3（兜底备用）：`Airkey_Hook_Win.bat`（零分配 `Marshal.ReadInt32/ReadIntPtr` 回调防 300ms 摘钩 + 独立 STA 平滑逐字/粘贴加速二选一）与 `Airkey_Hook_Mac.command`（先读键码防帧内透传 `Cmd` + `CGEventTap` 休眠自恢复）；
-  - `scripts/gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 291 行）；`verify-tools.yml` 默认自动并行执行 Ubuntu 跨平台（~5 秒）+ Windows PowerShell 5.1（~19 秒）校验，macOS 原生测试改为本机 Mac 执行并在云端按需手动勾选 `workflow_dispatch`。
-- **阶段 3 · Android Airkey 客户端、临床全周期工作流与 AI 规范 v8 升级**：[x] 已完成（`v4.21.0` / `versionCode 40082` / 固定 Release Keystore Run `52295036811`）
-  - 内联 71 枚 Material Rounded 图标、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 零错误门禁 + 密钥隔离 **14 组 116 项** JVM 单测 + R8 `mapping.txt` 归档，固定 Release Keystore 正式签名支持无卸载无缝覆盖升级；`LiteWorkspaceViewModel` 已按职责解耦拆出 `ClinicalContextAssembler` 与 `ClinicalAiCoordinator`，全局关闭 StretchOverscroll 并为全应用底部抽屉接入边缘惯性拦截根治滑动顿挫；
+  - `scripts/gen_android_bootstrap_assets.py` 生成 4 份 **Deploy-V3 零 Shift Base44（200 列定宽无折行，免疫 CapsLock 与 `PYTHONOPTIMIZE`）+ Mac `lzma` L9 / Win `Deflate` L9**（共 305 行）；`verify-tools.yml` 默认自动并行执行 Ubuntu 跨平台（~11 秒）+ Windows PowerShell 5.1（~19 秒）校验，macOS 原生测试改为本机 Mac 执行并在云端按需手动勾选 `workflow_dispatch`。
+- **阶段 3 · Android Airkey 客户端、高吞吐收包节流、临床全周期工作流与 AI 规范 v8 升级**：[x] 已完成（`v4.22.0` / `versionCode 40083` / 固定 Release Keystore Run `52428793317`）
+  - 内联 71 枚 Material Rounded 图标、5 份静态配置外置为 `airkey/*.json`、单热 Gradle 进程 + 并行 `lint-lite` 零错误门禁 + 密钥隔离 **14 组 116 项** JVM 单测 + R8 `mapping.txt` 归档，固定 Release Keystore 正式签名支持无卸载无缝覆盖升级；`PcClipboardStore` 接收进度改为每 8 包刷新节流适配 140 KB/s 满速传图；`LiteWorkspaceViewModel` 已按职责解耦拆出 `ClinicalContextAssembler` 与 `ClinicalAiCoordinator`，全局关闭 StretchOverscroll 并为全应用底部抽屉接入边缘惯性拦截根治滑动顿挫；
   - 收件箱全面优化并解除图片张数上限：每条图片/文字卡片右上角常驻删除按钮、底行独立动作条不折行、图文通选批量删除（`PcClipboardStore.deleteItems()`）、历史留存扩至 **100 条 / 64 MiB 图片预算**；4 Tab 临床工作台输入页移除底部剪贴板大卡（3 Tab 极简模式保留）；入院大框、日常病程 3 块、任意单块编辑页与识图抽屉均支持**不限张数连续连拍 + 相册多选 + 电脑收件箱截图混选，一步直发手机 AI 生成或拆填**；
   - 临床 AI 提示词 v8（API 直连与手机 AI 接力共用 + 无损自动迁移，模板库升至 `schemaVersion 6`，全端入口带可点规则直达标签）：入院既往/个人/婚育/家族/体格检查走 HIS 增量阳性模式（现病史一般情况保留）、初步诊断纯编号清单、首程「病例特点」保留阴性+阳性完整简短查体、首程「鉴别诊断」按目标疾病分大项各列 5–7 个且单条精简 45–80 字、**首程「诊疗计划」默认留空并按初步诊断/框内直输主诊断＋入院病史＋最新诊疗指南生成「保→查→治→盯」个体化计划**、**首次查房强制锁定主诊断按「验→改→拍→防」指南纠偏**、**日常 3 块病程升级普通病房「按活跃问题写 POMR：变→因→效→调」因果闭环并支持病情分级到期提醒（普通 3 天/病重 2 天/病危 1 天/自定义 1–7 天）**、出院自动对照血检验并全量汇总非血检查、独立四维评估与规范签字沟通模板，深度融入语音纠错及心内科+国家病历红线（脱敏无机构名）；
   - 同步保留完整离线部署 7 档稳健落盘（固定底栏 + 页内确认卡与诊断条）、自动保底 GBK、兜底钩子发前防乱码弹框、HIS `已发 ✓` 内容指纹追踪、底部悬浮药丸像素宠物与双工作台能力。
-- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路与双板 `v4.18.0` 烧录校验均已通过，`v4.21.0` APK 与端到端流式提速待真机验收
-  - 已完成两块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）最新 **`v4.18.0` 流式双向固件烧录与 `verify_flash` 全量回读校验通过**（与 `v4.21.0` 固件功能一致免重刷）、此前 `Airkey-B156` `v4.17.1` Windows 传图 ~2s 实测、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；手机免卸载覆盖安装 `v4.21.0` APK 后，重点复核首程留空计划+指南生成、首次查房/日常 POMR 因果分析、不限张数连续连拍与单块编辑页直挂照片发手机 AI、滑动顺滑度、收件箱批量删除及 `v4.18.0` 拔插流式传图提速（详见 [STATUS.md](STATUS.md) 第 4 节）。
+- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路均已通过，`v4.22.0` 3 车道固件实机烧录测速与 `v4.22.0` APK 待真机验收
+  - 此前已完成两块 ESP32-S3-Zero（`Airkey-B156` / `Airkey-C07E`）`v4.18.0` 双向固件烧录校验、`Airkey-B156` `v4.17.1` Windows 传图 ~2s 实测、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；将最新 **`v4.22.0` 3 车道双向固件**重刷入两块开发板、换用新版 `Airkey_Clipboard_Win.bat` 并手机覆盖安装 `v4.22.0` APK 后，重点实测 `L:3` 枚举与 3 车道截图提速耗时、首程留空计划/POMR/单块挂图发手机 AI 与收件箱批量删除（详见 [STATUS.md](STATUS.md) 第 4 节）。
 
 ---
 
