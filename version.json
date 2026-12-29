@@ -1,6 +1,6 @@
 {
-  "version": "4.26.0",
-  "androidVersionCode": 40087,
+  "version": "4.27.0",
+  "androidVersionCode": 40088,
   "protocols": {
     "clip": 2,
     "hook": 3,

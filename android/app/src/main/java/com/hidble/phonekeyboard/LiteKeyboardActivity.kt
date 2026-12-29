@@ -485,7 +485,16 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onEmergencyStop = { vm.outputController.stopOutput("已急停，所有按键已松开") },
                                         onOpenInbox = { switchToTab(LiteTabs.INBOX) },
                                         onCopyLatestClip = { latestClip?.let { copyItemToClipboard(it) } },
-                                        onFillLatestClip = { latestClip?.let { fillTextToInput(it.text) } },
+                                        onFillLatestClip = {
+                                            latestClip?.let { clip ->
+                                                if (clip.isImage) {
+                                                    vm.pendingVisionIntakeTarget = null
+                                                    vm.pendingVisionAiRelayImages = listOf(clip)
+                                                } else {
+                                                    fillTextToInput(clip.text)
+                                                }
+                                            }
+                                        },
                                         onOpenPcGuide = {
                                             vm.offlineDeployInitialOptionId = null
                                             vm.showOfflineDeploySheet = true
@@ -852,6 +861,16 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     onExportImagesToZip = { imgs, onProgress, onDone ->
                                         safCoordinator.launchExportImagesZip(imgs, onProgress, onDone)
                                     },
+                                    onExportSingleBatchZip = { sec, includeTexts, onProgress, onDone ->
+                                        safCoordinator.launchExportSingleBatchZip(sec, includeTexts, onProgress, onDone)
+                                    },
+                                    onExportBatchesMasterZip = { secs, includeTexts, onProgress, onDone ->
+                                        safCoordinator.launchExportBatchesMasterZip(secs, includeTexts, onProgress, onDone)
+                                    },
+                                    onExportBatchesToDirectory = { secs, includeTexts, onProgress, onDone ->
+                                        safCoordinator.launchExportBatchesToDirectory(secs, includeTexts, onProgress, onDone)
+                                    },
+                                    onShowMessage = { msg -> showToast(msg, false) },
                                     onShareImages = { imgs ->
                                         shareInboxImagesBatch(imgs)
                                     },

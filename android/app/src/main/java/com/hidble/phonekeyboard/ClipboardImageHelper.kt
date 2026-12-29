@@ -180,6 +180,202 @@ object ClipboardImageHelper {
         return "Airkey_${stamp}_${imageCount}张.zip"
     }
 
+    /** 建议的单分组独立 ZIP 文件名（如 1229-病例01_6张.zip） */
+    fun suggestedSingleBatchZipFileName(baseName: String, imageCount: Int, textCount: Int): String {
+        val safe = InboxGrouping.sanitizeFileNameSegment(baseName, fallback = "分组")
+        val countTag = when {
+            imageCount > 0 && textCount > 0 -> "${imageCount}图${textCount}文"
+            imageCount > 0 -> "${imageCount}张"
+            else -> "${textCount}条文字"
+        }
+        return "${safe}_${countTag}.zip"
+    }
+
+    /** 建议的多分组总 ZIP 文件名（如 Airkey_分包导出_20261229_6组.zip） */
+    fun suggestedMasterBatchesZipFileName(batchCount: Int, nowMs: Long = System.currentTimeMillis()): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(nowMs))
+        return "Airkey_分包导出_${stamp}_${batchCount}组.zip"
+    }
+
+    /** 将单个分组内的图片（按时间正序）与可选文字汇总写入一个 ZIP 流 */
+    fun writeSingleBatchToZipStream(
+        context: Context,
+        section: InboxBatchSection,
+        includeTexts: Boolean,
+        outStream: java.io.OutputStream,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchExportResult {
+        val images = section.images.sortedWith(compareBy<ReceivedClipboardItem>({ it.timestampMs }, { it.id }))
+        val texts = if (includeTexts) {
+            section.texts
+                .filter { it.text.isNotBlank() }
+                .sortedWith(compareBy<ReceivedClipboardItem>({ it.timestampMs }, { it.id }))
+        } else {
+            emptyList()
+        }
+        val totalOps = images.size + if (texts.isNotEmpty()) 1 else 0
+        if (totalOps == 0) return BatchExportResult(0, 0, "该分组没有可导出的内容")
+        val fmt = SimpleDateFormat("HHmmss", Locale.US)
+        val usedNames = HashSet<String>(images.size + 1)
+        var okCount = 0
+        var failCount = 0
+        var lastErr: String? = null
+        var doneOps = 0
+        val buf = ByteArray(16 * 1024)
+        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(outStream)).use { zos ->
+            zos.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+            images.forEachIndexed { idx, item ->
+                val src = getImageFile(context, item)
+                if (src == null || !src.exists() || !src.isFile) {
+                    failCount++
+                    lastErr = "部分图片文件缺失"
+                } else {
+                    runCatching {
+                        val stamp = fmt.format(Date(item.timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()))
+                        var entryName = String.format(Locale.US, "%03d_%s.jpg", idx + 1, stamp)
+                        var suffix = 2
+                        while (!usedNames.add(entryName)) {
+                            entryName = String.format(Locale.US, "%03d_%s_%d.jpg", idx + 1, stamp, suffix++)
+                        }
+                        zos.putNextEntry(java.util.zip.ZipEntry(entryName))
+                        src.inputStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                zos.write(buf, 0, read)
+                            }
+                        }
+                        zos.closeEntry()
+                        okCount++
+                    }.onFailure { err ->
+                        failCount++
+                        lastErr = err.message ?: "打包写入失败"
+                    }
+                }
+                doneOps++
+                onProgress(doneOps, totalOps)
+            }
+            if (texts.isNotEmpty()) {
+                runCatching {
+                    val notesBytes = buildBatchNotesText(section.label, texts).toByteArray(Charsets.UTF_8)
+                    zos.putNextEntry(java.util.zip.ZipEntry("notes.txt"))
+                    zos.write(notesBytes)
+                    zos.closeEntry()
+                    okCount++
+                }.onFailure { err ->
+                    failCount++
+                    lastErr = err.message ?: "写入文字记录失败"
+                }
+                doneOps++
+                onProgress(doneOps, totalOps)
+            }
+            zos.finish()
+        }
+        return BatchExportResult(okCount, failCount, lastErr)
+    }
+
+    /** 将多个分组一次性写入单个总 ZIP（按组建立独立子文件夹，内部图片按时间正序 + 可选 notes.txt） */
+    fun writeBatchesToMasterZipStream(
+        context: Context,
+        sections: List<InboxBatchSection>,
+        includeTexts: Boolean,
+        outStream: java.io.OutputStream,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchExportResult {
+        val ordered = sections.sortedWith(
+            compareBy<InboxBatchSection>({ it.isUngrouped }, { it.latestTimestampMs })
+        )
+        val nonEmpty = ordered.filter { sec ->
+            sec.images.isNotEmpty() || (includeTexts && sec.texts.any { it.text.isNotBlank() })
+        }
+        if (nonEmpty.isEmpty()) return BatchExportResult(0, 0, "所选分组没有可导出的内容")
+        val folderNames = InboxGrouping.buildUniqueExportBaseNames(nonEmpty, includeIndexPrefix = true)
+        val totalOps = nonEmpty.sumOf { sec ->
+            sec.images.size + if (includeTexts && sec.texts.any { it.text.isNotBlank() }) 1 else 0
+        }
+        val fmt = SimpleDateFormat("HHmmss", Locale.US)
+        var okCount = 0
+        var failCount = 0
+        var lastErr: String? = null
+        var doneOps = 0
+        val buf = ByteArray(16 * 1024)
+        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(outStream)).use { zos ->
+            zos.setLevel(java.util.zip.Deflater.NO_COMPRESSION)
+            nonEmpty.forEachIndexed { secIdx, sec ->
+                val folder = folderNames[secIdx]
+                val usedNames = HashSet<String>(sec.images.size + 1)
+                val images = sec.images.sortedWith(compareBy<ReceivedClipboardItem>({ it.timestampMs }, { it.id }))
+                images.forEachIndexed { idx, item ->
+                    val src = getImageFile(context, item)
+                    if (src == null || !src.exists() || !src.isFile) {
+                        failCount++
+                        lastErr = "部分图片文件缺失"
+                    } else {
+                        runCatching {
+                            val stamp = fmt.format(Date(item.timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()))
+                            var fileName = String.format(Locale.US, "%03d_%s.jpg", idx + 1, stamp)
+                            var suffix = 2
+                            while (!usedNames.add(fileName)) {
+                                fileName = String.format(Locale.US, "%03d_%s_%d.jpg", idx + 1, stamp, suffix++)
+                            }
+                            zos.putNextEntry(java.util.zip.ZipEntry("$folder/$fileName"))
+                            src.inputStream().use { input ->
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    zos.write(buf, 0, read)
+                                }
+                            }
+                            zos.closeEntry()
+                            okCount++
+                        }.onFailure { err ->
+                            failCount++
+                            lastErr = err.message ?: "打包写入失败"
+                        }
+                    }
+                    doneOps++
+                    onProgress(doneOps, totalOps)
+                }
+                val texts = if (includeTexts) {
+                    sec.texts
+                        .filter { it.text.isNotBlank() }
+                        .sortedWith(compareBy<ReceivedClipboardItem>({ it.timestampMs }, { it.id }))
+                } else {
+                    emptyList()
+                }
+                if (texts.isNotEmpty()) {
+                    runCatching {
+                        val notesBytes = buildBatchNotesText(sec.label, texts).toByteArray(Charsets.UTF_8)
+                        zos.putNextEntry(java.util.zip.ZipEntry("$folder/notes.txt"))
+                        zos.write(notesBytes)
+                        zos.closeEntry()
+                        okCount++
+                    }.onFailure { err ->
+                        failCount++
+                        lastErr = err.message ?: "写入文字记录失败"
+                    }
+                    doneOps++
+                    onProgress(doneOps, totalOps)
+                }
+            }
+            zos.finish()
+        }
+        return BatchExportResult(okCount, failCount, lastErr)
+    }
+
+    private fun buildBatchNotesText(batchLabel: String, texts: List<ReceivedClipboardItem>): String {
+        val timeFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        return buildString {
+            append("# ").append(batchLabel).append('\n')
+            texts.forEachIndexed { idx, item ->
+                if (idx > 0) append("\n---\n")
+                val ts = if (item.timestampMs > 0L) timeFmt.format(Date(item.timestampMs)) else ""
+                if (ts.isNotEmpty()) append('[').append(ts).append("]\n")
+                append(item.text.trimEnd()).append('\n')
+            }
+        }
+    }
+
     /** 原生流式将多张图片原图打包写入 ZIP OutputStream（零外部依赖、零全量内存拷贝） */
     fun writeImagesToZipStream(
         context: Context,

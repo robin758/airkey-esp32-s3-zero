@@ -38,10 +38,25 @@ data class ReceivedClipboardItem(
     val byteCount: Int,
     val imageFileName: String? = null,
     val imageWidth: Int = 0,
-    val imageHeight: Int = 0
+    val imageHeight: Int = 0,
+    val batchId: String? = null,
+    val batchLabel: String? = null
 ) {
     val isImage: Boolean get() = !imageFileName.isNullOrBlank()
+    val hasBatch: Boolean get() = !batchId.isNullOrBlank()
 }
+
+/** 当前正在进行的手机端「分包采集」会话状态（跨 Tab / 熄屏持久生效，空袋不落盘不耗号） */
+data class ActiveInboxBatch(
+    val batchId: String,
+    val label: String,
+    val dateKey: String,
+    val reservedSeq: Int,
+    val itemCount: Int = 0,
+    val imageCount: Int = 0,
+    val textCount: Int = 0,
+    val isResumedExisting: Boolean = false
+)
 
 data class ClipboardReceiveProgress(
     val receivedBytes: Int,
@@ -91,6 +106,8 @@ object PcClipboardStore {
     private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
     private const val KEY_VISION_AI_CUSTOM_PROMPT = "vision_ai_custom_prompt_v1"
     private const val KEY_INBOX_GRID_COLUMNS = "inbox_grid_columns_v1"
+    private const val KEY_INBOX_BATCH_LAST_DATE = "inbox_batch_last_date_v1"
+    private const val KEY_INBOX_BATCH_LAST_SEQ = "inbox_batch_last_seq_v1"
     private const val MAX_TEXT_HISTORY_ITEMS = ClipboardCodecV2.MAX_HISTORY_TEXT_ITEMS
     private const val MAX_TEXT_HISTORY_BYTES = ClipboardCodecV2.MAX_HISTORY_TEXT_BYTES
     private const val MAX_CLIP_BYTES = ClipboardCodecV2.V2_MAX_WIRE_BYTES
@@ -149,6 +166,9 @@ object PcClipboardStore {
 
     private val _receiveProgress = MutableStateFlow<ClipboardReceiveProgress?>(null)
     val receiveProgress: StateFlow<ClipboardReceiveProgress?> = _receiveProgress.asStateFlow()
+
+    private val _activeBatch = MutableStateFlow<ActiveInboxBatch?>(null)
+    val activeBatch: StateFlow<ActiveInboxBatch?> = _activeBatch.asStateFlow()
 
     // 当前正在重组的 BLE 0x1237 消息状态
     private var activeMsgId: Int = -1
@@ -254,6 +274,9 @@ object PcClipboardStore {
         }
 
         val addedImgName = createdItem?.imageFileName
+        batchSeqToCommit?.let { (dateKey, seq) ->
+            commitDailyBatchSeq(appContext, dateKey, seq)
+        }
         snapshotToPersist?.let {
             persistHistoryAsync(
                 context = appContext,
@@ -636,11 +659,272 @@ object PcClipboardStore {
             .apply()
     }
 
+    /** 预测今天下一个顺延分包编号与标签（不消耗计数，用于 UI 展示与新建分组预填） */
+    fun peekNextDailyBatch(context: Context, nowMs: Long = System.currentTimeMillis()): Triple<String, Int, String> {
+        val appContext = context.applicationContext
+        initialize(appContext)
+        val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastDate = prefs.getString(KEY_INBOX_BATCH_LAST_DATE, null)
+        val lastSeq = prefs.getInt(KEY_INBOX_BATCH_LAST_SEQ, 0)
+        val snapshot = synchronized(lock) { history.toList() }
+        return InboxGrouping.computeNextDailyBatch(
+            items = snapshot,
+            persistedDateKey = lastDate,
+            persistedSeq = lastSeq,
+            nowMs = nowMs
+        )
+    }
+
+    private fun commitDailyBatchSeq(context: Context, dateKey: String, seq: Int) {
+        if (dateKey.isBlank() || seq <= 0) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val curDate = prefs.getString(KEY_INBOX_BATCH_LAST_DATE, null)
+        val curSeq = if (curDate == dateKey) prefs.getInt(KEY_INBOX_BATCH_LAST_SEQ, 0) else 0
+        if (curDate != dateKey || seq > curSeq) {
+            prefs.edit()
+                .putString(KEY_INBOX_BATCH_LAST_DATE, dateKey)
+                .putInt(KEY_INBOX_BATCH_LAST_SEQ, maxOf(curSeq, seq))
+                .apply()
+        }
+    }
+
+    /** 开启手机端分包采集（自动顺延当日未用编号；若已在采集中则直接返回当前组） */
+    fun startBatchCollection(context: Context, nowMs: Long = System.currentTimeMillis()): ActiveInboxBatch {
+        val appContext = context.applicationContext
+        initialize(appContext)
+        synchronized(lock) {
+            _activeBatch.value?.let { return it }
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val (todayKey, nextSeq, defaultLabel) = InboxGrouping.computeNextDailyBatch(
+                items = history,
+                persistedDateKey = prefs.getString(KEY_INBOX_BATCH_LAST_DATE, null),
+                persistedSeq = prefs.getInt(KEY_INBOX_BATCH_LAST_SEQ, 0),
+                nowMs = nowMs
+            )
+            val created = ActiveInboxBatch(
+                batchId = InboxGrouping.buildBatchId(todayKey, nextSeq, nowMs),
+                label = defaultLabel,
+                dateKey = todayKey,
+                reservedSeq = nextSeq,
+                itemCount = 0,
+                imageCount = 0,
+                textCount = 0,
+                isResumedExisting = false
+            )
+            _activeBatch.value = created
+            return created
+        }
+    }
+
+    /** 切换下一位患者：仅当当前组已收到内容（或续收旧组）时推进到新编号，空袋绝不浪费编号 */
+    fun advanceToNextBatch(context: Context, nowMs: Long = System.currentTimeMillis()): Pair<ActiveInboxBatch, Boolean> {
+        val appContext = context.applicationContext
+        initialize(appContext)
+        synchronized(lock) {
+            val cur = _activeBatch.value
+            if (cur != null && cur.itemCount <= 0 && !cur.isResumedExisting) {
+                return cur to false
+            }
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val (todayKey, nextSeq, defaultLabel) = InboxGrouping.computeNextDailyBatch(
+                items = history,
+                persistedDateKey = prefs.getString(KEY_INBOX_BATCH_LAST_DATE, null),
+                persistedSeq = prefs.getInt(KEY_INBOX_BATCH_LAST_SEQ, 0),
+                nowMs = nowMs
+            )
+            val next = ActiveInboxBatch(
+                batchId = InboxGrouping.buildBatchId(todayKey, nextSeq, nowMs),
+                label = defaultLabel,
+                dateKey = todayKey,
+                reservedSeq = nextSeq,
+                itemCount = 0,
+                imageCount = 0,
+                textCount = 0,
+                isResumedExisting = false
+            )
+            _activeBatch.value = next
+            return next to true
+        }
+    }
+
+    /** 续收进已有分组（给刚漏截的患者补图，不消耗新编号） */
+    fun resumeBatchCollection(context: Context, batchId: String, label: String): ActiveInboxBatch {
+        val appContext = context.applicationContext
+        initialize(appContext)
+        val cleanLabel = label.trim().take(32).ifEmpty { "未命名分组" }
+        synchronized(lock) {
+            var imgCount = 0
+            var txtCount = 0
+            history.forEach {
+                if (it.batchId == batchId) {
+                    if (it.isImage) imgCount++ else txtCount++
+                }
+            }
+            val resumed = ActiveInboxBatch(
+                batchId = batchId,
+                label = cleanLabel,
+                dateKey = InboxGrouping.formatDateKey(System.currentTimeMillis()),
+                reservedSeq = 0,
+                itemCount = imgCount + txtCount,
+                imageCount = imgCount,
+                textCount = txtCount,
+                isResumedExisting = true
+            )
+            _activeBatch.value = resumed
+            return resumed
+        }
+    }
+
+    /** 结束分包采集（若当前组为 0 条空袋自动丢弃且不耗编号） */
+    fun stopBatchCollection() {
+        synchronized(lock) {
+            _activeBatch.value = null
+        }
+    }
+
+    /** 重命名分组（同步更新该分组全部历史记录与当前采集条标题） */
+    fun renameBatch(context: Context, batchId: String, newLabel: String): Boolean {
+        val clean = newLabel.trim().take(32)
+        if (clean.isEmpty() || batchId.isBlank()) return false
+        val appContext = context.applicationContext
+        initialize(appContext)
+        var changed = false
+        val (snapshot, gen) = synchronized(lock) {
+            for (i in history.indices) {
+                val it = history[i]
+                if (it.batchId == batchId && it.batchLabel != clean) {
+                    history[i] = it.copy(batchLabel = clean)
+                    changed = true
+                }
+            }
+            val cur = _activeBatch.value
+            if (cur != null && cur.batchId == batchId) {
+                _activeBatch.value = cur.copy(label = clean)
+                changed = true
+            }
+            if (changed) history.toList() to ++historyWriteGen else null to historyWriteGen
+        }
+        if (snapshot != null) {
+            persistHistoryAsync(appContext, snapshot, gen = gen)
+            notifyListeners()
+        }
+        return changed
+    }
+
+    /** 将多选条目移动到指定分组（batchId=null 时移出分组回未分组） */
+    fun assignItemsToBatch(
+        context: Context,
+        ids: Collection<Long>,
+        batchId: String?,
+        batchLabel: String?,
+        commitDateKey: String? = null,
+        commitSeq: Int = 0
+    ): Int {
+        val idSet = ids.toSet()
+        if (idSet.isEmpty()) return 0
+        val appContext = context.applicationContext
+        initialize(appContext)
+        val cleanId = batchId?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanLabel = if (cleanId != null) {
+            batchLabel?.trim()?.take(32)?.ifEmpty { "未命名分组" }
+        } else {
+            null
+        }
+        val (moved, snapshot, gen) = synchronized(lock) {
+            var count = 0
+            for (i in history.indices) {
+                val it = history[i]
+                if (it.id in idSet) {
+                    if (it.batchId != cleanId || it.batchLabel != cleanLabel) {
+                        history[i] = it.copy(batchId = cleanId, batchLabel = cleanLabel)
+                        count++
+                    }
+                }
+            }
+            if (count > 0) {
+                refreshActiveBatchLocked()
+                Triple(count, history.toList(), ++historyWriteGen)
+            } else {
+                Triple(0, null, historyWriteGen)
+            }
+        }
+        if (moved > 0 && snapshot != null) {
+            if (commitDateKey != null && commitSeq > 0) {
+                commitDailyBatchSeq(appContext, commitDateKey, commitSeq)
+            }
+            persistHistoryAsync(appContext, snapshot, gen = gen)
+            notifyListeners()
+        }
+        return moved
+    }
+
+    /** 解散分组（保留全部原图与文字，仅清空该组标签放回未分组） */
+    fun dissolveBatch(context: Context, batchId: String): Int {
+        if (batchId.isBlank()) return 0
+        val appContext = context.applicationContext
+        initialize(appContext)
+        val (affected, snapshot, gen) = synchronized(lock) {
+            var count = 0
+            for (i in history.indices) {
+                val it = history[i]
+                if (it.batchId == batchId) {
+                    history[i] = it.copy(batchId = null, batchLabel = null)
+                    count++
+                }
+            }
+            if (_activeBatch.value?.batchId == batchId) {
+                _activeBatch.value = null
+            }
+            if (count > 0) {
+                Triple(count, history.toList(), ++historyWriteGen)
+            } else {
+                Triple(0, null, historyWriteGen)
+            }
+        }
+        if (affected > 0 && snapshot != null) {
+            persistHistoryAsync(appContext, snapshot, gen = gen)
+            notifyListeners()
+        }
+        return affected
+    }
+
+    /** 删除整组及其包含的全部图片与文字 */
+    fun deleteBatch(context: Context, batchId: String): Int {
+        if (batchId.isBlank()) return 0
+        val ids = synchronized(lock) {
+            if (_activeBatch.value?.batchId == batchId) {
+                _activeBatch.value = null
+            }
+            history.filter { it.batchId == batchId }.map { it.id }
+        }
+        return deleteItems(context, ids)
+    }
+
+    private fun refreshActiveBatchLocked() {
+        val cur = _activeBatch.value ?: return
+        var imgCount = 0
+        var txtCount = 0
+        var latestLabel = cur.label
+        history.forEach {
+            if (it.batchId == cur.batchId) {
+                if (it.isImage) imgCount++ else txtCount++
+                it.batchLabel?.takeIf { l -> l.isNotBlank() }?.let { l -> latestLabel = l }
+            }
+        }
+        _activeBatch.value = cur.copy(
+            label = latestLabel,
+            itemCount = imgCount + txtCount,
+            imageCount = imgCount,
+            textCount = txtCount
+        )
+    }
+
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
         val (removedImgs, snapshot, gen) = synchronized(lock) {
             val imgs = history.filter { it.id == id }.mapNotNull { it.imageFileName }
             history.removeAll { it.id == id }
+            refreshActiveBatchLocked()
             Triple(imgs, history.toList(), ++historyWriteGen)
         }
         persistHistoryAsync(appContext, snapshot, gen = gen, deletedImageNames = removedImgs)
@@ -659,6 +943,7 @@ object PcClipboardStore {
             if (removed <= 0) {
                 QuadDelete(0, emptyList(), emptyList(), historyWriteGen)
             } else {
+                refreshActiveBatchLocked()
                 QuadDelete(removed, imgs, history.toList(), ++historyWriteGen)
             }
         }
@@ -681,6 +966,7 @@ object PcClipboardStore {
                 val ids = toRemove.map { it.id }.toSet()
                 val imgs = toRemove.mapNotNull { it.imageFileName }
                 history.removeAll { it.id in ids }
+                refreshActiveBatchLocked()
                 QuadDelete(toRemove.size, imgs, history.toList(), ++historyWriteGen)
             }
         }
@@ -696,6 +982,7 @@ object PcClipboardStore {
         val (removedImgs, gen) = synchronized(lock) {
             val imgs = history.mapNotNull { it.imageFileName }
             history.clear()
+            _activeBatch.value = null
             imgs to ++historyWriteGen
         }
         ClipboardImageCache.clearMemory()
@@ -730,6 +1017,7 @@ object PcClipboardStore {
         var completedItem: ReceivedClipboardItem? = null
         var snapshotToPersist: List<ReceivedClipboardItem>? = null
         var persistGen = 0L
+        var batchSeqToCommit: Pair<String, Int>? = null
 
         synchronized(lock) {
             when (pktType) {
@@ -891,6 +1179,7 @@ object PcClipboardStore {
                                                 resetAssemblerLocked()
                                             } else {
                                                 val kb = (outcome.jpegBytes.size + 512) / 1024
+                                                val active = _activeBatch.value
                                                 val item = ReceivedClipboardItem(
                                                     id = uniqueId,
                                                     text = "[图片 ${outcome.width}×${outcome.height} · ${kb} KB]",
@@ -898,9 +1187,14 @@ object PcClipboardStore {
                                                     byteCount = outcome.jpegBytes.size,
                                                     imageFileName = imgName,
                                                     imageWidth = outcome.width,
-                                                    imageHeight = outcome.height
+                                                    imageHeight = outcome.height,
+                                                    batchId = active?.batchId,
+                                                    batchLabel = active?.label
                                                 )
                                                 history.add(0, item)
+                                                if (active != null && active.reservedSeq > 0) {
+                                                    batchSeqToCommit = active.dateKey to active.reservedSeq
+                                                }
                                                 val trimmed = ClipboardCodecV2.enforceSplitHistoryBudget(
                                                     items = history,
                                                     maxTextItems = MAX_TEXT_HISTORY_ITEMS,
@@ -908,6 +1202,7 @@ object PcClipboardStore {
                                                 )
                                                 history.clear()
                                                 history.addAll(trimmed)
+                                                refreshActiveBatchLocked()
                                                 snapshotToPersist = trimmed
                                                 persistGen = ++historyWriteGen
                                                 lastAssemblerError = null
@@ -946,13 +1241,19 @@ object PcClipboardStore {
                                 val now = System.currentTimeMillis()
                                 val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
                                 lastGeneratedId = uniqueId
+                                val active = _activeBatch.value
                                 val item = ReceivedClipboardItem(
                                     id = uniqueId,
                                     text = decoded,
                                     timestampMs = now,
-                                    byteCount = plainByteCount
+                                    byteCount = plainByteCount,
+                                    batchId = active?.batchId,
+                                    batchLabel = active?.label
                                 )
                                 history.add(0, item)
+                                if (active != null && active.reservedSeq > 0) {
+                                    batchSeqToCommit = active.dateKey to active.reservedSeq
+                                }
                                 val trimmed = ClipboardCodecV2.enforceSplitHistoryBudget(
                                     items = history,
                                     maxTextItems = MAX_TEXT_HISTORY_ITEMS,
@@ -960,6 +1261,7 @@ object PcClipboardStore {
                                 )
                                 history.clear()
                                 history.addAll(trimmed)
+                                refreshActiveBatchLocked()
                                 snapshotToPersist = trimmed
                                 // 必须在持锁内递增写盘代次，杜绝并发 clearHistory/deleteItem 后旧快照写盘导致敏感剪贴板复活
                                 persistGen = ++historyWriteGen
@@ -984,6 +1286,9 @@ object PcClipboardStore {
             Unit
         }
 
+        batchSeqToCommit?.let { (dateKey, seq) ->
+            commitDailyBatchSeq(appContext, dateKey, seq)
+        }
         snapshotToPersist?.let {
             persistHistoryAsync(
                 context = appContext,
@@ -998,24 +1303,25 @@ object PcClipboardStore {
         mainHandler.post {
             if (InpatientApplication.isAppInForeground()) {
                 val autoCopy = isAutoCopyEnabled(appContext)
+                val batchHint = item.batchLabel?.takeIf { it.isNotBlank() }?.let { " · 已归入「$it」" } ?: ""
                 val toastText = if (item.isImage) {
                     val sz = ClipboardImageHelper.formatSizeKb(item.byteCount)
                     val dim = if (item.imageWidth > 0 && item.imageHeight > 0) "${item.imageWidth}×${item.imageHeight} · " else ""
                     if (autoCopy && ClipboardImageHelper.copyImageToClipboard(appContext, item)) {
-                        "已收到电脑图片（$dim$sz），已写入手机剪贴板并存入收件箱"
+                        "已收到电脑图片（$dim$sz），已写入剪贴板$batchHint"
                     } else {
-                        "已收到电脑图片（$dim$sz），已存至收件箱（可预览或发给 AI 识图）"
+                        "已收到电脑图片（$dim$sz）$batchHint"
                     }
                 } else if (autoCopy) {
                     val copied = copyToSystemClipboard(appContext, item.text)
                     if (copied) {
                         lastAutoCopiedFingerprint = com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper.computeTextFingerprint(item.text)
-                        "已收到电脑剪贴板（${item.text.length} 字），已写入手机剪贴板"
+                        "已收到电脑剪贴板（${item.text.length} 字），已写入剪贴板$batchHint"
                     } else {
-                        "已收到电脑剪贴板（${item.text.length} 字），已完整存至收件箱（可点填入使用）"
+                        "已收到电脑剪贴板（${item.text.length} 字）$batchHint"
                     }
                 } else {
-                    "已收到电脑剪贴板（${item.text.length} 字），已存至收件箱"
+                    "已收到电脑剪贴板（${item.text.length} 字）$batchHint"
                 }
                 Toast.makeText(appContext, toastText, Toast.LENGTH_SHORT).show()
             } else {
@@ -1187,7 +1493,9 @@ object PcClipboardStore {
                         byteCount = obj.optInt("bytes", text.toByteArray(Charsets.UTF_8).size),
                         imageFileName = imgName,
                         imageWidth = obj.optInt("imgW", 0),
-                        imageHeight = obj.optInt("imgH", 0)
+                        imageHeight = obj.optInt("imgH", 0),
+                        batchId = obj.optString("batchId", "").takeIf { it.isNotBlank() },
+                        batchLabel = obj.optString("batchLabel", "").takeIf { it.isNotBlank() }
                     )
                 )
             }
@@ -1285,6 +1593,10 @@ object PcClipboardStore {
                                 put("img", item.imageFileName)
                                 put("imgW", item.imageWidth)
                                 put("imgH", item.imageHeight)
+                            }
+                            if (!item.batchId.isNullOrBlank()) {
+                                put("batchId", item.batchId)
+                                item.batchLabel?.takeIf { it.isNotBlank() }?.let { put("batchLabel", it) }
                             }
                         }
                     )

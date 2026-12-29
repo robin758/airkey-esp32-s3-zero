@@ -27,8 +27,19 @@ internal class SafStorageCoordinator(
     private var pendingCameraResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
     private var pendingGalleryResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
     private var pendingExportZipItems: List<ReceivedClipboardItem>? = null
+    private var pendingExportZipSingleBatch: Pair<InboxBatchSection, Boolean>? = null
     private var pendingExportZipProgress: ((done: Int, total: Int) -> Unit)? = null
     private var pendingExportZipDone: (() -> Unit)? = null
+
+    private var pendingMasterZipBatches: List<InboxBatchSection>? = null
+    private var pendingMasterZipIncludeTexts: Boolean = true
+    private var pendingMasterZipProgress: ((done: Int, total: Int) -> Unit)? = null
+    private var pendingMasterZipDone: (() -> Unit)? = null
+
+    private var pendingDirExportBatches: List<InboxBatchSection>? = null
+    private var pendingDirExportIncludeTexts: Boolean = true
+    private var pendingDirExportProgress: ((done: Int, total: Int) -> Unit)? = null
+    private var pendingDirExportDone: (() -> Unit)? = null
 
     private val takePictureLauncher = activity.registerForActivityResult(
         ActivityResultContracts.TakePicture()
@@ -167,12 +178,14 @@ internal class SafStorageCoordinator(
         ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         val items = pendingExportZipItems
+        val singleBatch = pendingExportZipSingleBatch
         val onProgress = pendingExportZipProgress
         val onDone = pendingExportZipDone
         pendingExportZipItems = null
+        pendingExportZipSingleBatch = null
         pendingExportZipProgress = null
         pendingExportZipDone = null
-        if (uri == null || items.isNullOrEmpty()) {
+        if (uri == null || (items.isNullOrEmpty() && singleBatch == null)) {
             onDone?.invoke()
             return@registerForActivityResult
         }
@@ -180,26 +193,163 @@ internal class SafStorageCoordinator(
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     activity.contentResolver.openOutputStream(uri, "wt")?.use { out ->
-                        ClipboardImageHelper.writeImagesToZipStream(
+                        if (singleBatch != null) {
+                            ClipboardImageHelper.writeSingleBatchToZipStream(
+                                context = activity,
+                                section = singleBatch.first,
+                                includeTexts = singleBatch.second,
+                                outStream = out,
+                                onProgress = { d, t ->
+                                    activity.runOnUiThread { onProgress?.invoke(d, t) }
+                                }
+                            )
+                        } else {
+                            ClipboardImageHelper.writeImagesToZipStream(
+                                context = activity,
+                                items = items.orEmpty(),
+                                outStream = out,
+                                onProgress = { d, t ->
+                                    activity.runOnUiThread { onProgress?.invoke(d, t) }
+                                }
+                            )
+                        }
+                    } ?: ClipboardImageHelper.BatchExportResult(0, items?.size ?: 1, "无法打开目标 ZIP 文件")
+                }.getOrElse { err ->
+                    ClipboardImageHelper.BatchExportResult(0, items?.size ?: 1, err.message ?: "未知错误")
+                }
+            }
+            onDone?.invoke()
+            val labelPrefix = singleBatch?.first?.label?.let { "「$it」" } ?: ""
+            if (res.succeeded > 0 && res.failed == 0) {
+                onToast("已打包导出$labelPrefix ${res.succeeded} 项 (.zip)", true)
+            } else if (res.succeeded > 0) {
+                onToast("已打包$labelPrefix ${res.succeeded} 项，${res.failed} 项跳过：${res.lastError.orEmpty()}", true)
+            } else {
+                onToast("打包导出失败：${res.lastError ?: "未知错误"}", true)
+            }
+        }
+    }
+
+    private val exportMasterBatchesZipLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val batches = pendingMasterZipBatches
+        val includeTexts = pendingMasterZipIncludeTexts
+        val onProgress = pendingMasterZipProgress
+        val onDone = pendingMasterZipDone
+        pendingMasterZipBatches = null
+        pendingMasterZipProgress = null
+        pendingMasterZipDone = null
+        if (uri == null || batches.isNullOrEmpty()) {
+            onDone?.invoke()
+            return@registerForActivityResult
+        }
+        activity.lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    activity.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        ClipboardImageHelper.writeBatchesToMasterZipStream(
                             context = activity,
-                            items = items,
+                            sections = batches,
+                            includeTexts = includeTexts,
                             outStream = out,
                             onProgress = { d, t ->
                                 activity.runOnUiThread { onProgress?.invoke(d, t) }
                             }
                         )
-                    } ?: ClipboardImageHelper.BatchExportResult(0, items.size, "无法打开目标 ZIP 文件")
+                    } ?: ClipboardImageHelper.BatchExportResult(0, batches.size, "无法打开目标 ZIP 文件")
                 }.getOrElse { err ->
-                    ClipboardImageHelper.BatchExportResult(0, items.size, err.message ?: "未知错误")
+                    ClipboardImageHelper.BatchExportResult(0, batches.size, err.message ?: "未知错误")
                 }
             }
             onDone?.invoke()
             if (res.succeeded > 0 && res.failed == 0) {
-                onToast("已打包导出 ${res.succeeded} 张图片 (.zip)", true)
+                onToast("已合并导出 ${batches.size} 组（共 ${res.succeeded} 项，内含子文件夹）", true)
             } else if (res.succeeded > 0) {
-                onToast("已打包 ${res.succeeded} 张，${res.failed} 张跳过：${res.lastError.orEmpty()}", true)
+                onToast("已导出 ${res.succeeded} 项，${res.failed} 项跳过：${res.lastError.orEmpty()}", true)
             } else {
-                onToast("打包导出失败：${res.lastError ?: "未知错误"}", true)
+                onToast("批量打包失败：${res.lastError ?: "未知错误"}", true)
+            }
+        }
+    }
+
+    private val exportBatchesDirLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        val batches = pendingDirExportBatches
+        val includeTexts = pendingDirExportIncludeTexts
+        val onProgress = pendingDirExportProgress
+        val onDone = pendingDirExportDone
+        pendingDirExportBatches = null
+        pendingDirExportProgress = null
+        pendingDirExportDone = null
+        if (treeUri == null || batches.isNullOrEmpty()) {
+            onDone?.invoke()
+            return@registerForActivityResult
+        }
+        activity.lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val ordered = batches.sortedWith(
+                    compareBy<InboxBatchSection>({ it.isUngrouped }, { it.latestTimestampMs })
+                ).filter { sec ->
+                    sec.images.isNotEmpty() || (includeTexts && sec.texts.any { it.text.isNotBlank() })
+                }
+                if (ordered.isEmpty()) return@withContext Triple(0, 0, "所选分组没有可导出的内容")
+                val resolver = activity.contentResolver
+                val parentDocUri = runCatching {
+                    DocumentsContract.buildDocumentUriUsingTree(
+                        treeUri,
+                        DocumentsContract.getTreeDocumentId(treeUri)
+                    )
+                }.getOrElse { err ->
+                    return@withContext Triple(0, ordered.size, "无法访问所选文件夹：${err.message}")
+                }
+                val baseNames = InboxGrouping.buildUniqueExportBaseNames(ordered, includeIndexPrefix = false)
+                var okBatches = 0
+                var failBatches = 0
+                var lastErr: String? = null
+                ordered.forEachIndexed { idx, sec ->
+                    val txtCount = if (includeTexts) sec.texts.count { it.text.isNotBlank() } else 0
+                    val fileName = ClipboardImageHelper.suggestedSingleBatchZipFileName(
+                        baseName = baseNames[idx],
+                        imageCount = sec.images.size,
+                        textCount = txtCount
+                    )
+                    var createdUri: Uri? = null
+                    val wroteOk = runCatching {
+                        createdUri = DocumentsContract.createDocument(
+                            resolver,
+                            parentDocUri,
+                            "application/zip",
+                            fileName
+                        ) ?: error("无法在所选目录创建 $fileName")
+                        val res = resolver.openOutputStream(createdUri!!, "wt")?.use { out ->
+                            ClipboardImageHelper.writeSingleBatchToZipStream(
+                                context = activity,
+                                section = sec,
+                                includeTexts = includeTexts,
+                                outStream = out
+                            )
+                        } ?: error("无法写入 $fileName")
+                        if (res.succeeded <= 0) error(res.lastError ?: "空压缩包")
+                        true
+                    }.onFailure { err ->
+                        lastErr = err.message ?: "写入失败"
+                        createdUri?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+                    }.getOrDefault(false)
+                    if (wroteOk) okBatches++ else failBatches++
+                    activity.runOnUiThread { onProgress?.invoke(idx + 1, ordered.size) }
+                }
+                Triple(okBatches, failBatches, lastErr)
+            }
+            onDone?.invoke()
+            val (ok, fail, err) = outcome
+            if (ok > 0 && fail == 0) {
+                onToast("已批量导出 $ok 个患者独立 ZIP 至所选文件夹", true)
+            } else if (ok > 0) {
+                onToast("已导出 $ok 个独立 ZIP，$fail 个失败：${err.orEmpty()}", true)
+            } else {
+                onToast("批量导出失败：${err ?: "未知错误"}", true)
             }
         }
     }
@@ -274,6 +424,7 @@ internal class SafStorageCoordinator(
             onDone()
             return
         }
+        pendingExportZipSingleBatch = null
         pendingExportZipItems = images
         pendingExportZipProgress = onProgress
         pendingExportZipDone = onDone
@@ -285,6 +436,101 @@ internal class SafStorageCoordinator(
             pendingExportZipDone = null
             onDone()
             onToast("无法调起系统文件选择器：${e.message}", true)
+        }
+    }
+
+    /** 零权限通过 SAF 将单个分组打包导出为独立 ZIP（图片 + 可选 notes.txt） */
+    fun launchExportSingleBatchZip(
+        section: InboxBatchSection,
+        includeTexts: Boolean = true,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onDone: () -> Unit = {}
+    ) {
+        val txtCount = if (includeTexts) section.texts.count { it.text.isNotBlank() } else 0
+        if (section.images.isEmpty() && txtCount == 0) {
+            onToast("该分组没有可打包的内容", false)
+            onDone()
+            return
+        }
+        pendingExportZipItems = null
+        pendingExportZipSingleBatch = section to includeTexts
+        pendingExportZipProgress = onProgress
+        pendingExportZipDone = onDone
+        val suggested = ClipboardImageHelper.suggestedSingleBatchZipFileName(
+            baseName = section.label,
+            imageCount = section.images.size,
+            textCount = txtCount
+        )
+        try {
+            exportImagesZipLauncher.launch(suggested)
+        } catch (e: Exception) {
+            pendingExportZipSingleBatch = null
+            pendingExportZipProgress = null
+            pendingExportZipDone = null
+            onDone()
+            onToast("无法调起系统文件选择器：${e.message}", true)
+        }
+    }
+
+    /** 方式 A：零权限将多个分组打包导出为 1 个总 ZIP（内部自动按组分子文件夹） */
+    fun launchExportBatchesMasterZip(
+        sections: List<InboxBatchSection>,
+        includeTexts: Boolean = true,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onDone: () -> Unit = {}
+    ) {
+        val nonEmpty = sections.filter { sec ->
+            sec.images.isNotEmpty() || (includeTexts && sec.texts.any { it.text.isNotBlank() })
+        }
+        if (nonEmpty.isEmpty()) {
+            onToast("所选分组没有可导出的内容", false)
+            onDone()
+            return
+        }
+        pendingMasterZipBatches = nonEmpty
+        pendingMasterZipIncludeTexts = includeTexts
+        pendingMasterZipProgress = onProgress
+        pendingMasterZipDone = onDone
+        try {
+            exportMasterBatchesZipLauncher.launch(
+                ClipboardImageHelper.suggestedMasterBatchesZipFileName(nonEmpty.size)
+            )
+        } catch (e: Exception) {
+            pendingMasterZipBatches = null
+            pendingMasterZipProgress = null
+            pendingMasterZipDone = null
+            onDone()
+            onToast("无法调起系统文件选择器：${e.message}", true)
+        }
+    }
+
+    /** 方式 B：零权限选择 1 次目标文件夹，后台批量写出每个患者独立的 .zip 压缩包 */
+    fun launchExportBatchesToDirectory(
+        sections: List<InboxBatchSection>,
+        includeTexts: Boolean = true,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onDone: () -> Unit = {}
+    ) {
+        val nonEmpty = sections.filter { sec ->
+            sec.images.isNotEmpty() || (includeTexts && sec.texts.any { it.text.isNotBlank() })
+        }
+        if (nonEmpty.isEmpty()) {
+            onToast("所选分组没有可导出的内容", false)
+            onDone()
+            return
+        }
+        pendingDirExportBatches = nonEmpty
+        pendingDirExportIncludeTexts = includeTexts
+        pendingDirExportProgress = onProgress
+        pendingDirExportDone = onDone
+        try {
+            exportBatchesDirLauncher.launch(null)
+        } catch (e: Exception) {
+            pendingDirExportBatches = null
+            pendingDirExportProgress = null
+            pendingDirExportDone = null
+            onDone()
+            onToast("无法调起系统目录选择器：${e.message}", true)
         }
     }
 

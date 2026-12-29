@@ -1468,22 +1468,33 @@ fun SharedClipboardMiniCard(
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSecondaryAction()
-                            },
-                        contentAlignment = Alignment.Center
+                    Spacer(Modifier.width(4.dp))
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSecondaryAction()
+                        },
+                        shape = CircleShape,
+                        color = cs.primaryContainer.copy(alpha = 0.65f)
                     ) {
-                        Icon(
-                            imageVector = if (latest.isImage) AirkeyIcons.AutoAwesome else AirkeyIcons.EditNote,
-                            contentDescription = if (latest.isImage) "查看 / AI 识图" else secondaryActionLabel,
-                            tint = cs.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (latest.isImage) AirkeyIcons.AutoAwesome else AirkeyIcons.EditNote,
+                                contentDescription = if (latest.isImage) "AI 识图" else secondaryActionLabel,
+                                tint = cs.onPrimaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = if (latest.isImage) "识图" else "填入",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onPrimaryContainer,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
