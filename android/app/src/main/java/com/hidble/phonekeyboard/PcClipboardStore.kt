@@ -274,9 +274,6 @@ object PcClipboardStore {
         }
 
         val addedImgName = createdItem?.imageFileName
-        batchSeqToCommit?.let { (dateKey, seq) ->
-            commitDailyBatchSeq(appContext, dateKey, seq)
-        }
         snapshotToPersist?.let {
             persistHistoryAsync(
                 context = appContext,
