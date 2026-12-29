@@ -713,6 +713,9 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onEditCurrentPatient = {
                                             activePatient?.let { vm.patientMetaSheetMode = PatientMetaMode.Edit(it) }
                                         },
+                                        onOpenPatientDetail = {
+                                            activePatient?.let { vm.inspectingPatientId = it.id }
+                                        },
                                         onOpenCareLevelSheet = {
                                             activePatient?.let { vm.careLevelQuickSheetPatientId = it.id }
                                         },
@@ -730,7 +733,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                             activePatient?.let { p ->
                                                 vm.blockTitleSheetMode = BlockTitleMode.Add(
                                                     patientId = p.id,
-                                                    defaultStage = vm.selectedWorkspaceStage ?: RecordStage.ADMISSION
+                                                    defaultStage = vm.selectedWorkspaceStage
                                                 )
                                             }
                                         },
@@ -1323,7 +1326,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 selectedDeptId = vm.pickerDeptId,
                                 selectedDiseaseId = vm.pickerDiseaseId,
                                 selectedCategoryId = vm.pickerCategoryId,
-                                defaultStage = vm.selectedWorkspaceStage ?: RecordStage.ADMISSION,
+                                defaultStage = vm.selectedWorkspaceStage,
                                 managementOnly = mode == TemplatePickerMode.MANAGE || activePatient == null,
                                 onSelectDept = { dept ->
                                     vm.pickerDeptId = dept.id
@@ -2322,7 +2325,7 @@ class LiteKeyboardActivity : ComponentActivity() {
         }
         val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date())
         val title = "来自电脑 $timeLabel"
-        val stage = vm.selectedWorkspaceStage ?: RecordStage.ADMISSION
+        val stage = vm.selectedWorkspaceStage
         PatientNotesStore.addBlock(
             context = this,
             patientId = patient.id,
@@ -2344,7 +2347,7 @@ class LiteKeyboardActivity : ComponentActivity() {
         }
         val timeLabel = SimpleDateFormat("HH:mm", Locale.US).format(Date())
         val title = "来自手机AI $timeLabel"
-        val stage = vm.selectedWorkspaceStage ?: RecordStage.ADMISSION
+        val stage = vm.selectedWorkspaceStage
         PatientNotesStore.addBlock(
             context = this,
             patientId = patient.id,

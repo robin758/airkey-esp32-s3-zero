@@ -688,7 +688,7 @@ fun LiteWorkspaceDialogsHost(
                             careLevel = careLevel
                         )
                         vm.patientMetaSheetMode = null
-                        vm.selectedWorkspaceStage = null
+                        vm.selectedWorkspaceStage = RecordStage.ADMISSION
                         vm.expandedCourseGroupId = null
                         onShowToast("已新建「${created.displayTitle}」（${created.careLevelBadgeText}）", false)
                         if (mode.switchToInputAfter) {

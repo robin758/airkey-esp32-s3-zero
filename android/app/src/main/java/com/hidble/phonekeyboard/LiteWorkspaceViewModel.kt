@@ -211,8 +211,8 @@ class LiteWorkspaceViewModel(
     var textValue by mutableStateOf(TextFieldValue(""))
     var lastSeenClipId by mutableLongStateOf(0L)
 
-    // 全屏二级界面状态
-    var selectedWorkspaceStage by mutableStateOf<RecordStage?>(null)
+    // 全屏二级界面状态（默认直接落在「入院」，不再提供无意义的「全部」堆积视图）
+    var selectedWorkspaceStage by mutableStateOf(RecordStage.ADMISSION)
     var expandedCourseGroupId by mutableStateOf<String?>(null)
     var courseSortAscending by mutableStateOf(true)
     var inspectingPatientId by mutableStateOf<String?>(null)
@@ -549,11 +549,12 @@ class LiteWorkspaceViewModel(
     fun onAllPatientsCleared() {
         inspectingPatientId = null
         expandedBlockTarget = null
-        selectedWorkspaceStage = null
+        selectedWorkspaceStage = RecordStage.ADMISSION
         expandedCourseGroupId = null
         careLevelQuickSheetPatientId = null
         admissionAttachedImages = emptyMap()
         dailyCourseAttachedImages = emptyMap()
+        dailyCourseDrafts = emptyMap()
         blockAttachedImages = emptyMap()
         aiCoordinator.onAllPatientsCleared()
     }

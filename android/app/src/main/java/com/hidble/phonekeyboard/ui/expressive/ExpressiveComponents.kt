@@ -16,6 +16,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +48,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LocalContentColor
@@ -92,6 +95,7 @@ import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
+import com.hidble.phonekeyboard.clinical.RecordStage
 import androidx.core.graphics.ColorUtils
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
@@ -943,17 +947,13 @@ fun OrionEmptyState(
     }
 }
 
-/** 顶部双链路展示模型：正常连通态自动折叠为单行紧凑胶囊，异常/未连态展开双段诊断 */
+/** 顶部链路状态展示模型：全状态统一纤薄单行（点击打开连接页查看双段诊断） */
 data class DualLinkDisplay(
-    val leftTitle: String,
-    val leftStatus: String,
-    val leftDotColor: Color,
-    val leftTextColor: Color,
-    val rightTitle: String,
-    val rightStatus: String,
-    val rightDotColor: Color,
-    val rightTextColor: Color,
-    val compactHealthyLabel: String? = null
+    val summaryLabel: String,
+    val dotColor: Color,
+    val textColor: Color,
+    val tintColor: Color? = null,
+    val borderColor: Color? = null
 )
 
 fun resolveDualLinkDisplay(
@@ -962,77 +962,53 @@ fun resolveDualLinkDisplay(
     remembered: LiteConnectionMemory.Device?,
     silentReconnecting: Boolean,
     cs: androidx.compose.material3.ColorScheme
-): DualLinkDisplay = when {
-    boardState.connected -> {
-        val (rightStatus, rightDot, rightText) = when (boardState.usbMounted) {
-            true -> Triple(
-                if (boardState.clipboardSubscribed) "USB 双向" else "USB 已连",
-                ExpressiveAccents.Safe,
-                ExpressiveAccents.Safe
+): DualLinkDisplay {
+    val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
+    val cautionFg = ExpressiveAccents.cautionText(cs.isLightSurface)
+    return when {
+        boardState.connected -> when (boardState.usbMounted) {
+            true -> DualLinkDisplay(
+                summaryLabel = if (boardState.clipboardSubscribed) "蓝牙 · USB 双向" else "蓝牙 · USB 已连",
+                dotColor = ExpressiveAccents.Safe,
+                textColor = safeFg,
+                borderColor = ExpressiveAccents.Safe.copy(alpha = 0.28f)
             )
-            false -> Triple(
-                "USB 未插",
-                ExpressiveAccents.Caution,
-                ExpressiveAccents.Caution
+            false -> DualLinkDisplay(
+                summaryLabel = "蓝牙已连 · USB 未插",
+                dotColor = ExpressiveAccents.Caution,
+                textColor = cautionFg,
+                tintColor = ExpressiveAccents.Caution.copy(alpha = 0.12f),
+                borderColor = ExpressiveAccents.Caution.copy(alpha = 0.40f)
             )
-            null -> Triple(
-                if (boardState.clipboardSubscribed) "双向就绪" else "状态未知",
-                if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.outline,
-                if (boardState.clipboardSubscribed) ExpressiveAccents.Safe else cs.onSurfaceVariant
+            null -> DualLinkDisplay(
+                summaryLabel = if (boardState.clipboardSubscribed) "蓝牙 · 双向就绪" else "蓝牙已连",
+                dotColor = ExpressiveAccents.Safe,
+                textColor = safeFg,
+                borderColor = ExpressiveAccents.Safe.copy(alpha = 0.28f)
             )
         }
-        val compactLabel = when {
-            boardState.usbMounted == true && boardState.clipboardSubscribed -> "蓝牙 · USB 双向"
-            boardState.usbMounted == true -> "蓝牙 · USB 已连"
-            boardState.usbMounted == null && boardState.clipboardSubscribed -> "蓝牙 · 双向就绪"
-            else -> null
-        }
-        DualLinkDisplay(
-            leftTitle = "手机↔硬件",
-            leftStatus = "蓝牙已连",
-            leftDotColor = ExpressiveAccents.Safe,
-            leftTextColor = ExpressiveAccents.Safe,
-            rightTitle = "硬件↔电脑",
-            rightStatus = rightStatus,
-            rightDotColor = rightDot,
-            rightTextColor = rightText,
-            compactHealthyLabel = compactLabel
+        phoneHidState.connected -> DualLinkDisplay(
+            summaryLabel = "手机蓝牙直连",
+            dotColor = ExpressiveAccents.Safe,
+            textColor = safeFg,
+            borderColor = ExpressiveAccents.Safe.copy(alpha = 0.28f)
+        )
+        silentReconnecting -> DualLinkDisplay(
+            summaryLabel = "硬件重连中…",
+            dotColor = ExpressiveAccents.Caution,
+            textColor = cautionFg,
+            tintColor = ExpressiveAccents.Caution.copy(alpha = 0.10f),
+            borderColor = ExpressiveAccents.Caution.copy(alpha = 0.32f)
+        )
+        else -> DualLinkDisplay(
+            summaryLabel = if (remembered != null) "未连 · 点重连" else "未连接 · 点配对",
+            dotColor = cs.outline,
+            textColor = cs.onSurfaceVariant
         )
     }
-    phoneHidState.connected -> DualLinkDisplay(
-        leftTitle = "手机↔电脑",
-        leftStatus = "直连已连",
-        leftDotColor = ExpressiveAccents.Safe,
-        leftTextColor = ExpressiveAccents.Safe,
-        rightTitle = "硬件桥接",
-        rightStatus = "未使用",
-        rightDotColor = cs.outline,
-        rightTextColor = cs.onSurfaceVariant,
-        compactHealthyLabel = "手机蓝牙直连"
-    )
-    silentReconnecting -> DualLinkDisplay(
-        leftTitle = "手机↔硬件",
-        leftStatus = "重连中…",
-        leftDotColor = ExpressiveAccents.Caution,
-        leftTextColor = ExpressiveAccents.Caution,
-        rightTitle = "硬件↔电脑",
-        rightStatus = "待连硬件",
-        rightDotColor = cs.outline,
-        rightTextColor = cs.onSurfaceVariant
-    )
-    else -> DualLinkDisplay(
-        leftTitle = "手机↔硬件",
-        leftStatus = if (remembered != null) "未连·点重连" else "未连接",
-        leftDotColor = cs.outline,
-        leftTextColor = cs.onSurface,
-        rightTitle = "硬件↔电脑",
-        rightStatus = "待连硬件",
-        rightDotColor = cs.outline,
-        rightTextColor = cs.onSurfaceVariant
-    )
 }
 
-/** 顶部双链路状态药丸：全连通态自动纤薄化为 38dp 单行胶囊，断连或异常态展开双段双层诊断 */
+/** 顶部连接状态纤薄单行条（34dp）：全状态安静低噪，仅半连/重连异常轻亮警示色 */
 @Composable
 fun DualLinkStatusPill(
     display: DualLinkDisplay,
@@ -1040,127 +1016,123 @@ fun DualLinkStatusPill(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    val compactLabel = display.compactHealthyLabel
-    if (compactLabel != null) {
-        val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
-        Surface(
-            onClick = onClick,
-            modifier = modifier.heightIn(min = 38.dp),
-            shape = CircleShape,
-            color = cs.surfaceContainerHigh,
-            border = BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.32f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(ExpressiveAccents.Safe)
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                    text = compactLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = safeFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = AirkeyIcons.KeyboardArrowRight,
-                    contentDescription = "查看连接详情",
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        return
-    }
-
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 46.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = cs.surfaceContainerHigh,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
+        modifier = modifier.heightIn(min = 34.dp),
+        shape = CircleShape,
+        color = display.tintColor ?: cs.surfaceContainerLow,
+        border = display.borderColor?.let { BorderStroke(1.dp, it) }
+            ?: BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            LinkSegmentColumn(
-                title = display.leftTitle,
-                status = display.leftStatus,
-                dotColor = display.leftDotColor,
-                textColor = display.leftTextColor,
-                modifier = Modifier.weight(1f)
-            )
             Box(
                 Modifier
-                    .padding(horizontal = 8.dp)
-                    .width(1.dp)
-                    .height(24.dp)
-                    .background(cs.outlineVariant.copy(alpha = 0.65f))
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(display.dotColor)
             )
-            LinkSegmentColumn(
-                title = display.rightTitle,
-                status = display.rightStatus,
-                dotColor = display.rightDotColor,
-                textColor = display.rightTextColor,
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = display.summaryLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = display.textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = AirkeyIcons.KeyboardArrowRight,
+                contentDescription = "查看连接详情",
+                tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
+                modifier = Modifier.size(15.dp)
             )
         }
     }
 }
 
+/**
+ * 临床文书 M3 下划线标签栏（输入工作台与患者详情页共用）：
+ * 彻底移除无意义的「全部」堆积视图，纯文字 + 底部 2.5dp 指示条，清晰区分导航与内容卡片。
+ */
 @Composable
-private fun LinkSegmentColumn(
-    title: String,
-    status: String,
-    dotColor: Color,
-    textColor: Color,
+fun ClinicalStageTabRow(
+    selectedStage: RecordStage,
+    countForStage: (RecordStage) -> Int,
+    onSelectStage: (RecordStage) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(1.dp)
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = cs.background
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                lineHeight = 12.sp
-            ),
-            color = cs.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = status,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                RecordStage.entries.forEach { st ->
+                    val selected = selectedStage == st
+                    val count = countForStage(st)
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectStage(st)
+                            }
+                            .padding(horizontal = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(top = 8.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = st.label,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (selected) cs.primary else cs.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            if (count > 0) {
+                                Text(
+                                    text = "$count",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) cs.primary.copy(alpha = 0.85f) else cs.onSurfaceVariant.copy(alpha = 0.72f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(if (selected) 26.dp else 0.dp)
+                                .height(2.5.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) cs.primary else Color.Transparent)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = cs.outlineVariant.copy(alpha = 0.38f)
             )
         }
     }
@@ -1317,7 +1289,7 @@ fun OrionFloatingPillDock(
     }
 }
 
-/** 复用顶部双药丸栏：左双链路状态，右模式与速度速切胶囊 */
+/** 复用顶部纤薄状态栏：左单行连接状态，右模式与速度速切 */
 @Composable
 fun TopDualLinkBar(
     dualLink: DualLinkDisplay,
@@ -1337,19 +1309,19 @@ fun TopDualLinkBar(
         else -> "GBK·${speedLevel}档"
     }
     val pillBg = when {
-        pcPasteActive -> ExpressiveAccents.Safe.copy(alpha = 0.16f)
-        isHookFallback -> ExpressiveAccents.Caution.copy(alpha = 0.22f)
-        else -> cs.primaryContainer
+        pcPasteActive -> ExpressiveAccents.Safe.copy(alpha = 0.14f)
+        isHookFallback -> ExpressiveAccents.Caution.copy(alpha = 0.20f)
+        else -> cs.surfaceContainerLow
     }
     val pillFg = when {
         pcPasteActive -> ExpressiveAccents.safeText(cs.isLightSurface)
         isHookFallback -> ExpressiveAccents.cautionText(cs.isLightSurface)
-        else -> cs.onPrimaryContainer
+        else -> cs.onSurface
     }
     val pillBorder = when {
-        pcPasteActive -> BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.42f))
-        isHookFallback -> BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.58f))
-        else -> null
+        pcPasteActive -> BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.38f))
+        isHookFallback -> BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.52f))
+        else -> BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
     }
     val pillIcon = when {
         pcPasteActive -> AirkeyIcons.Bolt
@@ -1357,7 +1329,6 @@ fun TopDualLinkBar(
         else -> AirkeyIcons.Tune
     }
 
-    val isCompactBar = dualLink.compactHealthyLabel != null
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1376,28 +1347,25 @@ fun TopDualLinkBar(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onOpenQuickModeSheet()
             },
-            shape = if (isCompactBar) CircleShape else RoundedCornerShape(22.dp),
+            shape = CircleShape,
             color = pillBg,
             border = pillBorder,
-            modifier = Modifier.heightIn(min = if (isCompactBar) 38.dp else 46.dp)
+            modifier = Modifier.heightIn(min = 34.dp)
         ) {
             Row(
-                modifier = Modifier.padding(
-                    horizontal = 12.dp,
-                    vertical = if (isCompactBar) 8.dp else 10.dp
-                ),
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = pillIcon,
                     contentDescription = "快速切换模式与速度",
-                    tint = pillFg,
-                    modifier = Modifier.size(15.dp)
+                    tint = if (pcPasteActive || isHookFallback) pillFg else cs.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = pillLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = pillFg,
                     maxLines = 1
                 )
