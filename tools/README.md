@@ -4,7 +4,7 @@
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
-| **双向剪贴板助手（官方默认首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）文本 + 高清单遍轻压极速传图（刷入 `v4.22.0` 固件自动开启 3 车道并行纯 HID 理论 174 KB/s + 异步重叠队列 + 常驻句柄复用，彻底跑满 BLE 5.0 2M PHY；老 `v4.18.0` 固件无缝自动降级单车道异步）双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键或 `Win+Shift+S` 90ms 自动回传文字或截图/图片；自带在线心跳，关闭后 Windows 自动保底回 GBK 不乱码 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
+| **双向剪贴板助手（官方默认首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）文本 + 高清单遍轻压极速传图（刷入 `v4.22.0`+ 固件自动开启 3 车道并行纯 HID 理论 174 KB/s + 异步重叠队列 + 常驻句柄复用，彻底跑满 BLE 5.0 2M PHY；老 `v4.18.0` 固件无缝自动降级单车道异步）双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键或 `Win+Shift+S` 90ms 自动回传文字或截图/图片；自带在线心跳，关闭后 Windows 自动保底回 GBK 不乱码 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
 | **纯键盘翻译钩子 V3（兜底备用）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 仅作双向剪贴板助手不可用时的纯键盘兜底方案：监听 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20` 无修饰键帧并注入 Unicode（千字约 0.7 秒；电脑未开脚本会输出乱码） | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
 
 > **Windows 运行环境与三层兜底**：两份 Windows `.bat` 脚本及离线落盘均依赖 **Windows 10/11 原生内置的 PowerShell 5.1 + .NET Framework 4.5+ / `csc.exe`**（均免管理员权限）。若遇到**未升级的 Win7 裸机 / XP、医院杀毒拦截 PowerShell/动态编译，或 USB 外设管控屏蔽自定义 HID**：优先换用不依赖自定义 HID 的 `Airkey_Hook_Win.bat`；若完全无法运行脚本，直接不跑任何脚本，使用双向/单向固件默认自动降级的 **`Windows · GBK（十进制）`** 纯硬件键盘直打即可（老机在手机端调至 5–7 档）。
@@ -40,7 +40,7 @@
 
 ## 二、双向剪贴板助手（`bidirectional_hid` 固件首选）
 
-> 前提：ESP32-S3-Zero 已刷入 `bidirectional_hid` 固件（刷入 **`v4.22.0`** 双向固件可开启 **3 车道并行纯 HID 174 KB/s + USB↔BLE 真流水线边收边发 + 零延时 BLE 5.0 2M PHY Notify** 极速传图，亦 100% 向下兼容已刷 `v4.15.0`–`v4.21.0` 开发板），手机已安装 Airkey App 并连上蓝牙。仅走纯 USB Vendor Raw HID（`0x303A:0x4012`, `UsagePage 0xFF00/0xFF01/0xFF02`），无 U 盘/串口/网络。三端均升级至 V2 后自动启用 Raw Deflate 透明压缩与 BLE MTU=517，单条文本上限由 32 KiB 扩至 **384 KiB（约 13.1 万汉字 / 15–20 万混排）**；`v4.22.0` 内置 **单遍轻高清压图（小图原尺寸 `q72`、大图首档 `1600/q70` 优先压进单卷 ≤118 KB，超密大图自动走 2–6 卷高清最高 ~720 KiB，手机端自动拼接并支持不限张数单/多选图联动手机 AI 识图）**，同时 100% 向下兼容 V1 旧端；若传输途中电脑前台窗口发生切换，将自动触发**防误贴保护**（仅写入剪贴板并提示手动 `Ctrl+V` / `Cmd+V`）。
+> 前提：ESP32-S3-Zero 已刷入 `bidirectional_hid` 固件（刷入 **`v4.22.0`+** 双向固件可开启 **3 车道并行纯 HID 174 KB/s + USB↔BLE 真流水线边收边发 + 零延时 BLE 5.0 2M PHY Notify** 极速传图，亦 100% 向下兼容已刷 `v4.15.0`–`v4.21.0` 开发板），手机已安装 Airkey App 并连上蓝牙。仅走纯 USB Vendor Raw HID（`0x303A:0x4012`, `UsagePage 0xFF00/0xFF01/0xFF02`），无 U 盘/串口/网络。三端均升级至 V2 后自动启用 Raw Deflate 透明压缩与 BLE MTU=517，单条文本上限由 32 KiB 扩至 **384 KiB（约 13.1 万汉字 / 15–20 万混排）**；内置 **单遍轻高清压图（小图原尺寸 `q72`、大图首档 `1600/q70` 优先压进单卷 ≤118 KB，超密大图自动走 2–6 卷高清最高 ~720 KiB，手机端不限张数按日期图库网格收纳并支持多选 AI 识图与批量相册/ZIP 导出）**，同时 100% 向下兼容 V1 旧端；若传输途中电脑前台窗口发生切换，将自动触发**防误贴保护**（仅写入剪贴板并提示手动 `Ctrl+V` / `Cmd+V`）。
 
 ### 1. Windows 10 / 11：`tools/windows/Airkey_Clipboard_Win.bat`
 1. 直接双击 **`Airkey_Clipboard_Win.bat`**（无黑框，静默停靠在右下角系统托盘；`v4.16.1`+ 双击新版会自动关闭接管已运行的同代托盘实例，若仍运行更老版本会明确弹窗提醒先右键 `Exit` 退出旧图标）；
@@ -50,7 +50,7 @@
 5. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「开启/关闭 `Auto Img`」「发送当前剪贴板」「检测 ESP32 与手机状态（含 `L:3` 车道数）」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.22.0 Clip-V2`）；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.23.0 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、`IsPureSnip` 防误发过滤、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`

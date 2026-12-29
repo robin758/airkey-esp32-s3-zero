@@ -5,6 +5,32 @@
 
 ---
 
+## 2026-12-29｜Android 收件箱按日期图库网格、不限张数存图、L1/L2 二级缩略图缓存与批量相册/ZIP 导出（Commits `43c59b3` + `eebb30c` + `6fc8b0e` / `v4.23.0`）
+
+- **背景与体验升级目标**：
+  - 随着电脑 3 车道极速传图与不限张数连拍入账的日常化，原单列宽卡收件箱单屏仅可见 2 张图、图片受 `100 条 / 64 MiB` 硬上限静默淘汰且批量全选仅支持 AI 识图与删除，查图与归档效率偏低。对照成熟开源相册交互与本机零依赖 Compose 架构，在不破坏既有代码结构、不引入重型第三方图库的前提下，一次性完成收件箱展示、存储引擎与批量导出三大升级（**纯 Android 端功能升级，装新版 APK 即可用**）。
+- **核心实现变更（递增至 `v4.23.0` / `versionCode 40084`）**：
+  1. **无限存图 + 零依赖 L1/L2 双层缩略图缓存 + O(1) 精准删图（`ClipboardImageCache.kt`、`ClipboardCodecV2.kt`、`ClipboardImageHelper.kt`、`PcClipboardStore.kt`、`LiteKeyboardActivity.kt`）**：
+     - 新增 `ClipboardCodecV2.enforceSplitHistoryBudget()` 将图片与文字历史解耦：**彻底解除图片条数与 64 MiB 自动淘汰上限**（仅在机身可用空间 `< 200 MB` 时安全拒写防撑爆手机），纯文字独立保留 `300 条 / 8 MiB` 预算（旧 `enforceHistoryByteBudget` 原样保留兼容历史单测）；
+     - 新增零外部依赖 `ClipboardImageCache`：L1 按可用堆内存动态分 1/8（8–32 MiB，`RGB_565` 常驻约 180–280 张 320px 缩略图，Compose 首帧同步命中零闪烁，并在 `LiteKeyboardActivity.onTrimMemory(TRIM_MEMORY_BACKGROUND)` 自动释内存）+ L2 磁盘微缩略图（`cacheDir/clipboard_thumbs/` 320px JPEG q78，8–15 KB/张，新图落盘后台预热、单张解码 `< 2ms`）+ `Dispatchers.IO.limitedParallelism(2)` 2 线程解码限流防甩滑掉帧；
+     - `PcClipboardStore` 移除启动 `loadHistoryLocked()` 同步 `exists()` 循环（改为每进程仅跑一次的非阻塞后台完整性与孤儿清理）、删图改为 `ClipboardImageHelper.deleteImageAndThumb()` O(1) 精准删除原图+微缩略图+驱逐 L1、新增持久化 `3列/4列` 网格列数与 `deleteImagesOlderThan(30)` 按天数清理旧图。
+  2. **按日期分组 3/4 列图库网格、Google Photos 风格长按滑选与单手底部批量工具栏（`InboxGrouping.kt`、`InboxTabScreen.kt`、`SafStorageCoordinator.kt`）**：
+     - 新增纯 Kotlin `InboxGrouping.kt`（零 Android 依赖）：按本地日历生成 `今天 · M月d日 / 昨天 · M月d日 / M月d日 / yyyy年M月d日` 分组、支持 `全部 / 图片 / 文字` 筛选、64 位 `Long` 累计体积统计（防 >2 GiB 溢出）与按勾选序合并多条文字；
+     - 重写 `InboxTabScreen.kt` 为 `LazyVerticalGrid`：默认进「全部」视图，顶部保留 `全部 / 图片(N) / 文字(M)` 胶囊与持久化 `3列 / 4列` 切列按钮，就绪态压为单行状态条让出最大可视面积；同日照片以 3/4 列紧凑正方形密集平铺（单屏可见 9–16 张）、文字紧跟在同日照片下方以双行紧凑跨列卡呈现；
+     - 多选态原生接入 `detectDragGesturesAfterLongPress` 长按拖动连选（带边缘自动滚动与震动、系统返回键 `BackHandler` 退多选）、每个日期头内置「选当天 / 已选当天」快捷开关，底部悬浮单手大拇指直达 M3 批量工具栏：支持 **多图 AI 识图 / 批量导出至相册 `Pictures/Airkey`（带实时进度条）/ 批量系统分享 / 零权限 SAF 打包导出 ZIP（`ZipOutputStream` `STORED` 零重压零拷贝直写原图）/ 批量合并复制与合并填入或存块 / 批量删除**；右上角清理入口升级为「收件箱空间管理」弹窗（清理 30 天前旧图片 / 清空全部）。
+  3. **大图 `HorizontalPager` 左右滑切图与无冲突缩放（`InboxImageSheets.kt`、`LiteWorkspaceDialogs.kt`）**：
+     - `InboxImageThumbnail` 默认 `maxEdgePx` 调为 `360` 并全面接入 L1/L2 双层缓存（大图 2048px 加载时以已缓存缩略图秒占位无缝替换，消除全局所有缩略图条闪烁）；
+     - `InboxImageDetailSheet` 升级为 `HorizontalPager`（标题显示 `电脑高清图片 · 3 / 18` 与拍摄时间），通过 `awaitEachGesture` + `touchSlop` 严格区分未放大时的单指左右切图与双指缩放/放大后单指平移/双击复位（零手势冲突），在预览中删除图片自动平滑切到下一张直至删空关闭。
+  4. **CI 踩坑与快速修复**：
+     - 首次提交 `43c59b3` 固件与 PC 脚本一次全绿，Android 编译提示 `CompactInboxStatusStrip` 缺少 `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`（Commit `eebb30c` 补齐后主代码编译与 `lint-lite` 全绿）；
+     - 二次提交 `eebb30c` 运行单测时，新增单测误写不存在的 `ReceivedClipboardItem.kind` 参数（该模型以 `imageFileName` 判图），Commit `6fc8b0e` 对齐构造器后全绿通过（新增 `InboxGroupingTest` 4 项 + `splitHistoryBudget` 1 项，Android 总单测增至 **15 组 121 项**）。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机抽检）**：
+  - `Build Airkey Android APK`（Commit `6fc8b0e`，Run `52481011872`）：**全绿**（`build-lite-apk` **1m49s** + 并行 `lint-lite` **1m07s** `0 errors`，**15 组 121 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.23.0.apk`（`versionCode 40084`，7,607,161 B，单 `classes.dex`，SHA-256 `162cc7a894aaeeb200e80dd54436c1f1c6584c8b0a6be39ed968c94615dd09c8`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `43c59b3`，Run `52478804906`）：**一次全绿**（`host-unit-tests` **7s** + `keyboard_only` **1m10s** + `bidirectional_hid` **1m19s**），产出 `Airkey-FW-v4.23.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `fb70e887e6e7ee1dc1d2fd74a353d81061796d4252f9c4f5c5408e145c54868a`，与 `v4.22.0` 3 车道固件功能 100% 一致）与 `Airkey-FW-v4.23.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `255281ca19c36b2b03d0c69c7b4bc591516ce97f5feab6ca672522dc013048e3`）；
+  - `Verify PC Scripts`（Commit `43c59b3`，Run `52478804863`）：**一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 **18s**；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜方案 A1 电脑截图极速回传：3 车道并行纯 HID、异步重叠队列与单遍轻高清压图（Commit `39299e7` / `v4.22.0`）
 
 - **背景与实查瓶颈**：
