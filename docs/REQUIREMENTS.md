@@ -1,7 +1,7 @@
 # 需求说明书
 
-> 更新日期：2026-12-29  
-> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.28.0`** — Android **Airkey v4.28.0 / versionCode 40089** + Windows 连续截图 FIFO 自动排队（24 张零漏图）+ 收件箱多患者分包采集/传图中禁点下一位/双模式批量导出 + 输入分块去已发文字留按钮变色 + 全站 18 页 UI 视觉减负 + ESP32-S3-Zero **3 车道并行纯 HID（174 KB/s）** 双 Profile 固件；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
+> 更新日期：2026-12-30  
+> 适用项目：`airkey-esp32-s3-zero`（主干分支：`main` / Tag **`v4.29.0`** — Android **Airkey v4.29.0 / versionCode 40090** + Windows & macOS 双端截屏自动入队 24 张 FIFO 排队（零漏图）+ 官方 Gradle 8.13 Wrapper & `scripts/prepush_check.sh` 本地推前全量门禁 + 收件箱多患者分包采集/传图中禁点下一位/双模式批量导出 + 输入分块去已发文字留按钮变色 + 全站 18 页 UI 视觉减负 + ESP32-S3-Zero **3 车道并行纯 HID（174 KB/s）** 双 Profile 固件；协议代号 `Clip-V2 / Hook-V3 / Deploy-V3`）
 
 ## 1. 使用背景与痛点
 
@@ -42,6 +42,6 @@
 ## 4. 验收基准（真机阶段）
 
 - [x] **ESP32-S3-Zero 双板烧录校验、macOS 实机与旧 Windows 10 离线部署通过**：`Airkey-B156` 与 `Airkey-C07E` 双板均已于 `2026-12-29` 完成最新 **`v4.27.0` 3 车道双向固件实机烧录（4.0–4.1s）与 `verify_flash` 全量回读校验通过**；此前已完成 macOS Raw HID `PING`（`128 KiB PSRAM`）全通、旧 Windows 10 空白 `cmd` 零回显离线落盘 `Airkey_Clipboard_Win.bat` 一次通过（`[RX]` + 53 点 + `[OK]`）及 `v4.17.1` Windows 150 KB 传图 ~2s 实测；
-- [ ] **`v4.28.0` Windows 连拍自动排队 + 收件箱分包采集与双模式导出 + 分块纯变色按钮实机验收**：手机免卸载覆盖安装 `Airkey-Bidirectional-v4.28.0.apk`，Windows 换用新版 `Airkey_Clipboard_Win.bat`（437 行）搭配已刷 `v4.27.0` 3 车道固件的双板，实测：① 2 秒内连续 `Win+Shift+S` 截 4–5 张图全部 FIFO 排队按序送达手机不漏图（托盘提示队列余量），且手机传图中 `下一位 ▸` 置灰禁用而 `结束` 随时可用；② 输入工作台病程组头与单个分块仅以发送圆钮变色区分已发/未发、无多余状态文字；③ 收件箱同天间断顺延编号、框选「移至分组」、双模式批量导出（总 ZIP / 选目录批量独立 ZIP）、极简页 `✨ 识图` 与 `L:3` 3 车道秒传耗时；
+- [ ] **`v4.29.0` Mac & Windows 双端连拍自动排队 + 收件箱分包采集与双模式导出 + 分块纯变色按钮实机验收**：手机免卸载覆盖安装 `Airkey-Bidirectional-v4.29.0.apk`，Mac 运行新版 `Airkey_Clipboard_Mac.command`（609 行）、Windows 换用新版 `Airkey_Clipboard_Win.bat`（437 行）搭配已刷 `v4.27.0` 3 车道固件的双板，实测：① Mac `Cmd+Ctrl+Shift+4` 与 Win `Win+Shift+S` 2 秒内连截 4–5 张图全部 FIFO 排队按序送达手机不漏图（且 Word/浏览器/Finder 文件不误发），手机传图中 `下一位 ▸` 置灰禁用而 `结束` 随时可用；② 输入工作台病程组头与单个分块仅以发送圆钮变色区分已发/未发、无多余状态文字；③ 收件箱同天间断顺延编号、框选「移至分组」、双模式批量导出（总 ZIP / 选目录批量独立 ZIP）、极简页 `✨ 识图` 与 `L:3` 3 车道秒传耗时；
 - [ ] **Windows Beta UTF-8 / 医院 HIS 兜底翻译钩子 V3**：运行 `Airkey_Hook_Win.bat` 并将手机切为 `兜底 · 钩子翻译`（极老 HIS 可降至 6–7 档），验证默认「平滑逐字」与「粘贴加速 (`Ctrl+V`)」在 1000 字长文下 HIS 不卡死、图片/文件非文本剪贴板不被覆盖、`Win+V` 历史不污染、自动还原原剪贴板文本及实时 `OK/丢帧` 计数，按 `Esc` 或手机急停立即释放不锁键；
 - [ ] **部署中途急停退场、2 分钟夜间息灯与双向剪贴板 V2 极端长文压测**：验证离线部署中途急停自动发 `Esc`/`Ctrl+C` 干净退出电脑接收器、PC 助手在线静置 2 分钟 RGB 自动息灯，以及 10 万字级（~288–384 KiB）长病历双向 V2 压缩互通与传输切窗防误贴（`OK:PASTED_MANUAL`）。

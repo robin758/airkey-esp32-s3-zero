@@ -1,10 +1,10 @@
 # PC 端单文件助手与纯键盘翻译钩子使用说明（Windows 10/11 & macOS）
 
-本目录仅保留 **4 份单源极简版**纯明文、零第三方依赖的单文件脚本（已取消历史“完整版/离线精简版”双份维护，脚本总代码量由 292 KB 精简至 80.7 KB / 1,342 行，同时 100% 保留全部业务功能、托盘控制、状态诊断、**方案 A1 3 车道并行纯 HID 异步流水线 + `Win+Shift+S` 90ms 截完自动发图 + 单遍轻高清压图**、`--version` 统一版本查询与离线极速落盘能力；自动化回归测试已独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`），按使用环境二选一即可：
+本目录仅保留 **4 份单源极简版**纯明文、零第三方依赖的单文件脚本（已取消历史“完整版/离线精简版”双份维护，100% 保留全部业务功能、托盘/终端控制、状态诊断、**方案 A1 3 车道并行纯 HID 极速传图 + Win/Mac 双端 90ms 截屏自动入队 24 张 FIFO 自动排队 + 单遍轻高清压图**、`--version` 统一版本查询与离线极速落盘能力；自动化回归测试已独立迁至 `scripts/test_pc_scripts.py` 与 `scripts/test_pc_scripts.ps1`），按使用环境二选一即可：
 
 | 脚本类型 | 适用固件 / 连接方式 | 能力与特点 | Windows 单文件 | macOS 单文件 |
 | :--- | :--- | :--- | :--- | :--- |
-| **双向剪贴板助手（官方默认首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）文本 + 高清单遍轻压极速传图（刷入 `v4.22.0`+ 固件自动开启 3 车道并行纯 HID 理论 174 KB/s + 异步重叠队列 + 常驻句柄复用，彻底跑满 BLE 5.0 2M PHY；老 `v4.18.0` 固件无缝自动降级单车道异步）双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机快捷键或 `Win+Shift+S` 90ms 自动回传文字或截图/图片；自带在线心跳，关闭后 Windows 自动保底回 GBK 不乱码 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
+| **双向剪贴板助手（官方默认首选）** | `bidirectional_hid` 固件（`0x303A:0x4012`） | **V2 最高 384 KiB（约 13 万汉字）文本 + 高清单遍轻压极速传图（刷入 `v4.22.0`+ 固件自动开启 3 车道并行纯 HID 理论 174 KB/s，彻底跑满 BLE 5.0 2M PHY；老 `v4.18.0` 固件无缝自动降级单车道）双向互通**：手机→电脑瞬发粘贴（**彻底绕过编码** + 切窗防误贴保护）+ 电脑→手机 **Win `Win+Shift+S` / Mac `Cmd+Ctrl+Shift+4` 90ms 截屏自动入队（24 张 FIFO 自动排队零漏图）** 或手动快捷键共用队列回传文字/图片；自带在线心跳，关闭后 Windows 自动保底回 GBK 不乱码 | `tools/windows/Airkey_Clipboard_Win.bat` | `tools/macos/Airkey_Clipboard_Mac.command` |
 | **纯键盘翻译钩子 V3（兜底备用）** | **`keyboard_only` 纯键盘固件**、双向固件、手机蓝牙直连 HID 全部兼容 | 仅作双向剪贴板助手不可用时的纯键盘兜底方案：监听 `F19 + 2-Key 16×16 零序双键和弦 + Raw Deflate + CRC16 + F20` 无修饰键帧并注入 Unicode（千字约 0.7 秒；电脑未开脚本会输出乱码） | `tools/windows/Airkey_Hook_Win.bat` | `tools/macos/Airkey_Hook_Mac.command` |
 
 > **Windows 运行环境与三层兜底**：两份 Windows `.bat` 脚本及离线落盘均依赖 **Windows 10/11 原生内置的 PowerShell 5.1 + .NET Framework 4.5+ / `csc.exe`**（均免管理员权限）。若遇到**未升级的 Win7 裸机 / XP、医院杀毒拦截 PowerShell/动态编译，或 USB 外设管控屏蔽自定义 HID**：优先换用不依赖自定义 HID 的 `Airkey_Hook_Win.bat`；若完全无法运行脚本，直接不跑任何脚本，使用双向/单向固件默认自动降级的 **`Windows · GBK（十进制）`** 纯硬件键盘直打即可（老机在手机端调至 5–7 档）。
@@ -50,19 +50,20 @@
 5. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「开启/关闭 `Auto Img`」「发送当前剪贴板」「检测 ESP32 与手机状态（含 `L:3` 车道数）」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.28.0 Clip-V2`）；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.29.0 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、`IsPureSnip` 防误发过滤、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`
-> Vendor Raw HID (`UsagePage 0xFF00`)、Carbon `RegisterEventHotKey`、原生 `AppKit NSPasteboard` / `/usr/bin/sips` 与 `NSWorkspace` 前台应用检测在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
+> Vendor Raw HID (`UsagePage 0xFF00/0xFF01/0xFF02`)、Carbon `RegisterEventHotKey`、原生 `AppKit NSPasteboard`（含 `changeCount` 自动截屏监听与 `NSAutoreleasePool` 零泄漏释放）、`/usr/bin/sips` 与 `NSWorkspace` 前台应用检测在 macOS 下均**无需** U 盘权限，也**无需**「输入监控 / 辅助功能」权限，**无需再配置「快捷指令」**！
 
-#### 开箱即用（双击即双向）
-1. 在 Finder 直接双击 **`Airkey_Clipboard_Mac.command`**，终端打印 `[ONLINE]` 即就绪（窗口保持打开或最小化均可）；
-2. **手机 → Mac**：手机点击发送，自动解压校验写入剪贴板并硬件触发 `Cmd+V` 整段秒贴（若检测到传输途中切换了前台应用，自动转为仅写剪贴板并弹通知提醒手动 `Cmd+V`）；
-3. **Mac → 手机（内置原生全局快捷键 `Control + Option + C`，支持文字与截图/图片自动识别）**：
-   - **免权限默认模式**：在任意软件先 `Cmd + C` 复制文字/图片，或 `Cmd+Ctrl+Shift+4` 截图到剪贴板（亦支持在 Finder 选中单张图片文件按 `Cmd+C`），再按 **`Control + Option + C`** 即可自动通过 `/usr/bin/sips` 高清自适应分卷秒传到手机收件箱并弹右上角通知；
+#### 开箱即用（双击即双向 + 截屏自动入队 24 张 FIFO 排队）
+1. 在 Finder 直接双击 **`Airkey_Clipboard_Mac.command`**，终端打印 `[ONLINE]` 且默认开启 **`Auto Img ON`** 即就绪（窗口保持打开或最小化均可）；
+2. **截完区域自动发图 + 连续截图自动排队（默认开启，对齐 Windows 体验）**：在 Mac 上按 **`Cmd + Ctrl + Shift + 4`**（或 `Cmd + Ctrl + Shift + 3` / 第三方纯截屏工具）截屏到剪贴板后，主线程通过零权限 `NSPasteboard.changeCount()` 感知并在 **90ms** 防抖后毫秒级将截图拷贝进内存 **FIFO 队列（上限 24 张）**，独立后台 `hid_loop` 线程独占 `Hid`/`CFRunLoop` 顺序通过 `/usr/bin/sips` 单遍轻高清压图与 3 车道 Raw HID 稳传至手机收件箱（连截不丢图、队列余量显示 `(Q:N)`、自动连截仅在整队发完时弹一次右上角通知防刷屏）；内置四道防误发护栏（自动排除纯文字、Finder 文件与 Word/浏览器 `HTML/RTF/URL` 复制、全图 CRC32 15 秒去重、断连/`NoPhone`/`OldApp` 静默清队并重置指纹），在终端输入 **`a`** 回车可随时切换 **`Auto Img ON / OFF`**；
+3. **手机 → Mac**：手机点击发送，自动解压校验写入剪贴板并硬件触发 `Cmd+V` 整段秒贴（若检测到传输途中切换了前台应用，自动转为仅写剪贴板并弹通知提醒手动 `Cmd+V`）；
+4. **Mac → 手机手动发送（内置原生全局快捷键 `Control + Option + C`，与自动截屏共用 24 张 FIFO 队列不卡顿）**：
+   - **免权限默认模式**：在任意软件先 `Cmd + C` 复制文字/网页图片，或在 Finder 选中单张图片文件按 `Cmd+C`，再按 **`Control + Option + C`** 即可毫秒级入队并顺序发送至手机收件箱；
    - **可选 1 步直传**：若希望选中文字免按 `Cmd + C` 直接按 `Control + Option + C` 自动复制并发送，在「系统设置 → 隐私与安全性 → 辅助功能」勾选一次当前终端 App 后重开脚本即可；
-   - 终端窗口内也支持输入 `s` 回车发送剪贴板（文字或图片）、`p` 回车检测 ESP32/手机与 V2 通道状态、`q` 回车退出（亦支持 `--version` 与「快捷指令」管道调用；完整回归自检运行 `python3 scripts/test_pc_scripts.py --macos-native`）。
+   - 终端窗口内支持输入 **`a`** 回车开关自动发图、`s` 回车手动入队发送剪贴板（文字或图片）、`p` 回车检测 ESP32/手机与 V2/3 车道状态、`q` 回车退出（亦支持 `--version` 与「快捷指令」管道调用；完整回归自检运行 `python3 scripts/test_pc_scripts.py --macos-native`）。
 
 ---
 
@@ -91,4 +92,4 @@
 4. **等待自动校验落盘**：手机先以 8 档稳发 2 行内联 `python3`（自动探测 Homebrew / 系统 Python）Base44+LZMA 接收器，随后自动切 **9 档零 Shift 1ms 滚键**高速灌入 Base44 载荷至 `eof99`（大小写不敏感，免疫 CapsLock），传输结束瞬间才触盘解压、校验 SHA-256、写入 `~/Downloads/Airkey_Clipboard_Mac.command`（或 `Airkey_Hook_Mac.command`）、赋予 `+x` 权限并弹出访达高亮定位（若 Mac 首次弹窗询问「终端想访问下载文件夹」，点 **「好」** 即可，不会丢失任何字符）；
 5. **双击启动**：直接在弹出的访达中**双击**该 `.command` 文件即可运行（终端本地生成无隔离标记，不会触发「无法验证开发者」拦截）。
 
-> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.8 KB / 43 行、`Deploy_Airkey_Hook_Win.bat` 10.1 KB / 68 行、`Deploy_Airkey_Mac.command` 14.0 KB / 79 行、`Deploy_Airkey_Win.bat` 19.4 KB / 115 行，共 305 行）。
+> 附：如需手工复制独立脚本文件，可在手机部署抽屉点左下角 **「复制源码」** 获取 4 份 Deploy-V3 零 Shift Base44 自解压脚本（`Deploy_Airkey_Hook_Mac.command` 6.8 KB / 43 行、`Deploy_Airkey_Hook_Win.bat` 10.0 KB / 68 行、`Deploy_Airkey_Mac.command` 15.8 KB / 88 行、`Deploy_Airkey_Win.bat` 20.0 KB / 118 行，共 317 行）。

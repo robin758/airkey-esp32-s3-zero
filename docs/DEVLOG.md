@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-30｜macOS 截屏自动入队 24 张 FIFO 排队对齐 Windows + 官方 Gradle 8.13 Wrapper & 本机推前预检根治云端红灯（Commit `f928813` / `v4.29.0`）
+
+- **背景与根因排查**：
+  - **macOS 体验补齐**：`v4.28.0` 落地 Windows 24 张 FIFO 连续截图自动排队后，[Airkey_Clipboard_Mac.command](../tools/macos/Airkey_Clipboard_Mac.command)（533 行）仍停留在单线程同步手按 `Control+Option+C` 发图，缺少类似 Windows `Win+Shift+S` 的自动截屏监听与连拍队列；
+  - **云端 CI 频发红灯根因诊断**：回查近 8 次失败记录（`v4.19.0`–`v4.27.0`）发现 **100% 全部发生在 `Build Airkey Android APK` 首次推送**（缺 `import`、枚举名写错、缺 `@OptIn`、单测构造参数失配、`edit_file` 误匹配两处）。进一步核查本机环境发现 macOS **早已安装 `/opt/homebrew/opt/openjdk@17` 与 `/opt/homebrew/share/android-commandlinetools`（且内置 `platforms/android-35` 与 `build-tools/35.0.0`）**，之所以此前未能本地编译拦截，仅因 `android/` 缺少锁定 `8.13` 的官方 Gradle Wrapper（本机 Homebrew 全局 `gradle` 为 `9.7.0`，与 AGP `8.13.2` 冲突）且缺少统一推前预检脚本。
+- **核心实现变更（递增至 `v4.29.0` / `versionCode 40090`，双板已刷 `v4.27.0` 无需重刷）**：
+  1. **macOS 剪贴板助手自动截屏入队 + 24 张 FIFO 排队（`tools/macos/Airkey_Clipboard_Mac.command` 533 → 609 行，+76 行；`Deploy_Airkey_Mac.command` 79 → 88 行 / 15,830 ASCII 字符，离线 9 档部署仅增 ~1 秒）**：
+     - 复用现有 ObjC `_PB` 缓存并抽取统一 `_pbr()` 封装 `objc_autoreleasePoolPush/Pop`（防止 24/7 常驻轮询产生 ObjC autorelease 内存增长），新增零权限 `pb_cc()`（`NSPasteboard.changeCount()`）、`pb_types()` 与 `is_pure_snip()`（仅放行纯图片 UTI，严格屏蔽纯文本/Finder 文件/Word 与浏览器 `HTML/RTF/URL`）及全图硬件 CRC32 `img_sig()`（15 秒去重，单测捕获分片抽样漏检隐患后升级为全字节 CRC32）；
+     - 解决 macOS 并发核心约束（Carbon `HK.poll()` 须留主线程、`IOHIDDeviceScheduleWithRunLoop` 回调须与 `Hid.open()` 同属同一 `CFRunLoop` 线程）：主线程以 ~40ms 节奏非阻塞运行 `HK.poll()`、`NSPasteboard.changeCount()` 90ms 防抖抓图与终端命令（新增 `[a]` 随时切换 `Auto Img ON/OFF`，默认 `ON`），毫秒级把截图/文本压入 24 张 FIFO 队列 `SQ`；独立后台 `hid_loop` 线程独占 `Hid` 及其 `CFRunLoop`，按序执行 `sips` 轻高清压图与 3 车道 Raw HID 传输并维持手机→Mac `0xCC` 粘贴与 4s 心跳（队列有积压时 `h.poll(0.0)` 零停等连发；有余量显示 `(Q:N)`、自动连截仅队空弹通知、断连/`NoPhone`/`OldApp` 自动清队并清指纹）；移除已无调用的冗余 `send_clip()`；
+     - 扩充 [test_pc_scripts.py](../scripts/test_pc_scripts.py)：覆盖 `is_pure_snip`、`img_sig`、`SQ` 24 张上限/并发计数/清空及 `--macos-native` 下的真机 `pb_cc()`、`pb_types()` 与子线程 `CFRunLoop` 烟测。
+  2. **官方 Gradle 8.13 Wrapper、本地推前一键门禁与云端工作流加固**：
+     - 在 `android/` 生成并提交官方 Gradle `8.13` Wrapper（`gradlew`、`gradlew.bat`、`gradle/wrapper/gradle-wrapper.{properties,jar}`），锁定 `gradle-8.13-bin.zip` 彻底隔离系统全局 `gradle 9.x`；
+     - 新增 [scripts/prepush_check.sh](../scripts/prepush_check.sh)（支持默认极速全检与 `--lint`）：自动探测本机 JDK 17（`/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home`）与 Android SDK 35（`/opt/homebrew/share/android-commandlinetools`），依次执行 4 项版本/资产 `--check`、PC 脚本（macOS 自动加 `--macos-native`）与 WebHID 校验、固件 C99 ASan/UBSan 主机单测、本地 `./gradlew testLiteUnitTest`（+ `--lint` 时的 `lintLite`）及隐私防泄漏扫描；
+     - 云端 [build-android.yml](../.github/workflows/build-android.yml) 统一切换为仓库内 `./gradlew` 与本地 100% 同源，[build-firmware.yml](../.github/workflows/build-firmware.yml) 与 [verify-tools.yml](../.github/workflows/verify-tools.yml) 补齐 `timeout-minutes` 护栏并将 `scripts/prepush_check.sh` 纳入 `bash -n` 与 `shellcheck` 门禁。
+- **本机预检与云端 CI 验证（本机与云端三路全部一次全绿，待 Mac/手机实机抽检）**：
+  - **本机预检**：`bash scripts/prepush_check.sh --lint` 5 项全绿（`testLiteUnitTest` + `lintLite` 0 errors、macOS 原生测试、固件 C99 ASan/UBSan、隐私扫描一次通过）；
+  - `Build Airkey Android APK`（Commit `f928813`，Run `52560865254`）：**一次全绿**（`build-lite-apk` **2m10s** + 并行 `lint-lite` **2m53s** `0 errors`，**15 组 124 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.29.0.apk`（`versionCode 40090`，7,789,341 B，单 `classes.dex`，SHA-256 `92fa7e3ea4766e963f1ad1467c6cc28c41f0931bcf2dbc26a6ec9b11b9ba641f`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `f928813`，Run `52560865160`）：**一次全绿**（`host-unit-tests` **5s** + `keyboard_only` **1m18s** + `bidirectional_hid` **1m20s**），产出 `Airkey-FW-v4.29.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `abd65f214deb353f2820f122cd577f5368d458a9a3c37d2ad5ec5780d7daf367`，与双板已刷 `v4.27.0` 功能一致免重刷）与 `Airkey-FW-v4.29.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `ee65a864e41a55b3a2ff689b3708fc5b70822800a38eae86ccf07e49ec5f5e27`）；
+  - `Verify PC Scripts`（Commit `f928813`，Run `52560865125`）：**一次全绿**（Ubuntu **5s** 含 `shellcheck` + Windows PowerShell 5.1 **21s** 全过；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/v4.29.0/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜Windows 连续截图自动 FIFO 排队 + 收件箱传图中禁切下一位 + 分块列表去发送状态文字（Commit `73f502d` / `v4.28.0`）
 
 - **背景与实查问题**：
