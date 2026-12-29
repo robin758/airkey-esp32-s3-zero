@@ -30,6 +30,7 @@
   - `Build Airkey Android APK`（Commit `99edddf`，Run `52528712923`）：**全绿**（`build-lite-apk` **3m16s** + 并行 `lint-lite` **4m0s** `0 errors`，**15 组 124 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.27.0.apk`（`versionCode 40088`，7,787,221 B，单 `classes.dex`，SHA-256 `17cf0a8a85bb07a8a3a56e2f7e4de68868e47347cbcca96226f788b5879f5e4a`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
   - `Build ESP32-S3-Zero Firmware`（Commit `3422a24`，Run `52528222746`）：**一次全绿**（`host-unit-tests` **6s** + `bidirectional_hid` **1m7s** + `keyboard_only` **1m13s**），产出 `Airkey-FW-v4.27.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `be77d4b030f5b792168d504dd06609a80087a9e71ba3ecf6c`，功能与 `v4.22.0`–`v4.26.0` 3 车道固件 100% 一致，已刷 `v4.25.0` 的 `Airkey-B156` 无需重刷）与 `Airkey-FW-v4.27.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `471564809c77b8fa6a31f35ad2776b3ae6b2dafef8d7c6fd3bf62b15acc17d35`）；
   - `Verify PC Scripts`（Commit `3422a24`，Run `52528222731`）：**一次全绿**（Ubuntu **4s** + Windows PowerShell 5.1 **27s**；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/v4.27.0/` 完成 `shasum -a 256 -c` 校验 `OK`。
+- **同日双板实机烧录记录**：已完成 **`Airkey-B156`**（4.1s 写入，`1628.7 kbit/s`）与 **`Airkey-C07E`**（4.0s 写入，`1650.9 kbit/s`）两块 ESP32-S3-Zero 开发板的最新 **`Airkey-FW-v4.27.0-zero_4mb-bidirectional_hid-merged.bin`**（831,344 B）实机烧录与全量回读校验（均 `-- verify OK (digest matched)`），双板均已就绪开启 3 车道并行传图。
 
 ---
 
