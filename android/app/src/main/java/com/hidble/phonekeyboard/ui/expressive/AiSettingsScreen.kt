@@ -558,8 +558,8 @@ fun AiSettingsScreen(
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                             efforts.forEachIndexed { idx, eff ->
                                 val shortLabel = when (eff) {
-                                    ThinkingEffort.AUTO -> "默认"
-                                    ThinkingEffort.OFF -> "关闭"
+                                    ThinkingEffort.DEFAULT -> "默认"
+                                    ThinkingEffort.NONE -> "关闭"
                                     ThinkingEffort.LOW -> "轻"
                                     ThinkingEffort.MEDIUM -> "中"
                                     ThinkingEffort.HIGH -> "深"
