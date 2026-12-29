@@ -24,20 +24,15 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,7 +59,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -73,12 +67,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
 import com.hidble.phonekeyboard.ui.expressive.ExpressiveAccents
-import com.hidble.phonekeyboard.ui.expressive.ExpressiveShapes
 import com.hidble.phonekeyboard.ui.expressive.OrionActionButton
-import com.hidble.phonekeyboard.ui.expressive.OrionEmptyState
 import com.hidble.phonekeyboard.ui.expressive.OrionMorphHero
 import com.hidble.phonekeyboard.ui.expressive.OrionTonalIcon
 import com.hidble.phonekeyboard.ui.expressive.isLightSurface
+import com.hidble.phonekeyboard.ui.expressive.segmentedCardShape
 import com.hidble.phonekeyboard.ui.expressive.shortenBoardLabel
 
 data class ConnectionScanDevice(
@@ -671,7 +664,7 @@ class LiteConnectionActivity : ComponentActivity() {
             getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
         }
 
-    @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun ConnectionExpressiveScreen(
         boardState: BoardLinkSnapshot,
@@ -704,10 +697,10 @@ class LiteConnectionActivity : ComponentActivity() {
             else -> 0
         }
         val heroColor = when {
-            isConnected -> ExpressiveAccents.Safe.copy(alpha = 0.2f)
+            isConnected -> ExpressiveAccents.Safe.copy(alpha = 0.18f)
             scanning || connectingHint != null -> cs.primaryContainer
             errorMessage != null -> cs.errorContainer
-            else -> cs.surfaceContainerHighest
+            else -> cs.surfaceContainerHigh
         }
         val heroIcon = when {
             isConnected -> AirkeyIcons.BluetoothConnected
@@ -715,7 +708,7 @@ class LiteConnectionActivity : ComponentActivity() {
             else -> AirkeyIcons.Bluetooth
         }
         val heroTint = when {
-            isConnected -> ExpressiveAccents.Safe
+            isConnected -> safeFg
             errorMessage != null -> cs.error
             else -> cs.primary
         }
@@ -730,12 +723,14 @@ class LiteConnectionActivity : ComponentActivity() {
                     .statusBarsPadding()
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                // 顶部返回与扫描刷新栏
-                item {
+                // 顶部返回栏（移除与下方扫描主按钮重复的右上角刷新图标）
+                item(key = "conn_header") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilledTonalIconButton(
@@ -752,113 +747,106 @@ class LiteConnectionActivity : ComponentActivity() {
                             Text("连接设备", style = MaterialTheme.typography.headlineSmall, color = cs.onSurface)
                             Text("ESP32-S3-Zero 桥接终端 · 蓝牙直连", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                         }
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleScan()
-                            },
-                            shapes = IconButtonDefaults.shapes()
-                        ) {
-                            Icon(AirkeyIcons.Refresh, contentDescription = "扫描")
-                        }
                     }
                 }
 
-                // Orion 招牌状态 Hero 卡片（带 90° 形变曲奇徽章 + 双链路标签）
-                item {
+                // 紧凑横向状态卡（48dp 形变徽章 + 单行双链路状态摘要 + 主动作按钮）
+                item(key = "conn_hero") {
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(30.dp),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = cs.surfaceContainerLowest
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                                .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            OrionMorphHero(
-                                shapes = listOf(
-                                    MaterialShapes.Cookie9Sided,
-                                    MaterialShapes.Flower,
-                                    MaterialShapes.SoftBurst
-                                ),
-                                stateIndex = heroStateIdx,
-                                size = 84.dp,
-                                containerColor = heroColor,
-                                slowSpin = scanning || connectingHint != null
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = heroIcon,
-                                    contentDescription = null,
-                                    tint = heroTint,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-
-                            val titleText = when {
-                                connectingHint != null -> connectingHint
-                                boardState.connected -> shortenBoardLabel(boardState.deviceName)
-                                phoneHidState.connected -> phoneHidState.deviceName ?: "已直连电脑"
-                                errorMessage != null -> "连接异常"
-                                remembered != null -> remembered.name.ifBlank { "上次设备" }
-                                else -> "尚未连接设备"
-                            }
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            val detailText = when {
-                                errorMessage != null -> errorMessage
-                                boardState.connected -> buildString {
-                                    append("MAC ${boardState.address ?: "-"}")
-                                }
-                                phoneHidState.connected -> "蓝牙 HID 直连电脑中"
-                                remembered != null -> "未连接 · 上次 MAC ${remembered.address}"
-                                else -> "点击下方「扫描附近设备」发现 ESP32-S3-Zero"
-                            }
-                            Text(
-                                text = detailText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (errorMessage != null) cs.error else cs.onSurfaceVariant
-                            )
-
-                            if (boardState.connected) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                OrionMorphHero(
+                                    shapes = listOf(
+                                        MaterialShapes.Cookie9Sided,
+                                        MaterialShapes.Flower,
+                                        MaterialShapes.SoftBurst
+                                    ),
+                                    stateIndex = heroStateIdx,
+                                    size = 50.dp,
+                                    containerColor = heroColor,
+                                    slowSpin = scanning || connectingHint != null
                                 ) {
-                                    StatusBadgeChip("手机↔板 蓝牙已连", safeFg)
-                                    when (boardState.usbMounted) {
-                                        true -> StatusBadgeChip("板↔电脑 USB已连", safeFg)
-                                        false -> StatusBadgeChip("USB未插电脑", cautionFg)
-                                        null -> Unit
+                                    Icon(
+                                        imageVector = heroIcon,
+                                        contentDescription = null,
+                                        tint = heroTint,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    val titleText = when {
+                                        connectingHint != null -> connectingHint
+                                        boardState.connected -> shortenBoardLabel(boardState.deviceName)
+                                        phoneHidState.connected -> phoneHidState.deviceName ?: "已直连电脑"
+                                        errorMessage != null -> "连接异常"
+                                        remembered != null -> remembered.name.ifBlank { "上次设备" }
+                                        else -> "尚未连接设备"
                                     }
-                                    StatusBadgeChip(
-                                        text = when {
-                                            boardState.clipboardSubscribed -> "0x1237 双向"
-                                            boardState.hasClipboardChar && !receiveEnabled -> "已关接收"
-                                            else -> "单向固件"
-                                        },
-                                        color = if (boardState.clipboardSubscribed) cs.primary else cs.onSurfaceVariant
+                                    Text(
+                                        text = titleText,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    val detailText = when {
+                                        errorMessage != null -> errorMessage
+                                        boardState.connected -> {
+                                            val usbPart = when (boardState.usbMounted) {
+                                                true -> "USB 已连"
+                                                false -> "USB 未插"
+                                                null -> "USB 未知"
+                                            }
+                                            val dirPart = when {
+                                                boardState.clipboardSubscribed -> "双向就绪"
+                                                boardState.hasClipboardChar && !receiveEnabled -> "已关接收"
+                                                else -> "单向"
+                                            }
+                                            "蓝牙已连 · $usbPart · $dirPart"
+                                        }
+                                        phoneHidState.connected -> "蓝牙 HID 直连电脑中"
+                                        remembered != null -> "未连接 · ${remembered.address}"
+                                        else -> "插好 ESP32-S3-Zero 后扫描附近设备"
+                                    }
+                                    val detailColor = when {
+                                        errorMessage != null -> cs.error
+                                        boardState.connected && boardState.usbMounted == false -> cautionFg
+                                        boardState.connected || phoneHidState.connected -> safeFg
+                                        else -> cs.onSurfaceVariant
+                                    }
+                                    Text(
+                                        text = detailText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = detailColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            Spacer(Modifier.height(2.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (isConnected || connectingHint != null) {
                                     OrionActionButton(
-                                        text = if (isConnected) "断开连接" else "取消连接",
+                                        text = if (isConnected) "断开连接" else "取消",
                                         icon = AirkeyIcons.LinkOff,
                                         tonal = true,
                                         colors = ButtonDefaults.filledTonalButtonColors(
@@ -866,7 +854,7 @@ class LiteConnectionActivity : ComponentActivity() {
                                             contentColor = cs.onErrorContainer
                                         ),
                                         onClick = onDisconnect,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(0.95f)
                                     )
                                 } else if (remembered != null) {
                                     OrionActionButton(
@@ -874,11 +862,11 @@ class LiteConnectionActivity : ComponentActivity() {
                                         icon = AirkeyIcons.BluetoothConnected,
                                         tonal = true,
                                         onClick = onReconnectRemembered,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(0.95f)
                                     )
                                 }
                                 OrionActionButton(
-                                    text = if (scanning) "停止扫描" else "扫描附近设备",
+                                    text = if (scanning) "停止扫描" else "扫描设备",
                                     icon = if (scanning) null else AirkeyIcons.BluetoothSearching,
                                     loading = scanning,
                                     onClick = onToggleScan,
@@ -889,109 +877,124 @@ class LiteConnectionActivity : ComponentActivity() {
                     }
                 }
 
-                // 附近设备分组标题 + 过滤开关（默认仅展示 ESP32 板子与电脑，减少周围耳机/手表噪音）
-                item {
+                // 附近设备分组标题 + 过滤开关
+                item(key = "conn_list_header") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(start = 6.dp, end = 4.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "发现的蓝牙设备",
+                            text = "附近蓝牙设备",
                             style = MaterialTheme.typography.titleSmall,
                             color = cs.primary,
                             modifier = Modifier.weight(1f)
                         )
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onToggleShowAllBluetooth()
-                            },
-                            shape = CircleShape,
-                            color = if (showAllBluetooth) cs.secondaryContainer else cs.surfaceContainerHigh
-                        ) {
-                            Text(
-                                text = if (showAllBluetooth) "显示全部 ($totalDiscoveredCount)" else "仅板与电脑 (${devices.size}/$totalDiscoveredCount)",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (showAllBluetooth) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Text(
+                            text = if (showAllBluetooth) "全部 ($totalDiscoveredCount)" else "仅板与电脑 (${devices.size}/$totalDiscoveredCount)",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleShowAllBluetooth()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
 
-                // 设备分段卡片列表（28dp 外圆角 / 6dp 内圆角）
+                // 设备列表（精确 2dp 缝隙 + 单层分段卡片，修复原 14dp 缝隙断裂圆角）
                 if (devices.isEmpty()) {
-                    item {
-                        OrionEmptyState(
-                            icon = AirkeyIcons.BluetoothSearching,
-                            title = if (scanning) "正在搜寻附近设备…" else "还没有扫描到目标设备",
-                            body = if (!showAllBluetooth && totalDiscoveredCount > 0) {
-                                "已过滤 $totalDiscoveredCount 个非电脑/非开发板蓝牙设备；若找不到您的电脑，可点右上角切换「显示全部」"
-                            } else {
-                                "将 ESP32-S3-Zero 插上电脑 USB 后点击「扫描附近设备」，ESP32 终端会自动置顶显示"
+                    item(key = "conn_empty") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(22.dp),
+                            color = cs.surfaceContainerLowest
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (scanning) "正在搜寻附近设备…" else "尚未扫描到目标设备",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurface
+                                )
+                                Text(
+                                    text = if (!showAllBluetooth && totalDiscoveredCount > 0) {
+                                        "已过滤 $totalDiscoveredCount 个其他蓝牙设备；若找不到电脑，可点右上角切至「全部」。"
+                                    } else {
+                                        "将 ESP32-S3-Zero 插上电脑 USB 后点击「扫描设备」，开发板会自动置顶。"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant
+                                )
                             }
-                        )
+                        }
                     }
                 } else {
                     val activePhoneAddr = KeyboardRuntime.lastComputerAddress()
                     itemsIndexed(devices, key = { _, d -> d.address }) { index, entry ->
-                        val topCorner = if (index == 0) 26.dp else 6.dp
-                        val bottomCorner = if (index == devices.lastIndex) 26.dp else 6.dp
-                        val cardShape = RoundedCornerShape(
-                            topStart = topCorner,
-                            topEnd = topCorner,
-                            bottomStart = bottomCorner,
-                            bottomEnd = bottomCorner
-                        )
+                        val cardShape = segmentedCardShape(index, devices.lastIndex, outerCorner = 22.dp, innerCorner = 4.dp)
                         val isCurrent = (boardState.connected && boardState.address == entry.address) ||
                             (phoneHidState.connected && !activePhoneAddr.isNullOrBlank() && activePhoneAddr == entry.address)
+                        val kindLabel = if (entry.isBoard) "ESP32 开发板" else if (entry.isComputer) "蓝牙电脑" else "蓝牙设备"
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .padding(bottom = if (index < devices.lastIndex) 2.dp else 0.dp)
                                 .clip(cardShape)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onConnectDevice(entry)
                                 },
                             shape = cardShape,
-                            color = if (isCurrent) cs.primaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLow
+                            color = if (isCurrent) cs.primaryContainer.copy(alpha = 0.42f) else cs.surfaceContainerLowest
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OrionTonalIcon(
                                     icon = if (entry.isBoard) AirkeyIcons.Memory else AirkeyIcons.Computer,
-                                    accent = if (entry.isBoard) ExpressiveAccents.Safe else ExpressiveAccents.Ocean,
-                                    shape = if (entry.isBoard) ExpressiveShapes.Cookie6Sided else CircleShape,
-                                    size = 42.dp,
-                                    iconSize = 20.dp
+                                    accent = if (isCurrent || entry.isBoard) ExpressiveAccents.Safe else cs.primary,
+                                    shape = CircleShape,
+                                    size = 38.dp,
+                                    iconSize = 18.dp
                                 )
-                                Spacer(Modifier.width(14.dp))
+                                Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             text = entry.name?.takeIf { it.isNotBlank() } ?: "未命名蓝牙设备",
-                                            style = MaterialTheme.typography.titleMedium,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = cs.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        Spacer(Modifier.width(6.dp))
-                                        StatusBadgeChip(
-                                            text = if (isCurrent) "已连接" else if (entry.isBoard) "ESP32" else "直连电脑",
-                                            color = if (isCurrent || entry.isBoard) safeFg else ExpressiveAccents.Ocean
-                                        )
+                                        if (isCurrent) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "已连接",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = safeFg
+                                            )
+                                        }
                                     }
                                     Text(
-                                        text = entry.address,
+                                        text = "$kindLabel · ${entry.address}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(top = 2.dp)
                                     )
                                 }
@@ -1003,7 +1006,7 @@ class LiteConnectionActivity : ComponentActivity() {
                                         else -> AirkeyIcons.SignalCellularAlt1Bar
                                     }
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        Icon(sigIcon, contentDescription = "信号强度", tint = cs.primary, modifier = Modifier.size(18.dp))
+                                        Icon(sigIcon, contentDescription = "信号强度", tint = cs.primary, modifier = Modifier.size(17.dp))
                                         Text("${entry.rssi}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                                     }
                                 }
@@ -1012,21 +1015,6 @@ class LiteConnectionActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    @Composable
-    private fun StatusBadgeChip(text: String, color: Color) {
-        Surface(
-            shape = CircleShape,
-            color = color.copy(alpha = 0.14f)
-        ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = color,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-            )
         }
     }
 }

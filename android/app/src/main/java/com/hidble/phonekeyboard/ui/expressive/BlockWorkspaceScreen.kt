@@ -45,7 +45,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -932,8 +931,9 @@ internal fun AttachedReportImagesStrip(
     images: List<ReceivedClipboardItem>,
     accent: Color,
     hintText: String? = null,
+    onClearAll: (() -> Unit)? = null,
     onRemove: (Long) -> Unit,
-    onAddMore: () -> Unit
+    onAddMore: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
@@ -952,6 +952,20 @@ internal fun AttachedReportImagesStrip(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (onClearAll != null) {
+                Text(
+                    text = "清空",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = cs.error,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onClearAll()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
         }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
@@ -1008,26 +1022,28 @@ internal fun AttachedReportImagesStrip(
                     }
                 }
             }
-            item(key = "att_add_more") {
-                Surface(
-                    shape = RoundedCornerShape(13.dp),
-                    color = accent.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(13.dp))
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAddMore()
-                        }
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+            if (onAddMore != null) {
+                item(key = "att_add_more") {
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = accent.copy(alpha = 0.1f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddMore()
+                            }
                     ) {
-                        Icon(AirkeyIcons.Add, contentDescription = "加报告图", tint = accent, modifier = Modifier.size(18.dp))
-                        Text("加图", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent)
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(AirkeyIcons.Add, contentDescription = "加报告图", tint = accent, modifier = Modifier.size(18.dp))
+                            Text("加图", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent)
+                        }
                     }
                 }
             }
@@ -1246,7 +1262,7 @@ private fun AdmissionUnifiedCaptureCard(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "入院病史统一语音采集（AI 自动拆块）",
+                        text = "入院统一语音采集",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = cs.onSurface,
                         maxLines = 1,
@@ -1254,9 +1270,9 @@ private fun AdmissionUnifiedCaptureCard(
                     )
                     Text(
                         text = if (localCapture.isBlank()) {
-                            "一次性语音口述全部病史/查体，一键按模板拆填下方各块"
+                            "口述全部病史与查体，按 HIS 阳性模式自动拆填"
                         } else {
-                            "已暂存 ${localCapture.length} 字 · 点击标题收起"
+                            "已暂存 ${localCapture.length} 字 · 点击收起"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
@@ -1264,6 +1280,18 @@ private fun AdmissionUnifiedCaptureCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                Text(
+                    text = "规则 ›",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = cs.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAiSettings("admission")
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                )
                 Icon(
                     imageVector = AirkeyIcons.ExpandLess,
                     contentDescription = "收起",
@@ -1283,18 +1311,18 @@ private fun AdmissionUnifiedCaptureCard(
                         onValueChange = { localCapture = it },
                         enabled = !parsing,
                         placeholder = {
-                            Text("对照纸质笔记与化验单一次性语音口述主诉、现病史、阳性既往/个人/家族史、查体与辅检；也可直接点下方「附报告图/识图」连拍或混选多张化验影像单一起发给手机 AI 一步拆填…")
+                            Text("一次性语音口述主诉、现病史、阳性既往/查体与辅检，或附报告图一步拆块…")
                         },
-                        minLines = 4,
+                        minLines = 3,
                         maxLines = 8,
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
 
                     if (attachedImages.isNotEmpty()) {
                         AttachedReportImagesStrip(
                             images = attachedImages,
-                            accent = ExpressiveAccents.Indigo,
+                            accent = cs.primary,
                             onRemove = onRemoveAttachedImage,
                             onAddMore = {
                                 flushCaptureNow()
@@ -1307,7 +1335,7 @@ private fun AdmissionUnifiedCaptureCard(
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp),
-                            color = ExpressiveAccents.Indigo.copy(alpha = 0.14f)
+                            color = cs.primaryContainer.copy(alpha = 0.45f)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -1318,13 +1346,13 @@ private fun AdmissionUnifiedCaptureCard(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = ExpressiveAccents.Indigo
+                                    color = cs.primary
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "AI 正在拆解病史并按模板生成入院各块…",
+                                    text = "AI 正在拆解病史并填入下方各块…",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ExpressiveAccents.Indigo,
+                                    color = cs.primary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
@@ -1339,52 +1367,11 @@ private fun AdmissionUnifiedCaptureCard(
                             }
                         }
                     } else if (errorText != null) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = cs.errorContainer.copy(alpha = 0.55f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = errorText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = cs.onErrorContainer,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "去配置",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.primary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            onDismissError()
-                                            onOpenAiSettings("admission")
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .clickable { onDismissError() },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = AirkeyIcons.Clear,
-                                        contentDescription = "关闭错误",
-                                        tint = cs.onErrorContainer,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
+                        AiInlineErrorBanner(
+                            errorMessage = errorText,
+                            onOpenSettings = { onOpenAiSettings("admission") },
+                            onDismiss = onDismissError
+                        )
                     } else if (canUndo) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -1421,7 +1408,7 @@ private fun AdmissionUnifiedCaptureCard(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         BlockTinyAction(AirkeyIcons.ContentPaste, "粘贴", enabled = !parsing, onClick = {
                             flushCaptureNow()
@@ -1429,7 +1416,7 @@ private fun AdmissionUnifiedCaptureCard(
                         })
                         BlockTinyAction(
                             AirkeyIcons.Image,
-                            if (attachedImages.isEmpty()) "附报告图/识图" else "报告图(${attachedImages.size})",
+                            if (attachedImages.isEmpty()) "报告图" else "报告图(${attachedImages.size})",
                             enabled = !parsing,
                             onClick = {
                                 flushCaptureNow()
@@ -1491,21 +1478,6 @@ private fun AdmissionUnifiedCaptureCard(
                             )
                         }
                     }
-
-                    AiRuleDirectBadge(
-                        ruleLabel = "③ 入院大框 · AI 拆解填入各块（HIS 增量阳性模式）",
-                        accent = ExpressiveAccents.Indigo,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenAiSettings("admission")
-                        }
-                    )
-
-                    Text(
-                        text = "提示：HIS 增量阳性模式——既往/个人/婚育/家族史及查体仅提炼阳性与异常项，无阳性自动留空免改 HIS；点「识图/收件箱」可拍纸质化验单或拉电脑截图并入采集。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
-                    )
             }
         }
     }
@@ -1763,33 +1735,26 @@ private fun CourseNoteGroupCard(
                 val isMidStayComm = group.stage == RecordStage.COMMUNICATION && !isDischargeComm && !isAdmissionComm
                 val groupAiBannerInfo: Pair<String, String>? = when {
                     isFirstCourse ->
-                        "联动入院记录精炼生成首程核心块" to
-                            "对齐入院初步诊断，精炼生成「病例特点 / 诊断依据」（支持一键撤销）"
+                        "AI 生成首程核心块" to "依入院记录与初步诊断生成病例特点与依据"
                     isAdmissionAssess ->
-                        "依据首程精炼生成入院评估（四维）" to
-                            "读取首程精简基线（无首程退入院）提炼四维评估，约220–320字，支持一键撤销"
+                        "AI 生成入院评估" to "依首程/入院提炼四维评估"
                     isMidStayAssess ->
-                        "依据近期病程精炼生成${group.title}" to
-                            "结合首程基线与近期查房进展提炼四维风险/疗效评估，约200–300字"
+                        "AI 生成${group.title}" to "结合近期查房进展提炼四维评估"
                     isDischargeAssess ->
-                        "依据出院记录精炼生成出院评估（四维）" to
-                            "优先读取出院记录与初步诊断（未填诊疗经过时补精简病程），约220–320字"
+                        "AI 生成出院评估" to "依出院记录与病程提炼四维评估"
                     isAdmissionComm ->
-                        "依据首程精炼生成入院首次谈话" to
-                            "紧扣拟诊、核心方案与主要风险精炼生成（约220–350字），未提项保留「___」"
+                        "AI 生成入院首次谈话" to "扣紧拟诊、方案与主要风险"
                     isMidStayComm ->
-                        "依据近期进展精炼生成病程沟通" to
-                            "结合首程与近期新结果/病情变化直奔核心（约120–220字），未提项保留「___」"
+                        "AI 生成病程沟通" to "结合近期新结果与病情变化直奔核心"
                     isDischargeComm ->
-                        "依据出院记录精炼生成出院前沟通" to
-                            "优先提取出院记录中的转归、带药复诊与急症警示（约220–350字），支持一键撤销"
+                        "AI 生成出院前沟通" to "提炼转归、带药复诊与急症警示"
                     else -> null
                 }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (isDailyCourse) {
                         var dailyVoiceExpanded by remember(group.groupId) {
@@ -1801,9 +1766,8 @@ private fun CourseNoteGroupCard(
                         }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = ExpressiveAccents.Teal.copy(alpha = 0.09f),
-                            border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.24f))
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.surfaceContainerLow
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -1836,10 +1800,24 @@ private fun CourseNoteGroupCard(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (dailyVoiceExpanded) {
+                                        Text(
+                                            text = "规则 ›",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.primary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    onOpenAiSettings("course_analysis_plan")
+                                                }
+                                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                        )
+                                    }
                                     Icon(
                                         imageVector = if (dailyVoiceExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                         contentDescription = if (dailyVoiceExpanded) "收起口述框" else "展开口述框",
-                                        tint = ExpressiveAccents.Teal,
+                                        tint = cs.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1847,7 +1825,7 @@ private fun CourseNoteGroupCard(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                            .padding(start = 11.dp, end = 11.dp, bottom = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
                                         OutlinedTextField(
@@ -1855,7 +1833,7 @@ private fun CourseNoteGroupCard(
                                             onValueChange = onDailyVoiceDraftChange,
                                             enabled = !aiGeneratingThis,
                                             placeholder = {
-                                                Text("例：今天胸闷好转能平卧，昨夜尿量1800，BP 126/74 HR 68齐，双肺啰音消，复查BNP 420钾4.1，呋塞米改口服20mg qd…")
+                                                Text("口述今日症状体征、新化验或医嘱调整，或附报告图…")
                                             },
                                             minLines = 2,
                                             maxLines = 5,
@@ -1873,11 +1851,11 @@ private fun CourseNoteGroupCard(
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             BlockTinyAction(
                                                 AirkeyIcons.Image,
-                                                if (dailyAttachedImages.isEmpty()) "附报告图/辅检" else "报告图(${dailyAttachedImages.size})",
+                                                if (dailyAttachedImages.isEmpty()) "报告图" else "报告图(${dailyAttachedImages.size})",
                                                 enabled = !aiGeneratingThis
                                             ) {
                                                 onOpenCourseLabsIntake()
@@ -1928,28 +1906,16 @@ private fun CourseNoteGroupCard(
                                                 )
                                             }
                                         }
-                                        AiRuleDirectBadge(
-                                            ruleLabel = "⑦ 查房与日常病程 · 病情分级 3 块拆填",
-                                            accent = ExpressiveAccents.Teal,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onOpenAiSettings("course_analysis_plan")
-                                            }
-                                        )
                                         if (aiErrorText != null) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
-                                                Text(
-                                                    text = "关闭",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = cs.primary,
-                                                    modifier = Modifier.clickable { onDismissBatchAiError() }.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                                            AiInlineErrorBanner(
+                                                errorMessage = aiErrorText,
+                                                onOpenSettings = { onOpenAiSettings("course_analysis_plan") },
+                                                onDismiss = onDismissBatchAiError
+                                            )
                                         } else if (canUndoThis) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = "已拆填入下方 3 块，请核对后逐块发电脑",
+                                                    text = "已拆填入下方 3 块，请核对后发送",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = ExpressiveAccents.safeText(cs.isLightSurface),
                                                     modifier = Modifier.weight(1f)
@@ -1971,26 +1937,15 @@ private fun CourseNoteGroupCard(
                     if (groupAiBannerInfo != null) {
                         val (bannerTitle, bannerSub) = groupAiBannerInfo
                         val bannerSceneId = if (isFirstCourse) "first_course" else "assess_comm"
-                        val bannerRuleLabel = when {
-                            isFirstCourse -> "④ 首次病程 · 联动入院生成核心块"
-                            isAdmissionAssess -> "⑧ 评估与医患沟通 · 入院四维评估"
-                            isMidStayAssess -> "⑧ 评估与医患沟通 · 病情/术前四维评估"
-                            isDischargeAssess -> "⑧ 评估与医患沟通 · 出院四维评估"
-                            isAdmissionComm -> "⑧ 评估与医患沟通 · 入院首次谈话"
-                            isMidStayComm -> "⑧ 评估与医患沟通 · 结果回报/变化沟通"
-                            isDischargeComm -> "⑧ 评估与医患沟通 · 出院前谈话"
-                            else -> "⑧ 评估与医患沟通"
-                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            color = ExpressiveAccents.Indigo.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.22f))
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.surfaceContainerLow
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Row(
@@ -1998,18 +1953,38 @@ private fun CourseNoteGroupCard(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = bannerTitle,
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                            color = ExpressiveAccents.Indigo
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = bannerTitle,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = cs.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "规则 ›",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = cs.primary,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .clickable {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onOpenAiSettings(bannerSceneId)
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
                                         Text(
                                             text = bannerSub,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = cs.onSurfaceVariant
+                                            color = cs.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     if (aiGeneratingThis) {
                                         Surface(
                                             onClick = {
@@ -2040,8 +2015,8 @@ private fun CourseNoteGroupCard(
                                             externalAiRelayTag = externalAiRelayTag,
                                             enabled = !otherAiBusy,
                                             pickerEnabled = !otherAiBusy,
-                                            containerColor = ExpressiveAccents.Indigo,
-                                            contentColor = Color.White,
+                                            containerColor = cs.primary,
+                                            contentColor = cs.onPrimary,
                                             unconfiguredLabel = "配 AI",
                                             onPrimaryClick = {
                                                 if (!aiConfigured) onOpenAiSettings(bannerSceneId) else onTriggerFirstCourseAi()
@@ -2050,44 +2025,12 @@ private fun CourseNoteGroupCard(
                                         )
                                     }
                                 }
-                                AiRuleDirectBadge(
-                                    ruleLabel = bannerRuleLabel,
-                                    accent = ExpressiveAccents.Indigo,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenAiSettings(bannerSceneId)
-                                    }
-                                )
                                 if (aiErrorText != null) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(aiErrorText, style = MaterialTheme.typography.labelSmall, color = cs.error, modifier = Modifier.weight(1f))
-                                        Text(
-                                            text = "去配置",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = cs.primary,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    onDismissBatchAiError()
-                                                    onOpenAiSettings(bannerSceneId)
-                                                }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .clip(CircleShape)
-                                                .clickable { onDismissBatchAiError() },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = AirkeyIcons.Clear,
-                                                contentDescription = "关闭",
-                                                tint = cs.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
+                                    AiInlineErrorBanner(
+                                        errorMessage = aiErrorText,
+                                        onOpenSettings = { onOpenAiSettings(bannerSceneId) },
+                                        onDismiss = onDismissBatchAiError
+                                    )
                                 } else if (canUndoThis) {
                                     val undoBannerText = when (group.stage) {
                                         RecordStage.COURSE -> "已依据入院记录填入首程，请核对后发送"
@@ -2140,32 +2083,34 @@ private fun CourseNoteGroupCard(
                             )
                         }
                     }
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAddSubBlock()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                    if (group.blocks.isEmpty()) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddSubBlock()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = AirkeyIcons.Add,
-                                contentDescription = null,
-                                tint = cs.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "新增分块",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.primary
-                            )
+                            Row(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = AirkeyIcons.Add,
+                                    contentDescription = null,
+                                    tint = cs.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "新增分块",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.primary
+                                )
+                            }
                         }
                     }
                 }

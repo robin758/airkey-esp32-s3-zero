@@ -32,8 +32,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -245,33 +248,29 @@ fun ExpandedBlockEditorScreen(
     }
     val smartPlaceholder = when {
         block.sectionKey == SectionKeys.PLAN ->
-            "可留空直接点下方「$aiActionLabel」（自动结合初步诊断、入院病史与指南生成「保→查→治→盯」个体化首程计划），也可直接在此输入主诊断/医嘱要点或点「附照片/识图」挂载报告照后点 AI；若需通用底稿可点上方「填入正文」…"
+            "留空点 AI 按指南生成计划，或输入主诊断/医嘱要点…"
         resolvedPlan.sceneId == AiSceneModes.DX_BASIS ->
-            "修改或确认「初步诊断」后，点下方「$aiActionLabel」即可依据当前最新初步诊断与入院采集信息逐条生成诊断依据…"
-        resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN && (hasSameGroupContext || hasFirstCourseContext) ->
-            "可在此填入今日新变化、主诊断补充或医嘱要点，或点「附照片/识图」直接拍患者症状/体征/检验/检查照片，点下方「$aiActionLabel」结合指南与病历一键生成…"
+            "核对初步诊断后点 AI，自动逐条生成诊断依据…"
         resolvedPlan.sceneId == AiSceneModes.COURSE_ANALYSIS_PLAN ->
-            "在此输入今日病情变化与新医嘱要点，或点「附照片/识图」拍症状/体征/检验/检查照片，点下方「$aiActionLabel」结合首程生成规范分析或计划…"
+            "输入今日变化/医嘱要点或附照片，点 AI 生成…"
         block.sectionKey == SectionKeys.ROUND_LABS ->
-            "此处默认留空，可直接粘贴或回传电脑 HIS 新回报的检验、影像或心电图结果…"
+            "粘贴或回传新回报的检验、影像或心电图结果…"
         resolvedPlan.sceneId == AiSceneModes.DDX && quickImportLabel != null ->
-            "可点上方「$quickImportLabel」直接沿用首程鉴别后修改，或输入拟鉴别病名点「$aiActionLabel」…"
+            "输入拟鉴别疾病名点 AI，或点上方引用首程鉴别…"
         resolvedPlan.sceneId == AiSceneModes.DDX ->
-            "语音说出要鉴别的疾病名称（如：主动脉夹层、肺栓塞、心包炎），点「$aiActionLabel」即可结合入院记录自动展开鉴别要点…"
+            "输入要鉴别的疾病名（如：夹层、肺栓塞）点 AI 展开…"
         resolvedPlan.sceneId == AiSceneModes.FIRST_COURSE ->
-            "可直接点下方「$aiActionLabel」依据入院记录自动生成，也可在此语音输入后点 AI 润色…"
+            "可留空点 AI 依入院记录生成，或口述后润色…"
         resolvedPlan.sceneId == AiSceneModes.ASSESS_COMM ->
-            "可直接点下方「$aiActionLabel」结合病历自动生成，也可先补充要点或修改预设话术后再润色…"
+            "可留空点 AI 结合病历生成，或补充要点后润色…"
         resolvedPlan.sceneId == AiSceneModes.DISCHARGE_COURSE ->
-            "可直接点下方「$aiActionLabel」自动汇总入院与住院全部病程时间轴生成规范诊疗经过，也可先补充关键检查或手术要点…"
+            "点 AI 自动汇总住院病程与辅检生成诊疗经过…"
         block.sectionKey == SectionKeys.DISCHARGE_ADMIT && quickImportLabel != null ->
-            "可点上方「$quickImportLabel」直接引用首次病程「病例特点」，再核对入院/出院日期与诊断即可…"
+            "点上方一键引用首次病程「病例特点」后核对…"
         resolvedPlan.isCustomBound && resolvedPlan.allowEmptyDraft ->
-            "本模板已配置自动带入前文上下文，可直接点「$aiActionLabel」生成，也可先补充要点后再由 AI 整理…"
-        block.templateHint.isNotBlank() ->
-            "对照上方模板提示，在此语音输入或打字录入「${block.title}」正文…\n说完后可点「$aiActionLabel」规范整理，再一键发送到电脑。"
+            "可留空点 AI 结合前文生成，或补充要点后整理…"
         else ->
-            "在此语音输入或打字录入「${block.title}」内容…\n支持「$aiActionLabel」或「粘贴」，内容自动本机离线保存。"
+            "语音输入或打字录入「${block.title}」…"
     }
 
     ImmersiveTextEditorCore(
@@ -544,12 +543,9 @@ private fun ImmersiveTextEditorCore(
     val qcChecklist = remember(sectionKey) {
         ClinicalQualityGuard.checklistFor(sectionKey)
     }
-    var activeAuxPanel by remember(editorKey, templateHint) {
-        mutableStateOf(
-            if (templateHint.isNotBlank() && textValue.text.isBlank()) EditorAuxPanel.TEMPLATE else null
-        )
-    }
+    var activeAuxPanel by remember(editorKey) { mutableStateOf<EditorAuxPanel?>(null) }
     var toolsExpanded by remember(editorKey) { mutableStateOf(false) }
+    var topMenuExpanded by remember(editorKey) { mutableStateOf(false) }
 
     LaunchedEffect(imeVisible) {
         if (imeVisible) {
@@ -609,7 +605,7 @@ private fun ImmersiveTextEditorCore(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // 1. 顶部固定栏：返回 + 标题 + 键盘弹起时置顶紧凑「发送」 + 「完成」
+            // 1. 顶部固定栏：返回 + 标题 + 键盘弹起时紧凑「发送」 + ⋮ 溢出菜单（去重右侧「完成」大胶囊）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -631,25 +627,13 @@ private fun ImmersiveTextEditorCore(
                         .then(if (onRenameTitle != null) Modifier.clickable { onRenameTitle() } else Modifier)
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = cs.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        if (onRenameTitle != null) {
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = AirkeyIcons.Edit,
-                                contentDescription = "修改标题",
-                                tint = cs.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         text = "$subtitlePrefix · ${textValue.text.length} 字",
                         style = MaterialTheme.typography.labelSmall,
@@ -658,7 +642,7 @@ private fun ImmersiveTextEditorCore(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 if (imeVisible && !outputProgress.active) {
                     Surface(
                         onClick = {
@@ -672,7 +656,7 @@ private fun ImmersiveTextEditorCore(
                         color = if (textValue.text.isNotBlank() && !aiPolishing) cs.primary else cs.surfaceContainerHighest
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -689,26 +673,78 @@ private fun ImmersiveTextEditorCore(
                             )
                         }
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(2.dp))
                 }
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        requestCloseEditor()
-                    },
-                    shape = CircleShape,
-                    color = cs.primaryContainer
-                ) {
-                    Text(
-                        text = "完成",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = cs.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
-                    )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                topMenuExpanded = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.MoreVert,
+                            contentDescription = "更多编辑操作",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = topMenuExpanded,
+                        onDismissRequest = { topMenuExpanded = false }
+                    ) {
+                        if (onRenameTitle != null) {
+                            DropdownMenuItem(
+                                text = { Text("修改标题") },
+                                leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onRenameTitle()
+                                }
+                            )
+                        }
+                        if (textValue.text.isNotBlank() && !aiPolishing) {
+                            DropdownMenuItem(
+                                text = { Text("复制全文") },
+                                leadingIcon = { Icon(AirkeyIcons.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onCopyText(textValue.text)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("清空内容", color = cs.error) },
+                                leadingIcon = { Icon(AirkeyIcons.Clear, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    requestClearText()
+                                }
+                            )
+                        }
+                        if (onAiPolish != null) {
+                            val ruleText = buildString {
+                                append("AI 规则：")
+                                append(aiRuleLabel)
+                                if (aiRuleCustomBound) append("·自定义")
+                            }
+                            DropdownMenuItem(
+                                text = { Text(ruleText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingIcon = { Icon(AirkeyIcons.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onOpenAiSettings(aiRuleSceneId)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
-            // 2. 中部可滚动核心区（单行多合一辅助胶囊 + 互斥展开槽 + 按需状态条 + 宽敞正文框）
+            // 2. 中部可滚动核心区（轻量辅助条 + 按需展开槽 + 宽敞单层正文框）
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -716,7 +752,7 @@ private fun ImmersiveTextEditorCore(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 2.1 单行多合一辅助胶囊（模板 / 质控 / 联动导入 / AI 规则，零多层堆叠挤压）
+                // 2.1 单行轻量辅助条（模板 / 质控 / 联动导入 / 规则轻链，无彩框描边干扰）
                 val hasAuxPills = templateHint.isNotBlank() ||
                     qcChecklist != null ||
                     !quickImportLabel.isNullOrBlank() ||
@@ -775,22 +811,22 @@ private fun ImmersiveTextEditorCore(
                             )
                         }
                         if (onAiPolish != null) {
-                            val ruleBadgeText = buildString {
-                                append(aiRuleLabel)
-                                if (aiRuleCustomBound) append("·自定义")
-                                append(if (aiConfigured) " ›" else "·配AI ›")
-                            }
-                            EditorAuxPill(
-                                icon = AirkeyIcons.AutoAwesome,
-                                label = ruleBadgeText,
-                                selected = false,
-                                accent = ExpressiveAccents.Indigo,
-                                onClick = { onOpenAiSettings(aiRuleSceneId) }
+                            Text(
+                                text = if (aiConfigured) "规则 ›" else "配 AI ›",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenAiSettings(aiRuleSceneId)
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 5.dp)
                             )
                         }
                     }
 
-                    // 仅当存在跨块关联状态且键盘收起时，以单行 14dp 轻提示呈现就绪项
+                    // 仅当存在跨块关联状态且键盘收起时，以单行轻提示呈现就绪项
                     if (!imeVisible && aiRuleContextSummary.startsWith("关联：")) {
                         Text(
                             text = aiRuleContextSummary,
@@ -802,7 +838,7 @@ private fun ImmersiveTextEditorCore(
                         )
                     }
 
-                    // 2.2 互斥单展开槽：至多展开模板或质控其中之一
+                    // 2.2 互斥单展开槽（单层低噪，去套娃内框）
                     AnimatedVisibility(visible = activeAuxPanel != null) {
                         when (activeAuxPanel) {
                             EditorAuxPanel.TEMPLATE -> if (templateHint.isNotBlank()) {
@@ -811,13 +847,12 @@ private fun ImmersiveTextEditorCore(
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(16.dp),
-                                    color = cs.surfaceContainerHigh,
-                                    border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.24f))
+                                    color = cs.surfaceContainerLow
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Row(
@@ -867,19 +902,17 @@ private fun ImmersiveTextEditorCore(
                                                     .clickable { activeAuxPanel = null }
                                             )
                                         }
+                                        HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .heightIn(max = if (imeVisible) 90.dp else 145.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(cs.surfaceContainerLow)
                                                 .verticalScroll(rememberScrollState())
-                                                .padding(horizontal = 10.dp, vertical = 7.dp)
                                         ) {
                                             Text(
                                                 text = templateHint,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = cs.onSurface.copy(alpha = 0.88f)
+                                                color = cs.onSurface.copy(alpha = 0.86f)
                                             )
                                         }
                                     }
@@ -1018,7 +1051,7 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                // 2.28 未填占位符（___ / 【待核对】）快捷定位条
+                // 2.28 未填占位符（___ / 【待核对】）快捷定位条（无外描边）
                 if (placeholderRanges.isNotEmpty() && !editorLocked) {
                     Surface(
                         onClick = {
@@ -1027,8 +1060,7 @@ private fun ImmersiveTextEditorCore(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
-                        color = ExpressiveAccents.Caution.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.3f))
+                        color = ExpressiveAccents.Caution.copy(alpha = 0.13f)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1058,19 +1090,18 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                // 2.29 单块已挂载现场照片缩略图条（支持随本块上下文一步发往手机 AI，不限张数）
+                // 2.29 单块已挂载现场照片缩略图条（单层无边框）
                 if (attachedImages.isNotEmpty() && onOpenInboxOrVision != null) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
-                        color = ExpressiveAccents.Teal.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, ExpressiveAccents.Teal.copy(alpha = 0.24f))
+                        color = cs.surfaceContainerLow
                     ) {
                         Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                             AttachedReportImagesStrip(
                                 images = attachedImages,
                                 accent = ExpressiveAccents.Teal,
-                                hintText = "已挂 ${attachedImages.size} 张照片 · 点 AI 将随本块上下文一步带图发手机 AI",
+                                hintText = "已挂 ${attachedImages.size} 张照片 · 点 AI 将带图生成",
                                 onRemove = onRemoveAttachedImage,
                                 onAddMore = onOpenInboxOrVision
                             )
@@ -1078,13 +1109,13 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
 
-                // 2.3 下框：独立宽敞正文录入框
-                val minBoxHeight = if (imeVisible) 210.dp else 280.dp
+                // 2.3 宽敞无框单层正文画布（仅聚焦弹键盘时亮主色细边）
+                val minBoxHeight = if (imeVisible) 210.dp else 290.dp
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp),
                     color = cs.surfaceContainerLowest,
-                    border = BorderStroke(1.2.dp, if (imeVisible) cs.primary.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.35f))
+                    border = if (imeVisible) BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.45f)) else null
                 ) {
                     Box(
                         modifier = Modifier
@@ -1113,9 +1144,7 @@ private fun ImmersiveTextEditorCore(
                 }
             }
 
-            // 3. 底部功能区：
-            //    - 键盘弹起时：单行超紧凑工具栏（AI / 粘贴 / 附照片 / 复制 / 清空 / 换AI + 默认折叠的微键常用语）；
-            //    - 键盘收起时：单行清爽工具条（默认折叠微键与常用语）+ 翻块与「连发 ▸」条 + 主操作按钮。
+            // 3. 底部功能区（复制/清空已收进顶栏 ⋮，底栏大幅瘦身）
             if (outputProgress.active) {
                 ActiveSendingProgressCard(
                     outputProgress = outputProgress,
@@ -1167,20 +1196,10 @@ private fun ImmersiveTextEditorCore(
                         if (onOpenInboxOrVision != null && !editorLocked) {
                             CompactIconTextPill(
                                 AirkeyIcons.Image,
-                                if (attachedImages.isEmpty()) "附照片" else "照片(${attachedImages.size})"
+                                if (attachedImages.isEmpty()) "照片" else "照片(${attachedImages.size})"
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenInboxOrVision()
-                            }
-                        }
-                        if (textValue.text.isNotBlank() && !aiPolishing) {
-                            CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCopyText(textValue.text)
-                            }
-                            CompactIconTextPill(AirkeyIcons.Clear, "清空") {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                requestClearText()
                             }
                         }
                         if (onAiExternalRelay != null && !aiPolishing) {
@@ -1195,7 +1214,7 @@ private fun ImmersiveTextEditorCore(
                         }
                         CompactIconTextPill(
                             icon = AirkeyIcons.Keyboard,
-                            label = if (toolsExpanded) "收起微键" else "微键/常用语"
+                            label = if (toolsExpanded) "收起" else "微键"
                         ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             toolsExpanded = !toolsExpanded
@@ -1223,13 +1242,13 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
             } else {
-                // 键盘收起时的单行清爽工具条（低频微键与常用语默认折叠）
+                // 键盘收起：轻量单行工具 + 翻块/连发无框轻行（3 行胶囊墙缩为极简 2 行）
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CompactPastePill(
                         enabled = !editorLocked,
@@ -1246,20 +1265,10 @@ private fun ImmersiveTextEditorCore(
                     if (onOpenInboxOrVision != null && !editorLocked) {
                         CompactIconTextPill(
                             AirkeyIcons.Image,
-                            if (attachedImages.isEmpty()) "附照片/识图" else "照片(${attachedImages.size})"
+                            if (attachedImages.isEmpty()) "附照片" else "照片(${attachedImages.size})"
                         ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenInboxOrVision()
-                        }
-                    }
-                    if (textValue.text.isNotBlank() && !aiPolishing) {
-                        CompactIconTextPill(AirkeyIcons.ContentCopy, "复制") {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCopyText(textValue.text)
-                        }
-                        CompactIconTextPill(AirkeyIcons.Clear, "清空") {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            requestClearText()
                         }
                     }
                     CompactIconTextPill(
@@ -1268,6 +1277,24 @@ private fun ImmersiveTextEditorCore(
                     ) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         toolsExpanded = !toolsExpanded
+                    }
+                    if (onToggleAutoAdvance != null && (onNavigatePrev != null || onNavigateNext != null) && !aiPolishing) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleAutoAdvance()
+                            },
+                            shape = CircleShape,
+                            color = if (autoAdvanceAfterSend) ExpressiveAccents.Teal else cs.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = if (autoAdvanceAfterSend) "连发开" else "连发 ▸",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (autoAdvanceAfterSend) cs.onPrimary else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1292,76 +1319,61 @@ private fun ImmersiveTextEditorCore(
                     )
                 }
 
-                // 连续翻块条 + 可选「连发 ▸」（贴合 HIS 逐框粘贴节奏，发完本块自动切下一已填块）
+                // 无框极简连续翻块条（纯文字轻点，消除多余胶囊框）
                 if ((onNavigatePrev != null || onNavigateNext != null) && !aiPolishing) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNavigatePrev?.invoke()
-                            },
-                            enabled = onNavigatePrev != null && !prevBlockTitle.isNullOrBlank(),
-                            shape = CircleShape,
-                            color = cs.surfaceContainerHigh,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = if (!prevBlockTitle.isNullOrBlank()) "‹ ${prevBlockTitle.take(6)}" else "‹ 首块",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (!prevBlockTitle.isNullOrBlank()) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.45f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                        val hasPrev = onNavigatePrev != null && !prevBlockTitle.isNullOrBlank()
+                        Text(
+                            text = if (hasPrev) "‹ ${prevBlockTitle!!.take(7)}" else "‹ 首块",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (hasPrev) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = if (hasPrev) cs.onSurfaceVariant else cs.onSurfaceVariant.copy(alpha = 0.35f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = hasPrev) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onNavigatePrev?.invoke()
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
                         if (!blockPositionLabel.isNullOrBlank()) {
                             Text(
                                 text = blockPositionLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = cs.primary
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp)
                             )
                         }
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onNavigateNext?.invoke()
-                            },
-                            enabled = onNavigateNext != null && !nextBlockTitle.isNullOrBlank(),
-                            shape = CircleShape,
-                            color = if (!nextBlockTitle.isNullOrBlank()) cs.secondaryContainer else cs.surfaceContainerHigh,
-                            modifier = Modifier.weight(1f)
+                        val hasNext = onNavigateNext != null && !nextBlockTitle.isNullOrBlank()
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterEnd
                         ) {
                             Text(
-                                text = if (!nextBlockTitle.isNullOrBlank()) "${nextBlockTitle.take(6)} ›" else "末块 ›",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (!nextBlockTitle.isNullOrBlank()) cs.onSecondaryContainer else cs.onSurfaceVariant.copy(alpha = 0.45f),
+                                text = if (hasNext) "${nextBlockTitle!!.take(7)} ›" else "末块 ›",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (hasNext) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (hasNext) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.35f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = hasNext) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNavigateNext?.invoke()
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
                             )
-                        }
-                        if (onToggleAutoAdvance != null) {
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleAutoAdvance()
-                                },
-                                shape = CircleShape,
-                                color = if (autoAdvanceAfterSend) ExpressiveAccents.Teal else cs.surfaceContainerHigh,
-                                border = if (autoAdvanceAfterSend) null else BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = if (autoAdvanceAfterSend) "连发开" else "连发 ▸",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (autoAdvanceAfterSend) cs.onPrimary else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1609,6 +1621,7 @@ private fun EditorAuxPill(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val fgColor = if (selected) accent else cs.onSurfaceVariant
     Surface(
         onClick = {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1616,24 +1629,20 @@ private fun EditorAuxPill(
         },
         enabled = enabled,
         shape = CircleShape,
-        color = if (selected) accent.copy(alpha = 0.16f) else cs.surfaceContainerHigh,
-        border = BorderStroke(
-            1.dp,
-            if (selected) accent.copy(alpha = 0.45f) else cs.outlineVariant.copy(alpha = 0.28f)
-        )
+        color = if (selected) accent.copy(alpha = 0.14f) else cs.surfaceContainerLow
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(13.dp))
+            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(4.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = accent,
+                color = fgColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1642,7 +1651,7 @@ private fun EditorAuxPill(
                 Icon(
                     imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = null,
-                    tint = accent,
+                    tint = fgColor,
                     modifier = Modifier.size(14.dp)
                 )
             }

@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -34,15 +32,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,8 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -73,12 +72,11 @@ import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 
 /**
- * 全屏丝滑「三层可编辑临床模板库与管理页」：
- * 采用独立全屏 Surface + 轻量单次布局 verticalScroll + 底部固定主动作栏，
- * 彻底消除 ModalBottomSheet 拖拽手势冲突导致的滑顶/滑底顿挫，
- * 同时无缝服务「首页套用模板/加块」与「设置 → 临床模板库管理」。
+ * 全屏「三层可编辑临床模板库与管理页」：
+ * - 套用态（!managementOnly）默认隐藏全部 CRUD 与导入导出按钮，顶栏提供「管理」一键切换；
+ * - 模板块列表采用 M3 单层分段卡片，去掉行内多枚彩色胶囊与重复描边。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TemplateLibraryScreen(
     patient: PatientRecord?,
@@ -122,6 +120,8 @@ fun TemplateLibraryScreen(
 
     // 0 = 模板库, 1 = 空白块（管理模式下仅显示模板库）
     var modeTab by remember(managementOnly) { mutableIntStateOf(0) }
+    var manageControlsVisible by remember(managementOnly) { mutableStateOf(managementOnly) }
+    val showCrud = managementOnly || manageControlsVisible
 
     val blockIds = remember(currentCategory) { currentCategory?.blocks?.map { it.id }.orEmpty() }
     var checkedIds by remember(currentCategory?.id, blockIds) { mutableStateOf(blockIds.toSet()) }
@@ -152,7 +152,7 @@ fun TemplateLibraryScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // 1. 顶部固定导航栏（返回 + 标题 + 紧凑导入/导出 JSON）
+            // 1. 顶部固定导航栏
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -171,7 +171,7 @@ fun TemplateLibraryScreen(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = if (managementOnly) "临床模板库管理" else "模板库 / 添加信息块",
+                        text = if (managementOnly) "临床模板库管理" else "模板库 / 加块",
                         style = MaterialTheme.typography.titleLarge,
                         color = cs.onSurface,
                         maxLines = 1,
@@ -179,9 +179,9 @@ fun TemplateLibraryScreen(
                     )
                     Text(
                         text = if (managementOnly) {
-                            "共 ${departments.size} 个科室 · 支持增删改与复制衍生"
+                            "${departments.size} 个科室 · 支持编辑与 JSON 备份"
                         } else {
-                            "当前：${patient?.displayTitle.orEmpty()} · 上框提示，下框语音录入"
+                            patient?.displayTitle.orEmpty().ifBlank { "选择模板套用或新建空白块" }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
@@ -189,63 +189,68 @@ fun TemplateLibraryScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                FilledTonalIconButton(
-                    onClick = onImportTemplatesJson,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(AirkeyIcons.FileUpload, contentDescription = "导入 JSON", modifier = Modifier.size(18.dp))
+                if (showCrud) {
+                    Spacer(Modifier.width(4.dp))
+                    FilledTonalIconButton(
+                        onClick = onImportTemplatesJson,
+                        shapes = IconButtonDefaults.shapes(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(AirkeyIcons.FileUpload, contentDescription = "导入 JSON", modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    FilledTonalIconButton(
+                        onClick = onExportTemplatesJson,
+                        shapes = IconButtonDefaults.shapes(),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(AirkeyIcons.FileDownload, contentDescription = "导出 JSON", modifier = Modifier.size(17.dp))
+                    }
                 }
-                Spacer(Modifier.width(6.dp))
-                FilledTonalIconButton(
-                    onClick = onExportTemplatesJson,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(AirkeyIcons.FileDownload, contentDescription = "导出 JSON", modifier = Modifier.size(18.dp))
-                }
-            }
-
-            // 非管理模式下提供极简 2 选 1 切换：临床模板库 / 新建空白块
-            if (!managementOnly) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp)
-                        .clip(CircleShape)
-                        .background(cs.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("临床模板库", "新建空白块").forEachIndexed { idx, label ->
-                        val active = modeTab == idx
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(if (active) cs.primaryContainer else Color.Transparent)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    modeTab = idx
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
+                if (!managementOnly && modeTab == 0) {
+                    Spacer(Modifier.width(4.dp))
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            manageControlsVisible = !manageControlsVisible
+                        },
+                        shape = CircleShape,
+                        color = if (manageControlsVisible) cs.primaryContainer else cs.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = if (manageControlsVisible) "完成" else "管理",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (manageControlsVisible) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
                     }
                 }
             }
 
-            // 2. 中部丝滑滚动主体（采用预截断轻量卡片 + 单次布局 verticalScroll，避免 LazyColumn 滑底冷加载长模板文本与顶部 LazyRow 反复回收掉帧）
+            // 非管理模式下 M3 一体分段切换：临床模板库 / 新建空白块
+            if (!managementOnly) {
+                val tabOptions = listOf("临床模板库", "新建空白块")
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                ) {
+                    tabOptions.forEachIndexed { idx, label ->
+                        SegmentedButton(
+                            selected = modeTab == idx,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                modeTab = idx
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabOptions.size),
+                            icon = {},
+                            label = { Text(label, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+
+            // 2. 中部滚动主体
             if (managementOnly || modeTab == 0) {
                 Column(
                     modifier = Modifier
@@ -256,89 +261,94 @@ fun TemplateLibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (currentDept != null && currentDisease != null) {
-                        // 1. 科室选择区
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionActionHeader(
-                                title = "1. 选择科室",
-                                addLabel = "科室",
-                                canRename = true,
-                                canDelete = departments.size > 1,
-                                onAdd = onRequestCreateDepartment,
-                                onRename = { onRequestRenameDepartment(currentDept) },
-                                onDelete = { onRequestDeleteDepartment(currentDept) }
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                departments.forEach { dept ->
-                                    val active = dept.id == currentDept.id
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectDept(dept)
-                                        },
-                                        shape = CircleShape,
-                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                    ) {
-                                        Text(
-                                            text = dept.name,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                            ),
-                                            color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-                                        )
+                        // 科室选择区（非管理态仅 1 个科室时自动隐藏）
+                        if (showCrud || departments.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                SectionActionHeader(
+                                    title = "科室",
+                                    addLabel = "科室",
+                                    showCrud = showCrud,
+                                    canRename = true,
+                                    canDelete = departments.size > 1,
+                                    onAdd = onRequestCreateDepartment,
+                                    onRename = { onRequestRenameDepartment(currentDept) },
+                                    onDelete = { onRequestDeleteDepartment(currentDept) }
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    departments.forEach { dept ->
+                                        val active = dept.id == currentDept.id
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectDept(dept)
+                                            },
+                                            shape = CircleShape,
+                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = dept.name,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // 2. 疾病谱选择区
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SectionActionHeader(
-                                title = "2. 选择疾病谱（${currentDept.name}）",
-                                addLabel = "病种",
-                                canRename = true,
-                                canDelete = currentDept.diseases.size > 1,
-                                onAdd = { onRequestCreateDisease(currentDept) },
-                                onRename = { onRequestRenameDisease(currentDept, currentDisease) },
-                                onDelete = { onRequestDeleteDisease(currentDept, currentDisease) }
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                currentDept.diseases.forEach { dis ->
-                                    val active = dis.id == currentDisease.id
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectDisease(dis)
-                                        },
-                                        shape = CircleShape,
-                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                    ) {
-                                        Text(
-                                            text = dis.name,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                            ),
-                                            color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                        )
+                        // 疾病谱选择区
+                        if (showCrud || currentDept.diseases.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                SectionActionHeader(
+                                    title = "疾病谱（${currentDept.name}）",
+                                    addLabel = "病种",
+                                    showCrud = showCrud,
+                                    canRename = true,
+                                    canDelete = currentDept.diseases.size > 1,
+                                    onAdd = { onRequestCreateDisease(currentDept) },
+                                    onRename = { onRequestRenameDisease(currentDept, currentDisease) },
+                                    onDelete = { onRequestDeleteDisease(currentDept, currentDisease) }
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    currentDept.diseases.forEach { dis ->
+                                        val active = dis.id == currentDisease.id
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectDisease(dis)
+                                            },
+                                            shape = CircleShape,
+                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = dis.name,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        // 3. 病历文书分类（横向自动滚入当前匹配项）
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 病历文书分类（横向卡片，去内部阶段胶囊，直接内联副标题）
+                        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             SectionActionHeader(
-                                title = "3. 病历文书分类",
+                                title = "文书分类",
                                 addLabel = "分类",
+                                showCrud = showCrud,
                                 canRename = currentCategory != null,
                                 canDelete = currentCategory != null && currentDisease.categories.size > 1,
                                 onAdd = { onRequestCreateDocCategory(currentDept, currentDisease) },
@@ -364,47 +374,35 @@ fun TemplateLibraryScreen(
                                     contentType = { "doc_category_chip" }
                                 ) { cat ->
                                     val active = cat.id == currentCategory?.id
+                                    val catMeta = buildString {
+                                        append(cat.stage.shortLabel)
+                                        append(" · ")
+                                        append(cat.deadlineHint.ifBlank { "${cat.blocks.size}块" })
+                                    }
                                     Surface(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectCategory(cat)
                                         },
-                                        shape = RoundedCornerShape(18.dp),
-                                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                        border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (active) cs.primaryContainer else cs.surfaceContainerLowest,
+                                        border = if (active) BorderStroke(1.dp, cs.primary.copy(alpha = 0.55f)) else null
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                            ) {
-                                                Text(
-                                                    text = cat.title,
-                                                    style = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                                                    ),
-                                                    color = if (active) cs.onPrimaryContainer else cs.onSurface
-                                                )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(if (active) cs.primary.copy(alpha = 0.16f) else cs.surfaceContainerLowest)
-                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                                ) {
-                                                    Text(
-                                                        text = cat.stage.shortLabel,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant
-                                                    )
-                                                }
-                                            }
                                             Text(
-                                                text = cat.deadlineHint.ifBlank { "${cat.blocks.size} 个模板块" },
+                                                text = cat.title,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                                                ),
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurface
+                                            )
+                                            Text(
+                                                text = catMeta,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
+                                                color = if (active) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant
                                             )
                                         }
                                     }
@@ -412,7 +410,7 @@ fun TemplateLibraryScreen(
                             }
                         }
 
-                        // 4. 分块模板标题栏与轻量卡片列表
+                        // 分块模板列表（M3 单层分段卡片）
                         if (currentCategory != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -421,9 +419,9 @@ fun TemplateLibraryScreen(
                             ) {
                                 Text(
                                     text = if (managementOnly) {
-                                        "4. 预存模板块（共 ${currentCategory.blocks.size} 块）"
+                                        "模板块（${currentCategory.blocks.size}）"
                                     } else {
-                                        "4. 勾选套用分块（${checkedIds.size}/${currentCategory.blocks.size}）"
+                                        "勾选套用（${checkedIds.size}/${currentCategory.blocks.size}）"
                                     },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = cs.primary,
@@ -431,11 +429,11 @@ fun TemplateLibraryScreen(
                                 )
                                 if (!managementOnly && currentCategory.blocks.isNotEmpty()) {
                                     Text(
-                                        text = if (checkedIds.size == currentCategory.blocks.size) "取消全选" else "全选",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        text = if (checkedIds.size == currentCategory.blocks.size) "全不选" else "全选",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = cs.primary,
                                         modifier = Modifier
-                                            .clip(CircleShape)
+                                            .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 checkedIds = if (checkedIds.size == currentCategory.blocks.size) {
                                                     emptySet()
@@ -446,82 +444,66 @@ fun TemplateLibraryScreen(
                                             .padding(horizontal = 7.dp, vertical = 4.dp)
                                     )
                                 }
-                                SmallPillAction(
-                                    label = "模板块",
-                                    icon = AirkeyIcons.Add,
-                                    onClick = { onRequestAddBlockTemplate(currentDept, currentDisease, currentCategory) }
-                                )
+                                if (showCrud) {
+                                    SmallPillAction(
+                                        label = "模板块",
+                                        icon = AirkeyIcons.Add,
+                                        onClick = { onRequestAddBlockTemplate(currentDept, currentDisease, currentCategory) }
+                                    )
+                                }
                             }
 
                             if (currentCategory.blocks.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(cs.surfaceContainerHigh)
-                                        .padding(16.dp)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = cs.surfaceContainerLowest
                                 ) {
                                     Text(
-                                        text = "该文书分类下暂无模板块，点击右上角「+ 模板块」即可添加。",
+                                        text = if (showCrud) {
+                                            "该分类暂无模板块，点击右上角「+ 模板块」添加。"
+                                        } else {
+                                            "该分类暂无模板块，可点右上角「管理」添加。"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(16.dp)
                                     )
                                 }
                             } else {
-                                currentCategory.blocks.forEach { block ->
-                                    val checked = block.id in checkedIds
-                                    TemplateBlockItemCard(
-                                        block = block,
-                                        checked = checked,
-                                        managementOnly = managementOnly,
-                                        onToggleOrOpen = {
-                                            if (managementOnly) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    currentCategory.blocks.forEachIndexed { idx, block ->
+                                        val checked = block.id in checkedIds
+                                        TemplateBlockItemCard(
+                                            block = block,
+                                            checked = checked,
+                                            managementOnly = managementOnly,
+                                            showEditIcon = showCrud,
+                                            shape = segmentedCardShape(idx, currentCategory.blocks.lastIndex, outerCorner = 20.dp, innerCorner = 4.dp),
+                                            onToggleOrOpen = {
+                                                if (managementOnly) {
+                                                    onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
+                                                } else {
+                                                    checkedIds = if (checked) checkedIds - block.id else checkedIds + block.id
+                                                }
+                                            },
+                                            onEdit = {
                                                 onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
-                                            } else {
-                                                checkedIds = if (checked) checkedIds - block.id else checkedIds + block.id
                                             }
-                                        },
-                                        onEdit = {
-                                            onRequestEditBlockTemplate(currentDept, currentDisease, currentCategory, block)
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
-                            }
-                        }
-
-                        // 管理模式底部 JSON 备份按钮（清晰短文案，绝不截断）
-                        if (managementOnly) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OrionActionButton(
-                                    text = "导入 JSON",
-                                    icon = AirkeyIcons.FileUpload,
-                                    tonal = true,
-                                    onClick = onImportTemplatesJson,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OrionActionButton(
-                                    text = "导出 JSON",
-                                    icon = AirkeyIcons.FileDownload,
-                                    tonal = true,
-                                    onClick = onExportTemplatesJson,
-                                    modifier = Modifier.weight(1f)
-                                )
                             }
                         }
                     }
                 }
 
-                // 3. 套用模式底部固定主操作栏（随时可点，无需滑到最底）
+                // 3. 套用模式底部固定主操作栏
                 if (!managementOnly && currentCategory != null) {
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        color = cs.surfaceContainerLow,
-                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
+                        color = cs.surfaceContainerLow
                     ) {
                         Box(
                             modifier = Modifier
@@ -529,7 +511,7 @@ fun TemplateLibraryScreen(
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             OrionActionButton(
-                                text = if (chosenBlocks.size <= 1) "套用并开始录入" else "套用选中的 ${chosenBlocks.size} 个模块",
+                                text = if (chosenBlocks.size <= 1) "套用并开始录入" else "套用选中的 ${chosenBlocks.size} 块",
                                 icon = AirkeyIcons.AutoAwesome,
                                 enabled = chosenBlocks.isNotEmpty(),
                                 onClick = { onApplyTemplates(currentCategory.title, chosenBlocks) },
@@ -539,7 +521,7 @@ fun TemplateLibraryScreen(
                     }
                 }
             } else {
-                // 新建自由空白块页签（仅含输入框的页签启用 imePadding，避免模板列表态产生多余 Insets 重测）
+                // 新建自由空白块页签
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -560,29 +542,28 @@ fun TemplateLibraryScreen(
                     )
                     Text("归属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         RecordStage.entries.forEach { st ->
                             val active = blankStage == st
                             Surface(
                                 onClick = { blankStage = st },
                                 shape = CircleShape,
-                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                border = if (active) BorderStroke(1.dp, cs.primary) else null
+                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
                             ) {
                                 Text(
                                     text = st.label,
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
-                    Text("常用块标题（点选）", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                    Text("常用标题", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -597,7 +578,7 @@ fun TemplateLibraryScreen(
                                 Text(
                                     text = preset,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                                 )
                             }
@@ -617,7 +598,7 @@ fun TemplateLibraryScreen(
     }
 }
 
-/** O(1) 截断模板预览文本：最多扫描前 maxChars 个非冗余字符，避免对 500–800 字长模板做全量断行排版引起滚底卡顿 */
+/** O(1) 截断模板预览文本：最多扫描前 maxChars 个非冗余字符 */
 private fun compactTemplatePreview(raw: String, maxChars: Int = 88): String {
     if (raw.isBlank()) return ""
     val sb = StringBuilder(minOf(raw.length, maxChars + 1))
@@ -648,6 +629,8 @@ private fun TemplateBlockItemCard(
     block: BlockTemplateNode,
     checked: Boolean,
     managementOnly: Boolean,
+    showEditIcon: Boolean,
+    shape: Shape,
     onToggleOrOpen: () -> Unit,
     onEdit: () -> Unit
 ) {
@@ -655,110 +638,91 @@ private fun TemplateBlockItemCard(
     val previewText = remember(block.id, block.promptText) {
         compactTemplatePreview(block.promptText)
     }
-    val cardShape = RoundedCornerShape(18.dp)
+    val metaHint = remember(block.prefillContent, block.aiSceneMode, block.aiContextFlags) {
+        buildList {
+            if (block.prefillContent) add("直填")
+            if (block.aiSceneMode != AiSceneModes.AUTO) {
+                add(AiSceneModes.shortLabelOf(block.aiSceneMode))
+            } else if (block.aiContextFlags.isNotEmpty()) {
+                add("AI+${block.aiContextFlags.size}项")
+            }
+        }.joinToString(" · ")
+    }
     val bgColor = if (!managementOnly && checked) {
-        cs.primaryContainer.copy(alpha = 0.36f)
+        cs.primaryContainer.copy(alpha = 0.30f)
     } else {
-        cs.surfaceContainerLow
+        cs.surfaceContainerLowest
     }
-    val borderColor = if (!managementOnly && checked) {
-        cs.primary.copy(alpha = 0.32f)
-    } else {
-        cs.outlineVariant.copy(alpha = 0.25f)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(cardShape)
-            .background(bgColor)
-            .border(1.dp, borderColor, cardShape)
-            .clickable(onClick = onToggleOrOpen)
-            .padding(horizontal = 13.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = shape,
+        color = bgColor
     ) {
-        if (!managementOnly) {
-            Icon(
-                imageVector = if (checked) AirkeyIcons.CheckBox else AirkeyIcons.CheckBoxOutlineBlank,
-                contentDescription = null,
-                tint = if (checked) cs.primary else cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = block.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (block.prefillContent) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(ExpressiveAccents.Teal.copy(alpha = 0.16f))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = "直填正文",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ExpressiveAccents.Teal
-                        )
-                    }
-                }
-                if (block.aiSceneMode != AiSceneModes.AUTO || block.aiContextFlags.isNotEmpty()) {
-                    val aiBadge = remember(block.aiSceneMode, block.aiContextFlags) {
-                        if (block.aiSceneMode != AiSceneModes.AUTO) {
-                            AiSceneModes.shortLabelOf(block.aiSceneMode)
-                        } else {
-                            "AI+${block.aiContextFlags.size}项"
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(ExpressiveAccents.Indigo.copy(alpha = 0.15f))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = aiBadge,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ExpressiveAccents.Indigo
-                        )
-                    }
-                }
-            }
-            if (previewText.isNotEmpty()) {
-                Text(
-                    text = previewText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Box(
+        Row(
             modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(cs.surfaceContainerLowest)
-                .clickable(onClick = onEdit),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .clickable(onClick = onToggleOrOpen)
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = AirkeyIcons.Edit,
-                contentDescription = "编辑模板内容",
-                tint = cs.primary,
-                modifier = Modifier.size(16.dp)
-            )
+            if (!managementOnly) {
+                Icon(
+                    imageVector = if (checked) AirkeyIcons.CheckBox else AirkeyIcons.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    tint = if (checked) cs.primary else cs.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = block.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (metaHint.isNotEmpty()) {
+                        Text(
+                            text = metaHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.primary,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (previewText.isNotEmpty()) {
+                    Text(
+                        text = previewText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (showEditIcon) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onEdit),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AirkeyIcons.Edit,
+                        contentDescription = "编辑模板内容",
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -767,6 +731,7 @@ private fun TemplateBlockItemCard(
 private fun SectionActionHeader(
     title: String,
     addLabel: String,
+    showCrud: Boolean,
     canRename: Boolean,
     canDelete: Boolean,
     onAdd: () -> Unit,
@@ -787,31 +752,33 @@ private fun SectionActionHeader(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        if (canRename) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(cs.surfaceContainerHigh)
-                    .clickable(onClick = onRename),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(AirkeyIcons.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+        if (showCrud) {
+            if (canRename) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .clickable(onClick = onRename),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(AirkeyIcons.Edit, contentDescription = "重命名", tint = cs.onSurfaceVariant, modifier = Modifier.size(14.dp))
+                }
             }
-        }
-        if (canDelete) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(cs.surfaceContainerHigh)
-                    .clickable(onClick = onDelete),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(AirkeyIcons.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(15.dp))
+            if (canDelete) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(cs.surfaceContainerHigh)
+                        .clickable(onClick = onDelete),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(AirkeyIcons.DeleteOutline, contentDescription = "删除", tint = cs.error.copy(alpha = 0.8f), modifier = Modifier.size(14.dp))
+                }
             }
+            SmallPillAction(label = addLabel, icon = AirkeyIcons.Add, onClick = onAdd)
         }
-        SmallPillAction(label = addLabel, icon = AirkeyIcons.Add, onClick = onAdd)
     }
 }
 
@@ -840,7 +807,7 @@ private fun SmallPillAction(
     }
 }
 
-/** 新建 / 重命名科室抽屉（新建时支持以任意已有科室模板为基础复制衍生） */
+/** 新建 / 重命名科室抽屉 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun DepartmentEditSheet(
@@ -851,115 +818,96 @@ fun DepartmentEditSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(editingDept?.id) { mutableStateOf(editingDept?.name.orEmpty()) }
     var cloneSourceId by remember(editingDept?.id) { mutableStateOf<String?>(null) }
 
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true, spacedBy = 14.dp, bottomPadding = 26.dp) {
+        OrionSheetHeader(
+            title = if (editingDept == null) "新建科室" else "重命名科室",
+            subtitle = if (editingDept == null) {
+                "可从通用模板起步，或复制已有科室模板"
+            } else {
+                "修改显示名称，不影响其下已存模板"
+            },
+            icon = AirkeyIcons.Description,
+            accent = cs.primary
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OrionSheetHeader(
-                title = if (editingDept == null) "新建科室" else "重命名科室",
-                subtitle = if (editingDept == null) {
-                    "可从空白通用模板起步，或直接复制已有科室全部模板再修改"
-                } else {
-                    "修改当前科室显示名称，不影响其下已存模板"
-                },
-                icon = AirkeyIcons.Description,
-                accent = cs.primary
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("科室名称") },
+                placeholder = { Text("如：呼吸内科、消化内科") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("科室名称") },
-                    placeholder = { Text("例如：呼吸内科、消化内科、神经内科") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (editingDept == null) {
-                    Text("模板起步方式（可基于已有科室复制衍生）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+            if (editingDept == null) {
+                Text("模板起步方式", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    val blankActive = cloneSourceId == null
+                    Surface(
+                        onClick = { cloneSourceId = null },
+                        shape = CircleShape,
+                        color = if (blankActive) cs.primaryContainer else cs.surfaceContainerHigh
                     ) {
-                        val blankActive = cloneSourceId == null
+                        Text(
+                            text = "通用模板起步",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (blankActive) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (blankActive) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                    departments.filterNot { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }.forEach { src ->
+                        val active = cloneSourceId == src.id
                         Surface(
-                            onClick = { cloneSourceId = null },
+                            onClick = { cloneSourceId = src.id },
                             shape = CircleShape,
-                            color = if (blankActive) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (blankActive) BorderStroke(1.2.dp, cs.primary) else null
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
                         ) {
-                            Text(
-                                text = "基于「通用模板」起步",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (blankActive) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (blankActive) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                        departments.filterNot { it.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID }.forEach { src ->
-                            val active = cloneSourceId == src.id
-                            Surface(
-                                onClick = { cloneSourceId = src.id },
-                                shape = CircleShape,
-                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(AirkeyIcons.ContentCopy, null, tint = if (active) cs.onPrimaryContainer else cs.primary, modifier = Modifier.size(13.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "复制「${src.name}」模板",
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface
-                                    )
-                                }
+                                Icon(AirkeyIcons.ContentCopy, null, tint = if (active) cs.onPrimaryContainer else cs.primary, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "复制「${src.name}」",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                )
                             }
                         }
                     }
                 }
-                OrionActionButton(
-                    text = if (editingDept == null) "创建科室" else "保存名称",
-                    icon = AirkeyIcons.Save,
-                    enabled = name.trim().isNotEmpty(),
-                    onClick = {
-                        if (editingDept == null) onConfirmCreate(name.trim(), cloneSourceId)
-                        else onConfirmRename(editingDept.id, name.trim())
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
+            OrionActionButton(
+                text = if (editingDept == null) "创建科室" else "保存名称",
+                icon = AirkeyIcons.Save,
+                enabled = name.trim().isNotEmpty(),
+                onClick = {
+                    if (editingDept == null) onConfirmCreate(name.trim(), cloneSourceId)
+                    else onConfirmRename(editingDept.id, name.trim())
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
-/** 新建 / 重命名疾病谱抽屉（新建时支持选择任意科室任意已有病种深拷贝衍生） */
+/** 新建 / 重命名疾病谱抽屉 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun DiseaseEditSheet(
@@ -971,7 +919,6 @@ fun DiseaseEditSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember(editingDisease?.id) { mutableStateOf(editingDisease?.name.orEmpty()) }
     var cloneSource by remember(editingDisease?.id, targetDept.id) {
         mutableStateOf<Pair<String, String>?>(
@@ -981,131 +928,108 @@ fun DiseaseEditSheet(
     var blueprintDeptId by remember(editingDisease?.id, targetDept.id) { mutableStateOf(targetDept.id) }
     val blueprintDept = allDepartments.firstOrNull { it.id == blueprintDeptId } ?: targetDept
 
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true, spacedBy = 14.dp, bottomPadding = 26.dp) {
+        OrionSheetHeader(
+            title = if (editingDisease == null) "新增疾病谱（${targetDept.name}）" else "重命名疾病谱",
+            subtitle = if (editingDisease == null) "可基于已有病种模板复制生成" else "修改显示名称",
+            icon = AirkeyIcons.AutoAwesome,
+            accent = cs.primary
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OrionSheetHeader(
-                title = if (editingDisease == null) "新增疾病谱（${targetDept.name}）" else "重命名疾病谱",
-                subtitle = if (editingDisease == null) {
-                    "可以基于任意已有病种模板一键复制生成，后续逐块按需微调"
-                } else {
-                    "修改疾病谱显示名称"
-                },
-                icon = AirkeyIcons.AutoAwesome,
-                accent = ExpressiveAccents.Teal
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("疾病谱名称") },
+                placeholder = { Text("如：冠心病术后、肺炎、脑梗死") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("疾病谱名称") },
-                    placeholder = { Text("例如：冠心病术后、肺炎、脑梗死、消化道出血") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (editingDisease == null) {
-                    Text("基于已有模板复制衍生（点选蓝本）", style = MaterialTheme.typography.labelMedium, color = cs.primary)
-                    if (allDepartments.size > 1) {
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            items(allDepartments, key = { it.id }) { d ->
-                                val activeDept = d.id == blueprintDept.id
-                                Surface(
-                                    onClick = { blueprintDeptId = d.id },
-                                    shape = CircleShape,
-                                    color = if (activeDept) cs.secondaryContainer else cs.surfaceContainerHigh,
-                                    border = if (activeDept) BorderStroke(1.dp, cs.primary.copy(alpha = 0.45f)) else null
-                                ) {
-                                    Text(
-                                        text = d.name,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (activeDept) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (activeDept) cs.onSecondaryContainer else cs.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+            if (editingDisease == null) {
+                Text("复制蓝本", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                if (allDepartments.size > 1) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        val blankSelected = cloneSource == null
-                        Surface(
-                            onClick = { cloneSource = null },
-                            shape = CircleShape,
-                            color = if (blankSelected) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (blankSelected) BorderStroke(1.2.dp, cs.primary) else null
-                        ) {
-                            Text(
-                                text = "默认通用骨架",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (blankSelected) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (blankSelected) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                            )
-                        }
-                        blueprintDept.diseases
-                            .filterNot { blueprintDept.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && it.isGeneral }
-                            .forEach { dis ->
-                                val pair = blueprintDept.id to dis.id
-                                val active = cloneSource == pair
-                                Surface(
-                                    onClick = { cloneSource = pair },
-                                    shape = CircleShape,
-                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                    border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                ) {
-                                    Text(
-                                        text = dis.name,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                                    )
-                                }
+                        items(allDepartments, key = { it.id }) { d ->
+                            val activeDept = d.id == blueprintDept.id
+                            Surface(
+                                onClick = { blueprintDeptId = d.id },
+                                shape = CircleShape,
+                                color = if (activeDept) cs.secondaryContainer else cs.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = d.name,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = if (activeDept) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (activeDept) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
                             }
+                        }
                     }
                 }
-                OrionActionButton(
-                    text = if (editingDisease == null) "创建疾病谱模板" else "保存名称",
-                    icon = AirkeyIcons.Save,
-                    enabled = name.trim().isNotEmpty(),
-                    onClick = {
-                        if (editingDisease == null) {
-                            onConfirmCreate(name.trim(), cloneSource?.first, cloneSource?.second)
-                        } else {
-                            onConfirmRename(name.trim())
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    val blankSelected = cloneSource == null
+                    Surface(
+                        onClick = { cloneSource = null },
+                        shape = CircleShape,
+                        color = if (blankSelected) cs.primaryContainer else cs.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "默认通用骨架",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (blankSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (blankSelected) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
+                    }
+                    blueprintDept.diseases
+                        .filterNot { blueprintDept.id == ClinicalTemplateCatalog.DEPT_GENERAL_ID && it.isGeneral }
+                        .forEach { dis ->
+                            val pair = blueprintDept.id to dis.id
+                            val active = cloneSource == pair
+                            Surface(
+                                onClick = { cloneSource = pair },
+                                shape = CircleShape,
+                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = dis.name,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                }
             }
+            OrionActionButton(
+                text = if (editingDisease == null) "创建疾病谱" else "保存名称",
+                icon = AirkeyIcons.Save,
+                enabled = name.trim().isNotEmpty(),
+                onClick = {
+                    if (editingDisease == null) {
+                        onConfirmCreate(name.trim(), cloneSource?.first, cloneSource?.second)
+                    } else {
+                        onConfirmRename(name.trim())
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -1121,96 +1045,78 @@ fun CreateDocCategorySheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(editingCategory?.id) { mutableStateOf(editingCategory?.title.orEmpty()) }
     var deadlineHint by remember(editingCategory?.id) { mutableStateOf(editingCategory?.deadlineHint.orEmpty()) }
     var stage by remember(editingCategory?.id) { mutableStateOf(editingCategory?.stage ?: RecordStage.COURSE) }
 
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true, spacedBy = 14.dp, bottomPadding = 26.dp) {
+        OrionSheetHeader(
+            title = if (editingCategory == null) "新增文书分类" else "重命名文书分类",
+            subtitle = "$deptName · $diseaseName",
+            icon = AirkeyIcons.EditNote,
+            accent = cs.primary
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OrionSheetHeader(
-                title = if (editingCategory == null) "新增病历文书分类" else "重命名病历文书分类",
-                subtitle = "$deptName · $diseaseName",
-                icon = AirkeyIcons.EditNote,
-                accent = cs.primary
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("分类名称") },
+                placeholder = { Text("如：术前小结、转科记录") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("文书分类名称") },
-                    placeholder = { Text("例如：术前小结、转科记录、阶段小结") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = deadlineHint,
-                    onValueChange = { deadlineHint = it },
-                    label = { Text("时限或简短说明（选填）") },
-                    placeholder = { Text("例如：术前1天完成") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (editingCategory == null) {
-                    Text("默认归属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        RecordStage.entries.forEach { st ->
-                            val active = stage == st
-                            Surface(
-                                onClick = { stage = st },
-                                shape = CircleShape,
-                                color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                border = if (active) BorderStroke(1.dp, cs.primary) else null
-                            ) {
-                                Text(
-                                    text = st.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                                )
-                            }
+            OutlinedTextField(
+                value = deadlineHint,
+                onValueChange = { deadlineHint = it },
+                label = { Text("时限或说明（选填）") },
+                placeholder = { Text("如：术前1天") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (editingCategory == null) {
+                Text("默认归属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    RecordStage.entries.forEach { st ->
+                        val active = stage == st
+                        Surface(
+                            onClick = { stage = st },
+                            shape = CircleShape,
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                        ) {
+                            Text(
+                                text = st.label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
                         }
                     }
                 }
-                OrionActionButton(
-                    text = if (editingCategory == null) "创建文书分类" else "保存修改",
-                    icon = if (editingCategory == null) AirkeyIcons.Add else AirkeyIcons.Save,
-                    enabled = title.trim().isNotEmpty(),
-                    onClick = { onConfirm(title.trim(), deadlineHint.trim(), stage) },
-                    modifier = Modifier.fillMaxWidth()
-                )
             }
+            OrionActionButton(
+                text = if (editingCategory == null) "创建文书分类" else "保存修改",
+                icon = if (editingCategory == null) AirkeyIcons.Add else AirkeyIcons.Save,
+                enabled = title.trim().isNotEmpty(),
+                onClick = { onConfirm(title.trim(), deadlineHint.trim(), stage) },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
-/** 新增 / 编辑具体分块模板内容（可编辑上方参考提示文本、是否直填正文与可选 AI 角色/上下文绑定） */
+/** 新增 / 编辑具体分块模板内容 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun EditBlockTemplateSheet(
@@ -1229,7 +1135,6 @@ fun EditBlockTemplateSheet(
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(editingBlock?.id) { mutableStateOf(editingBlock?.title.orEmpty()) }
     var stage by remember(editingBlock?.id, defaultStage) { mutableStateOf(editingBlock?.stage ?: defaultStage) }
     var promptText by remember(editingBlock?.id) { mutableStateOf(editingBlock?.promptText.orEmpty()) }
@@ -1247,81 +1152,74 @@ fun EditBlockTemplateSheet(
         )
     }
 
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
-    ) {
+    OrionModalSheet(onDismiss = onDismiss, useImePadding = true, spacedBy = 14.dp, bottomPadding = 26.dp) {
+        OrionSheetHeader(
+            title = if (editingBlock == null) "新增模板块" else "编辑模板块",
+            subtitle = "文书分类：$categoryTitle",
+            icon = AirkeyIcons.EditNote,
+            accent = cs.primary
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OrionSheetHeader(
-                title = if (editingBlock == null) "新增模板块" else "编辑模板块",
-                subtitle = "所属文书分类：$categoryTitle",
-                icon = AirkeyIcons.EditNote,
-                accent = cs.primary
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("分块标题") },
+                placeholder = { Text("如：现病史、既往史、体格检查") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Text("所属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("分块标题") },
-                    placeholder = { Text("例如：现病史、既往史、体格检查") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Text("所属栏目", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RecordStage.entries.forEach { st ->
-                        val active = stage == st
-                        Surface(
-                            onClick = { stage = st },
-                            shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.dp, cs.primary) else null
-                        ) {
-                            Text(
-                                text = st.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
+                RecordStage.entries.forEach { st ->
+                    val active = stage == st
+                    Surface(
+                        onClick = { stage = st },
+                        shape = CircleShape,
+                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = st.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
                     }
                 }
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = { promptText = it },
-                    label = { Text("模板参考提示 / 正文内容") },
-                    placeholder = { Text("输入该模块的书写要点、参考模板或固定宣教文本…") },
-                    minLines = 5,
-                    maxLines = 10,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+            }
+            OutlinedTextField(
+                value = promptText,
+                onValueChange = { promptText = it },
+                label = { Text("模板参考提示 / 正文") },
+                placeholder = { Text("书写要点、参考模板或固定宣教文本…") },
+                minLines = 4,
+                maxLines = 9,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 预填与 AI 规则绑定合并为一组 2 项分段卡
+            val hasCustomAiBinding = aiSceneMode != AiSceneModes.AUTO || aiContextFlags.isNotEmpty()
+            val aiBindingSummary = buildString {
+                if (aiSceneMode != AiSceneModes.AUTO) append(AiSceneModes.shortLabelOf(aiSceneMode))
+                else append("自动识别")
+                if (aiContextFlags.isNotEmpty()) append(" · +${aiContextFlags.size} 项上下文")
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceContainerHigh
+                    shape = segmentedCardShape(0, 1, outerCorner = 18.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest
                 ) {
                     Row(
                         modifier = Modifier
@@ -1331,37 +1229,27 @@ fun EditBlockTemplateSheet(
                                 role = Role.Switch,
                                 onValueChange = { prefillContent = it }
                             )
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("套用时直接预填到正文框", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                            Text("套用时预填正文", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
                             Text(
-                                "关闭：仅作上方提示，正文框保持空白方便语音输入；开启：直接填入正文（适合健康宣教）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant
+                                "关闭仅作参考提示；开启直接填入正文框",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
                         Switch(checked = prefillContent, onCheckedChange = null)
                     }
                 }
-                val hasCustomAiBinding = aiSceneMode != AiSceneModes.AUTO || aiContextFlags.isNotEmpty()
-                val aiBindingSummary = buildString {
-                    if (aiSceneMode != AiSceneModes.AUTO) {
-                        append(AiSceneModes.shortLabelOf(aiSceneMode))
-                    } else {
-                        append("默认自动识别")
-                    }
-                    if (aiContextFlags.isNotEmpty()) {
-                        append(" · 额外带入 ${aiContextFlags.size} 项上下文")
-                    }
-                }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceContainerHigh,
-                    border = if (hasCustomAiBinding) BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)) else null
+                    shape = segmentedCardShape(1, 1, outerCorner = 18.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -1380,7 +1268,7 @@ fun EditBlockTemplateSheet(
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    text = "AI 规则与自动上下文（选填）",
+                                    text = "AI 规则与自动上下文",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = cs.onSurface
                                 )
@@ -1394,7 +1282,7 @@ fun EditBlockTemplateSheet(
                                 imageVector = if (aiBindingExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                 contentDescription = if (aiBindingExpanded) "收起" else "展开",
                                 tint = cs.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         AnimatedVisibility(visible = aiBindingExpanded) {
@@ -1402,13 +1290,9 @@ fun EditBlockTemplateSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                Text(
-                                    text = "一般常规分块保持「自动识别」即可；「其他」栏目自建新文书（如术前小结、转科记录、阶段小结）可按需指定 AI 规则并勾选要自动带入的前文。",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSurfaceVariant
-                                )
+                                HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
                                 Text("指定 AI 规则", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.primary)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -1419,21 +1303,20 @@ fun EditBlockTemplateSheet(
                                         Surface(
                                             onClick = { aiSceneMode = opt.id },
                                             shape = CircleShape,
-                                            color = if (active) cs.primaryContainer else cs.surfaceContainerLow,
-                                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
                                         ) {
                                             Text(
                                                 text = opt.label,
                                                 style = MaterialTheme.typography.labelMedium.copy(
                                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                                 ),
-                                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                             )
                                         }
                                     }
                                 }
-                                Text("自动带入患者上下文（可多选）", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.primary)
+                                Text("自动带入患者上下文", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = cs.primary)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     verticalArrangement = Arrangement.spacedBy(7.dp)
@@ -1445,8 +1328,7 @@ fun EditBlockTemplateSheet(
                                                 aiContextFlags = if (checked) aiContextFlags - ctxOpt.id else aiContextFlags + ctxOpt.id
                                             },
                                             shape = CircleShape,
-                                            color = if (checked) cs.secondaryContainer else cs.surfaceContainerLow,
-                                            border = if (checked) BorderStroke(1.dp, cs.primary.copy(alpha = 0.5f)) else null
+                                            color = if (checked) cs.secondaryContainer else cs.surfaceContainerHigh
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -1464,7 +1346,7 @@ fun EditBlockTemplateSheet(
                                                     style = MaterialTheme.typography.labelMedium.copy(
                                                         fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium
                                                     ),
-                                                    color = if (checked) cs.onSecondaryContainer else cs.onSurface
+                                                    color = if (checked) cs.onSecondaryContainer else cs.onSurfaceVariant
                                                 )
                                             }
                                         }
@@ -1493,39 +1375,39 @@ fun EditBlockTemplateSheet(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (onDelete != null) {
-                        OrionActionButton(
-                            text = "删除",
-                            icon = AirkeyIcons.DeleteOutline,
-                            onClick = onDelete,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = cs.errorContainer,
-                                contentColor = cs.onErrorContainer
-                            ),
-                            modifier = Modifier.weight(0.42f)
-                        )
-                    }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onDelete != null) {
                     OrionActionButton(
-                        text = if (editingBlock == null) "添加到模板库" else "保存修改",
-                        icon = AirkeyIcons.Save,
-                        enabled = title.trim().isNotEmpty(),
-                        onClick = {
-                            onSave(
-                                title.trim(),
-                                stage,
-                                promptText,
-                                prefillContent,
-                                aiSceneMode,
-                                aiContextFlags.toList()
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
+                        text = "删除",
+                        icon = AirkeyIcons.DeleteOutline,
+                        onClick = onDelete,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cs.errorContainer,
+                            contentColor = cs.onErrorContainer
+                        ),
+                        modifier = Modifier.weight(0.42f)
                     )
                 }
+                OrionActionButton(
+                    text = if (editingBlock == null) "添加到模板库" else "保存修改",
+                    icon = AirkeyIcons.Save,
+                    enabled = title.trim().isNotEmpty(),
+                    onClick = {
+                        onSave(
+                            title.trim(),
+                            stage,
+                            promptText,
+                            prefillContent,
+                            aiSceneMode,
+                            aiContextFlags.toList()
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

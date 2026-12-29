@@ -1,10 +1,6 @@
 package com.hidble.phonekeyboard.ui.expressive
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,22 +9,22 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,12 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hidble.phonekeyboard.LogChannel
@@ -61,9 +57,9 @@ private const val FILTER_BOARD_PC = 3
 
 /**
  * 本次连接运行诊断日志全屏页（纯内存上限 300 条，新发起连接时自动清空上一轮）。
- * 支持按链路/错误筛选、一键复制脱敏日志及导出 .txt 文件。
+ * 采用 M3 分段筛选条 + 单层紧凑等宽元信息行（去双胶囊并修复浅色对比度）。
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RuntimeLogScreen(
     entries: List<RuntimeLogEntry>,
@@ -75,6 +71,7 @@ fun RuntimeLogScreen(
     BackHandler { onBack() }
 
     val cs = MaterialTheme.colorScheme
+    val isLight = cs.isLightSurface
     val haptic = LocalHapticFeedback.current
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
     var filter by remember { mutableIntStateOf(FILTER_ALL) }
@@ -87,7 +84,7 @@ fun RuntimeLogScreen(
             FILTER_BOARD_PC -> entries.filter { it.channel == LogChannel.BOARD_PC }
             else -> entries
         }
-        base.asReversed() // 最新日志置顶，断线报错一眼可见；导出 .txt 按时间正序
+        base.asReversed()
     }
 
     Surface(
@@ -124,9 +121,11 @@ fun RuntimeLogScreen(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "已记录 ${entries.size} / ${LogStore.MAX_ENTRIES} 条 · 下次新连接自动清空 · 不含病历正文",
+                        text = "${entries.size} / ${LogStore.MAX_ENTRIES} 条 · 下次连接自动清空 · 不含病历正文",
                         style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (entries.isNotEmpty()) {
@@ -142,38 +141,35 @@ fun RuntimeLogScreen(
                 }
             }
 
-            // 2. 筛选胶囊条
-            Row(
+            // 2. M3 一体分段筛选条
+            val filterOptions = listOf(
+                FILTER_ALL to "全部",
+                FILTER_ERRORS to if (errCount > 0) "异常($errCount)" else "异常",
+                FILTER_PHONE_BOARD to "手机↔板",
+                FILTER_BOARD_PC to "板↔电脑"
+            )
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                LogFilterChip(
-                    label = "全部 (${entries.size})",
-                    selected = filter == FILTER_ALL,
-                    onClick = { filter = FILTER_ALL }
-                )
-                LogFilterChip(
-                    label = if (errCount > 0) "错误/警告 ($errCount)" else "错误/警告",
-                    selected = filter == FILTER_ERRORS,
-                    accentError = errCount > 0,
-                    onClick = { filter = FILTER_ERRORS }
-                )
-                LogFilterChip(
-                    label = "手机↔硬件",
-                    selected = filter == FILTER_PHONE_BOARD,
-                    onClick = { filter = FILTER_PHONE_BOARD }
-                )
-                LogFilterChip(
-                    label = "硬件↔电脑",
-                    selected = filter == FILTER_BOARD_PC,
-                    onClick = { filter = FILTER_BOARD_PC }
-                )
+                filterOptions.forEachIndexed { idx, (key, label) ->
+                    SegmentedButton(
+                        selected = filter == key,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            filter = key
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
+                        icon = {},
+                        label = {
+                            Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    )
+                }
             }
 
-            // 3. 日志正文列表
+            // 3. 日志正文列表（2dp 分段列表 + 等宽内联元信息，去双胶囊并修正浅色模式对比度）
             if (displayList.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -187,7 +183,7 @@ fun RuntimeLogScreen(
                         body = if (entries.isEmpty()) {
                             "发起蓝牙连接、插拔 USB 或发送文字后，双链路事件与报错会自动记录在这里"
                         } else {
-                            "可切换上方筛选条件查看全部运行记录"
+                            "可切换上方筛选查看全部运行记录"
                         }
                     )
                 }
@@ -197,25 +193,25 @@ fun RuntimeLogScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     itemsIndexed(displayList, key = { _, e -> e.id }) { index, entry ->
-                        val shape = segmentedCardShape(index, displayList.lastIndex, outerCorner = 24.dp)
-                        val (lvBg, lvFg) = levelColors(entry.level, cs)
+                        val shape = segmentedCardShape(index, displayList.lastIndex, outerCorner = 22.dp, innerCorner = 4.dp)
+                        val lvColor = levelTextColor(entry.level, cs, isLight)
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = shape,
                             color = if (entry.level == LogLevel.ERROR) {
                                 cs.errorContainer.copy(alpha = 0.28f)
                             } else {
-                                cs.surfaceContainerLow
+                                cs.surfaceContainerLowest
                             }
                         ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -229,25 +225,22 @@ fun RuntimeLogScreen(
                                         ),
                                         color = cs.onSurfaceVariant
                                     )
-                                    Surface(shape = CircleShape, color = lvBg) {
-                                        Text(
-                                            text = entry.level.badge,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = lvFg,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                        )
-                                    }
-                                    Surface(shape = CircleShape, color = cs.surfaceContainerHigh) {
-                                        Text(
-                                            text = entry.channel.label,
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                            color = cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = entry.level.badge,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = lvColor
+                                    )
+                                    Text(
+                                        text = "· ${entry.channel.label}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = cs.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Text(
                                     text = entry.message,
@@ -263,11 +256,11 @@ fun RuntimeLogScreen(
                 }
             }
 
-            // 4. 底部操作栏：复制日志 / 导出 .txt
+            // 4. 底部操作栏（顶部发丝分割线，空日志时自动禁用）
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
+                color = cs.surfaceContainerLow
             ) {
                 Row(
                     modifier = Modifier
@@ -279,12 +272,14 @@ fun RuntimeLogScreen(
                         text = "复制日志",
                         icon = AirkeyIcons.ContentCopy,
                         tonal = true,
+                        enabled = entries.isNotEmpty(),
                         onClick = onCopyLog,
                         modifier = Modifier.weight(1f)
                     )
                     OrionActionButton(
                         text = "导出 .txt",
                         icon = AirkeyIcons.FileDownload,
+                        enabled = entries.isNotEmpty(),
                         onClick = onExportLog,
                         modifier = Modifier.weight(1.1f)
                     )
@@ -294,54 +289,13 @@ fun RuntimeLogScreen(
     }
 }
 
-@Composable
-private fun LogFilterChip(
-    label: String,
-    selected: Boolean,
-    accentError: Boolean = false,
-    onClick: () -> Unit
-) {
-    val haptic = LocalHapticFeedback.current
-    val cs = MaterialTheme.colorScheme
-    val bg = when {
-        selected && accentError -> cs.errorContainer
-        selected -> cs.primaryContainer
-        else -> cs.surfaceContainerHigh
-    }
-    val fg = when {
-        selected && accentError -> cs.onErrorContainer
-        selected -> cs.onPrimaryContainer
-        accentError -> ExpressiveAccents.Danger
-        else -> cs.onSurfaceVariant
-    }
-    Surface(
-        shape = CircleShape,
-        color = bg,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = fg,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
-        )
-    }
-}
-
-@Composable
-private fun levelColors(
+private fun levelTextColor(
     level: LogLevel,
-    cs: androidx.compose.material3.ColorScheme
-): Pair<Color, Color> = when (level) {
-    LogLevel.ERROR -> cs.errorContainer to cs.onErrorContainer
-    LogLevel.WARN -> ExpressiveAccents.Caution.copy(alpha = 0.2f) to ExpressiveAccents.Caution
-    LogLevel.OK -> ExpressiveAccents.Safe.copy(alpha = 0.2f) to ExpressiveAccents.Safe
-    LogLevel.INFO -> cs.primaryContainer.copy(alpha = 0.7f) to cs.onPrimaryContainer
+    cs: androidx.compose.material3.ColorScheme,
+    isLight: Boolean
+): Color = when (level) {
+    LogLevel.ERROR -> cs.error
+    LogLevel.WARN -> ExpressiveAccents.cautionText(isLight)
+    LogLevel.OK -> ExpressiveAccents.safeText(isLight)
+    LogLevel.INFO -> cs.primary
 }

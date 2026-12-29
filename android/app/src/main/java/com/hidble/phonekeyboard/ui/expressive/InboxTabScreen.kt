@@ -33,16 +33,23 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +69,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -85,7 +93,7 @@ import java.util.Locale
 
 private const val IMG_KEY_PREFIX = "img_"
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun InboxTabScreen(
     boardState: BoardLinkSnapshot,
@@ -442,28 +450,55 @@ fun InboxTabScreen(
                         }
                     }
                 } else {
+                    var inboxMenuExpanded by remember { mutableStateOf(false) }
+                    val isHealthy = boardState.clipboardSubscribed && lastError == null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "剪贴板收件箱",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = cs.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Text(
+                                    text = "收件箱",
+                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = cs.onSurface
+                                )
+                                if (isHealthy) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(bottom = 3.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(ExpressiveAccents.Safe)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (autoCopyEnabled) "双向 · 自动复制" else "双向就绪",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = ExpressiveAccents.safeText(cs.isLightSurface),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = when {
-                                    items.isEmpty() -> "电脑截图与剪贴板文字会自动按日收录，不限存图张数"
+                                    items.isEmpty() -> "电脑截图与文字按日收录，不限存图张数"
                                     stats.imageCount > 0 -> {
                                         val sz = ClipboardImageHelper.formatSizeBytes(stats.totalImageBytes)
-                                        "共 ${stats.totalCount} 条 · ${stats.imageCount} 张图 ($sz) · 长按可滑选"
+                                        "${stats.totalCount} 条 · ${stats.imageCount} 图 ($sz) · 长按滑选"
                                     }
-                                    else -> "共 ${stats.textCount} 条文字 · 长按可多选合并或删除"
+                                    else -> "${stats.textCount} 条文字 · 长按可多选"
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -471,57 +506,82 @@ fun InboxTabScreen(
                             )
                         }
                         if (items.isNotEmpty()) {
-                            Surface(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    multiSelectMode = true
-                                    selectedIds = emptyList()
-                                },
-                                shape = CircleShape,
-                                color = cs.secondaryContainer
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        multiSelectMode = true
+                                        selectedIds = emptyList()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Icon(
+                                    imageVector = AirkeyIcons.SelectAll,
+                                    contentDescription = "多选",
+                                    tint = cs.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            inboxMenuExpanded = true
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = AirkeyIcons.Check,
-                                        contentDescription = null,
-                                        tint = cs.onSecondaryContainer,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "多选",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = cs.onSecondaryContainer
+                                        imageVector = AirkeyIcons.MoreVert,
+                                        contentDescription = "收件箱更多操作",
+                                        tint = cs.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            FilledTonalIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    showCleanupMenu = true
-                                },
-                                shapes = IconButtonDefaults.shapes()
-                            ) {
-                                Icon(AirkeyIcons.DeleteSweep, contentDescription = "空间清理")
+                                DropdownMenu(
+                                    expanded = inboxMenuExpanded,
+                                    onDismissRequest = { inboxMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (gridCols == 3) "切换为 4 列密集视图" else "切换为 3 列大图视图") },
+                                        leadingIcon = { Icon(AirkeyIcons.Image, null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            inboxMenuExpanded = false
+                                            val next = if (gridCols == 3) 4 else 3
+                                            gridCols = next
+                                            PcClipboardStore.setInboxGridColumns(context, next)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("空间清理") },
+                                        leadingIcon = { Icon(AirkeyIcons.DeleteSweep, null, modifier = Modifier.size(18.dp)) },
+                                        onClick = {
+                                            inboxMenuExpanded = false
+                                            showCleanupMenu = true
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // 2. 紧凑状态胶囊（正常就绪仅占单行，异常/未连接或接收中才展开，把屏幕留给照片网格）
-            item(key = "status_strip", span = { GridItemSpan(maxLineSpan) }) {
-                CompactInboxStatusStrip(
-                    boardState = boardState,
-                    receiveEnabled = receiveEnabled,
-                    autoCopyEnabled = autoCopyEnabled,
-                    lastError = lastError,
-                    onOpenSettings = onOpenSettings
-                )
+            // 2. 仅非就绪/异常态显示轻提示条（正常双向就绪态已静默并入顶栏绿点，零占屏）
+            val isHealthyInbox = boardState.clipboardSubscribed && lastError == null
+            if (!isHealthyInbox) {
+                item(key = "status_strip", span = { GridItemSpan(maxLineSpan) }) {
+                    CompactInboxStatusStrip(
+                        boardState = boardState,
+                        receiveEnabled = receiveEnabled,
+                        lastError = lastError,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
 
             // 2.5 接收进度条 / 批量导出进度条
@@ -561,51 +621,32 @@ fun InboxTabScreen(
                 }
             }
 
-            // 3. 分类筛选胶囊（全部 / 图片 / 文字）+ 3列/4列切换
+            // 3. M3 一体分段筛选栏（全部 / 图片 / 文字，对齐患者档案页规范）
             if (items.isNotEmpty()) {
                 item(key = "filter_bar", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
+                    val filterOptions = listOf(
+                        InboxFilter.ALL to "全部",
+                        InboxFilter.IMAGES to "图片 (${stats.imageCount})",
+                        InboxFilter.TEXT to "文字 (${stats.textCount})"
+                    )
+                    SingleChoiceSegmentedButtonRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 2.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(top = 4.dp, bottom = 4.dp)
                     ) {
-                        InboxFilterPill(
-                            label = "全部",
-                            selected = activeFilter == InboxFilter.ALL,
-                            onClick = { activeFilter = InboxFilter.ALL }
-                        )
-                        InboxFilterPill(
-                            label = "图片 (${stats.imageCount})",
-                            selected = activeFilter == InboxFilter.IMAGES,
-                            onClick = { activeFilter = InboxFilter.IMAGES }
-                        )
-                        InboxFilterPill(
-                            label = "文字 (${stats.textCount})",
-                            selected = activeFilter == InboxFilter.TEXT,
-                            onClick = { activeFilter = InboxFilter.TEXT }
-                        )
-                        Spacer(Modifier.weight(1f))
-                        if (activeFilter != InboxFilter.TEXT) {
-                            Surface(
+                        filterOptions.forEachIndexed { idx, (filter, label) ->
+                            SegmentedButton(
+                                selected = activeFilter == filter,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    val next = if (gridCols == 3) 4 else 3
-                                    gridCols = next
-                                    PcClipboardStore.setInboxGridColumns(context, next)
+                                    activeFilter = filter
                                 },
-                                shape = CircleShape,
-                                color = cs.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = "${gridCols}列",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
+                                icon = {},
+                                label = {
+                                    Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            )
                         }
                     }
                 }
@@ -673,14 +714,21 @@ fun InboxTabScreen(
 
                     // 当天文字记录以紧凑双行跨列卡紧跟在照片网格下方
                     if (section.texts.isNotEmpty()) {
-                        items(
+                        itemsIndexed(
                             items = section.texts,
-                            key = { "txt_${it.id}" },
-                            span = { GridItemSpan(maxLineSpan) }
-                        ) { txtItem ->
+                            key = { _, txtItem -> "txt_${txtItem.id}" },
+                            span = { _, _ -> GridItemSpan(maxLineSpan) }
+                        ) { txtIdx, txtItem ->
                             val selOrder = selectedOrderMap[txtItem.id]
+                            val segShape = segmentedCardShape(
+                                index = txtIdx,
+                                lastIndex = section.texts.lastIndex,
+                                outerCorner = 20.dp,
+                                innerCorner = 4.dp
+                            )
                             InboxCompactTextCard(
                                 item = txtItem,
+                                shape = segShape,
                                 timeText = formatClipTime(txtItem.timestampMs, timeOnlyFormat),
                                 minimalMode = minimalMode,
                                 multiSelectMode = multiSelectMode,
@@ -826,62 +874,22 @@ private fun hitTestGridImageId(
 private fun CompactInboxStatusStrip(
     boardState: BoardLinkSnapshot,
     receiveEnabled: Boolean,
-    autoCopyEnabled: Boolean,
     lastError: String?,
     onOpenSettings: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val isHealthy = boardState.clipboardSubscribed && lastError == null
-    if (isHealthy) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            shape = CircleShape,
-            color = ExpressiveAccents.Safe.copy(alpha = 0.10f),
-            border = BorderStroke(1.dp, ExpressiveAccents.Safe.copy(alpha = 0.25f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    AirkeyIcons.SyncAlt,
-                    contentDescription = null,
-                    tint = ExpressiveAccents.Safe,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (autoCopyEnabled) {
-                        "双向就绪 · Win+Shift+S 自动发图 / 自动写剪贴板"
-                    } else {
-                        "双向就绪 · Win+Shift+S 自动发图 / 仅存收件箱"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        return
-    }
-
     val (bannerIcon, bannerAccent, bannerTitle, bannerSub) = when {
         !receiveEnabled -> QuadInboxBanner(
             AirkeyIcons.LinkOff,
-            ExpressiveAccents.Caution,
-            "双向接收已关闭（BLE 0x1237 已退订）",
-            "当前为纯单向键盘模式，可前往设置随时重新开启"
+            ExpressiveAccents.cautionText(cs.isLightSurface),
+            "双向接收已关闭",
+            "当前为单向键盘模式，点右侧可去设置开启"
         )
         boardState.connected && !boardState.clipboardSubscribed -> QuadInboxBanner(
             AirkeyIcons.LinkOff,
-            cs.secondary,
-            "当前固件未提供双向剪贴板通道",
-            "刷入 bidirectional_hid 固件即可开启电脑截图与文字回传"
+            cs.onSurfaceVariant,
+            "当前固件未开启双向剪贴板通道",
+            "刷入 bidirectional_hid 固件可开启电脑图文回传"
         )
         lastError != null -> QuadInboxBanner(
             AirkeyIcons.Warning,
@@ -891,9 +899,9 @@ private fun CompactInboxStatusStrip(
         )
         else -> QuadInboxBanner(
             AirkeyIcons.SyncAlt,
-            cs.primary,
+            cs.onSurfaceVariant,
             "等待连接双向 ESP32-S3-Zero",
-            "连接开发板后即可接收电脑端文字与高清截图"
+            "连接后自动收录电脑文字与高清截图"
         )
     }
 
@@ -901,35 +909,35 @@ private fun CompactInboxStatusStrip(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.28f))
+        shape = RoundedCornerShape(16.dp),
+        color = if (lastError != null) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLowest
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            OrionTonalIcon(
-                icon = bannerIcon,
-                accent = bannerAccent,
-                shape = ExpressiveShapes.Flower,
-                size = 36.dp,
-                iconSize = 18.dp
+            Icon(
+                imageVector = bannerIcon,
+                contentDescription = null,
+                tint = bannerAccent,
+                modifier = Modifier.size(18.dp)
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = bannerTitle,
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = cs.onSurface
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = bannerSub,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = if (lastError != null) cs.error else cs.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -986,34 +994,6 @@ private fun InboxProgressBanner(
                     .clip(CircleShape)
             )
         }
-    }
-}
-
-@Composable
-private fun InboxFilterPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
-    Surface(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        },
-        shape = CircleShape,
-        color = if (selected) cs.primary else cs.surfaceContainerHigh
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) cs.onPrimary else cs.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
     }
 }
 
@@ -1159,6 +1139,7 @@ private fun InboxPhotoGridTile(
 @Composable
 private fun InboxCompactTextCard(
     item: ReceivedClipboardItem,
+    shape: Shape,
     timeText: String,
     minimalMode: Boolean,
     multiSelectMode: Boolean,
@@ -1179,15 +1160,11 @@ private fun InboxCompactTextCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 3.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) cs.primaryContainer.copy(alpha = 0.62f) else cs.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (selected) 1.8.dp else 1.dp,
-            color = if (selected) cs.primary else cs.outlineVariant.copy(alpha = 0.28f)
-        )
+        shape = shape,
+        color = if (selected) cs.primaryContainer.copy(alpha = 0.62f) else cs.surfaceContainerLowest,
+        border = if (selected) BorderStroke(1.6.dp, cs.primary) else null
     ) {
         Column(
             modifier = Modifier
@@ -1279,121 +1256,140 @@ private fun InboxMultiSelectBottomBar(
     onDeleteSelected: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val hasAny = totalSelected > 0 && !isExporting
+    var moreExpanded by remember { mutableStateOf(false) }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = CircleShape,
         color = cs.surfaceContainerHigh,
         shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (imageCount > 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BottomDockActionPill(
-                        label = "AI 识图 ($imageCount)",
-                        icon = AirkeyIcons.AutoAwesome,
-                        containerColor = cs.primary,
-                        contentColor = cs.onPrimary,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(1.15f),
-                        onClick = onVisionAi
-                    )
-                    BottomDockActionPill(
-                        label = "存相册",
-                        icon = AirkeyIcons.FileDownload,
-                        containerColor = cs.secondaryContainer,
-                        contentColor = cs.onSecondaryContainer,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(1f),
-                        onClick = onExportGallery
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BottomDockActionPill(
-                        label = "分享",
-                        icon = AirkeyIcons.Share,
-                        containerColor = cs.surfaceContainerLowest,
-                        contentColor = cs.onSurface,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(1f),
-                        onClick = onShareImages
-                    )
-                    BottomDockActionPill(
-                        label = "导出ZIP",
-                        icon = AirkeyIcons.FolderShared,
-                        containerColor = cs.surfaceContainerLowest,
-                        contentColor = cs.onSurface,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(1f),
-                        onClick = onExportZip
-                    )
-                    if (textCount > 0) {
-                        BottomDockActionPill(
-                            label = "合并字",
-                            icon = AirkeyIcons.ContentCopy,
-                            containerColor = cs.surfaceContainerLowest,
-                            contentColor = cs.onSurface,
-                            enabled = hasAny,
-                            modifier = Modifier.weight(1f),
-                            onClick = onMergeCopyText
+                BottomDockActionPill(
+                    label = "AI 识图 ($imageCount)",
+                    icon = AirkeyIcons.AutoAwesome,
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary,
+                    enabled = hasAny,
+                    modifier = Modifier.weight(1.25f),
+                    onClick = onVisionAi
+                )
+                BottomDockActionPill(
+                    label = "存相册",
+                    icon = AirkeyIcons.FileDownload,
+                    containerColor = cs.secondaryContainer,
+                    contentColor = cs.onSecondaryContainer,
+                    enabled = hasAny,
+                    modifier = Modifier.weight(0.95f),
+                    onClick = onExportGallery
+                )
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(cs.surfaceContainerLowest)
+                            .clickable(enabled = hasAny) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                moreExpanded = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.MoreVert,
+                            contentDescription = "更多批量操作",
+                            tint = if (hasAny) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    BottomDockActionPill(
-                        label = "删除($totalSelected)",
-                        icon = AirkeyIcons.DeleteOutline,
-                        containerColor = cs.errorContainer,
-                        contentColor = cs.onErrorContainer,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(1f),
-                        onClick = onDeleteSelected
+                    DropdownMenu(
+                        expanded = moreExpanded,
+                        onDismissRequest = { moreExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("系统分享图片") },
+                            leadingIcon = { Icon(AirkeyIcons.Share, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                moreExpanded = false
+                                onShareImages()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("打包导出 ZIP") },
+                            leadingIcon = { Icon(AirkeyIcons.FolderShared, null, modifier = Modifier.size(18.dp)) },
+                            onClick = {
+                                moreExpanded = false
+                                onExportZip()
+                            }
+                        )
+                        if (textCount > 0) {
+                            DropdownMenuItem(
+                                text = { Text("合并复制文字 ($textCount)") },
+                                leadingIcon = { Icon(AirkeyIcons.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    moreExpanded = false
+                                    onMergeCopyText()
+                                }
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(cs.errorContainer)
+                        .clickable(enabled = hasAny) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDeleteSelected()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AirkeyIcons.DeleteOutline,
+                        contentDescription = "删除已选 ($totalSelected)",
+                        tint = if (hasAny) cs.onErrorContainer else cs.onSurfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BottomDockActionPill(
-                        label = "合并复制",
-                        icon = AirkeyIcons.ContentCopy,
-                        containerColor = cs.primary,
-                        contentColor = cs.onPrimary,
-                        enabled = hasAny && textCount > 0,
-                        modifier = Modifier.weight(1f),
-                        onClick = onMergeCopyText
-                    )
-                    BottomDockActionPill(
-                        label = if (minimalMode) "合并填入" else "合并存块",
-                        icon = AirkeyIcons.EditNote,
-                        containerColor = cs.secondaryContainer,
-                        contentColor = cs.onSecondaryContainer,
-                        enabled = hasAny && textCount > 0,
-                        modifier = Modifier.weight(1f),
-                        onClick = onMergeFillText
-                    )
-                    BottomDockActionPill(
-                        label = if (totalSelected > 0) "删除($totalSelected)" else "删除",
-                        icon = AirkeyIcons.DeleteOutline,
-                        containerColor = cs.errorContainer,
-                        contentColor = cs.onErrorContainer,
-                        enabled = hasAny,
-                        modifier = Modifier.weight(0.95f),
-                        onClick = onDeleteSelected
-                    )
-                }
+                BottomDockActionPill(
+                    label = "合并复制",
+                    icon = AirkeyIcons.ContentCopy,
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary,
+                    enabled = hasAny && textCount > 0,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMergeCopyText
+                )
+                BottomDockActionPill(
+                    label = if (minimalMode) "合并填入" else "合并存块",
+                    icon = AirkeyIcons.EditNote,
+                    containerColor = cs.secondaryContainer,
+                    contentColor = cs.onSecondaryContainer,
+                    enabled = hasAny && textCount > 0,
+                    modifier = Modifier.weight(1f),
+                    onClick = onMergeFillText
+                )
+                BottomDockActionPill(
+                    label = if (totalSelected > 0) "删除($totalSelected)" else "删除",
+                    icon = AirkeyIcons.DeleteOutline,
+                    containerColor = cs.errorContainer,
+                    contentColor = cs.onErrorContainer,
+                    enabled = hasAny,
+                    modifier = Modifier.weight(0.95f),
+                    onClick = onDeleteSelected
+                )
             }
         }
     }

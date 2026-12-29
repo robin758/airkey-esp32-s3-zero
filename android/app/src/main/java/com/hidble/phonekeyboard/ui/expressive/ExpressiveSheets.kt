@@ -2,6 +2,7 @@ package com.hidble.phonekeyboard.ui.expressive
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -19,12 +21,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +41,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.ReceivedClipboardItem
 import com.hidble.phonekeyboard.TypingEngine
@@ -90,119 +95,96 @@ fun QuickModeSpeedSheet(
 
     OrionModalSheet(onDismiss = onDismiss) {
         OrionSheetHeader(
-            title = "快速切换输入参数",
-            subtitle = "即时同步至 ESP32-S3-Zero 并写入 NVS 记忆",
+            title = "输入参数与速度",
+            subtitle = if (pcPasteReady && instantPasteEnabled) {
+                "双向瞬发已就绪 · 发送自动绕过键盘编码"
+            } else {
+                "即时同步至 ESP32-S3-Zero 并记忆"
+            },
             icon = AirkeyIcons.Tune,
             accent = cs.primary
         )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
+            OrionSelectableCard(
+                selected = effectiveMode == TypingEngine.MODE_GBK,
+                title = "Windows · GBK（默认免脚本）",
+                subtitle = "中文 Win / 医院 HIS 首选，即插即用",
+                onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            OrionSelectableCard(
+                selected = effectiveMode == TypingEngine.MODE_HOOK,
+                title = "兜底 · 钩子翻译（需钩子脚本）",
+                subtitle = if (boardHookUnsupported) {
+                    "当前固件偏旧暂不支持，请更新固件"
+                } else {
+                    "仅作纯键盘兜底，需电脑开钩子脚本"
+                },
+                onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (boardHookUnsupported && effectiveMode == TypingEngine.MODE_HOOK) {
+                OrionInlineNoteBox(
+                    text = "已连接开发板固件偏旧暂不支持钩子翻译，请刷写最新固件或改用双向瞬发粘贴。",
+                    containerColor = cs.errorContainer.copy(alpha = 0.72f),
+                    contentColor = cs.onErrorContainer
+                )
+            }
+
+            // 打字速度单层滑块卡片
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = cs.surfaceContainerLowest,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
-                if (pcPasteReady && instantPasteEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ExpressiveAccents.Safe.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "双向瞬发粘贴已就绪：发送时自动绕过键盘编码（下方仅用于纯键盘打字）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ExpressiveAccents.safeText(cs.isLightSurface),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("打字速度", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
+                        Spacer(Modifier.weight(1f))
+                        Surface(shape = CircleShape, color = cs.primaryContainer) {
+                            Text(
+                                text = formatSpeedBadge(speedLevel),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = cs.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
                     }
-                }
-                OrionSelectableCard(
-                    selected = effectiveMode == TypingEngine.MODE_GBK,
-                    title = "Windows · GBK（默认免脚本）",
-                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用；关闭剪贴板助手时自动保底此模式",
-                    onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OrionSelectableCard(
-                    selected = effectiveMode == TypingEngine.MODE_HOOK,
-                    title = "兜底 · 钩子翻译（需手动开钩子脚本）",
-                    subtitle = if (boardHookUnsupported) {
-                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用双向剪贴板助手"
-                    } else {
-                        "仅作双向剪贴板助手不可用时的纯键盘兜底方案；电脑未运行钩子脚本时会输出乱码"
-                    },
-                    onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (boardHookUnsupported && effectiveMode == TypingEngine.MODE_HOOK) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.errorContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "提示：已连接的开发板固件较旧暂不支持钩子翻译，请刷写最新固件或改用双向瞬发粘贴。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenHookScript()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = cs.tertiaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "首次连电脑 / Win 打字变「?」或 Mac 不想切输入法？点此打开适配向导 →",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    Spacer(Modifier.height(4.dp))
+                    Slider(
+                        value = speedLevel.toFloat(),
+                        onValueChange = { raw ->
+                            val next = raw.roundToInt().coerceIn(1, 10)
+                            if (next != speedLevel) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onChangeSpeed(next)
+                            }
+                        },
+                        valueRange = 1f..10f,
+                        steps = 8
                     )
                 }
+            }
 
-                Spacer(Modifier.height(4.dp))
+            // 合并 3 项输入开关 + 电脑适配向导为一组 M3 分段单层列表
+            val osLabel = when (pcHelperOs) {
+                "MAC" -> "macOS"
+                "WIN" -> "Windows"
+                else -> "电脑"
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("打字速度", style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                            Spacer(Modifier.weight(1f))
-                            Surface(shape = CircleShape, color = cs.primaryContainer) {
-                                Text(
-                                    text = formatSpeedBadge(speedLevel),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Slider(
-                            value = speedLevel.toFloat(),
-                            onValueChange = { raw ->
-                                val next = raw.roundToInt().coerceIn(1, 10)
-                                if (next != speedLevel) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onChangeSpeed(next)
-                                }
-                            },
-                            valueRange = 1f..10f,
-                            steps = 8
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerHigh,
+                    shape = segmentedCardShape(0, 3, outerCorner = 22.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -219,41 +201,41 @@ fun QuickModeSpeedSheet(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OrionTonalIcon(
-                            icon = AirkeyIcons.LaptopMac,
-                            accent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                            shape = ExpressiveShapes.Pill,
-                            size = 36.dp,
-                            iconSize = 18.dp
+                        Icon(
+                            imageVector = AirkeyIcons.LaptopMac,
+                            contentDescription = null,
+                            tint = if (detectedHostOs != null) ExpressiveAccents.safeText(cs.isLightSurface) else cs.primary,
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "按系统自动切换编码",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurface
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = when (detectedHostOs) {
-                                    "MAC" -> "已识别 macOS · 助手在线走瞬发，未在线切兜底钩子"
-                                    "WIN" -> "已识别 Windows · 自动保底切回 Windows · GBK"
-                                    else -> "识别到 Windows 时自动保底回 GBK，防误留钩子乱码"
+                                    "MAC" -> "已识别 macOS · 助手在线走瞬发"
+                                    "WIN" -> "已识别 Windows · 自动保底 GBK"
+                                    else -> "连 Windows 自动保底 GBK 防乱码"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (detectedHostOs != null) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
+                                color = if (detectedHostOs != null) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = autoSwitchEncodingEnabled,
-                            onCheckedChange = null
-                        )
+                        Switch(checked = autoSwitchEncodingEnabled, onCheckedChange = null)
                     }
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerHigh,
+                    shape = segmentedCardShape(1, 3, outerCorner = 22.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -270,46 +252,41 @@ fun QuickModeSpeedSheet(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OrionTonalIcon(
-                            icon = AirkeyIcons.Bolt,
-                            accent = if (pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
-                            shape = ExpressiveShapes.SoftBurst,
-                            size = 36.dp,
-                            iconSize = 18.dp
+                        Icon(
+                            imageVector = AirkeyIcons.Bolt,
+                            contentDescription = null,
+                            tint = if (pcPasteReady) ExpressiveAccents.safeText(cs.isLightSurface) else cs.primary,
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "优先瞬发粘贴",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurface
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            val osLabel = when (pcHelperOs) {
-                                "MAC" -> "macOS"
-                                "WIN" -> "Windows"
-                                else -> "电脑"
-                            }
                             Text(
                                 text = if (pcPasteReady) {
                                     "$osLabel 助手在线，整段约 0.2 秒秒出"
                                 } else {
-                                    "未检测到电脑助手，将自动走极速打字"
+                                    "未检测到助手，将自动走极速打字"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (pcPasteReady) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
+                                color = if (pcPasteReady) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = instantPasteEnabled,
-                            onCheckedChange = null
-                        )
+                        Switch(checked = instantPasteEnabled, onCheckedChange = null)
                     }
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerHigh,
+                    shape = segmentedCardShape(2, 3, outerCorner = 22.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -326,38 +303,87 @@ fun QuickModeSpeedSheet(
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OrionTonalIcon(
-                            icon = AirkeyIcons.EditNote,
-                            accent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                            shape = ExpressiveShapes.Pill,
-                            size = 36.dp,
-                            iconSize = 18.dp
+                        Icon(
+                            imageVector = AirkeyIcons.EditNote,
+                            contentDescription = null,
+                            tint = if (singleLineSafeEnabled) ExpressiveAccents.safeText(cs.isLightSurface) else cs.primary,
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = "单行防回车跳转",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = cs.onSurface
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (singleLineSafeEnabled) {
-                                    "已开启：发送前将换行转为空格，防 Edge 搜索框中途跳转"
+                                    "已开启：发送前将换行转为空格"
                                 } else {
-                                    "往浏览器搜索框/聊天框输入时可开启，防止换行触发回车提交"
+                                    "搜框/聊天框防换行触发回车提交"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (singleLineSafeEnabled) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
+                                color = if (singleLineSafeEnabled) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Switch(
-                            checked = singleLineSafeEnabled,
-                            onCheckedChange = null
+                        Switch(checked = singleLineSafeEnabled, onCheckedChange = null)
+                    }
+                }
+
+                Surface(
+                    shape = segmentedCardShape(3, 3, outerCorner = 22.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenHookScript()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.Settings,
+                            contentDescription = null,
+                            tint = cs.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "电脑输入适配向导",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Win 乱码排查、离线剪贴板助手与 Mac 适配",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = AirkeyIcons.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
             }
+        }
     }
 }
 
@@ -524,17 +550,19 @@ fun ClipboardDetailSheet(
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OrionActionButton(
-                    text = "删除这条记录",
-                    icon = AirkeyIcons.DeleteOutline,
-                    tonal = true,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = cs.errorContainer.copy(alpha = 0.7f),
-                        contentColor = cs.onErrorContainer
-                    ),
-                    onClick = onDelete,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    TextButton(
+                        onClick = onDelete,
+                        colors = ButtonDefaults.textButtonColors(contentColor = cs.error)
+                    ) {
+                        Icon(AirkeyIcons.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("删除这条记录")
+                    }
+                }
             }
     }
 }

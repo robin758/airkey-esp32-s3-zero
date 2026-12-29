@@ -31,15 +31,17 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
@@ -391,48 +394,10 @@ private fun SettingsHomeOverview(
                 color = cs.primaryContainer
             ) {
                 Text(
-                    text = appVersionLabel,
+                    text = "$appVersionLabel ›",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = cs.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
-
-        // 高频置顶卡：电脑适配与离线脚本向导
-        OrionSection(title = "电脑适配与离线部署") {
-            OrionRow(
-                title = "电脑适配向导与脚本部署",
-                subtitle = pcGuideSubtitle,
-                icon = AirkeyIcons.LaptopMac,
-                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Pink,
-                iconShape = ExpressiveShapes.Cookie6Sided,
-                onClick = onOpenOfflineScriptDeploy
-            ) {
-                val badgeText = when {
-                    boardState.connected && boardState.pcPasteReady -> "已就绪"
-                    detectedHostOs == "MAC" -> "去配置"
-                    else -> null
-                }
-                if (badgeText != null) {
-                    val isOk = boardState.connected && boardState.pcPasteReady
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isOk) ExpressiveAccents.Safe.copy(alpha = 0.16f) else cs.tertiaryContainer
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isOk) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                }
-                Icon(
-                    imageVector = AirkeyIcons.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant
                 )
             }
         }
@@ -443,8 +408,8 @@ private fun SettingsHomeOverview(
                 title = "临床模板库管理",
                 subtitle = "$templateDeptCount 个科室 · $templateDiseaseCount 个疾病谱，支持编辑与 JSON 备份",
                 icon = AirkeyIcons.Description,
-                iconAccent = ExpressiveAccents.Teal,
-                iconShape = ExpressiveShapes.Cookie6Sided,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenTemplateManager
             ) {
                 Icon(
@@ -463,33 +428,21 @@ private fun SettingsHomeOverview(
                     aiConfig.isApiConfigured ->
                         "API 直连 · ${aiConfig.model}（思考：${aiConfig.thinkingEffort.label}）"
                     else ->
-                        "配置 DeepSeek API，或切换为手机 AI（GPT / Gemini / 豆包）接力"
+                        "配置 DeepSeek API，或切换为手机 AI 接力"
                 },
                 icon = AirkeyIcons.AutoAwesome,
-                iconAccent = ExpressiveAccents.Indigo,
-                iconShape = ExpressiveShapes.SoftBurst,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenAiSettings
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (aiConfig.isReadyForDefaultAction) {
-                        ExpressiveAccents.Safe.copy(alpha = 0.16f)
-                    } else {
-                        cs.surfaceContainerHigh
-                    }
-                ) {
+                if (!aiConfig.isReadyForDefaultAction) {
                     Text(
-                        text = when {
-                            aiConfig.isExternalRelayMode -> "接力就绪"
-                            aiConfig.isApiConfigured -> "已就绪"
-                            else -> "未配置"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (aiConfig.isReadyForDefaultAction) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        text = "未配置",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onSurfaceVariant
                     )
+                    Spacer(Modifier.width(4.dp))
                 }
-                Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
@@ -502,19 +455,45 @@ private fun SettingsHomeOverview(
                 checked = minimalMode,
                 onCheckedChange = onToggleMinimalMode,
                 icon = AirkeyIcons.Bolt,
-                iconAccent = ExpressiveAccents.Ocean,
-                iconShape = ExpressiveShapes.SoftBurst
+                iconAccent = cs.primary,
+                iconShape = CircleShape
             )
         }
 
-        // 4 个带实时摘要的分类二级页
+        // 电脑适配 + 4 个带实时摘要的分类二级页
         OrionSection(title = "设备、输入与外观") {
+            OrionRow(
+                title = "电脑适配向导与脚本部署",
+                subtitle = pcGuideSubtitle,
+                icon = AirkeyIcons.LaptopMac,
+                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else cs.primary,
+                iconShape = CircleShape,
+                onClick = onOpenOfflineScriptDeploy
+            ) {
+                if (detectedHostOs == "MAC" && !(boardState.connected && boardState.pcPasteReady)) {
+                    Surface(shape = CircleShape, color = cs.tertiaryContainer) {
+                        Text(
+                            text = "去配置",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                Icon(
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
+            }
+
             OrionRow(
                 title = SettingsSubPage.CONNECTION.title,
                 subtitle = connSummary,
                 icon = AirkeyIcons.Bluetooth,
-                iconAccent = ExpressiveAccents.Ocean,
-                iconShape = ExpressiveShapes.Cookie9Sided,
+                iconAccent = if (boardState.connected) ExpressiveAccents.Safe else cs.primary,
+                iconShape = CircleShape,
                 onClick = { onOpenSubPage(SettingsSubPage.CONNECTION) }
             ) {
                 if (logErrorCount > 0) {
@@ -539,8 +518,8 @@ private fun SettingsHomeOverview(
                 title = SettingsSubPage.TYPING.title,
                 subtitle = typingSummary,
                 icon = AirkeyIcons.Keyboard,
-                iconAccent = ExpressiveAccents.Indigo,
-                iconShape = ExpressiveShapes.Cookie6Sided,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = { onOpenSubPage(SettingsSubPage.TYPING) }
             ) {
                 Icon(
@@ -554,8 +533,8 @@ private fun SettingsHomeOverview(
                 title = SettingsSubPage.CLIPBOARD.title,
                 subtitle = clipboardSummary,
                 icon = AirkeyIcons.SyncAlt,
-                iconAccent = ExpressiveAccents.Teal,
-                iconShape = ExpressiveShapes.Clover4Leaf,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = { onOpenSubPage(SettingsSubPage.CLIPBOARD) }
             ) {
                 Icon(
@@ -569,53 +548,14 @@ private fun SettingsHomeOverview(
                 title = SettingsSubPage.APPEARANCE.title,
                 subtitle = appearanceSummary,
                 icon = AirkeyIcons.Palette,
-                iconAccent = ExpressiveAccents.Purple,
-                iconShape = ExpressiveShapes.Flower,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = { onOpenSubPage(SettingsSubPage.APPEARANCE) }
             ) {
                 Icon(
                     imageVector = AirkeyIcons.KeyboardArrowRight,
                     contentDescription = null,
                     tint = cs.onSurfaceVariant
-                )
-            }
-        }
-
-        // 右下角低调入口：按日期开发摘要
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 2.dp),
-            horizontalArrangement = Arrangement.End,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenDevlogDigest()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = AirkeyIcons.Article,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.size(13.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Airkey $appVersionLabel · 开发摘要",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant.copy(alpha = 0.78f)
-                )
-                Icon(
-                    imageVector = AirkeyIcons.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -718,8 +658,8 @@ private fun SettingsConnectionSubPage(
                 title = "蓝牙设备与双链路",
                 subtitle = connDesc,
                 icon = AirkeyIcons.Bluetooth,
-                iconAccent = ExpressiveAccents.Ocean,
-                iconShape = ExpressiveShapes.Cookie9Sided,
+                iconAccent = if (boardState.connected) ExpressiveAccents.Safe else cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenConnection
             ) {
                 Icon(
@@ -733,8 +673,8 @@ private fun SettingsConnectionSubPage(
                 title = "电脑适配向导与脚本部署",
                 subtitle = "检测 Windows GBK 或一键部署 Win / Mac 离线脚本",
                 icon = AirkeyIcons.Terminal,
-                iconAccent = ExpressiveAccents.Pink,
-                iconShape = ExpressiveShapes.Cookie6Sided,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenOfflineScriptDeploy
             ) {
                 Icon(
@@ -750,8 +690,8 @@ private fun SettingsConnectionSubPage(
                 title = "硬件状态诊断 (DEBUG)",
                 subtitle = "查询固件 USB 挂载、NumLock/CapsLock、模式与序列号",
                 icon = AirkeyIcons.BugReport,
-                iconAccent = ExpressiveAccents.Orange,
-                iconShape = ExpressiveShapes.SoftBurst,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = onRunDiagnostics
             ) {
                 Icon(
@@ -770,8 +710,8 @@ private fun SettingsConnectionSubPage(
                 title = "运行日志（本次连接）",
                 subtitle = logSub,
                 icon = AirkeyIcons.Article,
-                iconAccent = if (logErrorCount > 0) ExpressiveAccents.Danger else ExpressiveAccents.Indigo,
-                iconShape = ExpressiveShapes.Pill,
+                iconAccent = if (logErrorCount > 0) ExpressiveAccents.Danger else cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenRuntimeLog
             ) {
                 if (logErrorCount > 0) {
@@ -828,6 +768,9 @@ private fun SettingsTypingSubPage(
         onBack = onBack
     ) {
         OrionSection(title = "核心打字与瞬发") {
+            val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
+            val boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false
+            val instantReady = boardState.connected && boardState.pcPasteReady && instantPasteEnabled
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -839,8 +782,8 @@ private fun SettingsTypingSubPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
                         icon = AirkeyIcons.Translate,
-                        accent = ExpressiveAccents.Indigo,
-                        shape = ExpressiveShapes.Cookie6Sided,
+                        accent = cs.primary,
+                        shape = CircleShape,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
@@ -848,76 +791,56 @@ private fun SettingsTypingSubPage(
                     Column {
                         Text("中文输入模式", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "固件自动 NVS 断电记忆，支持 Win / Mac 随时切换",
+                            text = if (instantReady) {
+                                "双向瞬发已就绪 · 以下仅用于纯键盘打字"
+                            } else {
+                                "固件 NVS 断电记忆，支持 Win / Mac 随时切换"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-                val effectiveMode = TypingEngine.sanitizeMode(unicodeMode)
-                if (boardState.connected && boardState.pcPasteReady && instantPasteEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ExpressiveAccents.Safe.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "双向瞬发粘贴已就绪：发送时自动绕过键盘编码（以下仅用于未开助手时的纯键盘打字）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ExpressiveAccents.safeText(cs.isLightSurface),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            color = if (instantReady) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant
                         )
                     }
                 }
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_GBK,
                     title = "Windows · GBK（默认免脚本）",
-                    subtitle = "默认中文 Win / 医院老 HIS 首选，零脚本即插即用；关闭剪贴板助手时自动保底此模式",
+                    subtitle = "中文 Win / 医院 HIS 首选，即插即用",
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_GBK) },
                     modifier = Modifier.fillMaxWidth()
                 )
-                val boardHookUnsupported = boardState.connected && boardState.supportsHookMode == false
                 OrionSelectableCard(
                     selected = effectiveMode == TypingEngine.MODE_HOOK,
-                    title = "兜底 · 钩子翻译（需手动开钩子脚本）",
+                    title = "兜底 · 钩子翻译（需钩子脚本）",
                     subtitle = if (boardHookUnsupported) {
-                        "当前开发板固件版本较旧，暂不支持钩子翻译；请刷写最新固件或使用双向剪贴板助手"
+                        "当前固件偏旧暂不支持，请更新固件"
                     } else {
-                        "仅作双向剪贴板助手不可用时的纯键盘兜底方案；电脑未运行钩子脚本时会输出乱码"
+                        "仅作纯键盘兜底，需电脑开钩子脚本"
                     },
                     onClick = { onSelectUnicodeMode(TypingEngine.MODE_HOOK) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (boardHookUnsupported && effectiveMode == TypingEngine.MODE_HOOK) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.errorContainer.copy(alpha = 0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "提示：已连接的开发板固件未声明 HOOK 能力，直接打字将报错；请刷写最新固件、切回 GBK 或改用双向瞬发粘贴。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-                Surface(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenHookScript()
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = cs.tertiaryContainer.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Win 打中文出「?」/ Mac 中文输入或想 0.2s 秒贴？点此打开电脑适配向导（推荐剪贴板助手）→",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    OrionInlineNoteBox(
+                        text = "当前开发板固件偏旧未声明 HOOK 能力，请刷写最新固件、切回 GBK 或改用双向瞬发粘贴。",
+                        containerColor = cs.errorContainer.copy(alpha = 0.72f),
+                        contentColor = cs.onErrorContainer
                     )
                 }
+            }
+
+            OrionRow(
+                title = "电脑输入适配向导",
+                subtitle = "Win 打字乱码排查、Mac 适配或一键部署剪贴板助手",
+                icon = AirkeyIcons.LaptopMac,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
+                onClick = onOpenHookScript
+            ) {
+                Icon(
+                    imageVector = AirkeyIcons.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant
+                )
             }
 
             Column(
@@ -930,8 +853,8 @@ private fun SettingsTypingSubPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
                         icon = AirkeyIcons.Speed,
-                        accent = ExpressiveAccents.Teal,
-                        shape = ExpressiveShapes.Sunny,
+                        accent = cs.primary,
+                        shape = CircleShape,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
@@ -939,7 +862,7 @@ private fun SettingsTypingSubPage(
                     Column(Modifier.weight(1f)) {
                         Text("打字速度", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
                         Text(
-                            "1000Hz 卡帧同步：默认 10 档物理满速（GBK ~92 字/秒、钩子 V3 千字约 0.7 秒），老旧 HIS 可调至 5–7 档",
+                            "默认 10 档物理满速，老旧 HIS 偶发漏字可降为 5–7 档",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )
@@ -976,9 +899,9 @@ private fun SettingsTypingSubPage(
                         "WIN" -> "Windows"
                         else -> "电脑"
                     }
-                    "已检测到 $osLabel 助手在线：点击发送约 0.2 秒整段粘贴；离线自动降级打字"
+                    "$osLabel 助手在线：发送约 0.2 秒整段粘贴；离线自动降级打字"
                 }
-                else -> "电脑运行 Airkey 助手后自动整段秒贴；未开助手（如医院裸机）自动走键盘打字"
+                else -> "电脑开助手自动整段秒贴；未开助手（如医院裸机）自动走键盘打字"
             }
             OrionToggleRow(
                 title = "优先瞬发粘贴（整段秒出）",
@@ -986,8 +909,8 @@ private fun SettingsTypingSubPage(
                 checked = instantPasteEnabled,
                 onCheckedChange = onToggleInstantPaste,
                 icon = AirkeyIcons.Bolt,
-                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else ExpressiveAccents.Orange,
-                iconShape = ExpressiveShapes.SoftBurst
+                iconAccent = if (boardState.connected && boardState.pcPasteReady) ExpressiveAccents.Safe else cs.primary,
+                iconShape = CircleShape
             )
         }
 
@@ -1005,8 +928,8 @@ private fun SettingsTypingSubPage(
                 title = if (showAdvanced) "收起进阶选项" else "展开进阶与防误触选项",
                 subtitle = "已开启：$advancedActiveTags",
                 icon = AirkeyIcons.Tune,
-                iconAccent = ExpressiveAccents.Sky,
-                iconShape = ExpressiveShapes.Pill,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = { showAdvanced = !showAdvanced }
             ) {
                 Icon(
@@ -1023,9 +946,9 @@ private fun SettingsTypingSubPage(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     val autoSwitchSub = when (detectedHostOs) {
-                        "MAC" -> "当前已识别 macOS：剪贴板助手在线走瞬发，未在线时切兜底钩子"
-                        "WIN" -> "当前已识别 Windows：一律自动保底切回 Windows · GBK，防止忘关钩子打出乱码"
-                        else -> "识别到 Windows 时自动保底回 GBK；未确认系统时保持当前模式防误切"
+                        "MAC" -> "已识别 macOS：助手在线走瞬发，未在线切兜底钩子"
+                        "WIN" -> "已识别 Windows：自动保底切回 GBK，防误留钩子乱码"
+                        else -> "识别到 Windows 时自动保底回 GBK，防误切乱码"
                     }
                     OrionToggleRow(
                         title = "按电脑系统自动切换编码",
@@ -1033,38 +956,38 @@ private fun SettingsTypingSubPage(
                         checked = autoSwitchEncodingEnabled,
                         onCheckedChange = onToggleAutoSwitchEncoding,
                         icon = AirkeyIcons.SyncAlt,
-                        iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                        iconShape = ExpressiveShapes.Clover4Leaf
+                        iconAccent = if (detectedHostOs != null) ExpressiveAccents.Safe else cs.primary,
+                        iconShape = CircleShape
                     )
 
                     OrionToggleRow(
                         title = "单行防回车跳转（搜索框安全）",
-                        subtitle = "发送前自动将换行/制表符转为空格，防止在 Edge 搜索框或聊天框中途发 Enter 跳转",
+                        subtitle = "发送前将换行转为空格，防止搜索框或聊天框中途回车提交",
                         checked = singleLineSafeEnabled,
                         onCheckedChange = onToggleSingleLineSafe,
                         icon = AirkeyIcons.Description,
-                        iconAccent = if (singleLineSafeEnabled) ExpressiveAccents.Safe else ExpressiveAccents.Sky,
-                        iconShape = ExpressiveShapes.Pill
+                        iconAccent = cs.primary,
+                        iconShape = CircleShape
                     )
 
                     OrionToggleRow(
                         title = "防中文输入法截胡 (ASCII_ALT)",
-                        subtitle = "默认开启。GBK 模式下用 Alt 码输出英文标点，防中文输入法吞字",
+                        subtitle = "默认开启。GBK 模式下用 Alt 码输出英文标点，防输入法吞字",
                         checked = asciiAltEnabled,
                         onCheckedChange = onToggleAsciiAlt,
                         icon = AirkeyIcons.Shield,
-                        iconAccent = ExpressiveAccents.Green,
-                        iconShape = ExpressiveShapes.Gem
+                        iconAccent = cs.primary,
+                        iconShape = CircleShape
                     )
 
                     OrionToggleRow(
                         title = "滚键极速输出 (KEY_ROLL)",
-                        subtitle = "默认开启。GBK 异位数字滚键、零 Shift 离线部署与钩子 V3 双键和弦单帧直切；极老 HIS 偶发漏字时可关闭",
+                        subtitle = "默认开启。开启异位滚键与和弦直切；极老 HIS 偶发漏字时可关闭",
                         checked = keyRollingEnabled,
                         onCheckedChange = onToggleKeyRolling,
                         icon = AirkeyIcons.Speed,
-                        iconAccent = if (keyRollingEnabled) ExpressiveAccents.Orange else ExpressiveAccents.Sky,
-                        iconShape = ExpressiveShapes.SoftBurst
+                        iconAccent = cs.primary,
+                        iconShape = CircleShape
                     )
                 }
             }
@@ -1099,8 +1022,8 @@ private fun SettingsClipboardSubPage(
                 checked = receiveEnabled,
                 onCheckedChange = onToggleReceive,
                 icon = AirkeyIcons.SyncAlt,
-                iconAccent = ExpressiveAccents.Teal,
-                iconShape = ExpressiveShapes.Clover4Leaf
+                iconAccent = cs.primary,
+                iconShape = CircleShape
             )
 
             OrionToggleRow(
@@ -1110,8 +1033,8 @@ private fun SettingsClipboardSubPage(
                 onCheckedChange = onToggleAutoCopy,
                 enabled = receiveEnabled,
                 icon = AirkeyIcons.ContentPasteGo,
-                iconAccent = ExpressiveAccents.Purple,
-                iconShape = ExpressiveShapes.Flower
+                iconAccent = cs.primary,
+                iconShape = CircleShape
             )
 
             OrionToggleRow(
@@ -1121,8 +1044,8 @@ private fun SettingsClipboardSubPage(
                 onCheckedChange = onToggleHideNotifPreview,
                 enabled = receiveEnabled,
                 icon = AirkeyIcons.Shield,
-                iconAccent = ExpressiveAccents.Indigo,
-                iconShape = ExpressiveShapes.Pill
+                iconAccent = cs.primary,
+                iconShape = CircleShape
             )
         }
 
@@ -1135,8 +1058,8 @@ private fun SettingsClipboardSubPage(
                     "支持 Win Ctrl+Alt+C 与 Mac Control+Option+C 一键回传，以及 0.2s 瞬发粘贴"
                 },
                 icon = AirkeyIcons.Terminal,
-                iconAccent = ExpressiveAccents.Pink,
-                iconShape = ExpressiveShapes.Cookie6Sided,
+                iconAccent = cs.primary,
+                iconShape = CircleShape,
                 onClick = onOpenClipboardScript
             ) {
                 Icon(
@@ -1149,7 +1072,7 @@ private fun SettingsClipboardSubPage(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsAppearanceSubPage(
     themeMode: Int,
@@ -1186,15 +1109,15 @@ private fun SettingsAppearanceSubPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OrionTonalIcon(
                         icon = AirkeyIcons.DarkMode,
-                        accent = ExpressiveAccents.Indigo,
-                        shape = ExpressiveShapes.Cookie6Sided,
+                        accent = cs.primary,
+                        shape = CircleShape,
                         size = 38.dp,
                         iconSize = 19.dp
                     )
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text("界面明暗", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
-                        Text("支持浅色、暮灰柔暗（Dusk）、深色与纯黑 OLED", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Text("支持浅色、暮灰、深色、纯黑 OLED 与跟随系统", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                 }
                 val modes = listOf(
@@ -1204,47 +1127,20 @@ private fun SettingsAppearanceSubPage(
                     PcClipboardStore.THEME_OLED to "纯黑",
                     PcClipboardStore.THEME_SYSTEM to "自动"
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(cs.surfaceContainerHigh)
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    modes.forEach { (mode, label) ->
-                        val active = themeMode == mode
-                        val bg by animateColorAsState(
-                            if (active) cs.primaryContainer else Color.Transparent,
-                            label = "theme_tab_$mode"
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { idx, (mode, label) ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectThemeMode(mode)
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            icon = {},
+                            label = {
+                                Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         )
-                        val fg by animateColorAsState(
-                            if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                            label = "theme_fg_$mode"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(CircleShape)
-                                .background(bg)
-                                .selectable(
-                                    selected = active,
-                                    role = Role.Tab
-                                ) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectThemeMode(mode)
-                                }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = fg
-                            )
-                        }
                     }
                 }
             }
@@ -1252,12 +1148,12 @@ private fun SettingsAppearanceSubPage(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 OrionToggleRow(
                     title = "Material You 壁纸动态取色",
-                    subtitle = "开启后跟随手机系统壁纸自动生成配色，关闭可使用下方精选色板",
+                    subtitle = "跟随手机系统壁纸生成配色，关闭可使用下方精选色板",
                     checked = dynamicColor,
                     onCheckedChange = onToggleDynamicColor,
                     icon = AirkeyIcons.Palette,
-                    iconAccent = ExpressiveAccents.Ocean,
-                    iconShape = ExpressiveShapes.Flower
+                    iconAccent = cs.primary,
+                    iconShape = CircleShape
                 )
             }
 
@@ -1344,12 +1240,12 @@ private fun SettingsAppearanceSubPage(
         OrionSection(title = "像素陪伴宠物") {
             OrionToggleRow(
                 title = "底部像素陪伴宠物",
-                subtitle = "停靠在底部悬浮导航栏上沿，随连接、打字、AI 与剪贴板状态互动，支持轻点看台词与手指拎起拖拽",
+                subtitle = "停靠底栏上沿，随连接、打字与 AI 状态互动，支持点击与拖拽",
                 checked = pixelPetEnabled,
                 onCheckedChange = onTogglePixelPet,
                 icon = AirkeyIcons.Pets,
-                iconAccent = ExpressiveAccents.Orange,
-                iconShape = ExpressiveShapes.Cookie6Sided
+                iconAccent = cs.primary,
+                iconShape = CircleShape
             )
 
             AnimatedVisibility(
@@ -1380,20 +1276,20 @@ private fun SettingsAppearanceSubPage(
                         PetSkins.all.forEach { skin ->
                             val selected = activeSkin.id == skin.id
                             val cardBg by animateColorAsState(
-                                if (selected) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainerHigh,
+                                if (selected) cs.primaryContainer.copy(alpha = 0.45f) else cs.surfaceContainerLowest,
                                 label = "pet_skin_bg_${skin.id}"
                             )
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(20.dp))
+                                    .clip(RoundedCornerShape(18.dp))
                                     .background(cardBg)
                                     .then(
                                         if (selected) {
                                             Modifier.border(
-                                                width = 2.dp,
+                                                width = 1.6.dp,
                                                 color = cs.primary,
-                                                shape = RoundedCornerShape(20.dp)
+                                                shape = RoundedCornerShape(18.dp)
                                             )
                                         } else {
                                             Modifier
@@ -1411,13 +1307,13 @@ private fun SettingsAppearanceSubPage(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Box(
-                                    modifier = Modifier.size(56.dp),
+                                    modifier = Modifier.size(52.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     PixelPetPreviewTile(
                                         skin = skin,
                                         animate = pixelPetEnabled,
-                                        size = 48.dp
+                                        size = 46.dp
                                     )
                                 }
                                 Row(
@@ -1449,61 +1345,29 @@ private fun SettingsAppearanceSubPage(
                         }
                     }
 
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = "「${activeDialogue.previewEasterEggLine}」",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
-                    }
+                    Text(
+                        text = "「${activeDialogue.previewEasterEggLine}」",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    )
 
                     val activeMotion = PetMotionMode.fromCode(pixelPetMotionMode)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(cs.surfaceContainerHigh)
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PetMotionMode.entries.forEach { mode ->
-                            val selected = activeMotion == mode
-                            val bg by animateColorAsState(
-                                if (selected) cs.primaryContainer else Color.Transparent,
-                                label = "pet_motion_bg_${mode.code}"
+                    val motionModes = PetMotionMode.entries
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        motionModes.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = activeMotion == mode,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectPixelPetMotionMode(mode.code)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = motionModes.size),
+                                icon = {},
+                                label = {
+                                    Text(text = mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             )
-                            val fg by animateColorAsState(
-                                if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                label = "pet_motion_fg_${mode.code}"
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(CircleShape)
-                                    .background(bg)
-                                    .selectable(
-                                        selected = selected,
-                                        role = Role.Tab
-                                    ) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectPixelPetMotionMode(mode.code)
-                                    }
-                                    .padding(vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = fg
-                                )
-                            }
                         }
                     }
 

@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -28,12 +26,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -47,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -64,12 +68,12 @@ import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import com.hidble.phonekeyboard.clinical.ThinkingEffort
 
 /**
- * 全屏「AI 病历润色设置页」（支持 DeepSeek 官方与任意 OpenAI 兼容接口）：
- *  - 一键拉取 `/models` 可用模型列表并手动点选（保留输入框兜底）；
- *  - 5 档思考强度选择（默认 / 关闭思考 / 轻度 / 中度 / 深度）；
- *  - 测试连接结果固定显示在底部按钮正上方，一眼可见。
+ * 全屏「AI 病历润色设置页」（支持 DeepSeek 官方 / OpenAI 兼容 API 直连 与 手机 AI 接力双模式）：
+ *  - 顶部 M3 分段切换主模式，仅展开当前主模式配置，备用模式收纳为单行摘要卡；
+ *  - 9 处临床场景规则统一收纳为单层 M3 分段手风琴列表。
  */
 @OptIn(
+    ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalLayoutApi::class,
     ExperimentalFoundationApi::class
@@ -98,8 +102,6 @@ fun AiSettingsScreen(
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
 
-    // 关键修复：草稿编辑状态仅在进入页面时初始化一次，不绑定 remember(config)，
-    // 彻底避免点「获取可用模型」更新缓存时把刚填还没保存的 API Key / Base URL 清空。
     var executionMode by remember { mutableStateOf(config.executionMode) }
     var externalAiApp by remember { mutableStateOf(config.externalAiApp) }
     var preferShareIntentForRelay by remember { mutableStateOf(config.preferShareIntentForRelay) }
@@ -119,11 +121,11 @@ fun AiSettingsScreen(
     var assessCommPrompt by remember { mutableStateOf(config.assessCommPrompt) }
     var dischargeCoursePrompt by remember { mutableStateOf(config.dischargeCoursePrompt) }
     var expandedSceneId by remember(initialExpandedSceneId) { mutableStateOf(initialExpandedSceneId) }
+    var showStandbyConfig by remember { mutableStateOf(false) }
     var modelSearch by remember { mutableStateOf("") }
     var showAllModels by remember { mutableStateOf(false) }
     var showUnsavedConfirm by remember { mutableStateOf(false) }
 
-    // 重试 Keystore 解密成功后，若草稿中 API Key 仍为空则自动回填已恢复的密钥
     LaunchedEffect(config.apiKey) {
         if (apiKey.isBlank() && config.apiKey.isNotBlank()) {
             apiKey = config.apiKey
@@ -189,7 +191,6 @@ fun AiSettingsScreen(
         }
     }
 
-    // 合并动态拉取模型与常用推荐模型，方便直接点选
     val selectableModels = remember(availableModels, baseUrl) {
         if (availableModels.isNotEmpty()) {
             availableModels
@@ -222,6 +223,9 @@ fun AiSettingsScreen(
         cachedModels = availableModels.ifEmpty { config.cachedModels }
     )
 
+    val showApiSection = executionMode == AiExecutionMode.API || showStandbyConfig
+    val showRelaySection = executionMode == AiExecutionMode.EXTERNAL_APP || showStandbyConfig
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = cs.background
@@ -253,7 +257,7 @@ fun AiSettingsScreen(
                 Column(Modifier.weight(1f)) {
                     Text("AI 配置", style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
                     Text(
-                        text = "接口、模型、思考强度与全部场景提示词/规则",
+                        text = "运行模式、接口模型与 9 项场景规则",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant
                     )
@@ -265,7 +269,7 @@ fun AiSettingsScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .verticalScroll(scrollState)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (!keyStoreWarning.isNullOrBlank()) {
@@ -290,14 +294,14 @@ fun AiSettingsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "未填新 Key 时保存其他配置会保留原加密密钥",
+                                        text = "未填新 Key 时保存会保留原加密密钥",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onErrorContainer.copy(alpha = 0.85f),
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = onRetryKeyStoreDecrypt) {
                                         Text(
-                                            text = "重试读取密钥",
+                                            text = "重试读取",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                             color = cs.onErrorContainer
                                         )
@@ -308,417 +312,342 @@ fun AiSettingsScreen(
                     }
                 }
 
-                // 隐私与安全说明卡
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.secondaryContainer.copy(alpha = 0.5f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(13.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = AirkeyIcons.Shield,
-                            contentDescription = null,
-                            tint = cs.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "API Key 仅保存于本机私有目录，绝不上传第三方或写入运行日志；无论使用 API 直连还是接力至手机 AI App（GPT / Gemini / DeepSeek / 豆包），临床使用请务必脱敏。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = cs.onSurface
-                        )
-                    }
-                }
-
-                // 0. AI 运行方式与手机 AI App 接力设置
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("0. 默认 AI 运行方式（双模式共存）", style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                    Text(
-                        text = "默认可保持 DeepSeek API 直连，各病历页 AI 按钮旁也随时提供「手机 AI」快捷按钮单次接力 GPT / Gemini / 豆包。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AiExecutionMode.entries.forEach { mode ->
-                        val active = executionMode == mode
-                        Surface(
+                // 顶部 M3 分段切换主模式（仅展开当前主模式，备用模式折叠为单行摘要卡）
+                val modes = AiExecutionMode.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    modes.forEachIndexed { idx, mode ->
+                        SegmentedButton(
+                            selected = executionMode == mode,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                executionMode = mode
+                                if (executionMode != mode) {
+                                    executionMode = mode
+                                    showStandbyConfig = false
+                                }
                             },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.4.dp, cs.primary) else null
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text(
-                                    text = mode.label,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (active) cs.onPrimaryContainer else cs.onSurface
-                                )
-                                Text(
-                                    text = if (mode == AiExecutionMode.API) "应用内一步自动出字" else "零 API 唤起手机 App",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                            icon = {},
+                            label = {
+                                Text(text = mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                        }
+                        )
                     }
                 }
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = cs.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (executionMode == AiExecutionMode.EXTERNAL_APP) cs.primary.copy(alpha = 0.35f)
-                        else cs.outlineVariant.copy(alpha = 0.28f)
+                // 主模式区块 A：手机 AI 接力（当其为主模式时置顶展示）
+                if (executionMode == AiExecutionMode.EXTERNAL_APP) {
+                    RelayConfigCard(
+                        externalAiApp = externalAiApp,
+                        installedExternalApps = installedExternalApps,
+                        preferShareIntentForRelay = preferShareIntentForRelay,
+                        onSelectApp = { externalAiApp = it },
+                        onToggleShare = { preferShareIntentForRelay = it }
                     )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 13.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(9.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(AirkeyIcons.PhoneAndroid, null, tint = cs.primary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "手机 AI 接力默认目标 App",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = cs.onSurface
-                            )
-                        }
+                }
+
+                // 主模式区块 B：API 直连（当为主模式或用户点开备用配置时展开）
+                if (showApiSection) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("API 接口与模型", style = MaterialTheme.typography.titleSmall, color = cs.primary)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                             verticalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            ExternalAiApp.entries.forEach { app ->
-                                val active = externalAiApp == app
-                                val installed = installedExternalApps[app]
-                                val chipLabel = when {
-                                    !app.isConcreteApp -> app.label
-                                    installed == true -> "${app.label} · 已装"
-                                    else -> "${app.label} · 未装"
-                                }
+                            AiPolishStore.PRESETS.forEach { preset ->
+                                val active = baseUrl.trim() == preset.baseUrl && model.trim() == preset.model
                                 Surface(
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        externalAiApp = app
+                                        baseUrl = preset.baseUrl
+                                        model = preset.model
                                     },
                                     shape = CircleShape,
-                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                    border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
                                 ) {
                                     Text(
-                                        text = chipLabel,
+                                        text = preset.label,
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                        color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
                             }
                         }
+
+                        OutlinedTextField(
+                            value = baseUrl,
+                            onValueChange = { baseUrl = it },
+                            label = { Text("API Base URL") },
+                            placeholder = { Text("https://api.deepseek.com") },
+                            isError = baseUrlInvalid,
+                            supportingText = {
+                                if (baseUrlInvalid) {
+                                    Text("Android 禁止明文 HTTP，请填写以 https:// 开头的地址", color = cs.error)
+                                } else {
+                                    Text("接口：${AiPolishClient.resolveCompletionsUrl(baseUrl)}")
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = apiKey,
+                            onValueChange = { apiKey = it },
+                            label = { Text("API Key") },
+                            placeholder = { Text("sk-...") },
+                            isError = apiKeyHasControlChars,
+                            supportingText = if (apiKeyHasControlChars) {
+                                { Text("包含换行或非法控制字符，请重新粘贴", color = cs.error) }
+                            } else null,
+                            singleLine = true,
+                            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                TextButton(onClick = { showKey = !showKey }) {
+                                    Text(if (showKey) "隐藏" else "显示", style = MaterialTheme.typography.labelMedium)
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = "优先通过系统分享自动预填文本",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = cs.onSurface
+                            Text(
+                                text = "模型",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                onClick = {
+                                    if (!fetchingModels) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onFetchModels(baseUrl.trim(), apiKey.trim())
+                                    }
+                                },
+                                enabled = !fetchingModels && apiKey.trim().isNotEmpty(),
+                                shape = CircleShape,
+                                color = cs.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (fetchingModels) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = cs.onPrimaryContainer
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("获取中…", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
+                                    } else {
+                                        Icon(AirkeyIcons.AutoAwesome, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("拉取可用模型", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (modelsFetchStatus != null) {
+                            val (ok, msg) = modelsFetchStatus
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (ok) safeFg else cs.error
+                            )
+                        }
+
+                        if (selectableModels.isNotEmpty()) {
+                            if (selectableModels.size > 12) {
+                                OutlinedTextField(
+                                    value = modelSearch,
+                                    onValueChange = { modelSearch = it },
+                                    placeholder = { Text("筛选模型（共 ${selectableModels.size} 个）") },
+                                    singleLine = true,
+                                    trailingIcon = if (modelSearch.isNotEmpty()) {
+                                        {
+                                            TextButton(onClick = { modelSearch = "" }) {
+                                                Text("清除", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    } else null,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                            val filteredModels = remember(selectableModels, modelSearch) {
+                                val q = modelSearch.trim()
+                                if (q.isEmpty()) selectableModels
+                                else selectableModels.filter { it.contains(q, ignoreCase = true) }
+                            }
+                            val displayModels = if (showAllModels || modelSearch.isNotBlank()) {
+                                filteredModels
+                            } else {
+                                filteredModels.take(24)
+                            }
+                            if (filteredModels.isEmpty()) {
                                 Text(
-                                    text = "关闭则直接打开目标 App 并粘贴剪贴板；无论开关均同步复制提示词兜底",
+                                    text = "未匹配到「${modelSearch.trim()}」，可直接手填下方输入框",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = cs.onSurfaceVariant
                                 )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = preferShareIntentForRelay,
-                                onCheckedChange = { preferShareIntentForRelay = it }
-                            )
-                        }
-
-                        Text(
-                            text = "三步闭环：① 点 AI 自动拼好病历上下文并打开目标 App → ② 发送并点「复制」（或「分享 → 回填到 Airkey 病历」）→ ③ 切回 Airkey 自动弹窗一键回填（支持入院 JSON 拆块与撤销）。",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cs.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // 1. 常用服务商预设
-                Text("1. API 直连配置（当前 DeepSeek / OpenAI 兼容）", style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    AiPolishStore.PRESETS.forEach { preset ->
-                        val active = baseUrl.trim() == preset.baseUrl && model.trim() == preset.model
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                baseUrl = preset.baseUrl
-                                model = preset.model
-                            },
-                            shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                        ) {
-                            Text(
-                                text = preset.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = baseUrl,
-                    onValueChange = { baseUrl = it },
-                    label = { Text("API Base URL") },
-                    placeholder = { Text("https://api.deepseek.com") },
-                    isError = baseUrlInvalid,
-                    supportingText = {
-                        if (baseUrlInvalid) {
-                            Text("Android 禁止明文 HTTP，请填写以 https:// 开头的接口地址", color = cs.error)
-                        } else {
-                            Text("接口：${AiPolishClient.resolveCompletionsUrl(baseUrl)}")
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("API Key（如 sk-...）") },
-                    placeholder = { Text("填入 API Key") },
-                    isError = apiKeyHasControlChars,
-                    supportingText = if (apiKeyHasControlChars) {
-                        { Text("API Key 包含换行或非法控制字符，请重新粘贴", color = cs.error) }
-                    } else null,
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        TextButton(onClick = { showKey = !showKey }) {
-                            Text(if (showKey) "隐藏" else "显示", style = MaterialTheme.typography.labelMedium)
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // 2. 获取并手动点选可用模型
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "2. 选择模型（点选或手动输入）",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.primary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Surface(
-                        onClick = {
-                            if (!fetchingModels) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onFetchModels(baseUrl.trim(), apiKey.trim())
-                            }
-                        },
-                        enabled = !fetchingModels && apiKey.trim().isNotEmpty(),
-                        shape = CircleShape,
-                        color = cs.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (fetchingModels) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(12.dp),
-                                    strokeWidth = 1.8.dp,
-                                    color = cs.onPrimaryContainer
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text("获取中…", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
                             } else {
-                                Icon(AirkeyIcons.AutoAwesome, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("获取可用模型", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = cs.onPrimaryContainer)
-                            }
-                        }
-                    }
-                }
-
-                if (modelsFetchStatus != null) {
-                    val (ok, msg) = modelsFetchStatus
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (ok) safeFg else cs.error
-                    )
-                }
-
-                if (selectableModels.isNotEmpty()) {
-                    if (selectableModels.size > 12) {
-                        OutlinedTextField(
-                            value = modelSearch,
-                            onValueChange = { modelSearch = it },
-                            placeholder = { Text("筛选模型名称（共 ${selectableModels.size} 个）") },
-                            singleLine = true,
-                            trailingIcon = if (modelSearch.isNotEmpty()) {
-                                {
-                                    TextButton(onClick = { modelSearch = "" }) {
-                                        Text("清除", style = MaterialTheme.typography.labelMedium)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    displayModels.forEach { m ->
+                                        val active = model.trim() == m
+                                        Surface(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                model = m
+                                            },
+                                            shape = CircleShape,
+                                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                                        ) {
+                                            Text(
+                                                text = m,
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                    if (modelSearch.isBlank() && filteredModels.size > 24) {
+                                        Surface(
+                                            onClick = { showAllModels = !showAllModels },
+                                            shape = CircleShape,
+                                            color = cs.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = if (showAllModels) "收起" else "展开全部 (${filteredModels.size})",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = cs.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                            )
+                                        }
                                     }
                                 }
-                            } else null,
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = model,
+                            onValueChange = { model = it },
+                            label = { Text("当前模型 (Model)") },
+                            placeholder = { Text("点上方拉取后点选，或手填") },
+                            singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    }
-                    val filteredModels = remember(selectableModels, modelSearch) {
-                        val q = modelSearch.trim()
-                        if (q.isEmpty()) selectableModels
-                        else selectableModels.filter { it.contains(q, ignoreCase = true) }
-                    }
-                    val displayModels = if (showAllModels || modelSearch.isNotBlank()) {
-                        filteredModels
-                    } else {
-                        filteredModels.take(24)
-                    }
-                    if (filteredModels.isEmpty()) {
+
+                        // 思考强度：M3 一体分段按钮
+                        Text("思考强度", style = MaterialTheme.typography.titleSmall, color = cs.primary)
+                        val efforts = ThinkingEffort.entries
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            efforts.forEachIndexed { idx, eff ->
+                                val shortLabel = when (eff) {
+                                    ThinkingEffort.AUTO -> "默认"
+                                    ThinkingEffort.OFF -> "关闭"
+                                    ThinkingEffort.LOW -> "轻"
+                                    ThinkingEffort.MEDIUM -> "中"
+                                    ThinkingEffort.HIGH -> "深"
+                                }
+                                SegmentedButton(
+                                    selected = thinkingEffort == eff,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        thinkingEffort = eff
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = efforts.size),
+                                    icon = {},
+                                    label = {
+                                        Text(text = shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                )
+                            }
+                        }
                         Text(
-                            text = "未匹配到包含「${modelSearch.trim()}」的模型，可直接手填下方输入框",
+                            text = "${thinkingEffort.label}：${thinkingEffort.desc}",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant
                         )
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            displayModels.forEach { m ->
-                                val active = model.trim() == m
-                                Surface(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        model = m
-                                    },
-                                    shape = CircleShape,
-                                    color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                                    border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                                ) {
-                                    Text(
-                                        text = m,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                            if (modelSearch.isBlank() && filteredModels.size > 24) {
-                                Surface(
-                                    onClick = { showAllModels = !showAllModels },
-                                    shape = CircleShape,
-                                    color = cs.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = if (showAllModels) "收起列表" else "展开全部 (${filteredModels.size})",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = cs.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = { Text("当前选中模型 (Model)") },
-                    placeholder = { Text("点上方「获取可用模型」后点选，或手填") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                // 备用模式折叠摘要条（默认收起，点开可微调备用方案）
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showStandbyConfig = !showStandbyConfig
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surfaceContainerLowest,
                     modifier = Modifier.fillMaxWidth()
-                )
-
-                // 3. 思考强度选择（支持 DeepSeek / OpenAI 兼容推理与混合思考模型）
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("3. 思考强度", style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                    Text(
-                        text = "${thinkingEffort.label}：${thinkingEffort.desc}（若服务端不支持将自动无感降级）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ThinkingEffort.entries.forEach { eff ->
-                        val active = thinkingEffort == eff
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                thinkingEffort = eff
-                            },
-                            shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
-                        ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = eff.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                text = if (executionMode == AiExecutionMode.API) {
+                                    "备用：手机 AI 接力"
+                                } else {
+                                    "备用：API 直连"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = if (executionMode == AiExecutionMode.API) {
+                                    "默认目标 ${externalAiApp.label} · 各病历页随时单次接力"
+                                } else {
+                                    if (apiKey.isNotBlank() && model.isNotBlank()) "已配置 $model" else "可选配置 DeepSeek / OpenAI 兼容接口"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Icon(
+                            imageVector = if (showStandbyConfig) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
+                            contentDescription = if (showStandbyConfig) "收起" else "展开",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
-                // 4. 全局基础提示词（默认留空，适用全部 AI 场景；按需选用或自编）
+                if (executionMode == AiExecutionMode.API && showRelaySection) {
+                    RelayConfigCard(
+                        externalAiApp = externalAiApp,
+                        installedExternalApps = installedExternalApps,
+                        preferShareIntentForRelay = preferShareIntentForRelay,
+                        onSelectApp = { externalAiApp = it },
+                        onToggleShare = { preferShareIntentForRelay = it }
+                    )
+                }
+
+                // 全局基础提示词
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "4. 全局基础提示词（默认留空，适用全部场景）",
+                        text = "全局基础提示词（默认留空）",
                         style = MaterialTheme.typography.titleSmall,
                         color = cs.primary,
                         modifier = Modifier.weight(1f)
@@ -748,53 +677,36 @@ fun AiSettingsScreen(
                                 systemPrompt = preset.prompt
                             },
                             shape = CircleShape,
-                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (active) BorderStroke(1.2.dp, cs.primary) else null
+                            color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
                         ) {
                             Text(
-                                text = "选用：${preset.label}",
+                                text = preset.label,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (active) cs.onPrimaryContainer else cs.onSurface,
+                                color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
 
-                val matchedPreset = AiPolishStore.PROMPT_PRESETS.firstOrNull { it.prompt.trim() == systemPrompt.trim() }
-                Text(
-                    text = matchedPreset?.desc
-                        ?: if (systemPrompt.isBlank()) "当前未设自定义提示词；可点上方「选用」快速填入预设，或在下方自由编写"
-                        else "当前使用您的自定义提示词",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = cs.onSurfaceVariant
-                )
-
                 OutlinedTextField(
                     value = systemPrompt,
                     onValueChange = { systemPrompt = it },
-                    placeholder = { Text("默认留空；可点上方预设一键填入，或输入适用于全部场景的通用文风与要求…") },
-                    minLines = 3,
-                    maxLines = 8,
+                    placeholder = { Text("适用于全部 AI 场景的通用文风要求，留空不发送…") },
+                    minLines = 2,
+                    maxLines = 6,
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 5. 全部 9 处 AI 场景的专属提示词、输入上下文与输出规则（完全透明，点开即可查看/修改/恢复推荐/清空）
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "5. 各场景 AI 提示词与规则（共 9 项，点开查看详情与编辑）",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.primary
-                    )
-                    Text(
-                        text = "实际请求顺序：System（上方全局基础提示词，留空不发）→ User（临床上下文 + 下方对应场景规则 + 程序输出格式要求）。修改后点底部「保存配置」生效。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
+                // 9 处场景专属规则：统一收纳为单层 M3 分段手风琴列表
+                Text(
+                    text = "各场景提示词与规则（共 9 项）",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.primary
+                )
 
                 val sceneBindings: Map<String, Triple<String, String, (String) -> Unit>> = mapOf(
                     "quick" to Triple(quickPolishPrompt, AiPolishStore.DEFAULT_QUICK_POLISH_PROMPT, { quickPolishPrompt = it }),
@@ -807,28 +719,56 @@ fun AiSettingsScreen(
                     "assess_comm" to Triple(assessCommPrompt, AiPolishStore.DEFAULT_ASSESS_COMM_PROMPT, { assessCommPrompt = it }),
                     "discharge_course" to Triple(dischargeCoursePrompt, AiPolishStore.DEFAULT_DISCHARGE_COURSE_PROMPT, { dischargeCoursePrompt = it })
                 )
-                AiPolishStore.SCENE_METAS.forEach { meta ->
-                    val (curVal, defVal, onChange) = sceneBindings.getValue(meta.id)
-                    ScenePromptAccordionCard(
-                        title = meta.title,
-                        triggerLocation = meta.triggerLocation,
-                        autoInputs = meta.autoInputs,
-                        outputTarget = meta.outputTarget,
-                        value = curVal,
-                        defaultValue = defVal,
-                        expanded = expandedSceneId == meta.id,
-                        onToggle = { expandedSceneId = if (expandedSceneId == meta.id) null else meta.id },
-                        onValueChange = onChange,
-                        modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue(meta.id))
+                val sceneMetas = AiPolishStore.SCENE_METAS
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    sceneMetas.forEachIndexed { idx, meta ->
+                        val (curVal, defVal, onChange) = sceneBindings.getValue(meta.id)
+                        ScenePromptAccordionCard(
+                            title = meta.title,
+                            triggerLocation = meta.triggerLocation,
+                            autoInputs = meta.autoInputs,
+                            outputTarget = meta.outputTarget,
+                            value = curVal,
+                            defaultValue = defVal,
+                            expanded = expandedSceneId == meta.id,
+                            shape = segmentedCardShape(idx, sceneMetas.lastIndex, outerCorner = 22.dp, innerCorner = 4.dp),
+                            onToggle = { expandedSceneId = if (expandedSceneId == meta.id) null else meta.id },
+                            onValueChange = onChange,
+                            modifier = Modifier.bringIntoViewRequester(sceneRequesters.getValue(meta.id))
+                        )
+                    }
+                }
+
+                // 底部轻量隐私脚注
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = AirkeyIcons.Shield,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant.copy(alpha = 0.72f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "API Key 仅存于本机加密目录，不写入日志；临床使用请务必脱敏。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant.copy(alpha = 0.8f)
                     )
                 }
             }
 
-            // 底部固定区：测试反馈横幅固定紧贴按钮上方（无需滚动，一眼看到！） + 测试连接 / 保存配置
+            // 底部固定操作栏
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
+                color = cs.surfaceContainerLow
             ) {
                 Column(
                     modifier = Modifier
@@ -838,49 +778,26 @@ fun AiSettingsScreen(
                 ) {
                     if (testStatus != null) {
                         val (ok, msg) = testStatus
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (ok) ExpressiveAccents.Safe.copy(alpha = 0.16f) else cs.errorContainer.copy(alpha = 0.65f)
-                        ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (ok) safeFg else cs.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
+                        OrionInlineNoteBox(
+                            text = msg,
+                            containerColor = if (ok) ExpressiveAccents.Safe.copy(alpha = 0.16f) else cs.errorContainer.copy(alpha = 0.65f),
+                            contentColor = if (ok) safeFg else cs.onErrorContainer
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            onClick = { if (!testing && canTestApi) onTestConnection(currentDraftConfig()) },
-                            enabled = !testing && canTestApi,
-                            shape = CircleShape,
-                            color = cs.secondaryContainer,
-                            modifier = Modifier.weight(0.9f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 13.dp, horizontal = 12.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (testing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = cs.onSecondaryContainer
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("测试中…", style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer)
-                                } else {
-                                    Icon(AirkeyIcons.AutoAwesome, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(5.dp))
-                                    Text("测试连接", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = cs.onSecondaryContainer)
-                                }
-                            }
+                        if (showApiSection) {
+                            OrionActionButton(
+                                text = if (testing) "测试中" else "测试连接",
+                                icon = AirkeyIcons.AutoAwesome,
+                                tonal = true,
+                                loading = testing,
+                                enabled = !testing && canTestApi,
+                                onClick = { onTestConnection(currentDraftConfig()) },
+                                modifier = Modifier.weight(0.95f)
+                            )
                         }
                         OrionActionButton(
                             text = "保存配置",
@@ -917,7 +834,98 @@ fun AiSettingsScreen(
     }
 }
 
-/** 折叠式分场景 AI 提示词与规则卡片（完整暴露触发入口、自动上下文、回填规则与可编辑提示词） */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RelayConfigCard(
+    externalAiApp: ExternalAiApp,
+    installedExternalApps: Map<ExternalAiApp, Boolean>,
+    preferShareIntentForRelay: Boolean,
+    onSelectApp: (ExternalAiApp) -> Unit,
+    onToggleShare: (Boolean) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = cs.surfaceContainerLowest
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(AirkeyIcons.PhoneAndroid, null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "手机 AI 接力默认目标",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                ExternalAiApp.entries.forEach { app ->
+                    val active = externalAiApp == app
+                    val installed = installedExternalApps[app]
+                    val chipLabel = when {
+                        !app.isConcreteApp -> app.label
+                        installed == true -> "${app.label} · 已装"
+                        else -> "${app.label} · 未装"
+                    }
+                    Surface(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectApp(app)
+                        },
+                        shape = CircleShape,
+                        color = if (active) cs.primaryContainer else cs.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = chipLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "优先系统分享预填",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface
+                    )
+                    Text(
+                        text = "无论开关均同步复制提示词，切回自动弹窗回填",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = preferShareIntentForRelay,
+                    onCheckedChange = onToggleShare
+                )
+            }
+        }
+    }
+}
+
+/** 折叠式分场景 AI 提示词与规则行（单层分段列表项，去掉每行状态胶囊与展开态嵌套色盒） */
 @Composable
 private fun ScenePromptAccordionCard(
     title: String,
@@ -927,6 +935,7 @@ private fun ScenePromptAccordionCard(
     value: String,
     defaultValue: String,
     expanded: Boolean,
+    shape: Shape,
     onToggle: () -> Unit,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -934,25 +943,22 @@ private fun ScenePromptAccordionCard(
     val cs = MaterialTheme.colorScheme
     val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
     val haptic = LocalHapticFeedback.current
-    val statusBadge = when {
+    val statusText = when {
         value.trim().isEmpty() -> "已留空"
-        value.trim() == defaultValue.trim() -> "推荐规则"
+        value.trim() == defaultValue.trim() -> "默认"
         else -> "已自定义"
     }
-    val badgeColor = when {
-        value.trim().isEmpty() -> cs.onSurfaceVariant
-        value.trim() == defaultValue.trim() -> cs.primary
+    val statusColor = when {
+        value.trim().isEmpty() -> cs.onSurfaceVariant.copy(alpha = 0.72f)
+        value.trim() == defaultValue.trim() -> cs.onSurfaceVariant
         else -> safeFg
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (expanded) cs.primary.copy(alpha = 0.35f) else cs.outlineVariant.copy(alpha = 0.28f)
-        )
+        shape = shape,
+        color = cs.surfaceContainerLowest,
+        border = if (expanded) BorderStroke(1.dp, cs.primary.copy(alpha = 0.28f)) else null
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -962,32 +968,31 @@ private fun ScenePromptAccordionCard(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onToggle()
                     }
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = cs.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
-                    Text(
-                        text = statusBadge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = if (statusText == "已自定义") FontWeight.Bold else FontWeight.Normal
+                    ),
+                    color = statusColor
+                )
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     imageVector = if (expanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                     contentDescription = if (expanded) "收起" else "展开",
                     tint = cs.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
@@ -995,40 +1000,32 @@ private fun ScenePromptAccordionCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 13.dp, end = 13.dp, bottom = 12.dp),
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = cs.secondaryContainer.copy(alpha = 0.45f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "触发位置：$triggerLocation",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onSurface
-                            )
-                            Text(
-                                text = "自动传入上下文：$autoInputs",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant
-                            )
-                            Text(
-                                text = "输出与回填：$outputTarget",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cs.onSurfaceVariant
-                            )
-                        }
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.25f))
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "入口：$triggerLocation",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = "上下文：$autoInputs",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Text(
+                            text = "回填：$outputTarget",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
                     }
                     OutlinedTextField(
                         value = value,
                         onValueChange = onValueChange,
-                        label = { Text("本场景专属提示词 / 规则（可自由改写）") },
-                        placeholder = { Text("留空时不附带此场景专属规则；可自行输入或点下方恢复推荐…") },
+                        label = { Text("本场景专属规则") },
+                        placeholder = { Text("留空时不附带此场景专属规则…") },
                         minLines = 3,
                         maxLines = 12,
                         shape = RoundedCornerShape(14.dp),

@@ -187,78 +187,47 @@ fun KeyboardTabScreen(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 核心输入工作卡
+            // 单层极简输入卡（去外卡套白框嵌套、去多色杂乱胶囊头）
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = cs.surfaceContainerLow,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (imeVisible) cs.primary.copy(alpha = 0.35f) else cs.outlineVariant.copy(alpha = 0.28f)
-                )
+                shape = RoundedCornerShape(22.dp),
+                color = cs.surfaceContainerLowest,
+                border = if (imeVisible) BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.42f)) else null
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 卡片头：字数 + 可点规则徽章 + 放大 + 粘贴（轻点/长按直发）+ 清空
+                    // 卡片头：字数 + 轻量规则链接 + 静默粘贴 + 无底色放大/清空图标
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${textValue.text.length} 字",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = cs.onSurface
                         )
-                        Spacer(Modifier.width(7.dp))
-                        Surface(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenAiSettings("quick")
-                            },
-                            shape = CircleShape,
-                            color = ExpressiveAccents.Indigo.copy(alpha = 0.11f)
-                        ) {
-                            Text(
-                                text = "规则① ›",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = ExpressiveAccents.Indigo,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "规则① ›",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenAiSettings("quick")
+                                }
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
                         Spacer(Modifier.weight(1f))
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(cs.primaryContainer)
-                                .clickable(enabled = !aiPolishing) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onOpenFullscreenEditor()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = AirkeyIcons.OpenInFull,
-                                contentDescription = "沉浸放大输入",
-                                tint = cs.onPrimaryContainer,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "放大",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onPrimaryContainer
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(cs.secondaryContainer)
+                                .background(cs.surfaceContainerHigh)
                                 .combinedClickable(
                                     enabled = !inputLocked,
                                     onClick = {
@@ -270,29 +239,45 @@ fun KeyboardTabScreen(
                                         onPasteLongPress()
                                     }
                                 )
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = AirkeyIcons.ContentPaste,
                                 contentDescription = "粘贴",
-                                tint = cs.onSecondaryContainer,
+                                tint = cs.primary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 text = "粘贴",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onSecondaryContainer
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = cs.onSurface
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = !aiPolishing) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onOpenFullscreenEditor()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AirkeyIcons.OpenInFull,
+                                contentDescription = "沉浸放大输入",
+                                tint = cs.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         if (textValue.text.isNotEmpty() && !inputLocked) {
-                            Spacer(Modifier.width(5.dp))
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
-                                    .background(cs.surfaceContainerHighest)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onClearInput()
@@ -303,7 +288,7 @@ fun KeyboardTabScreen(
                                     imageVector = AirkeyIcons.Clear,
                                     contentDescription = "清空",
                                     tint = cs.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -378,20 +363,18 @@ fun KeyboardTabScreen(
                         }
                     }
 
-                    // 宽敞文本输入区
-                    val minInputHeight = if (imeVisible) 136.dp else 196.dp
-                    val maxInputHeight = if (imeVisible) 240.dp else 320.dp
+                    // 宽敞文本输入区（直接平铺于单层卡片，消除卡套卡缩进）
+                    val minInputHeight = if (imeVisible) 140.dp else 204.dp
+                    val maxInputHeight = if (imeVisible) 248.dp else 330.dp
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = minInputHeight, max = maxInputHeight)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(cs.surfaceContainerLowest)
-                            .padding(13.dp)
+                            .padding(vertical = 4.dp)
                     ) {
                         if (textValue.text.isEmpty()) {
                             Text(
-                                text = "在此输入、语音听写或粘贴要发送到电脑的文字…\n提示：长按「粘贴」可直接发送",
+                                text = "输入、语音听写或粘贴文字（长按粘贴直发）…",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = cs.onSurfaceVariant.copy(alpha = 0.55f)
                             )
@@ -404,7 +387,7 @@ fun KeyboardTabScreen(
                             cursorBrush = SolidColor(cs.primary),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = minInputHeight - 26.dp)
+                                .heightIn(min = minInputHeight - 8.dp)
                         )
                     }
 

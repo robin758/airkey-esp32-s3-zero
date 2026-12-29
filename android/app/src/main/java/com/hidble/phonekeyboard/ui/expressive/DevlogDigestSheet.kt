@@ -1,6 +1,5 @@
 package com.hidble.phonekeyboard.ui.expressive
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,7 +50,7 @@ object AirkeyDevlogDigests {
     }
 }
 
-/** 设置页角落弹出的轻量按日期开发摘要抽屉 */
+/** 设置页角落弹出的轻量按日期开发摘要抽屉（单层 M3 分段卡片） */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DevlogDigestSheet(
@@ -65,14 +63,14 @@ fun DevlogDigestSheet(
             title = "开发摘要",
             subtitle = "Airkey $appVersionLabel · 共 ${AirkeyDevlogDigests.entries.size} 个开发日记录",
             icon = AirkeyIcons.Article,
-            accent = ExpressiveAccents.Ocean
+            accent = cs.primary
         )
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             itemsIndexed(
                 items = AirkeyDevlogDigests.entries,
@@ -81,27 +79,30 @@ fun DevlogDigestSheet(
                 val isLatest = index == 0
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isLatest) cs.surfaceContainerHigh else cs.surfaceContainer,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isLatest) cs.primary.copy(alpha = 0.28f) else cs.outlineVariant.copy(alpha = 0.22f)
-                    )
+                    shape = segmentedCardShape(index, AirkeyDevlogDigests.entries.lastIndex, outerCorner = 22.dp, innerCorner = 4.dp),
+                    color = cs.surfaceContainerLowest
                 ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isLatest) cs.primaryContainer else cs.surfaceContainerHighest
-                            ) {
+                            if (isLatest) {
+                                Surface(shape = CircleShape, color = cs.primaryContainer) {
+                                    Text(
+                                        text = entry.date,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = cs.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
                                 Text(
                                     text = entry.date,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isLatest) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = cs.onSurfaceVariant
                                 )
                             }
                             Spacer(Modifier.width(8.dp))

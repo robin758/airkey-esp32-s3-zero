@@ -1374,7 +1374,7 @@ fun TopDualLinkBar(
     }
 }
 
-/** 复用电脑剪贴板速览卡片（临床分块与极简模式共用，缓存日期格式化器） */
+/** 复用电脑剪贴板速览卡片（极简单层低噪，右上角平铺图标动作不与底部主发送栏抢焦） */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SharedClipboardMiniCard(
@@ -1390,10 +1390,11 @@ fun SharedClipboardMiniCard(
     onSecondaryAction: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
     val (badgeText, badgeColor) = when {
-        boardState.clipboardSubscribed -> (if (autoCopyEnabled) "自动复制" else "双向就绪") to ExpressiveAccents.Safe
-        boardState.connected && !receiveEnabled -> "已关接收" to ExpressiveAccents.Caution
+        boardState.clipboardSubscribed -> (if (autoCopyEnabled) "自动复制" else "双向就绪") to ExpressiveAccents.safeText(cs.isLightSurface)
+        boardState.connected && !receiveEnabled -> "已关接收" to ExpressiveAccents.cautionText(cs.isLightSurface)
         boardState.connected -> "单向固件" to cs.onSurfaceVariant
         else -> (if (receiveEnabled) "待连接" else "已关闭") to cs.onSurfaceVariant
     }
@@ -1401,44 +1402,47 @@ fun SharedClipboardMiniCard(
     Surface(
         onClick = onCardClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        color = cs.surfaceContainerLow,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.25f))
+        shape = RoundedCornerShape(20.dp),
+        color = cs.surfaceContainerLowest
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OrionTonalIcon(
-                    icon = AirkeyIcons.ContentCopy,
-                    accent = if (boardState.clipboardSubscribed) ExpressiveAccents.Teal else cs.primary,
-                    shape = ExpressiveShapes.Cookie6Sided,
-                    size = 36.dp,
-                    iconSize = 18.dp
-                )
-                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     val timeLabel = latest?.timestampMs?.takeIf { it > 0L }?.let {
                         timeFmt.format(Date(it))
                     }
-                    Text(
-                        text = if (timeLabel != null) "来自电脑 · $timeLabel" else "来自电脑剪贴板",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurface
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (timeLabel != null) "来自电脑 · $timeLabel" else "来自电脑剪贴板",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = badgeColor,
+                            maxLines = 1
+                        )
+                    }
                     Text(
                         text = errorText ?: if (latest != null) {
                             if (latest.isImage) {
                                 val sz = com.hidble.phonekeyboard.ClipboardImageHelper.formatSizeKb(latest.byteCount)
-                                "高清图片 ($sz) · 共 $totalCount 条历史"
+                                "高清图片 ($sz) · 共 $totalCount 条"
                             } else {
-                                "${latest.text.length} 字 · 共 $totalCount 条历史"
+                                "${latest.text.length} 字 · 共 $totalCount 条"
                             }
                         } else {
-                            "电脑按 Ctrl+Alt+C（Mac 按 Control+Option+C）传文字或截图"
+                            "电脑按 Ctrl+Alt+C 或截屏回传文字与图片"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (errorText != null) cs.error else cs.onSurfaceVariant,
@@ -1446,13 +1450,41 @@ fun SharedClipboardMiniCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.14f)) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = badgeColor,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
+                if (latest != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onCopy()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.ContentCopy,
+                            contentDescription = if (latest.isImage) "复制图片" else "复制",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSecondaryAction()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (latest.isImage) AirkeyIcons.AutoAwesome else AirkeyIcons.EditNote,
+                            contentDescription = if (latest.isImage) "查看 / AI 识图" else secondaryActionLabel,
+                            tint = cs.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -1463,72 +1495,17 @@ fun SharedClipboardMiniCard(
                         maxEdgePx = 640,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(110.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(104.dp)
+                            .clip(RoundedCornerShape(12.dp))
                     )
                 } else {
                     Text(
                         text = latest.text,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = cs.onSurface,
+                        color = cs.onSurfaceVariant,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(cs.surfaceContainerLowest)
-                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        onClick = onCopy,
-                        shape = CircleShape,
-                        color = cs.primaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(AirkeyIcons.ContentCopy, null, tint = cs.onPrimaryContainer, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = if (latest.isImage) "复制图片" else "复制",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onPrimaryContainer
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = onSecondaryAction,
-                        shape = CircleShape,
-                        color = cs.secondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (latest.isImage) AirkeyIcons.AutoAwesome else AirkeyIcons.EditNote,
-                                contentDescription = null,
-                                tint = cs.onSecondaryContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = if (latest.isImage) "查看 / AI 识图" else secondaryActionLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onSecondaryContainer
-                            )
-                        }
-                    }
                 }
             }
         }

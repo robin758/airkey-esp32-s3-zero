@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,7 +31,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -40,12 +38,10 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,7 +57,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -188,7 +183,6 @@ fun InboxImageDetailSheet(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
 
     val pages = remember(allImages, item) {
@@ -225,41 +219,20 @@ fun InboxImageDetailSheet(
     } else {
         "电脑高清图片"
     }
-    val subtitleText = buildString {
-        append(timeText)
-        append(" · ")
-        append(dimText)
-        append(if (pages.size > 1) " · 左右滑切图 / 双指缩放" else " · 双指缩放 / 双击复位")
-    }
+    val subtitleText = "$timeText · $dimText"
 
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
+    OrionModalSheet(
+        onDismiss = onDismiss,
+        useImePadding = false,
+        spacedBy = 10.dp,
+        bottomPadding = 16.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .navigationBarsPadding()
-                .padding(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OrionTonalIcon(
-                    icon = AirkeyIcons.Image,
-                    accent = ExpressiveAccents.Ocean,
-                    shape = ExpressiveShapes.Cookie6Sided,
-                    size = 38.dp,
-                    iconSize = 19.dp
-                )
-                Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = titleText,
@@ -287,14 +260,14 @@ fun InboxImageDetailSheet(
                 }
             }
 
-            // 支持左右滑切图 + 双指缩放与放大后平移的大图视口（未放大时不拦截横向滑动）
+            // 支持左右滑切图 + 双指缩放与放大后平移的大图视口（加大视口至 390dp）
             HorizontalPager(
                 state = pagerState,
                 userScrollEnabled = !activePageZoomed,
                 key = { idx -> pages.getOrNull(idx)?.id ?: idx },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(360.dp)
+                    .height(390.dp)
             ) { pageIndex ->
                 val pageItem = pages.getOrNull(pageIndex) ?: return@HorizontalPager
                 ZoomableImagePagerPage(
@@ -308,7 +281,7 @@ fun InboxImageDetailSheet(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(cs.surfaceContainerHighest)
                 )
             }
@@ -326,63 +299,45 @@ fun InboxImageDetailSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 50.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+                        .heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 11.dp)
                 ) {
                     Icon(AirkeyIcons.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("发给手机 AI 识图 / 提取文字", fontWeight = FontWeight.Bold)
                 }
 
+                // 3 项辅助动作退让为轻量无底色图标+短字行，不再与主 AI 按钮抢焦点
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    FilledTonalButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCopyImage(activeItem)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 46.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                    ) {
+                    TextButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCopyImage(activeItem)
+                    }) {
                         Icon(AirkeyIcons.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("复制图片", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text("复制图片")
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSaveToGallery(activeItem)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 46.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                    ) {
+                    TextButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSaveToGallery(activeItem)
+                    }) {
                         Icon(AirkeyIcons.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("存相册", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text("存相册")
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onShareImage(activeItem)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 46.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                    ) {
+                    TextButton(onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onShareImage(activeItem)
+                    }) {
                         Icon(AirkeyIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("分享", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text("分享")
                     }
                 }
             }
-        }
     }
 }
 
@@ -505,8 +460,6 @@ fun VisionAiRelaySheet(
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     val installedMap = remember(context) { ExternalAiRelayHelper.installedStates(context) }
 
     val initialPreset = if (defaultClinicalPreset) VisionPromptPreset.CLINICAL_COMBINED else VisionPromptPreset.OCR
@@ -514,30 +467,23 @@ fun VisionAiRelaySheet(
     var activePreset by remember(defaultClinicalPreset) { mutableStateOf(initialPreset) }
     var customPromptSaved by remember { mutableStateOf(PcClipboardStore.getVisionAiCustomPrompt(context)) }
     var promptText by remember(defaultClinicalPreset) { mutableStateOf(initialPreset.prompt) }
+    var promptEditorExpanded by remember(defaultClinicalPreset) { mutableStateOf(false) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = cs.surfaceContainerLow
+    OrionModalSheet(
+        onDismiss = onDismiss,
+        useImePadding = true,
+        spacedBy = 12.dp,
+        bottomPadding = 20.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .nestedScroll(smoothNestedScroll)
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             OrionSheetHeader(
-                title = if (selectedImages.size <= 1) "手机 AI 接力识图" else "多图 AI 接力识图（${selectedImages.size} 张）",
+                title = if (selectedImages.size <= 1) "手机 AI 识图" else "多图 AI 识图（${selectedImages.size} 张）",
                 subtitle = if (targetLabel.isNotBlank()) {
-                    "识别回程将一键追加到「$targetLabel」· 复制 AI 回复切回即可"
+                    "回程一键追加到「$targetLabel」· 复制 AI 回复切回即可"
                 } else {
-                    "附带图片并复制提示词唤起手机 AI，复制结果切回 Airkey 即可自动回填或直发电脑"
+                    "传图并复制提示词唤起手机 AI，复制结果切回自动回填"
                 },
                 icon = AirkeyIcons.AutoAwesome,
-                accent = ExpressiveAccents.Indigo
+                accent = cs.primary
             )
 
             Column(
@@ -546,29 +492,6 @@ fun VisionAiRelaySheet(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(11.dp)
             ) {
-                // 0. 透明标注当前识图规则与回填去向
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = ExpressiveAccents.Indigo.copy(alpha = 0.08f),
-                    border = BorderStroke(1.dp, ExpressiveAccents.Indigo.copy(alpha = 0.22f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(AirkeyIcons.AutoAwesome, contentDescription = null, tint = ExpressiveAccents.Indigo, modifier = Modifier.size(13.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "识图规则：${activePreset.label}" + if (targetLabel.isNotBlank()) " → 回填至「$targetLabel」" else " · 下方提示词可直接改",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = ExpressiveAccents.Indigo,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
                 // 1. 已选图片横向懒加载缩略图条 + 继续拍照/相册加图
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -579,7 +502,7 @@ fun VisionAiRelaySheet(
                             item = img,
                             orderNumber = idx + 1,
                             removable = selectedImages.size > 1,
-                            size = 76.dp,
+                            size = 74.dp,
                             onRemove = {
                                 selectedImages = selectedImages.filterNot { it.id == img.id }
                                 onRemoveImage?.invoke(img.id)
@@ -591,9 +514,8 @@ fun VisionAiRelaySheet(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = cs.primaryContainer.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier
-                                    .size(76.dp)
+                                    .size(74.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -616,9 +538,8 @@ fun VisionAiRelaySheet(
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = cs.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.4f)),
                                 modifier = Modifier
-                                    .size(76.dp)
+                                    .size(74.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -638,17 +559,35 @@ fun VisionAiRelaySheet(
                     }
                 }
 
-                // 2. 快捷提示词预设切换
-                Text(
-                    text = "识图提示词（可直接修改）",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = cs.primary
-                )
+                // 2. 识图预设（默认折叠 215 字大段提示词，让 2×2 手机 AI 入口首屏直达免滚动）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "识图模式",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = cs.primary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (promptEditorExpanded || activePreset == VisionPromptPreset.CUSTOM) "收起提示词 ▴" else "编辑提示词 ▾",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                promptEditorExpanded = !promptEditorExpanded
+                            }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     VisionPromptPreset.entries.forEach { preset ->
                         val selected = activePreset == preset
@@ -664,55 +603,46 @@ fun VisionAiRelaySheet(
                                     VisionPromptPreset.CUSTOM -> customPromptSaved
                                     else -> preset.prompt
                                 }
+                                if (preset == VisionPromptPreset.CUSTOM) {
+                                    promptEditorExpanded = true
+                                }
                             },
                             shape = CircleShape,
-                            color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh,
-                            border = if (selected) BorderStroke(1.2.dp, cs.primary) else null
+                            color = if (selected) cs.primaryContainer else cs.surfaceContainerHigh
                         ) {
                             Text(
                                 text = preset.label,
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 ),
-                                color = if (selected) cs.onPrimaryContainer else cs.onSurface,
+                                color = if (selected) cs.onPrimaryContainer else cs.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = promptText,
-                    onValueChange = { next ->
-                        promptText = next
-                        if (activePreset == VisionPromptPreset.CUSTOM) {
-                            customPromptSaved = next
-                            PcClipboardStore.setVisionAiCustomPrompt(context, next)
-                        }
-                    },
-                    placeholder = { Text("输入希望 AI 对图片执行的指令，例如：提取表格中的检查项目与数值…") },
-                    minLines = 3,
-                    maxLines = 5,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = ExpressiveAccents.Caution.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = "提示：发送前请确认截图已隐去患者姓名、住院号等敏感隐私信息。若个别 AI App 接收图片时未自动填入文字，直接在对话框粘贴提示词即可。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ExpressiveAccents.cautionText(cs.isLightSurface),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                if (promptEditorExpanded || activePreset == VisionPromptPreset.CUSTOM) {
+                    OutlinedTextField(
+                        value = promptText,
+                        onValueChange = { next ->
+                            promptText = next
+                            if (activePreset == VisionPromptPreset.CUSTOM) {
+                                customPromptSaved = next
+                                PcClipboardStore.setVisionAiCustomPrompt(context, next)
+                            }
+                        },
+                        placeholder = { Text("输入希望 AI 对图片执行的指令，例如：提取化验项目与数值…") },
+                        minLines = 3,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                // 3. 选择目标手机 AI App（2×2 宫格）
+                // 3. 选择目标手机 AI App（2×2 单层轻卡宫格，首屏立即可点）
                 Text(
-                    text = "选择手机 AI App",
+                    text = "选择手机 AI",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                     color = cs.primary
                 )
@@ -734,29 +664,26 @@ fun VisionAiRelaySheet(
                                         }
                                         onDispatch(selectedImages, app, promptText, false)
                                     },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (installed) cs.primaryContainer.copy(alpha = 0.55f) else cs.surfaceContainerHigh,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (installed) cs.primary.copy(alpha = 0.35f) else cs.outlineVariant.copy(alpha = 0.35f)
-                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (installed) cs.surfaceContainerLowest else cs.surfaceContainerHigh.copy(alpha = 0.65f),
+                                    border = if (installed) BorderStroke(1.dp, cs.primary.copy(alpha = 0.30f)) else null,
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
                                             text = app.label,
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (installed) cs.onPrimaryContainer else cs.onSurface,
+                                            color = if (installed) cs.onSurface else cs.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (installed) "已安装 · 点击传图" else "未检测到 · 走分享",
+                                            text = if (installed) "已安装 · 点击传图" else "未检测 · 走分享",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (installed) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant,
+                                            color = if (installed) ExpressiveAccents.safeText(cs.isLightSurface) else cs.onSurfaceVariant.copy(alpha = 0.72f),
                                             maxLines = 1
                                         )
                                     }
@@ -780,7 +707,7 @@ fun VisionAiRelaySheet(
                         },
                         modifier = Modifier
                             .weight(1.25f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 46.dp)
                     ) {
                         Icon(AirkeyIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -796,13 +723,19 @@ fun VisionAiRelaySheet(
                         },
                         modifier = Modifier
                             .weight(0.8f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 46.dp)
                     ) {
                         Text("仅复制提示词", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+
+                Text(
+                    text = "请先确认截图已脱敏；若个别 AI 未自动填文字，粘贴提示词即可。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
             }
-        }
     }
 }
 
