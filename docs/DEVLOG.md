@@ -5,6 +5,28 @@
 
 ---
 
+## 2026-12-29｜Android 输入界面全栈瘦身与流畅交互升级：顶栏纤薄化、工作台高密度吸顶、编辑页多合一胶囊与「连发 ▸」、极简底部固定发送栏（Commit `1ca3938` / `v4.24.0`）
+
+- **背景与交互审阅结论**：
+  - 逐文件审阅极简首页（`KeyboardTabScreen`）、临床分块工作台（`BlockWorkspaceScreen`）、单块/沉浸编辑页（`BlockEditorScreen`）与顶栏（`ExpressiveComponents`）后定位 5 处高频摩擦：① 顶栏全连通态仍常驻 48dp+ 双层四段文字；② 工作台分块卡单卡高达 ~200dp（冗余放大图标 + 整行底部 5 按钮），一屏仅露 1.5–2 块，6 栏目切换随列表滚走，日常病程口述框不能折叠且局部 `remember` 易丢草稿；③ 编辑页正文框上方最多叠 6–7 层参考/状态条、弹键盘被压成窄缝，底部键盘收起又叠 4 层；④ 极简首页整页滚动，弹起输入法时「发送到电脑」主按钮常被顶出可视区；⑤ 逐框往 HIS 粘贴时需反复手动点下一块。
+- **核心实现变更（0 新增文件、0 改动底层协议与存储 Schema，递增至 `v4.24.0` / `versionCode 40085`）**：
+  1. **顶栏双链路胶囊全连通态纤薄化（`ExpressiveComponents.kt`）**：`DualLinkDisplay` 新增 `compactHealthyLabel`，蓝牙+USB 正常连通或手机蓝牙直连时自动折叠为 **38dp 单行胶囊**（右侧模式/速度胶囊同步收窄为 38dp），断连、未插 USB 或兜底钩子告警仍完整展示双段诊断，外部签名 100% 兼容。
+  2. **临床分块工作台瘦身、吸顶与防丢（`BlockWorkspaceScreen.kt`、`AirkeyIcons.kt`、`AirkeyIconsTest.kt`、`LiteWorkspaceViewModel.kt`）**：
+     - `PatientBlockCard` 去掉重复放大键（整卡可点进编辑）并移除整行底部工具条，将低频「粘贴 / 修改标题 / 上移 / 下移 / 删除」收进右上角原生 M3 `DropdownMenu`（追加第 72 枚官方 Material Rounded 矢量图标 `AirkeyIcons.MoreVert`），`已发 ✓` 块缩 2 行弱化、未发/改后块 3 行聚焦、空块单行轻提示，单卡由 ~200dp 压至 ~118–132dp（一屏可见 4–5 块）；
+     - 6 栏目筛选条升级 `LazyColumn` `stickyHeader` 吸顶固定；日常病程一句话口述框新增自动折叠头（已有正文默认收起）并将草稿托管至 `LiteWorkspaceViewModel.dailyCourseDrafts` 切页/折叠不丢字。
+  3. **单块 / 沉浸编辑页顶部多合一胶囊、默认折叠微键与「连发 ▸」（`BlockEditorScreen.kt`、`LiteKeyboardActivity.kt`）**：
+     - 将正文框上方原 4 类参考卡（模板参考、质控要点、联动导入、AI 规则）合并为单行横向紧凑胶囊条（~34dp）与互斥单展开槽（弹起输入法自动收起），正文框最低高度提升至 `210dp/280dp` 释放 35%–50% 可视空间；
+     - 底部低频电脑微键与常用语默认折叠至 `[微键/常用语 ▾]`（键盘弹起/收起一致，点按原地展开）；
+     - 翻块条新增可选 **`连发 ▸`** 开关（`LiteWorkspaceViewModel.autoAdvanceAfterBlockSend`），复用 `startOutputWithText` 真实成功回调触发 `maybeAutoAdvanceExpandedBlock`，发完本块自动跳过空块无缝切至下一已填块。
+  4. **极简模式输入首页弹性布局与底部固定发送栏（`KeyboardTabScreen.kt`）**：
+     - 重构为「固定顶栏 + `weight(1f)` 滚动输入区 + 底部固定主操作栏（`AI 分裂按钮 + 发送到电脑` / 发送中切暂停急停）」，弹起软键盘自动隐藏底部剪贴板速览卡，主发送栏紧贴输入法上方永不跑出屏幕；收起键盘时稳贴悬浮药丸与像素宠物上方；微键与常用语默认折叠、规则①收为标题行小徽章、静态常态文案去噪。
+- **云端 CI 验证与产物核验（三路一次全绿，待手机覆盖安装真机抽检）**：
+  - `Build Airkey Android APK`（Commit `1ca3938`，Run `52487380660`）：**一次全绿**（`build-lite-apk` **2m0s** + 并行 `lint-lite` **2m56s** `0 errors`，**15 组 121 项** JVM 单测含 72 图标视口全检 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.24.0.apk`（`versionCode 40085`，7,656,409 B，单 `classes.dex`，SHA-256 `258c61c2ecde69a6830b5b11ac8e4e9ec519b6e0086e46fb0a6f392c55ed0663`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `1ca3938`，Run `52487380688`）：**一次全绿**（`host-unit-tests` **4s** + 双 Profile 全过），产出 `Airkey-FW-v4.24.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `a2a467114f1893f8f67d6462b8aba4269a8ac1dcf1c296019c5aa1007b1a786a`，功能与 `v4.22.0`/`v4.23.0` 一致）与 `Airkey-FW-v4.24.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `10a8bdc63026d15b28afc6c56ebb2bf4a4d305f4c68f31303cb0302cb43f66bb`）；
+  - `Verify PC Scripts`（Commit `1ca3938`，Run `52487380739`）：**一次全绿**（Ubuntu **5s** + Windows PowerShell 5.1 全过；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜Android 收件箱按日期图库网格、不限张数存图、L1/L2 二级缩略图缓存与批量相册/ZIP 导出（Commits `43c59b3` + `eebb30c` + `6fc8b0e` / `v4.23.0`）
 
 - **背景与体验升级目标**：
