@@ -44,16 +44,16 @@ flowchart LR
 
 ## 3. 核心通信协议规范
 
-### 3.1 USB Vendor Raw HID 帧格式（接口 1，64 字节固定报告，V1/V2 兼容）
+### 3.1 USB Vendor Raw HID 帧格式（接口 1–3 三车道并行，64 字节固定报告，V1/V2 兼容）
 - **PC → ESP32（`magic = 0xCA`）**：
   - `Byte 0`：`0xCA`
   - `Byte 1`：`cmd`（`0x01 START`，`0x02 DATA`，`0x03 END`，`0x04 CANCEL`，`0x10 PING`，`0x20 HELPER_HELLO` 租约心跳，`0x21 PASTE_ACK`）
   - `Byte 2`：`msg_id`
   - `Byte 3`：`START` 放 `flags`（bit0=`FLAG_DEFLATE` Raw Deflate RFC 1951），`DATA` 放 `payload_len`（0–58），`HELPER_HELLO` 放 `OS_CODE`（1=Win, 2=Mac），`PASTE_ACK` 放状态码（`0x00 OK`、`0x01 CRC`、`0x02 SEQ`、`0x03 CLIP`、`0x04 OK_MANUAL` 切窗防误贴）
   - `Byte 4–5`：`arg16`（小端 uint16：`START` 放总字节数低 16 位、`DATA` 放分片序号、`END` 放 `CRC-16/CCITT-FALSE`、`HELPER_HELLO` 放租约秒数上限 120s）
-  - `Byte 6–7`：`START` 放总字节数高 16 位（32 位总长，V1 时为 0）；`Byte 8–11` 可选放流式预置 CRC（Magic `'C','R'` + uint16 LE，`v4.18.0` 双向固件检测到后开启 USB↔BLE 并发流水线转发，旧固件自动忽略保持 100% 兼容）；`HELPER_HELLO` 的 `Byte 6` 放协议版本（`2`=V2）
-  - `Byte 6–63`：`DATA` 帧放最多 58 字节线上载荷（PSRAM 物理上限 `128 KiB`，无 PSRAM 自动回退 `32 KiB`，端到端压缩后明文上限 `384 KiB`）
-- **ESP32 → PC 应答（`magic = 0xCB`）**：返回 `ACK_OK` / `OK_SENT` / `ERR_NO_PHONE` / `ERR_TOO_LARGE` / `ERR_CRC` / `ERR_SEQ` / `ERR_BUSY` / `ERR_BLE_FAIL` / `ERR_OLD_PHONE (0x08)`，`Byte 3` 附带状态位（bit4=固件 V2，bit5=手机 V2），帧尾 `Byte 60–63` 固定附带 `'V', 0x02, cap_kb_lo, cap_kb_hi`。
+  - `Byte 6–7`：`START` 放总字节数高 16 位（32 位总长，V1 时为 0）；`Byte 8–11` 可选放流式预置 CRC（Magic `'C','R'` + uint16 LE，`v4.18.0`+ 双向固件检测到后开启 USB↔BLE 并发流水线转发，旧固件自动忽略保持 100% 兼容）；`HELPER_HELLO` 的 `Byte 6` 放协议版本（`2`=V2）
+  - `Byte 6–63`：`DATA` 帧放最多 58 字节线上载荷（PSRAM 物理上限 `128 KiB`，无 PSRAM 自动回退 `32 KiB`，端到端压缩后明文上限 `384 KiB`）；`v4.22.0` 起 `DATA` 帧可按 `seq % 3` 条带化并发投递至接口 1/2/3（`0xFF00`/`0xFF01`/`0xFF02`，理论 174 KB/s），固件通过 288 字节位图按 `seq` 乱序入槽并推进连续前缀给 BLE 流水线（`START`/`END`/`PING`/`HELLO` 始终走主控接口 1 `0xFF00`）
+- **ESP32 → PC 应答（`magic = 0xCB`）**：返回 `ACK_OK` / `OK_SENT` / `ERR_NO_PHONE` / `ERR_TOO_LARGE` / `ERR_CRC` / `ERR_SEQ` / `ERR_BUSY` / `ERR_BLE_FAIL` / `ERR_OLD_PHONE (0x08)`，`Byte 3` 附带状态位（bit4=固件 V2，bit5=手机 V2，bit6=`0x40` 固件支持 3 车道乱序并行），帧尾 `Byte 60–63` 固定附带 `'V', 0x02, cap_kb_lo, cap_kb_hi`。
 - **ESP32 → PC 瞬发粘贴推送（`magic = 0xCC`）**：`PUSH_START (0x01)`（`Byte 3` bit0=`autoPaste`、bit1=`FLAG_DEFLATE`；`Byte 4–7` 32 位线上长度）→ `PUSH_DATA (0x02)` → `PUSH_END (0x03)`（带 CRC16）；PC 助手解压、严格校验 UTF-8、写入剪贴板并比对首尾前台窗口：未切窗回 `0x00` 由 ESP32 触发 `Ctrl+V`/`Cmd+V`，已切窗回 `0x04` 跳过按键防误贴。
 
 ### 3.2 BLE 通道（Service `0x1234`，Preferred MTU=517）
@@ -61,9 +61,9 @@ flowchart LR
 - **`0x1236`（Notify）**：`OK`、`OK:PASTED`、`OK:PASTED_MANUAL`、`OK:STOPPED`、`ERR:*`、`DBG:*`，以及订阅后经 `usb_keepalive_task` 15ms 节拍补发的 `STATUS:READY`、`STATUS:FW=X.Y.Z`、`STATUS:CAPS=TEXTN,HOOK3,HOOKB...`、`STATUS:CLIP2=%u`、`STATUS:USB=0|1`、`STATUS:OS=WIN|MAC`、`STATUS:PASTE=0|1[,OS=*][,V=2]`（均兼容低 MTU=23 拆分）。
 - **`0x1237`（极速流式 Notify 优先 / Indicate 兼容，`v4.17.0` 叠加 BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔）**：`0xC1` 10 字节头（`pkt[8]=flags`, `pkt[9]=len_byte2` 24 位总长）+ `0xC2` 按 `MTU - 7`（最高 505 B）流式推送至手机，手机端重组、CRC16 校验：若 `flags=0` 且载荷以 18 字节 `\xffAKIMG\x01` 开头则路由至 **`ClipboardImageCodec.ImagePartAssembler`**（按 1–6 卷重组完整 JPEG、校验整图 CRC-16 与 SOI/EOI 并以 `AtomicFile` 落盘，60s 超时自清，独立 64 MiB 图片预算、最多保留 100 条历史）；其余走文本流式 384 KiB 防炸弹解压与严格 UTF-8 解码入库。
 
-### 3.2.1 `AKIMG` 电脑剪贴板高清图片智能快传分卷协议（`v4.16.0`–`v4.17.0`）
-- **帧封装与向下兼容**：固件 `raw_hid_clip.c` 对 `0xCA` 载荷（`flags=0`，≤128 KiB）按不透明二进制字节转发并校整卷 CRC-16。因合法 UTF-8 文本数学上绝不可能以字节 `0xFF` 开头，上层在每卷头部封装 18 字节固定帧头 `\xffAKIMG\x01` + `imgId(2B)` + `partIdx(1B)` + `partCount(1..6, 1B)` + `width(2B)` + `height(2B)` + `totalCrc16(2B)` + JPEG 分片（单卷有效载荷 ≤`120 KiB`，总图最高 ~`720 KiB`），既兼容已刷 `v4.15.0` 开发板，刷入 `v4.17.0` 双向固件后更可跑满 **BLE 5.0 2M PHY + 251B DLE + 极速流式 Notify** 通道。
-- **零选项智能快传高清梯级**：PC 端（Win 原生 Win32 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` + `System.Drawing` 白底双三次缩放 / Mac 原生 `NSPasteboard` + `/usr/bin/sips`）对截图或单张图片文件按 `1600/q78 (≤240KB) → 1600/q70 (≤240KB) → 1440/q68 (≤360KB) → 1280/q62 → 1024/q54` 自动择优编码并落入 1–6 卷（局部截图 ≤1600px 原尺寸不缩放，全屏大图优先 1–2 卷，配合 `v4.17.0` 极速固件仅需数秒秒传），用户无需做任何画质选择。
+### 3.2.1 `AKIMG` 电脑剪贴板高清图片智能快传分卷协议（`v4.16.0`–`v4.22.0`）
+- **帧封装与向下兼容**：固件 `raw_hid_clip.c` 对 `0xCA` 载荷（`flags=0`，≤128 KiB）按不透明二进制字节转发并校整卷 CRC-16。因合法 UTF-8 文本数学上绝不可能以字节 `0xFF` 开头，上层在每卷头部封装 18 字节固定帧头 `\xffAKIMG\x01` + `imgId(2B)` + `partIdx(1B)` + `partCount(1..6, 1B)` + `width(2B)` + `height(2B)` + `totalCrc16(2B)` + JPEG 分片（单卷有效载荷 ≤`120 KiB`，总图最高 ~`720 KiB`），既兼容旧单车道开发板，刷入 **`v4.22.0`** 3 车道双向固件后更可打穿 USB 58 KB/s 死顶（174 KB/s 3 车道异步队列）跑满 **BLE 5.0 2M PHY + 251B DLE + 极速流式 Notify** 通道。
+- **零选项单遍轻高清梯级（`v4.22.0`）**：PC 端（Win 原生 Win32 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` + `System.Drawing` 白底 `HighQualityBilinear` 缩放 / Mac 原生 `NSPasteboard` + `/usr/bin/sips`）按截图尺寸一步选准首档（长边 ≤1440px 原尺寸 `q72`；>1440px 首档 `1600/q70`），95% 截图仅编 1 遍即落入单卷 ≤`118 KB` 直接发走；仅极密超大图超过 `118 KB` 时自动尝试 `1440/q66`（≤118 KB 单卷）或保底回退 `1600/q70`（≤240 KB 2 卷高清）及 `1440/q60 → 1280/q58 → 1024/q52`，用户无需做任何画质选择。
 - **手机端零存储权限闭环**：借助 `FileProvider`（`clipboard_images/`）与 Android 10+ `MediaStore`（Android 9 回退系统分享），零外部存储权限实现收件箱缩略图/双指缩放预览、复制图片、保存至 `Pictures/Airkey` 以及单/多选图片附带提示词 `ACTION_SEND` / `ACTION_SEND_MULTIPLE` 直发手机 AI App 识图并回填。
 
 ### 3.3 跨平台纯键盘翻译钩子协议（Airkey Hook Protocol V3，`UMOD:4` — 兜底方案）
