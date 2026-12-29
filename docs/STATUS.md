@@ -260,6 +260,10 @@
 | **ESP32-S3-Zero 固件编译与烧录** | 本地刷机用 `./scripts/flash_zero.sh <merged.bin>`（依赖 `esptool`）；固件常规走云端编译 | `espressif/idf:v5.2.2@sha256:...` + `.ccache` | 固件 C99 协议核心单测在本机通过 `cc -std=c99 -fsanitize=address,undefined` 秒级自检 |
 | **Release 签名证书** | 本机私有备份 `~/.airkey-signing/`（严禁入库） | 仓库 4 项 `ANDROID_KEYSTORE_*` Secrets（仅打包步注入） | 固定 Release Keystore 30 年有效期，保证所有 `v4.15.3`+ APK 免卸载覆盖升级 |
 
+- **本地与云端互补分工定位**：
+  - **本地预检（10–30 秒极速排雷）**：`bash scripts/prepush_check.sh`（改 UI 加 `--lint`）在推送前拦截 Kotlin 编译、124+ 条 JVM 单测、Lint、macOS 原生 `ctypes`/`sips` 与固件 C99 单测问题；需要临时本地直出 APK 时亦可调用 `android/gradlew assembleLite`。
+  - **云端 GitHub Actions（跨平台验真 + 正式签名归档）**：保留云端用于① 在真实 `windows-latest` 跑 PowerShell 5.1 + `.NET` 编译与空白 `cmd` 自动落盘验证；② 在官方容器 `espressif/idf:v5.2.2` 内构建双 Profile 固件，免在本机安装数 GB 的 ESP-IDF 交叉工具链；③ 在零残留隔离环境用 Secrets 正式签名并长期归档 APK、双固件、R8 `mapping.txt` 与 SHA-256，方便任意设备随时下载回溯。
+
 ---
 
 ## 3. 当前验证状态（严禁虚报）

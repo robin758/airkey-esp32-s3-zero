@@ -56,6 +56,7 @@ Windows 10/11（HIS / 个人电脑）与 macOS（单文件脚本 Ctrl+Alt+C / Co
   - Android SDK 35：`/opt/homebrew/share/android-commandlinetools`（`brew install --cask android-commandlinetools`，含 `platforms/android-35` 与 `build-tools/35.0.0`）
   - Gradle 8.13：统一使用仓库内置 **`android/gradlew`**（锁定 `gradle-8.13-bin.zip`，避免与系统全局 `gradle 9.x` 冲突）
 - **一键预检命令**：推送前执行 `bash scripts/prepush_check.sh`（改动 Android UI/Compose/资源时加 `--lint`），自动探测上述路径并本地跑完版本同步、PC 脚本（macOS 自动加 `--macos-native`）、固件 C99 ASan/UBSan、Android `./gradlew testLiteUnitTest`（+ `lintLite`）与隐私扫描。
+- **本地与云端分工**：本地负责推送前 10–30 秒排雷（消灭云端反复红灯）；云端 GitHub Actions 负责真实 `windows-latest` PowerShell 5.1/.NET 实测、容器化 `espressif/idf:v5.2.2` 免装本地 ESP-IDF 出双固件，以及零残留环境的固定 Release Keystore 正式签名与产物/SHA-256 长期归档。
 
 ### 云端编译与烧录（最终用户免装环境）
 
