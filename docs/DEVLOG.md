@@ -5,6 +5,43 @@
 
 ---
 
+## 2026-12-29｜安卓端全站 18 个页面与弹窗视觉减负、一致性收口与 4 项真 Bug 根治（Commits `b4e29c6` + `ff9c436` / `v4.26.0`）
+
+- **背景与全量前端审阅结论**：
+  - `v4.25.0` 完成工作台与患者档案去噪后，对 Android 端其余全部 26 个 Compose UI 文件（24,179 行）开展全量视觉负荷审阅，定位全站性残留问题：外框套白框双层嵌套、高频页面残留“胶囊汤”、同屏多套手搓切换条未用原生 M3 `SingleChoiceSegmentedButtonRow`、未统一的 `ModalBottomSheet` 样板，以及 **4 项实机可见 UI Bug**：① `ClinicalInboxQuickPickSheet` 按钮文案远超 `OrionActionButton` 单行上限被强制截断；② `QuickModeSpeedSheet` 与 `SettingsTypingSubPage` 的 `OrionSelectableCard` 副标题（42–45 字）被 `maxLines = 1` 截断；③ `PatientDetailScreen` 与 `LiteConnectionActivity` 的 `LazyColumn` `spacedBy(12/14.dp)` 扯断了分段列表圆角；④ `RuntimeLogScreen` 与 `PcSetupWizardSheet` 在浅色模式下直接使用高亮原色导致文本对比度不足。
+  - 按「批次 1（核心高频与快捷弹窗）+ 批次 2（设置、AI、模板、外部 AI、病程、连接与向导日志）」分步全量收口，严格遵守 **0 新增文件、0 新增图标（维持 72 枚）、0 删减功能、0 改存储 Schema** 原则，净删减 **-1,069 行** UI 样板代码且 APK 反降 49 KB。
+- **核心实现变更（递增至 `v4.26.0` / `versionCode 40087`）**：
+  1. **批次 1A · 编辑页与工作台展开态（`BlockEditorScreen.kt`、`BlockWorkspaceScreen.kt`）**：
+     - 编辑页移除与左返回键重复的右侧「完成」药丸并改为 `⋮` 溢出菜单（改标题/复制全文/清空/AI 规则），辅助面板默认收起、去模板嵌套白框与未选胶囊边框、规则胶囊退为轻链接「规则 ›」、正文框未聚焦去外框、底栏折叠态收窄并将「连发 ▸」并入紧凑工具行；
+     - 工作台展开态（入院语音采集卡与日常 3 块口述卡）去彩色外框与满宽规则条（规则链接迁入标题行）、复用 `AiInlineErrorBanner`、精简占位文案并移除底部多余 3 行提示与非空时的重复「新增分块」卡。
+  2. **批次 1B · 极简首页、剪贴板速览卡与收件箱全栈（`KeyboardTabScreen.kt`、`ExpressiveComponents.kt`、`InboxTabScreen.kt`、`InboxImageSheets.kt`）**：
+     - 极简输入页与 `SharedClipboardMiniCard` 拍平为单层 `surfaceContainerLowest`（去内嵌输入白框、Cookie 图标与底排双满宽按钮，改右上角轻图标）；
+     - 收件箱改为单行顶栏（就绪态退为内联绿点、去满宽绿条，列数与清理收进 `⋮`）、原生 M3 `SingleChoiceSegmentedButtonRow` 筛选、单层分段文字卡与单排胶囊多选底栏（次级分享/ZIP/合并文字收进 `⋮`）；
+     - `InboxImageDetailSheet` 与 `VisionAiRelaySheet` 迁至 `OrionModalSheet`（并消除内层冗余 `verticalScroll` 崩溃隐患），大图视口扩至 `390dp` 且底排三按钮退为 `TextButton`，识图抽屉默认折叠 215 字提示词（仅 `CUSTOM` 自动展开）让 2×2 手机 AI 首屏直达。
+  3. **批次 1C · 患者详情页与快捷抽屉（`PatientsTabScreen.kt`、`ExpressiveSheets.kt`、`ClinicalIntakeSheets.kt`）**：
+     - `PatientDetailScreen` 顶栏收口 `⋮`（编辑/复制 MD）+ 单行操作条（导出 `.md`/去录入），`LazyColumn` 改 `spacedBy(0.dp)` + 精确 `2.dp` 缝隙修复分段圆角断裂，**移除全部每块底部三枚 `PatientCardPill`** 改为整块点编 + 右上轻复制/30dp 圆形发电脑图标，展开日期组用 `HorizontalDivider` 拍平；`QuickPatientSwitcherSheet` 隐藏常态 `普通·3天` 胶囊并防标题挤出；`PatientMetaSheet` 单科室自动隐藏科室选择并改 M3 分段病情级别；
+     - `QuickModeSpeedSheet` 将瞬发就绪横幅并入副标题、**缩短 `OrionSelectableCard` 副标题至 ≤18 字根治截断**、合并 3 开关+向导为一组 4 项分段单层列表；`ClipboardDetailSheet` 危险删除按钮退为居中红色 `TextButton`；
+     - `ClinicalInboxQuickPickSheet` 与 `PatientCareLevelQuickSheet` 迁至 `OrionModalSheet`，复用扩展后的 `AttachedReportImagesStrip(onClearAll = ...)` 消除 ~75 行重复代码、**缩短 `OrionActionButton` 文案根治按钮截断**、电脑文字改单层分段列表、病情分级改为分段列表 + 可折叠提醒周期 + 原生 `Switch` 归档。
+  4. **批次 2A · 设置主页与 AI 配置页（`SettingsTabScreen.kt`、`AiSettingsScreen.kt`）**：
+     - 设置主页收敛彩虹多边形图标为统一简洁圆标（仅连通/异常染状态色）、合并单行电脑向导分区、去除常态「已就绪/接力就绪」胶囊与重复底部开发摘要入口；打字子页同步修复 `OrionSelectableCard` 截断并改标准 `OrionRow` 向导入口；外观子页明暗 5 项与宠物 3 项行为全面切为原生 M3 `SingleChoiceSegmentedButtonRow` 并拍平宠物台词框；
+     - `AiSettingsScreen` 顶部改 M3 分段切换主模式（仅展开当前主模式，备用模式折叠为单行可展开摘要条），思考强度改 5 格 M3 `SingleChoiceSegmentedButtonRow`，9 项场景规则合并为一组无描边单层分段手风琴（去每行状态胶囊与展开态嵌套色盒），底栏统一 `OrionActionButton`。
+  5. **批次 2B · 外部 AI 接力、病程记录与临床模板库（`ExternalAiRelaySheets.kt`、`CourseNoteSheets.kt`、`ClinicalTemplateSheets.kt`）**：
+     - 外部 AI 3 个抽屉全迁 `OrionModalSheet`；`PendingExternalAiRelayBanner` 瘦身为 **~50dp 单行悬浮条**（整条点按即从剪贴板回填 + 右侧紧凑重发/关闭）；2×2 AI 卡片去四色边框与已装胶囊，辅助入口合并为分段列表，回填页改分段分块列表 + M3 分段覆盖策略并把识图 4 排按钮收口为 1 主行 + 1 轻行；
+     - `CourseNoteSheets` 全迁 `OrionModalSheet`，日期时间改 2 槽一体分段条 + 轻量今天/昨天/前天按钮，修复 `AddCourseNoteSheet` 断号并折叠自定义小分块输入框、拍平自动 AI 沟通卡；
+     - `ClinicalTemplateSheets` 彻底分离「套用」与「管理」视图（套用态默认隐藏 12 枚 CRUD 按钮改顶栏「管理」一键切换，管理态去重复底部导入导出按钮），单科室非管理态自动隐藏，模板块改无描边分段卡片并内联直填/AI 标签，4 个编辑子弹窗全迁 `OrionModalSheet`。
+  6. **批次 2C · 蓝牙连接、电脑适配向导、运行日志与开发摘要（`LiteConnectionActivity.kt`、`PcSetupWizardSheet.kt`、`RuntimeLogScreen.kt`、`DevlogDigestSheet.kt`）**：
+     - `LiteConnectionActivity` 将 290dp 居中 Hero 瘦身为横向 50dp 紧凑状态卡（3 枚状态胶囊合一为单行摘要）、去重复刷新图标与双曲奇空状态、修复 `LazyColumn` `14.dp` 缝隙扯断设备分段圆角并删除冗余行内胶囊；
+     - `PcSetupWizardSheet` 首次引导条瘦身为单行轻条（去重复关闭按钮），向导切为 M3 分段 OS 选择、解套 `GBK_OK` 三层绿框嵌套、删除 macOS 重复说明条、单脚本部署页合并顶栏与标题节省 ~72dp 且限制最多 1 条高优状态条、全部 4 份脚本列表改分段双行卡防截断、修复浅色模式对比度（净减 **-371 行**）；
+     - `RuntimeLogScreen` 改为 M3 分段筛选条 + 2dp 分段列表 + 等宽单行元信息（去每行双胶囊并用 `safeText`/`cautionText` 修复浅色对比度），空日志自动禁用底栏复制/导出；`DevlogDigestSheet` 改为无描边单层分段列表（仅最新一天保留日期胶囊）。
+  7. **CI 踩坑与快速修复**：
+     - 首次推送 `b4e29c6` 固件与 PC 脚本一次全绿，18 个修改的 Kotlin 文件（10,753 行变更）仅 `AiSettingsScreen.kt:560` 误写 2 处枚举名（`AUTO`/`OFF` → `ThinkingEffort.DEFAULT`/`NONE`），Commit `ff9c436` 秒修后 Android 构建、15 组 121 项单测与并行 `lint-lite` 一次全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机抽检）**：
+  - `Build Airkey Android APK`（Commit `ff9c436`，Run `52518259778`）：**全绿**（`build-lite-apk` **2m2s** + 并行 `lint-lite` **3m59s** `0 errors`，**15 组 121 项** JVM 单测含 72 图标视口全检 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.26.0.apk`（`versionCode 40087`，7,656,385 B 较 `v4.25.0` 瘦身 49 KB，单 `classes.dex`，SHA-256 `6235e2d51e39840b7feaed3640da39840a507c0ae9d77db7c92e6b940dfccbd6`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `b4e29c6`，Run `52517808663`）：**一次全绿**（`host-unit-tests` **6s** + `keyboard_only` **1m10s** + `bidirectional_hid` **1m20s**），产出 `Airkey-FW-v4.26.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `f9049e8bcae4e1ad4899803cdb4a8177f40df86803535e1738a49df98ed0f3f1`，与 `v4.22.0`–`v4.25.0` 3 车道固件功能 100% 一致，已刷 `v4.25.0` 的 `Airkey-B156` 无需重刷）与 `Airkey-FW-v4.26.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `619ed93461a13ca13143cde137138c445f28726b12c4573f8a1631752cc782b8`）；
+  - `Verify PC Scripts`（Commit `b4e29c6`，Run `52517808704`）：**一次全绿**（Ubuntu + Windows PowerShell 5.1 全过；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/v4.26.0/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜输入工作台、患者档案与患者详情页彻底去噪减负改版：34dp 单行顶栏、去「全部」下划线栏目、M3 单层分段列表与状态驱动发送钮（Commits `fb38d06` + `3b8a04f` / `v4.25.0`）
 
 - **背景与实机截图诊断**：
