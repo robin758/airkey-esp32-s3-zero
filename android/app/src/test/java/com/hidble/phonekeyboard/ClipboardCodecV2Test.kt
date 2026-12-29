@@ -207,7 +207,6 @@ class ClipboardCodecV2Test {
                     text = "电脑高清图片",
                     timestampMs = 10_000L - i,
                     byteCount = 1024 * 1024,
-                    kind = ReceivedClipboardItem.KIND_IMAGE,
                     imageFileName = "img_$i.jpg"
                 )
             )
@@ -218,8 +217,7 @@ class ClipboardCodecV2Test {
                     id = 1000L + i,
                     text = "文本 $i",
                     timestampMs = 5_000L - i,
-                    byteCount = 100 * 1024,
-                    kind = ReceivedClipboardItem.KIND_TEXT
+                    byteCount = 100 * 1024
                 )
             )
         }

@@ -25,7 +25,6 @@ class InboxGroupingTest {
             text = "电脑高清图片",
             timestampMs = ts,
             byteCount = bytes,
-            kind = ReceivedClipboardItem.KIND_IMAGE,
             imageFileName = "img_$id.jpg",
             imageWidth = 1600,
             imageHeight = 1000
@@ -36,8 +35,7 @@ class InboxGroupingTest {
             id = id,
             text = text,
             timestampMs = ts,
-            byteCount = text.toByteArray(Charsets.UTF_8).size,
-            kind = ReceivedClipboardItem.KIND_TEXT
+            byteCount = text.toByteArray(Charsets.UTF_8).size
         )
 
     @Test
