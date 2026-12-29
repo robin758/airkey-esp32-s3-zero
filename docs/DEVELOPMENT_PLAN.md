@@ -77,7 +77,7 @@ flowchart LR
 
 ## 4. 分阶段开发里程碑
 
-- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与方案 A1 3 车道并行纯 HID 极速回传升级**：[x] 已完成（`v4.25.0` Run `52508169704`，功能与 `v4.22.0`–`v4.24.0` 一致；`Airkey-B156` 已实机刷入 `v4.24.0` 3 车道固件免重刷，`Airkey-C07E` 刷入即可激活 3 车道）
+- **阶段 1 · ESP32-S3-Zero 双 Profile 模块化固件、满速 V3 与方案 A1 3 车道并行纯 HID 极速回传升级**：[x] 已完成（`v4.25.0` Run `52508169704`，功能与 `v4.22.0`–`v4.24.0` 一致；`Airkey-B156` 已实机刷入最新 `v4.25.0` 3 车道固件并通过回读校验，`Airkey-C07E` 刷入即可激活 3 车道）
   - 双 Profile 矩阵云端编译（ESP-IDF `v5.2.2` + `ccache`）+ 强制阻断构建的 GCC C99 ASan/UBSan 主机单测（`firmware/tests/test_protocol_core.c`，覆盖 128 KiB 3 车道乱序重组、重复帧幂等与错长拦截），固件拆解为 `bridge.c` / `ble_gatt.c` / `usb_keyboard.c` / `raw_hid_clip.c` / `nvs_prefs.c` / `protocol_core.c` / `rgb_led.c` + `airkey_version.h`；
   - 1000Hz `tud_hid_report_complete_cb` 帧同步、10 档默认满速 + `KEY_ROLL=1`（1–4 档自动禁滚键护老 HIS）+ 数字小键盘直出、`TEXTN:` / `HOOKB:` 透传、**`CONFIG_TINYUSB_HID_COUNT=4` 3 车道并行纯 HID（`0xFF00`/`0xFF01`/`0xFF02`，理论 174 KB/s，288B 无堆乱序位图 + `bit6=0x40` 多车道宣告 + `bcdDevice=0x0200`）** + Raw HID `0xCA/0xCC` 双向 V2 通道（128 KiB PSRAM 分级缓冲 + `0xCA START` `'C','R'` 预置 CRC 真流水线边收边发 + 零延时 Notify + BLE 5.0 2M PHY + 251B DLE + 7.5–15ms 低延迟连接间隔 + 520B NimBLE MSYS_2/ACL 大缓冲池 + `MTU=517` + 低 MTU `STATUS:CLIP2` 拆分 + `PASTE_ACK_OK_MANUAL` 防误贴回执）、保守 OS 识别、NVS 避让打字写盘、2 分钟夜间息灯、`airkey_secure_zero()` 敏感擦除与 KVM 瞬断重置。
 - **阶段 2 · Windows / macOS 精简单源工具、3 车道异步重叠队列、单遍轻高清压图、Deploy-V3 离线资产与 CI 校验**：[x] 已完成（`v4.25.0` / `main` Run `52508169497`）
@@ -91,8 +91,8 @@ flowchart LR
   - 收件箱升级为按日期分组 3/4 列相册网格与无限存图引擎（`v4.23.0`）：新建 `ClipboardImageCache.kt`（零依赖 L1 `LruCache` + L2 磁盘 `320px` 微缩略图 + 2 线程限流）与 `InboxGrouping.kt`（按日分组、64 位字节统计与勾选序合并文字）；`ClipboardCodecV2.enforceSplitHistoryBudget()` 彻底解除图片条数与体积淘汰上限（仅 <200 MB 剩余空间拒写、文字独立 300 条 / 8 MiB），`PcClipboardStore` 改为 O(1) 精准删图与按天数清理 30 天前旧图；`InboxTabScreen` 支持默认「全部」/「图片」/「文字」切换、3/4 列切换记忆、Google Photos 风格长按滑选（带边缘自动滚动）、按日「选当天」与底部单手批量栏（AI 识图 / 批量存相册带进度 / 批量分享 / 零权限 SAF 打包导出 ZIP / 合并复制填入文字 / 批量删除）；`InboxImageDetailSheet` 升级 `HorizontalPager` 左右滑切图与无冲突缩放；4 Tab 临床工作台输入页移除底部剪贴板大卡（3 Tab 极简模式保留），入院大框/日常 3 块/任意单块编辑页与识图抽屉均支持不限张数多源混选一步直发手机 AI 生成或拆填；
   - 临床 AI 提示词 v8（API 直连与手机 AI 接力共用 + 无损自动迁移，模板库升至 `schemaVersion 6`，全端入口带可点规则直达标签）：入院既往/个人/婚育/家族/体格检查走 HIS 增量阳性模式（现病史一般情况保留）、初步诊断纯编号清单、首程「病例特点」保留阴性+阳性完整简短查体、首程「鉴别诊断」按目标疾病分大项各列 5–7 个且单条精简 45–80 字、**首程「诊疗计划」默认留空并按初步诊断/框内直输主诊断＋入院病史＋最新诊疗指南生成「保→查→治→盯」个体化计划**、**首次查房强制锁定主诊断按「验→改→拍→防」指南纠偏**、**日常 3 块病程升级普通病房「按活跃问题写 POMR：变→因→效→调」因果闭环并支持病情分级到期提醒（普通 3 天/病重 2 天/病危 1 天/自定义 1–7 天）**、出院自动对照血检验并全量汇总非血检查、独立四维评估与规范签字沟通模板，深度融入语音纠错及心内科+国家病历红线（脱敏无机构名）；
   - 同步保留完整离线部署 7 档稳健落盘（固定底栏 + 页内确认卡与诊断条）、自动保底 GBK、兜底钩子发前防乱码弹框、HIS `已发 ✓` 内容指纹追踪、底部悬浮药丸像素宠物与双工作台能力。
-- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路均已通过，`Airkey-B156` 已刷入 `v4.24.0` 3 车道固件；`Airkey-C07E` 刷机、Windows `L:3` 测速与 `v4.25.0` APK 待真机验收
-  - 此前已完成 `Airkey-B156` `v4.24.0` 3 车道双向固件烧录校验、`Airkey-C07E` `v4.18.0` 烧录校验、`Airkey-B156` `v4.17.1` Windows 传图 ~2s 实测、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；手机覆盖安装 `v4.25.0` APK、为 `Airkey-C07E` 刷入 `v4.25.0` 3 车道双向固件并换用新版 `Airkey_Clipboard_Win.bat` 后，重点实测新版去噪输入工作台/患者档案、`L:3` 枚举与 3 车道截图提速耗时、首程留空计划/POMR/单块挂图发手机 AI 与收件箱批量导出（详见 [STATUS.md](STATUS.md) 第 4 节）。
+- **阶段 4 · 真机联调与日常抽检**：[~] 核心主链路均已通过，`Airkey-B156` 已实机刷入 `v4.25.0` 3 车道固件；`Airkey-C07E` 刷机、Windows `L:3` 测速与 `v4.25.0` APK 待真机验收
+  - 此前已完成 `Airkey-B156` `v4.25.0` 3 车道双向固件烧录校验（4.1s，`-- verify OK`）、`Airkey-C07E` `v4.18.0` 烧录校验、`Airkey-B156` `v4.17.1` Windows 传图 ~2s 实测、macOS 实机全通及旧 Win10 `v4.15.1` 零回显离线部署一次通过；手机覆盖安装 `v4.25.0` APK、为 `Airkey-C07E` 刷入 `v4.25.0` 3 车道双向固件并换用新版 `Airkey_Clipboard_Win.bat` 后，重点实测新版去噪输入工作台/患者档案、`L:3` 枚举与 3 车道截图提速耗时、首程留空计划/POMR/单块挂图发手机 AI 与收件箱批量导出（详见 [STATUS.md](STATUS.md) 第 4 节）。
 
 ---
 
