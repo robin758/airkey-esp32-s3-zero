@@ -44,13 +44,13 @@
 
 ### 1. Windows 10 / 11：`tools/windows/Airkey_Clipboard_Win.bat`
 1. 直接双击 **`Airkey_Clipboard_Win.bat`**（无黑框，静默停靠在右下角系统托盘；`v4.16.1`+ 双击新版会自动关闭接管已运行的同代托盘实例，若仍运行更老版本会明确弹窗提醒先右键 `Exit` 退出旧图标）；
-2. **截完区域自动发图（默认开启）**：在电脑上按 **`Win + Shift + S`** 框选截图松手后，脚本通过系统 `AddClipboardFormatListener` 零轮询感知并在 **90ms** 防抖后借助常驻 TX 句柄缓存、**3 车道 × 4 槽异步重叠 `WriteFile` 流水线**与单遍轻高清压图**自动秒传到手机收件箱**，无需再按 `Ctrl+Alt+C` 或点 `Send Clipboard`（托盘检测可看到 `L:3`，发图成功气泡带 `[3L]` 标识）；内置四道防误发护栏（自动排除纯文字、资源管理器文件与 Word/浏览器带 `HTML/RTF` 格式的复制、15 秒同图像素指纹去重、未连手机静默跳过，并可在托盘右键随时切换 **`Auto Img ON / OFF`**）；
+2. **截完区域自动发图 + 连续截图自动排队（默认开启）**：在电脑上按 **`Win + Shift + S`** 框选截图松手后，脚本通过系统 `AddClipboardFormatListener` 零轮询感知并在 **90ms** 防抖后毫秒级将截图拷贝进内存 FIFO 队列（上限 **24 张**，支持同一患者连续快截零漏图，手工 `Ctrl+Alt+C` 同步无阻塞入队），后台单线程借助常驻 TX 句柄缓存、**3 车道 × 4 槽异步重叠 `WriteFile` 流水线**与单遍轻高清压图按序**自动秒传到手机收件箱**，无需再按 `Ctrl+Alt+C` 或等待上一张传完（托盘实时显示队列余量 `(Q:N)` 并仅在队空时弹窗，检测可看到 `L:3`，成功气泡带 `[3L]` 标识）；内置四道防误发护栏（自动排除纯文字、资源管理器文件与 Word/浏览器带 `HTML/RTF` 格式的复制、15 秒同图像素指纹去重、未连手机静默跳过并清队，并可在托盘右键随时切换 **`Auto Img ON / OFF`**）；
 3. 手机向电脑发送文字时，自动通过 Raw HID 解压校验写入剪贴板（附带 `Win+V` 与云剪贴板隐私排除标记）并硬件触发 `Ctrl+V` 整段秒出（无视系统编码；若检测到前台窗口已切换则跳过按键并弹托盘气泡提醒手动粘贴）；
 4. 手动发送文字或 Word/浏览器/文件图片：选中文字或复制图片后按 **`Ctrl + Alt + C`**（或右键托盘点 `Send Clipboard`）→ 自动识别文字或图片：文字智能压缩直发；截图与单张图片文件（PNG/JPG/BMP/GIF/TIF）走 Windows 原生 **Win32 `PNG`/`CF_DIB (BI_BITFIELDS)`/`CF_BITMAP` + WinForms 四层读取** 与 `System.Drawing` 智能快传分卷回传手机（即便前台是管理员窗口导致 UIPI 拦截 `Ctrl+C`，只要剪贴板已有截图或文字仍直接发走）；
 5. 右键托盘图标可直接查看实时 **`Status:` 最近一次发送结果/错误诊断**（鼠标悬停亦可查看，不受系统勿扰模式屏蔽气泡影响），并可点击「开启/关闭 `Auto Img`」「发送当前剪贴板」「检测 ESP32 与手机状态（含 `L:3` 车道数）」「开启/暂停手机瞬发粘贴」或「退出」。
 
 命令行可选参数：
-- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.27.0 Clip-V2`）；
+- `Airkey_Clipboard_Win.bat --version`：输出当前统一版本号与协议代号（如 `Airkey_Clipboard_Win v4.28.0 Clip-V2`）；
 - 完整离线编译、V1+V2 Deflate、`Win+Shift+S` PNG/32位 `BI_BITFIELDS` DIB 读取、`IsPureSnip` 防误发过滤、自适应 JPEG/AKIMG 分卷与防 Zip Bomb 回归测试运行 `powershell -NoP -Ep Bypass -File scripts/test_pc_scripts.ps1`。
 
 ### 2. macOS：`tools/macos/Airkey_Clipboard_Mac.command`

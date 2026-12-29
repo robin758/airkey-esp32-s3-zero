@@ -5,6 +5,26 @@
 
 ---
 
+## 2026-12-29｜Windows 连续截图自动 FIFO 排队 + 收件箱传图中禁切下一位 + 分块列表去发送状态文字（Commit `73f502d` / `v4.28.0`）
+
+- **背景与实查问题**：
+  - 核查 [Airkey_Clipboard_Win.bat](../tools/windows/Airkey_Clipboard_Win.bat) 发现：同一患者快速连续 `Win+Shift+S` 截多张图时，若上一张尚在传输中（`busy == 1`），`AutoTrig()` 会直接静默返回丢弃后续截图，且发送结束后不会补发；
+  - 结合多患者分包采集体验与极简视觉偏好，同步提出两项交互精简：① 单个患者图片尚在传输中或未收内容时，顶部「下一位 ▸」按钮应禁用无效以防串包，同时「结束」按钮保持随时可用；② 输入工作台病程与单个分块卡移除冗余的 `· ✓ 已发 / · 未发 / · 改后未重发` 文字，仅保留右侧发送圆钮变色提示。
+- **核心实现变更（递增至 `v4.28.0` / `versionCode 40089`，双板已刷 `v4.27.0` 无需重刷）**：
+  1. **Windows 剪贴板助手 FIFO 连拍排队（`tools/windows/Airkey_Clipboard_Win.bat` 437 行 + `Deploy_Airkey_Win.bat` 118 行）**：
+     - 新增线程安全内存发送队列 `Queue<Qi>`（上限 24 张）与单线程后台消费循环 `Drain()`：`Win+Shift+S` 松手 90ms 后主 STA 线程毫秒级拷贝抓图入队并释放剪贴板（保留 15s 像素指纹去重），后台顺序走 3 车道逐张稳发，绝不与 ESP32 并发撞车 `ERR_BUSY` 也绝不静默漏图；
+     - 手工 `Ctrl+Alt+C` / `Send Clipboard` 统一并入同一排队通道；托盘状态实时展示队列余量（`(Q:N)`）并仅在队空时弹气泡免打扰；断连或退出时安全释放全部队列 `Bitmap` 句柄防内存/GDI 泄漏。
+  2. **收件箱传图中防误切下一位（`PcClipboardStore.kt`、`InboxTabScreen.kt`）**：
+     - `PcClipboardStore.advanceToNextBatch` 增加在途接收判断 `isTransferInProgressLocked()`（`activeMsgId >= 0 || imageAssembler.hasPendingAssembly()`）；`ActiveBatchCollectionBar` 在 `isReceiving || (itemCount <= 0 && !isResumedExisting)` 时自动置灰禁用「下一位 ▸」（传图中显示 `接收中…`，点击无效），同时「结束」按钮始终保持可用。
+  3. **输入工作台去发送状态文字、保留按键变色（`BlockWorkspaceScreen.kt`）**：
+     - 移除 `CourseNoteGroupCard` 组头的 `· ✓ 已发` 后缀与 `PatientBlockCard` 单块卡片的 `· ✓ 已发 / · 改后未重发 / · 未发` 文字，完整保留发送圆钮主色（未发/改后）与浅灰（已发最新）变色提示。
+- **云端 CI 验证与产物核验（三路一次全绿，待真机实测）**：
+  - `Build Airkey Android APK`（Commit `73f502d`，Run `52536642850`）：**一次全绿**（`build-lite-apk` **3m4s** + 并行 `lint-lite` **2m29s** `0 errors`，**15 组 124 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.28.0.apk`（`versionCode 40089`，7,787,585 B，单 `classes.dex`，SHA-256 `fac413c14bb04a6525fd4efad824fafbd4b85c96d84c09985a2191d518927185`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `73f502d`，Run `52536643031`）：**一次全绿**（`host-unit-tests` **5s** + `bidirectional_hid` **1m16s** + `keyboard_only` **1m12s**），产出 `Airkey-FW-v4.28.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `49b29210b3f76e765154790428288970dbfbedbcd5ae15ea5bbaebb6287db165`，与双板已刷 `v4.27.0` 功能一致免重刷）与 `Airkey-FW-v4.28.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `334e1058c430a62e3b9447ddf4209c127bec826bcb2a324338c3ee6973ac110f`）；
+  - `Verify PC Scripts`（Commit `73f502d`，Run `52536642851`）：**一次全绿**（Ubuntu **6s** + Windows PowerShell 5.1 **33s** 全过；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/v4.28.0/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜收件箱多患者分包采集、跨天顺延编号与双模式一键批量导出 + 极简页识图按钮修复（Commits `3422a24` + `99edddf` / `v4.27.0`）
 
 - **背景与临床痛点**：
