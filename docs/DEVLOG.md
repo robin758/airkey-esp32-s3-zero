@@ -5,6 +5,34 @@
 
 ---
 
+## 2026-12-29｜收件箱多患者分包采集、跨天顺延编号与双模式一键批量导出 + 极简页识图按钮修复（Commits `3422a24` + `99edddf` / `v4.27.0`）
+
+- **背景与临床痛点**：
+  - 实机测试 `v4.26.0` 暴露出两项高频场景需求：① 极简输入页底部剪贴板速览卡在最新一条为图片时，右上角纯 `✨` 按钮触发了未分流的 `onFillLatestClip`（`LiteKeyboardActivity.kt:488`），误把图片占位字符串 `[拍照报告 1536×2048 · 658 KB]` 塞进文本输入框而未打开 AI 识图抽屉，且纯图标缺乏文字引导；② 在大范围收集多位患者病历与检查截图时，所有电脑截屏全部混入按日平铺流，事后需反复手动滑选、逐个导出独立 ZIP 并手工起名，极耗时。
+  - 按「纯 Android 端升级（0 硬件改动、0 PC 脚本改动、0 新增依赖与图标）、严守低视觉负担 M3 Expressive 单层分段规范」实施完整三段式（采集 → 整理 → 导出）闭环与 Bug 修复。
+- **核心实现变更（递增至 `v4.27.0` / `versionCode 40088`）**：
+  1. **分组数据模型与面向间断/跨天的永不撞号编号引擎（`InboxGrouping.kt`、`PcClipboardStore.kt`）**：
+     - `ReceivedClipboardItem` 新增向后兼容的可空字段 `batchId` / `batchLabel`（旧历史 JSON 自动兼容为未分组，零数据迁移）；
+     - `PcClipboardStore` 维护全局 `StateFlow<ActiveInboxBatch?>`（切页或熄屏持续自动归集电脑回传图文，隔离本机相机导入防串包），持久化每日已用最大序号 `inbox_batch_last_date_v1` / `inbox_batch_last_seq_v1`；
+     - 默认脱敏编号 **`MMdd-病例NN`**（如 `1229-病例01`），实现五大防冲突保障：① 同天反复「结束→再继续」取 `max(持久化序号, 当天现存最大序号)+1` 自动顺延（即使已改床号或导出后清空收件箱，下午仍从 `04` 顺延不撞名）；② 跨天自动归 `01`；③ 空袋不落盘不消耗编号（收到第 1 条才推进计数）；④ 支持旧组 `⋮ → 继续收进此组` 漏图续收；⑤ 底层唯一 `batchId` 隔离，改重名绝不混包；
+     - 纯 Kotlin `InboxGrouping` 扩展 `groupByBatch`、`listDistinctBatches`、`computeNextDailyBatch`、`sanitizeFileNameSegment`、`buildUniqueExportBaseNames`、`shortBatchBadge`，并在 `InboxGroupingTest.kt` 补齐 3 组完整 JVM 单测（Android 总单测增至 **15 组 124 项**）。
+  2. **双模式零权限一键批量导出（`ClipboardImageHelper.kt`、`SafStorageCoordinator.kt`）**：
+     - 新增 `writeSingleBatchToZipStream` 与 `writeBatchesToMasterZipStream`（组内图片按时间正序 `001_HHmmss.jpg` 编号，自动汇总同组电脑文字为 `notes.txt`，全程 `Deflater.NO_COMPRESSION` 零重压秒打包，非法字符清洗 + 同名防覆盖）；
+     - `SafStorageCoordinator` 基于 Android SDK 原生 `OpenDocumentTree` + `DocumentsContract`（零新增依赖、零外部存储权限）同时支持 **方式 A（`CreateDocument` 导出 1 个总 ZIP 内按患者分子文件夹）** 与 **方式 B（`OpenDocumentTree` 选 1 次目录批量写出每个患者独立 `.zip`）**，单组导出复用原有 ZIP 通道。
+  3. **低噪分包采集条、双视图切换、手动框选「移至分组」与极简页识图修复（`InboxTabScreen.kt`、`ExpressiveComponents.kt`、`LiteKeyboardActivity.kt`）**：
+     - 收件箱顶栏增加轻量分包入口（空状态也可直接开启，平时零额外占位），开启后滑出单层无嵌套 `ActiveBatchCollectionBar`（点击名称秒改名 + `下一位 ▸` + `结束`）；
+     - 存在分组时渐进展示「按日期 / 按分组」轻切换行与「批量导出」入口：按日期视图在缩略图左上角附极轻短角标；按分组视图支持组头折叠、免滑选整组 **`✨ AI 识图`** 与 `⋮`（导出此组 ZIP / 继续收进此组 / 重命名 / 解散保留原图 / 删整组）；
+     - 多选底栏保持单排胶囊并置入 **`移至分组`**（弹出统一 `OrionModalSheet`：新建顺延分组并移入 / 移入已有组 / 移出回未分组）与红垃圾桶删除；批量导出统一走 `BatchExportGroupsSheet`（`OrionModalSheet` 单层分段勾选 + 可选 `notes.txt` + 底部双模式一键导出）；
+     - 修复 `LiteKeyboardActivity.kt` `onFillLatestClip` 漏判 `clip.isImage` 的 Bug（图片点击直弹 `VisionAiRelaySheet`，不再误填占位文字进输入框），并将 `SharedClipboardMiniCard` 右上角按钮改为带字轻胶囊 **`✨ 识图`** / **`填入`**。
+  4. **CI 踩坑与秒修**：
+     - 首次推送 `3422a24` 固件与 PC 脚本一次全绿，Android 编译捕获 `PcClipboardStore.kt:277` 一处因 `edit_file` 匹配两处而误插进 `addLocalImportedImage` 的 3 行 `batchSeqToCommit`，Commit `99edddf` 删除后 Android 全栈编译、15 组 124 项 JVM 单测与并行 `lint-lite` 一次全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机抽检）**：
+  - `Build Airkey Android APK`（Commit `99edddf`，Run `52528712923`）：**全绿**（`build-lite-apk` **3m16s** + 并行 `lint-lite` **4m0s** `0 errors`，**15 组 124 项** JVM 单测 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.27.0.apk`（`versionCode 40088`，7,787,221 B，单 `classes.dex`，SHA-256 `17cf0a8a85bb07a8a3a56e2f7e4de68868e47347cbcca96226f788b5879f5e4a`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `3422a24`，Run `52528222746`）：**一次全绿**（`host-unit-tests` **6s** + `bidirectional_hid` **1m7s** + `keyboard_only` **1m13s**），产出 `Airkey-FW-v4.27.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `be77d4b030f5b792168d504dd06609a80087a9e71ba3ecf6c`，功能与 `v4.22.0`–`v4.26.0` 3 车道固件 100% 一致，已刷 `v4.25.0` 的 `Airkey-B156` 无需重刷）与 `Airkey-FW-v4.27.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `471564809c77b8fa6a31f35ad2776b3ae6b2dafef8d7c6fd3bf62b15acc17d35`）；
+  - `Verify PC Scripts`（Commit `3422a24`，Run `52528222731`）：**一次全绿**（Ubuntu **4s** + Windows PowerShell 5.1 **27s**；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/v4.27.0/` 完成 `shasum -a 256 -c` 校验 `OK`。
+
+---
+
 ## 2026-12-29｜安卓端全站 18 个页面与弹窗视觉减负、一致性收口与 4 项真 Bug 根治（Commits `b4e29c6` + `ff9c436` / `v4.26.0`）
 
 - **背景与全量前端审阅结论**：
