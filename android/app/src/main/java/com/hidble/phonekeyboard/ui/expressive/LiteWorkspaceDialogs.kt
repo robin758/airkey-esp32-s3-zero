@@ -21,6 +21,7 @@ import com.hidble.phonekeyboard.clinical.ClinicalTemplateStore
 import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
+import com.hidble.phonekeyboard.clinical.RecordStage
 
 /**
  * 工作台统一底部抽屉与确认弹窗宿主（从 LiteKeyboardActivity 抽离，纯 UI 编排、零逻辑变更）。
