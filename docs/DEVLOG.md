@@ -5,6 +5,38 @@
 
 ---
 
+## 2026-12-29｜输入工作台、患者档案与患者详情页彻底去噪减负改版：34dp 单行顶栏、去「全部」下划线栏目、M3 单层分段列表与状态驱动发送钮（Commits `fb38d06` + `3b8a04f` / `v4.25.0`）
+
+- **背景与实机截图诊断**：
+  - 安装 `v4.24.0` 实机体验后，用户反馈「输入工作台」与「患者档案」双页面视觉负担仍偏重，且「全部」筛选框无实际临床意义。逐像素审查两张实机截图定位根源：① 输入工作台顶部连叠 5 层带框模块（双栏 4 行连接框 + 患者大卡 + 药丸栏目条 + 满宽紫色语音横幅 + 满宽青绿首程横幅）吃掉近 45% 屏高，且患者卡内 `普通·3天` 绿胶囊在实机被挤压截断成单字 **`普`**；② 分块采用“浅紫描边外卡套纯白内框”套娃双层卡片，且已发送（`已发 ✓`）的前 3 块依然并排亮着高饱和实心深蓝大发送圆钮，视觉层次倒置；③ 患者档案顶栏冗余 + 单科室仍占一整排无意义的 `全部(2) / 通用科室(2)` + 单卡塞满 11+ 个圆胶囊与按钮（~220dp 高）。
+  - 结合 GitHub 成熟开源项目（`simpledotorg/simple-android`、`ohs-foundation/android-fhir`、OpenMRS O3、`OpenNote-Compose`、`ReadYou`）与 Material Design 3 Expressive 分段列表及 Completed State De-emphasis 规范，实施双页面彻底去噪重构。
+- **核心实现变更（0 新增文件、0 新增图标、0 改动底层存储 Schema，递增至 `v4.25.0` / `versionCode 40086`）**：
+  1. **顶栏全状态纤薄单行化 & 公共下划线栏目栏（`ExpressiveComponents.kt`）**：
+     - `DualLinkDisplay` / `DualLinkStatusPill` / `TopDualLinkBar` 全状态统一收敛为 **34dp 极简单行条**（正常/未连低噪安静，仅 `蓝牙已连 · USB 未插` / 重连中 / 兜底钩子亮警示色；详细双段诊断一键进连接页），同时轻量化工作台与极简模式；
+     - 新增公共 `ClinicalStageTabRow`（纯文字 + 轻计数 + 底部 2.5dp 指示条 + 1dp 细底线，**彻底移除无意义的「全部」**），由 `BlockWorkspaceScreen` 与 `PatientDetailScreen` 共用，删除重复胶囊样板。
+  2. **输入工作台去框、合并横幅与 M3 单层分段列表（`BlockWorkspaceScreen.kt`、`LiteWorkspaceViewModel.kt`、`LiteKeyboardActivity.kt`、`LiteWorkspaceDialogs.kt`）**：
+     - 顶部患者条彻底去框化为 ~46dp 无框页头：左床号姓名下拉 + 次行纯文本分级/到期（仅病危/病重/到期染警示色，仅自定义科室/专病时带出，**彻底根治「普」字截断 Bug**），右精简为 `+`（模板/加块）与 `⋮`（套模板/新建空白块/病情分级/编辑患者/查看汇总导出 `.md`）；
+     - `selectedWorkspaceStage` 由可空改为非空默认 `RecordStage.ADMISSION`（切床保持当前栏目，新建/清空患者复位 `ADMISSION`），吸顶固定 `ClinicalStageTabRow`；
+     - 入院栏目折叠态将原两张 ~68dp 彩色大横幅合并为 **1 条 40dp 轻量工具行**（`✨ 语音采集拆块 · N字 ⌄` + `首次病程 →`，错误或解析中自动展开不漏报错），释放 >100dp 首屏空间；
+     - `PatientBlockCard` 彻底取消“外卡套白框”双层嵌套、彩色六边形与状态药丸框，采用缓存零分配的 `segmentedCardShape(outer=22dp, inner=4dp)` + `2dp` 细缝实现 **M3 Expressive 单层分段列表**：
+       - **未发 / 改后未重发块**：亮醒目主色实心发送钮（`cs.primary`），0.3 秒抓出待办；
+       - **已发最新块（`SENT_UP_TO_DATE`）**：行内绿色纯字 `· ✓ 已发`，发送钮退为低对比浅灰轻图标（仍可一键重发，不再满屏深蓝抢戏）；
+       - **空块 / 无阳性免改 HIS 块**：压缩为 **46dp 极简单行灰条**（隐去空白框与无效发送钮，点击照常编辑）；
+     - `CourseNoteGroupCard` 组头右侧收拢为 `➤（按发送态分色）+ ⋮（改日期标题/加块/删除）+ ⌄`，日常口述折叠态同步瘦身为单行轻条；底栏静态常态文案去噪。
+  3. **患者档案 & 详情页极简重构（`PatientsTabScreen.kt`）**：
+     - 顶栏单行化（`患者档案 共N位` + 折叠搜索 `🔍` / `≥6` 位自动常显 + `⋮` 导出全部/清空全部 + 主色 `+ 新建`）；
+     - `在院 / 待补 / 已出院` 升级为官方 M3 `SingleChoiceSegmentedButtonRow` 一体分段栏；**全库仅 1 个科室时自动彻底隐藏科室筛选行**（消灭无意义的 `全部(2) / 通用科室(2)`）；
+     - 患者卡重构为 ~86dp M3 单层分段行：去掉卡片内全部灰色胶囊、底部 3 枚大药丸与孤立铅笔/垃圾桶，**轻点整行直达该患者工作台**，仅当前/病危/病重/今日待补亮色标注，低频管理统一收进右侧 `⋮` 菜单；`PatientDetailScreen` 同步移除「全部」并复用 `ClinicalStageTabRow`。
+  4. **CI 踩坑与快速修复**：
+     - 首次推送 `fb38d06` 固件与 PC 脚本一次全绿，Android 编译仅报 `LiteWorkspaceDialogs.kt:691` 漏 1 行 `RecordStage` 导入，Commit `3b8a04f` 补齐后 Android 全栈编译、15 组 121 项单测与并行 `lint-lite` 一次全绿。
+- **云端 CI 验证与产物核验（三路全绿，待手机覆盖安装真机抽检）**：
+  - `Build Airkey Android APK`（Commit `3b8a04f`，Run `52508586918`）：**全绿**（`build-lite-apk` **2m12s** + 并行 `lint-lite` **3m36s** `0 errors`，**15 组 121 项** JVM 单测含 72 图标视口全检 + 固定 Release Keystore 正式签名全过），产出 `Airkey-Bidirectional-v4.25.0.apk`（`versionCode 40086`，7,705,513 B，单 `classes.dex`，SHA-256 `b9d972d853d214aa018e1971dd75a11d98ac61dbd77f1b0a6cef42e340d88091`，APK v2 固定证书一致 `0A:E9:A0:B0:...`，支持免卸载直接覆盖升级）；
+  - `Build ESP32-S3-Zero Firmware`（Commit `fb38d06`，Run `52508169704`）：**一次全绿**（`host-unit-tests` **7s** + `keyboard_only` **1m4s** + `bidirectional_hid` **1m5s**），产出 `Airkey-FW-v4.25.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，SHA-256 `be70628c47e3580fcde406d075c4990602963dea3f2e14c47683759de9eaa002`，功能与 `v4.22.0`–`v4.24.0` 3 车道固件 100% 一致）与 `Airkey-FW-v4.25.0-zero_4mb-keyboard_only-merged.bin`（815,072 B，SHA-256 `397e2802169e25b0b9e080aed69c7a399ecdc6d8733bfa412c6667eb266892eb`）；
+  - `Verify PC Scripts`（Commit `fb38d06`，Run `52508169497`）：**一次全绿**（Ubuntu + Windows PowerShell 5.1 全过；本机 macOS `--macos-native` 实跑全过）；三端产物均已拉回 `dist/` 完成 `shasum -a 256 -c` 校验 `OK`。
+- **同日实机烧录记录**：此前已完成 **`Airkey-B156`** 开发板 `v4.24.0` 3 车道固件烧录与 `verify_flash` 回读校验通过（与 `v4.25.0` 固件功能一致，免重刷）；另一块 **`Airkey-C07E`** 仍为 `v4.18.0`，可随时刷入 `v4.25.0`。
+
+---
+
 ## 2026-12-29｜Android 输入界面全栈瘦身与流畅交互升级：顶栏纤薄化、工作台高密度吸顶、编辑页多合一胶囊与「连发 ▸」、极简底部固定发送栏（Commit `1ca3938` / `v4.24.0`）
 
 - **背景与交互审阅结论**：
