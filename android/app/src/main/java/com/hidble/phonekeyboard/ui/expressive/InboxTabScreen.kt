@@ -821,6 +821,7 @@ private fun hitTestGridImageId(
     return null
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CompactInboxStatusStrip(
     boardState: BoardLinkSnapshot,
