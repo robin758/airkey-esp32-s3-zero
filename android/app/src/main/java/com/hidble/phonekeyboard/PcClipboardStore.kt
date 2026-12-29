@@ -90,9 +90,10 @@ object PcClipboardStore {
     private const val KEY_PIXEL_PET_MOTION_MODE = "pixel_pet_motion_mode_v1"
     private const val KEY_PIXEL_PET_SKIN_ID = "pixel_pet_skin_id_v1"
     private const val KEY_VISION_AI_CUSTOM_PROMPT = "vision_ai_custom_prompt_v1"
-    private const val MAX_HISTORY = 100
+    private const val KEY_INBOX_GRID_COLUMNS = "inbox_grid_columns_v1"
+    private const val MAX_TEXT_HISTORY_ITEMS = ClipboardCodecV2.MAX_HISTORY_TEXT_ITEMS
+    private const val MAX_TEXT_HISTORY_BYTES = ClipboardCodecV2.MAX_HISTORY_TEXT_BYTES
     private const val MAX_CLIP_BYTES = ClipboardCodecV2.V2_MAX_WIRE_BYTES
-    private const val MAX_HISTORY_TOTAL_BYTES = ClipboardCodecV2.MAX_HISTORY_TOTAL_BYTES
 
     const val THEME_LIGHT = 0
     const val THEME_DARK = 1
@@ -141,6 +142,7 @@ object PcClipboardStore {
     private val lock = Any()
 
     private var initialized = false
+    private var orphanSweepScheduled = false
     private val history = ArrayList<ReceivedClipboardItem>()
     private var lastGeneratedId = 0L
     private var cachedMinimalDraft: String? = null
@@ -202,6 +204,10 @@ object PcClipboardStore {
         var persistGen = 0L
 
         synchronized(lock) {
+            if (!ClipboardImageHelper.hasEnoughStorageForNewImage(appContext)) {
+                lastAssemblerError = "手机剩余存储不足 200 MB，请先清理部分旧图后再保存"
+                return null
+            }
             val now = System.currentTimeMillis()
             val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
             lastGeneratedId = uniqueId
@@ -235,10 +241,10 @@ object PcClipboardStore {
                 imageHeight = height
             )
             history.add(0, item)
-            val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
+            val trimmed = ClipboardCodecV2.enforceSplitHistoryBudget(
                 items = history,
-                maxItems = MAX_HISTORY,
-                maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+                maxTextItems = MAX_TEXT_HISTORY_ITEMS,
+                maxTextBytes = MAX_TEXT_HISTORY_BYTES
             )
             history.clear()
             history.addAll(trimmed)
@@ -247,7 +253,15 @@ object PcClipboardStore {
             createdItem = item
         }
 
-        snapshotToPersist?.let { persistHistoryAsync(appContext, it, gen = persistGen) }
+        val addedImgName = createdItem?.imageFileName
+        snapshotToPersist?.let {
+            persistHistoryAsync(
+                context = appContext,
+                items = it,
+                gen = persistGen,
+                prewarmImageName = addedImgName
+            )
+        }
         notifyListeners()
         return createdItem
     }
@@ -606,13 +620,30 @@ object PcClipboardStore {
             .apply()
     }
 
+    /** 收件箱照片网格列数偏好（3 列或 4 列，默认 3 列） */
+    fun getInboxGridColumns(context: Context): Int =
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_INBOX_GRID_COLUMNS, 3)
+            .let { if (it == 4) 4 else 3 }
+
+    fun setInboxGridColumns(context: Context, columns: Int) {
+        val safe = if (columns == 4) 4 else 3
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_INBOX_GRID_COLUMNS, safe)
+            .apply()
+    }
+
     fun deleteItem(context: Context, id: Long) {
         val appContext = context.applicationContext
-        val (snapshot, gen) = synchronized(lock) {
+        val (removedImgs, snapshot, gen) = synchronized(lock) {
+            val imgs = history.filter { it.id == id }.mapNotNull { it.imageFileName }
             history.removeAll { it.id == id }
-            history.toList() to ++historyWriteGen
+            Triple(imgs, history.toList(), ++historyWriteGen)
         }
-        persistHistoryAsync(appContext, snapshot, gen = gen)
+        persistHistoryAsync(appContext, snapshot, gen = gen, deletedImageNames = removedImgs)
         notifyListeners()
     }
 
@@ -620,18 +651,41 @@ object PcClipboardStore {
         val idSet = ids.toSet()
         if (idSet.isEmpty()) return 0
         val appContext = context.applicationContext
-        val (removedCount, snapshot, gen) = synchronized(lock) {
+        val (removedCount, removedImgs, snapshot, gen) = synchronized(lock) {
             val before = history.size
+            val imgs = history.filter { it.id in idSet }.mapNotNull { it.imageFileName }
             history.removeAll { it.id in idSet }
             val removed = before - history.size
             if (removed <= 0) {
-                Triple(0, emptyList(), historyWriteGen)
+                QuadDelete(0, emptyList(), emptyList(), historyWriteGen)
             } else {
-                Triple(removed, history.toList(), ++historyWriteGen)
+                QuadDelete(removed, imgs, history.toList(), ++historyWriteGen)
             }
         }
         if (removedCount > 0) {
-            persistHistoryAsync(appContext, snapshot, gen = gen)
+            persistHistoryAsync(appContext, snapshot, gen = gen, deletedImageNames = removedImgs)
+            notifyListeners()
+        }
+        return removedCount
+    }
+
+    /** 清理指定天数之前的旧图片（保留文字及近 N 天图片，供用户主动释放空间） */
+    fun deleteImagesOlderThan(context: Context, days: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        val cutoffMs = nowMs - days.coerceAtLeast(1).toLong() * 86_400_000L
+        val appContext = context.applicationContext
+        val (removedCount, removedImgs, snapshot, gen) = synchronized(lock) {
+            val toRemove = history.filter { it.isImage && it.timestampMs in 1L until cutoffMs }
+            if (toRemove.isEmpty()) {
+                QuadDelete(0, emptyList(), emptyList(), historyWriteGen)
+            } else {
+                val ids = toRemove.map { it.id }.toSet()
+                val imgs = toRemove.mapNotNull { it.imageFileName }
+                history.removeAll { it.id in ids }
+                QuadDelete(toRemove.size, imgs, history.toList(), ++historyWriteGen)
+            }
+        }
+        if (removedCount > 0) {
+            persistHistoryAsync(appContext, snapshot, gen = gen, deletedImageNames = removedImgs)
             notifyListeners()
         }
         return removedCount
@@ -639,13 +693,22 @@ object PcClipboardStore {
 
     fun clearHistory(context: Context) {
         val appContext = context.applicationContext
-        val gen = synchronized(lock) {
+        val (removedImgs, gen) = synchronized(lock) {
+            val imgs = history.mapNotNull { it.imageFileName }
             history.clear()
-            ++historyWriteGen
+            imgs to ++historyWriteGen
         }
-        persistHistoryAsync(appContext, emptyList(), gen = gen)
+        ClipboardImageCache.clearMemory()
+        persistHistoryAsync(appContext, emptyList(), gen = gen, deletedImageNames = removedImgs, sweepOrphans = true)
         notifyListeners()
     }
+
+    private data class QuadDelete(
+        val count: Int,
+        val removedImgs: List<String>,
+        val snapshot: List<ReceivedClipboardItem>,
+        val gen: Long
+    )
 
     fun resetAssembler() {
         synchronized(lock) {
@@ -797,60 +860,66 @@ object PcClipboardStore {
                                     }
 
                                     is ClipboardImageCodec.AssemblyOutcome.Completed -> {
-                                        val now = System.currentTimeMillis()
-                                        val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
-                                        lastGeneratedId = uniqueId
-                                        val imgName = "img_${uniqueId}.jpg"
-                                        val savedOk = runCatching {
-                                            val dst = File(ClipboardImageHelper.imagesDir(appContext), imgName)
-                                            val af = androidx.core.util.AtomicFile(dst)
-                                            val fos = af.startWrite()
-                                            try {
-                                                fos.write(outcome.jpegBytes)
-                                                fos.flush()
-                                                af.finishWrite(fos)
-                                            } catch (t: Throwable) {
-                                                af.failWrite(fos)
-                                                throw t
-                                            }
-                                            true
-                                        }.onFailure {
-                                            Log.e(TAG, "Failed to persist received clipboard image", it)
-                                        }.getOrDefault(false)
-                                        if (!savedOk) {
-                                            lastAssemblerError = "保存收到的图片失败，请检查手机剩余空间"
+                                        if (!ClipboardImageHelper.hasEnoughStorageForNewImage(appContext)) {
+                                            lastAssemblerError = "手机剩余存储不足 200 MB，请先清理部分旧图后再接收"
                                             LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
                                             resetAssemblerLocked()
                                         } else {
-                                            val kb = (outcome.jpegBytes.size + 512) / 1024
-                                            val item = ReceivedClipboardItem(
-                                                id = uniqueId,
-                                                text = "[图片 ${outcome.width}×${outcome.height} · ${kb} KB]",
-                                                timestampMs = now,
-                                                byteCount = outcome.jpegBytes.size,
-                                                imageFileName = imgName,
-                                                imageWidth = outcome.width,
-                                                imageHeight = outcome.height
-                                            )
-                                            history.add(0, item)
-                                            val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
-                                                items = history,
-                                                maxItems = MAX_HISTORY,
-                                                maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
-                                            )
-                                            history.clear()
-                                            history.addAll(trimmed)
-                                            snapshotToPersist = trimmed
-                                            persistGen = ++historyWriteGen
-                                            lastAssemblerError = null
-                                            resetAssemblerLocked()
-                                            completedItem = item
-                                            Log.i(TAG, "Clipboard image RX complete: ${outcome.width}x${outcome.height} (${outcome.jpegBytes.size}B, ${outcome.partTotal}p)")
-                                            LogStore.append(
-                                                LogChannel.BOARD_PC,
-                                                LogLevel.OK,
-                                                "收到电脑高清图片：${outcome.width}×${outcome.height}（${kb} KB，共 ${outcome.partTotal} 卷，CRC-16 与 JPEG 校验通过）"
-                                            )
+                                            val now = System.currentTimeMillis()
+                                            val uniqueId = if (now > lastGeneratedId) now else (lastGeneratedId + 1L)
+                                            lastGeneratedId = uniqueId
+                                            val imgName = "img_${uniqueId}.jpg"
+                                            val savedOk = runCatching {
+                                                val dst = File(ClipboardImageHelper.imagesDir(appContext), imgName)
+                                                val af = androidx.core.util.AtomicFile(dst)
+                                                val fos = af.startWrite()
+                                                try {
+                                                    fos.write(outcome.jpegBytes)
+                                                    fos.flush()
+                                                    af.finishWrite(fos)
+                                                } catch (t: Throwable) {
+                                                    af.failWrite(fos)
+                                                    throw t
+                                                }
+                                                true
+                                            }.onFailure {
+                                                Log.e(TAG, "Failed to persist received clipboard image", it)
+                                            }.getOrDefault(false)
+                                            if (!savedOk) {
+                                                lastAssemblerError = "保存收到的图片失败，请检查手机剩余空间"
+                                                LogStore.append(LogChannel.BOARD_PC, LogLevel.ERROR, lastAssemblerError!!)
+                                                resetAssemblerLocked()
+                                            } else {
+                                                val kb = (outcome.jpegBytes.size + 512) / 1024
+                                                val item = ReceivedClipboardItem(
+                                                    id = uniqueId,
+                                                    text = "[图片 ${outcome.width}×${outcome.height} · ${kb} KB]",
+                                                    timestampMs = now,
+                                                    byteCount = outcome.jpegBytes.size,
+                                                    imageFileName = imgName,
+                                                    imageWidth = outcome.width,
+                                                    imageHeight = outcome.height
+                                                )
+                                                history.add(0, item)
+                                                val trimmed = ClipboardCodecV2.enforceSplitHistoryBudget(
+                                                    items = history,
+                                                    maxTextItems = MAX_TEXT_HISTORY_ITEMS,
+                                                    maxTextBytes = MAX_TEXT_HISTORY_BYTES
+                                                )
+                                                history.clear()
+                                                history.addAll(trimmed)
+                                                snapshotToPersist = trimmed
+                                                persistGen = ++historyWriteGen
+                                                lastAssemblerError = null
+                                                resetAssemblerLocked()
+                                                completedItem = item
+                                                Log.i(TAG, "Clipboard image RX complete: ${outcome.width}x${outcome.height} (${outcome.jpegBytes.size}B, ${outcome.partTotal}p)")
+                                                LogStore.append(
+                                                    LogChannel.BOARD_PC,
+                                                    LogLevel.OK,
+                                                    "收到电脑高清图片：${outcome.width}×${outcome.height}（${kb} KB，共 ${outcome.partTotal} 卷，CRC-16 与 JPEG 校验通过）"
+                                                )
+                                            }
                                         }
                                     }
 
@@ -884,10 +953,10 @@ object PcClipboardStore {
                                     byteCount = plainByteCount
                                 )
                                 history.add(0, item)
-                                val trimmed = ClipboardCodecV2.enforceHistoryByteBudget(
+                                val trimmed = ClipboardCodecV2.enforceSplitHistoryBudget(
                                     items = history,
-                                    maxItems = MAX_HISTORY,
-                                    maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+                                    maxTextItems = MAX_TEXT_HISTORY_ITEMS,
+                                    maxTextBytes = MAX_TEXT_HISTORY_BYTES
                                 )
                                 history.clear()
                                 history.addAll(trimmed)
@@ -915,7 +984,14 @@ object PcClipboardStore {
             Unit
         }
 
-        snapshotToPersist?.let { persistHistoryAsync(appContext, it, gen = persistGen) }
+        snapshotToPersist?.let {
+            persistHistoryAsync(
+                context = appContext,
+                items = it,
+                gen = persistGen,
+                prewarmImageName = completedItem?.imageFileName
+            )
+        }
         val item = completedItem ?: return
         notifyListeners()
 
@@ -1101,10 +1177,6 @@ object PcClipboardStore {
                 val imgName = obj.optString("img", "").takeIf { it.isNotBlank() }
                 val text = obj.optString("text", "")
                 if (text.isEmpty() && imgName == null) continue
-                if (imgName != null) {
-                    val imgFile = File(ClipboardImageHelper.imagesDir(context), File(imgName).name)
-                    if (!imgFile.exists()) continue
-                }
                 val id = obj.optLong("id", i.toLong())
                 if (id > lastGeneratedId) lastGeneratedId = id
                 history.add(
@@ -1124,27 +1196,85 @@ object PcClipboardStore {
         if (migratedFromLegacy && parsedLegacyOk) {
             persistHistoryAsync(context, history.toList(), clearLegacyKeyOnSuccess = true, gen = ++historyWriteGen)
         }
+        // 启动后仅做一次后台异步完整性巡检与孤儿清理，绝不阻塞冷启动主线程
+        if (!orphanSweepScheduled) {
+            orphanSweepScheduled = true
+            scheduleStartupIntegritySweep(context.applicationContext)
+        }
+    }
+
+    private fun scheduleStartupIntegritySweep(appContext: Context) {
+        ioExecutor.execute {
+            runCatching {
+                val snapshot = synchronized(lock) { history.toList() }
+                val imgDir = ClipboardImageHelper.imagesDir(appContext)
+                val missingIds = ArrayList<Long>()
+                val keptImages = HashSet<String>(snapshot.size)
+                snapshot.forEach { item ->
+                    val name = item.imageFileName?.let { File(it).name } ?: return@forEach
+                    if (!File(imgDir, name).exists()) {
+                        missingIds.add(item.id)
+                    } else {
+                        keptImages.add(name)
+                    }
+                }
+                if (missingIds.isNotEmpty()) {
+                    val missSet = missingIds.toSet()
+                    val (updated, gen) = synchronized(lock) {
+                        history.removeAll { it.id in missSet }
+                        history.toList() to ++historyWriteGen
+                    }
+                    persistHistoryAsync(appContext, updated, gen = gen)
+                    notifyListeners()
+                }
+                imgDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("img_") && f.name !in keptImages) {
+                        runCatching { f.delete() }
+                    }
+                }
+                ClipboardImageHelper.thumbsDir(appContext).listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("th_img_")) {
+                        val orig = f.name.removePrefix("th_")
+                        if (orig !in keptImages) {
+                            runCatching { f.delete() }
+                        }
+                    }
+                }
+            }.onFailure {
+                Log.w(TAG, "Startup inbox integrity sweep skipped", it)
+            }
+        }
     }
 
     private fun persistHistoryAsync(
         context: Context,
         items: List<ReceivedClipboardItem>,
         clearLegacyKeyOnSuccess: Boolean = false,
-        gen: Long
+        gen: Long,
+        deletedImageNames: List<String> = emptyList(),
+        prewarmImageName: String? = null,
+        sweepOrphans: Boolean = false
     ) {
         val appContext = context.applicationContext
-        val snapshot = ClipboardCodecV2.enforceHistoryByteBudget(
+        val snapshot = ClipboardCodecV2.enforceSplitHistoryBudget(
             items = items,
-            maxItems = MAX_HISTORY,
-            maxTotalBytes = MAX_HISTORY_TOTAL_BYTES
+            maxTextItems = MAX_TEXT_HISTORY_ITEMS,
+            maxTextBytes = MAX_TEXT_HISTORY_BYTES
         )
         ioExecutor.execute {
+            // 优先精确清理本次删除的原图与微缩略图（O(k) 不扫描全目录）
+            deletedImageNames.forEach { name ->
+                ClipboardImageHelper.deleteImageAndThumb(appContext, name)
+            }
+            if (prewarmImageName != null) {
+                ClipboardImageCache.prewarmThumbSync(appContext, prewarmImageName)
+            }
             if (gen < synchronized(lock) { historyWriteGen }) return@execute
             runCatching {
                 val arr = JSONArray()
-                val keptImages = HashSet<String>()
+                val keptImages = if (sweepOrphans) HashSet<String>(snapshot.size) else null
                 snapshot.forEach { item ->
-                    item.imageFileName?.let { keptImages.add(File(it).name) }
+                    keptImages?.let { set -> item.imageFileName?.let { set.add(File(it).name) } }
                     arr.put(
                         JSONObject().apply {
                             put("id", item.id)
@@ -1160,11 +1290,17 @@ object PcClipboardStore {
                     )
                 }
                 AtomicTextFileIo.writeUtf8(File(appContext.filesDir, HISTORY_FILE_NAME), arr.toString())
-                // 同步清理已删除/被淘汰条目的私有图片文件，绝不遗留孤儿磁盘占用
-                val imgDir = ClipboardImageHelper.imagesDir(appContext)
-                imgDir.listFiles()?.forEach { f ->
-                    if (f.isFile && f.name.startsWith("img_") && f.name !in keptImages) {
-                        runCatching { f.delete() }
+                if (sweepOrphans && keptImages != null) {
+                    ClipboardImageHelper.imagesDir(appContext).listFiles()?.forEach { f ->
+                        if (f.isFile && f.name.startsWith("img_") && f.name !in keptImages) {
+                            runCatching { f.delete() }
+                        }
+                    }
+                    ClipboardImageHelper.thumbsDir(appContext).listFiles()?.forEach { f ->
+                        if (f.isFile && f.name.startsWith("th_img_")) {
+                            val orig = f.name.removePrefix("th_")
+                            if (orig !in keptImages) runCatching { f.delete() }
+                        }
                     }
                 }
                 if (clearLegacyKeyOnSuccess) {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.bluetooth.BluetoothManager
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -77,6 +78,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -832,11 +834,25 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     bottomPadding = dockBottomPadding,
                                     onCopyItem = { copyItemToClipboard(it) },
                                     onFillItem = { handleInboxFillAction(it) },
-                                    onSaveImageToGallery = { saveInboxImageToGallery(it) },
                                     onStartVisionAiRelay = { imgs ->
                                         if (imgs.isNotEmpty()) {
                                             vm.pendingVisionAiRelayImages = imgs
                                         }
+                                    },
+                                    onExportImagesToGallery = { imgs, onProgress, onDone ->
+                                        exportInboxImagesToGalleryBatch(imgs, onProgress, onDone)
+                                    },
+                                    onExportImagesToZip = { imgs, onProgress, onDone ->
+                                        safCoordinator.launchExportImagesZip(imgs, onProgress, onDone)
+                                    },
+                                    onShareImages = { imgs ->
+                                        shareInboxImagesBatch(imgs)
+                                    },
+                                    onCopyMergedText = { merged ->
+                                        copyPlainText(merged, "合并剪贴板文字")
+                                    },
+                                    onFillMergedText = { merged ->
+                                        handleMergedInboxTextFill(merged)
                                     },
                                     onDeleteItem = {
                                         PcClipboardStore.deleteItem(this@LiteKeyboardActivity, it.id)
@@ -849,6 +865,17 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         )
                                         if (removed > 0) {
                                             showToast("已删除 $removed 条记录", false)
+                                        }
+                                    },
+                                    onCleanOlderImages = { days ->
+                                        val removed = PcClipboardStore.deleteImagesOlderThan(
+                                            this@LiteKeyboardActivity,
+                                            days
+                                        )
+                                        if (removed > 0) {
+                                            showToast("已清理 $removed 张 ${days} 天前的旧图片", false)
+                                        } else {
+                                            showToast("近 ${days} 天内没有更早的旧图片", false)
                                         }
                                     },
                                     onInspectItem = { vm.inspectingClipItem = it },
@@ -1698,6 +1725,13 @@ class LiteKeyboardActivity : ComponentActivity() {
         PcClipboardStore.removeListener(pcClipboardListener)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            ClipboardImageCache.clearMemory()
+        }
+    }
+
     override fun onDestroy() {
         silentReconnectJob?.cancel()
         externalAiClipboardCheckJob?.cancel()
@@ -2291,6 +2325,17 @@ class LiteKeyboardActivity : ComponentActivity() {
         }
     }
 
+    private fun handleMergedInboxTextFill(merged: String) {
+        if (merged.isBlank()) return
+        if (minimalMode) {
+            fillTextToInput(merged)
+            switchToTab(LiteTabs.INPUT)
+        } else {
+            importClipboardTextAsNewBlock(merged)
+            switchToTab(LiteTabs.INPUT)
+        }
+    }
+
     private fun saveInboxImageToGallery(item: ReceivedClipboardItem) {
         lifecycleScope.launch(Dispatchers.IO) {
             val (_, msg) = ClipboardImageHelper.saveImageToGallery(this@LiteKeyboardActivity, item)
@@ -2298,10 +2343,49 @@ class LiteKeyboardActivity : ComponentActivity() {
         }
     }
 
+    private fun exportInboxImagesToGalleryBatch(
+        items: List<ReceivedClipboardItem>,
+        onProgress: (Int, Int) -> Unit,
+        onDone: () -> Unit
+    ) {
+        val images = items.filter { it.isImage }
+        if (images.isEmpty()) {
+            onDone()
+            return
+        }
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ClipboardImageHelper.exportImagesToGalleryBatch(
+                    context = this@LiteKeyboardActivity,
+                    items = images,
+                    onProgress = { done, total ->
+                        runOnUiThread { onProgress(done, total) }
+                    }
+                )
+            }
+            onDone()
+            val msg = when {
+                result.succeeded == 0 -> "保存失败，所选图片文件可能已失效"
+                result.failed == 0 -> "已保存 ${result.succeeded} 张图片到相册 Pictures/Airkey"
+                else -> "已保存 ${result.succeeded} 张到相册（${result.failed} 张失败）"
+            }
+            showToast(msg, result.failed > 0)
+        }
+    }
+
     private fun shareInboxImage(item: ReceivedClipboardItem) {
         val ok = ClipboardImageHelper.shareImagesToSystem(this, listOf(item))
         if (!ok) {
             showToast("分享图片失败，图片文件可能已被清理", false)
+        }
+    }
+
+    private fun shareInboxImagesBatch(items: List<ReceivedClipboardItem>) {
+        val images = items.filter { it.isImage }
+        if (images.isEmpty()) return
+        val ok = ClipboardImageHelper.shareImagesToSystem(this, images)
+        if (!ok) {
+            showToast("分享图片失败，部分图片文件可能已被清理", false)
         }
     }
 

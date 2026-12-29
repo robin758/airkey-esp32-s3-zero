@@ -22,6 +22,8 @@ object ClipboardCodecV2 {
     const val V2_MAX_PLAIN_BYTES: Int = 384 * 1024
     const val V2_MAX_CHUNKS: Int = 8192
     const val MAX_HISTORY_TOTAL_BYTES: Int = 2 * 1024 * 1024
+    const val MAX_HISTORY_TEXT_ITEMS: Int = 300
+    const val MAX_HISTORY_TEXT_BYTES: Int = 8 * 1024 * 1024
     const val MAX_HISTORY_IMAGE_BYTES: Int = 64 * 1024 * 1024
 
     const val CLIP_FLAG_DEFLATE: Int = 0x01
@@ -283,6 +285,47 @@ object ClipboardCodecV2 {
                     continue
                 }
                 out.add(item)
+                totalTextBytes += itemBytes
+            }
+        }
+        return out
+    }
+
+    /**
+     * 图文解耦的历史预算裁剪：
+     *  - 图片默认不设条数与总大小硬上限（永久保留直至用户主动删除，避免连拍或跨日工作时静默丢图）；
+     *  - 纯文字独立保留合理上限（默认 300 条 / 8 MiB，始终保留最新 1 条文字），防止超大纯文本拖慢 JSON 索引序列化。
+     */
+    fun enforceSplitHistoryBudget(
+        items: List<ReceivedClipboardItem>,
+        maxTextItems: Int = MAX_HISTORY_TEXT_ITEMS,
+        maxTextBytes: Int = MAX_HISTORY_TEXT_BYTES,
+        maxImageItems: Int = Int.MAX_VALUE,
+        maxImageBytes: Long = Long.MAX_VALUE
+    ): List<ReceivedClipboardItem> {
+        if (items.isEmpty()) return emptyList()
+        val out = ArrayList<ReceivedClipboardItem>(items.size)
+        var textCount = 0
+        var totalTextBytes = 0L
+        var imgCount = 0
+        var totalImgBytes = 0L
+        for (item in items) {
+            val itemBytes = item.byteCount.coerceAtLeast(1).toLong()
+            if (item.isImage) {
+                if (imgCount >= maxImageItems) continue
+                if (imgCount > 0 && maxImageBytes < Long.MAX_VALUE && totalImgBytes + itemBytes > maxImageBytes) {
+                    continue
+                }
+                out.add(item)
+                imgCount++
+                totalImgBytes += itemBytes
+            } else {
+                if (textCount >= maxTextItems) continue
+                if (textCount > 0 && totalTextBytes + itemBytes > maxTextBytes.toLong()) {
+                    continue
+                }
+                out.add(item)
+                textCount++
                 totalTextBytes += itemBytes
             }
         }

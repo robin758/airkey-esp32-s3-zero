@@ -207,24 +207,32 @@ fun LiteWorkspaceDialogsHost(
 
     vm.inspectingClipItem?.let { item ->
         if (item.isImage) {
+            val allInboxImages = remember(inboxItems) { inboxItems.filter { it.isImage } }
             InboxImageDetailSheet(
                 item = item,
-                onLaunchVisionAi = {
+                allImages = allInboxImages.ifEmpty { listOf(item) },
+                onLaunchVisionAi = { target ->
                     vm.inspectingClipItem = null
-                    vm.pendingVisionAiRelayImages = listOf(item)
+                    vm.pendingVisionAiRelayImages = listOf(target)
                 },
-                onCopyImage = {
-                    onCopyClipboardItem(item)
+                onCopyImage = { target ->
+                    onCopyClipboardItem(target)
                 },
-                onSaveToGallery = {
-                    onSaveInboxImageToGallery(item)
+                onSaveToGallery = { target ->
+                    onSaveInboxImageToGallery(target)
                 },
-                onShareImage = {
-                    onShareInboxImage(item)
+                onShareImage = { target ->
+                    onShareInboxImage(target)
                 },
-                onDelete = {
-                    PcClipboardStore.deleteItem(context, item.id)
-                    vm.inspectingClipItem = null
+                onDelete = { target ->
+                    val currentIdx = allInboxImages.indexOfFirst { it.id == target.id }
+                    val remaining = allInboxImages.filterNot { it.id == target.id }
+                    PcClipboardStore.deleteItem(context, target.id)
+                    vm.inspectingClipItem = if (remaining.isEmpty()) {
+                        null
+                    } else {
+                        remaining[currentIdx.coerceIn(0, remaining.lastIndex)]
+                    }
                     onShowToast("已删除图片记录", false)
                 },
                 onDismiss = { vm.inspectingClipItem = null }

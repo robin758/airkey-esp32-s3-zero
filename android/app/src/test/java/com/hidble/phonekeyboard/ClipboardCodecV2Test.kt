@@ -195,4 +195,44 @@ class ClipboardCodecV2Test {
         val kept = ClipboardCodecV2.enforceHistoryByteBudget(hugeFirst, maxItems = 20, maxTotalBytes = 200 * 1024)
         assertEquals(listOf(99L), kept.map { it.id })
     }
+
+    @Test
+    fun splitHistoryBudgetKeepsUnlimitedImagesWhileCappingTextIndependently() {
+        // 构造 160 张各 1 MiB 图片（累计 160 MiB，远超旧 100 条 / 64 MiB 上限）+ 20 条各 100 KiB 文字
+        val mixed = ArrayList<ReceivedClipboardItem>()
+        for (i in 1..160) {
+            mixed.add(
+                ReceivedClipboardItem(
+                    id = i.toLong(),
+                    text = "电脑高清图片",
+                    timestampMs = 10_000L - i,
+                    byteCount = 1024 * 1024,
+                    kind = ReceivedClipboardItem.KIND_IMAGE,
+                    imageFileName = "img_$i.jpg"
+                )
+            )
+        }
+        for (i in 1..20) {
+            mixed.add(
+                ReceivedClipboardItem(
+                    id = 1000L + i,
+                    text = "文本 $i",
+                    timestampMs = 5_000L - i,
+                    byteCount = 100 * 1024,
+                    kind = ReceivedClipboardItem.KIND_TEXT
+                )
+            )
+        }
+
+        val kept = ClipboardCodecV2.enforceSplitHistoryBudget(
+            items = mixed,
+            maxTextItems = 10,
+            maxTextBytes = 500 * 1024 // 仅容下 5 条 100 KiB 文字
+        )
+        val keptImages = kept.filter { it.isImage }
+        val keptTexts = kept.filter { !it.isImage }
+        assertEquals("Images must remain uncapped by default", 160, keptImages.size)
+        assertEquals("Text must be capped independently by text byte budget", 5, keptTexts.size)
+        assertEquals(listOf(1001L, 1002L, 1003L, 1004L, 1005L), keptTexts.map { it.id })
+    }
 }

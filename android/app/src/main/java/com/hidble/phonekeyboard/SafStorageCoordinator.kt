@@ -26,6 +26,9 @@ internal class SafStorageCoordinator(
     private var pendingCameraTempFile: File? = null
     private var pendingCameraResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
     private var pendingGalleryResultCallback: ((List<ReceivedClipboardItem>) -> Unit)? = null
+    private var pendingExportZipItems: List<ReceivedClipboardItem>? = null
+    private var pendingExportZipProgress: ((done: Int, total: Int) -> Unit)? = null
+    private var pendingExportZipDone: (() -> Unit)? = null
 
     private val takePictureLauncher = activity.registerForActivityResult(
         ActivityResultContracts.TakePicture()
@@ -160,6 +163,47 @@ internal class SafStorageCoordinator(
         )
     }
 
+    private val exportImagesZipLauncher = activity.registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        val items = pendingExportZipItems
+        val onProgress = pendingExportZipProgress
+        val onDone = pendingExportZipDone
+        pendingExportZipItems = null
+        pendingExportZipProgress = null
+        pendingExportZipDone = null
+        if (uri == null || items.isNullOrEmpty()) {
+            onDone?.invoke()
+            return@registerForActivityResult
+        }
+        activity.lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    activity.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                        ClipboardImageHelper.writeImagesToZipStream(
+                            context = activity,
+                            items = items,
+                            outStream = out,
+                            onProgress = { d, t ->
+                                activity.runOnUiThread { onProgress?.invoke(d, t) }
+                            }
+                        )
+                    } ?: ClipboardImageHelper.BatchExportResult(0, items.size, "无法打开目标 ZIP 文件")
+                }.getOrElse { err ->
+                    ClipboardImageHelper.BatchExportResult(0, items.size, err.message ?: "未知错误")
+                }
+            }
+            onDone?.invoke()
+            if (res.succeeded > 0 && res.failed == 0) {
+                onToast("已打包导出 ${res.succeeded} 张图片 (.zip)", true)
+            } else if (res.succeeded > 0) {
+                onToast("已打包 ${res.succeeded} 张，${res.failed} 张跳过：${res.lastError.orEmpty()}", true)
+            } else {
+                onToast("打包导出失败：${res.lastError ?: "未知错误"}", true)
+            }
+        }
+    }
+
     fun launchExportMarkdown(fileName: String, markdownContent: String) {
         val vm = vmProvider()
         val stagedPath = runCatching { stageExportPayload("md", markdownContent) }.getOrElse {
@@ -214,6 +258,32 @@ internal class SafStorageCoordinator(
         try {
             importTemplatesLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
         } catch (e: Exception) {
+            onToast("无法调起系统文件选择器：${e.message}", true)
+        }
+    }
+
+    /** 零权限通过 SAF 将多张收件箱图片打包导出为 ZIP 文件 */
+    fun launchExportImagesZip(
+        items: List<ReceivedClipboardItem>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        onDone: () -> Unit = {}
+    ) {
+        val images = items.filter { it.isImage }
+        if (images.isEmpty()) {
+            onToast("没有可打包的图片", false)
+            onDone()
+            return
+        }
+        pendingExportZipItems = images
+        pendingExportZipProgress = onProgress
+        pendingExportZipDone = onDone
+        try {
+            exportImagesZipLauncher.launch(ClipboardImageHelper.suggestedZipFileName(images.size))
+        } catch (e: Exception) {
+            pendingExportZipItems = null
+            pendingExportZipProgress = null
+            pendingExportZipDone = null
+            onDone()
             onToast("无法调起系统文件选择器：${e.message}", true)
         }
     }

@@ -28,11 +28,49 @@ object ClipboardImageHelper {
 
     private const val TAG = "ClipboardImageHelper"
     const val IMAGES_DIR_NAME: String = "clipboard_images"
+    const val THUMBS_DIR_NAME: String = "clipboard_thumbs"
+    const val MIN_FREE_STORAGE_BYTES: Long = 200L * 1024L * 1024L
+
+    data class BatchExportResult(
+        val succeeded: Int,
+        val failed: Int,
+        val lastError: String? = null
+    )
 
     fun imagesDir(context: Context): File =
         File(context.applicationContext.filesDir, IMAGES_DIR_NAME).apply {
             if (!exists()) mkdirs()
         }
+
+    fun thumbsDir(context: Context): File =
+        File(context.applicationContext.cacheDir, THUMBS_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+
+    fun getThumbFile(context: Context, imageFileName: String?): File? {
+        val rawName = imageFileName?.takeIf { it.isNotBlank() } ?: return null
+        val safeName = File(rawName).name
+        if (safeName != rawName || safeName.startsWith(".")) return null
+        return File(thumbsDir(context), "th_$safeName")
+    }
+
+    /** 检查手机内部存储是否留有安全余量（默认 >= 200 MB），避免无限存图把系统空间写满 */
+    fun hasEnoughStorageForNewImage(
+        context: Context,
+        minFreeBytes: Long = MIN_FREE_STORAGE_BYTES
+    ): Boolean = runCatching {
+        imagesDir(context).usableSpace >= minFreeBytes
+    }.getOrDefault(true)
+
+    /** O(1) 精准删除单张原图 + 对应微缩略图 + 驱逐内存缓存（免全目录扫描） */
+    fun deleteImageAndThumb(context: Context, imageFileName: String?) {
+        val rawName = imageFileName?.takeIf { it.isNotBlank() } ?: return
+        val safeName = File(rawName).name
+        if (safeName != rawName || safeName.startsWith(".")) return
+        ClipboardImageCache.evict(safeName)
+        runCatching { File(imagesDir(context), safeName).delete() }
+        runCatching { getThumbFile(context, safeName)?.delete() }
+    }
 
     fun getImageFile(context: Context, item: ReceivedClipboardItem): File? {
         val rawName = item.imageFileName?.takeIf { it.isNotBlank() } ?: return null
@@ -108,6 +146,90 @@ object ClipboardImageHelper {
             insertedUri?.let { runCatching { resolver.delete(it, null, null) } }
             false to "保存相册失败：${e.message ?: "未知错误"}"
         }
+    }
+
+    /** 批量零权限导出多张图片到系统相册（Pictures/Airkey），支持逐张进度回调 */
+    fun exportImagesToGalleryBatch(
+        context: Context,
+        items: List<ReceivedClipboardItem>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchExportResult {
+        val images = items.filter { it.isImage }
+        if (images.isEmpty()) return BatchExportResult(0, 0, "没有可导出的图片")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return BatchExportResult(0, images.size, "Android 9 请使用「批量分享」保存图片（免存储权限）")
+        }
+        var okCount = 0
+        var failCount = 0
+        var lastErr: String? = null
+        val total = images.size
+        images.forEachIndexed { idx, item ->
+            val (ok, msg) = saveImageToGallery(context, item)
+            if (ok) okCount++ else {
+                failCount++
+                lastErr = msg
+            }
+            onProgress(idx + 1, total)
+        }
+        return BatchExportResult(okCount, failCount, lastErr)
+    }
+
+    /** 建议的 ZIP 导出文件名（如 Airkey_20261229_12张.zip） */
+    fun suggestedZipFileName(imageCount: Int, nowMs: Long = System.currentTimeMillis()): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(nowMs))
+        return "Airkey_${stamp}_${imageCount}张.zip"
+    }
+
+    /** 原生流式将多张图片原图打包写入 ZIP OutputStream（零外部依赖、零全量内存拷贝） */
+    fun writeImagesToZipStream(
+        context: Context,
+        items: List<ReceivedClipboardItem>,
+        outStream: java.io.OutputStream,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchExportResult {
+        val images = items.filter { it.isImage }
+        if (images.isEmpty()) return BatchExportResult(0, 0, "没有可打包的图片")
+        val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+        val usedNames = HashSet<String>(images.size)
+        var okCount = 0
+        var failCount = 0
+        var lastErr: String? = null
+        val buf = ByteArray(16 * 1024)
+        java.util.zip.ZipOutputStream(java.io.BufferedOutputStream(outStream)).use { zos ->
+            zos.setLevel(java.util.zip.Deflater.NO_COMPRESSION) // JPEG 本身已压缩，免重复 CPU 压缩秒级打包
+            images.forEachIndexed { idx, item ->
+                val src = getImageFile(context, item)
+                if (src == null || !src.exists() || !src.isFile) {
+                    failCount++
+                    lastErr = "部分图片文件缺失"
+                } else {
+                    runCatching {
+                        val stamp = fmt.format(Date(item.timestampMs.takeIf { it > 0L } ?: System.currentTimeMillis()))
+                        var entryName = String.format(Locale.US, "%03d_Airkey_%s.jpg", idx + 1, stamp)
+                        var suffix = 1
+                        while (!usedNames.add(entryName)) {
+                            entryName = String.format(Locale.US, "%03d_Airkey_%s_%d.jpg", idx + 1, stamp, suffix++)
+                        }
+                        zos.putNextEntry(java.util.zip.ZipEntry(entryName))
+                        src.inputStream().use { input ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                zos.write(buf, 0, read)
+                            }
+                        }
+                        zos.closeEntry()
+                        okCount++
+                    }.onFailure { err ->
+                        failCount++
+                        lastErr = err.message ?: "打包写入失败"
+                    }
+                }
+                onProgress(idx + 1, images.size)
+            }
+            zos.finish()
+        }
+        return BatchExportResult(okCount, failCount, lastErr)
     }
 
     /** 系统分享单张或多张图片（自动附带 ClipData 与只读临时权限） */
@@ -192,12 +314,15 @@ object ClipboardImageHelper {
         }.getOrNull()
     }
 
-    fun formatSizeKb(byteCount: Int): String {
-        val kb = (byteCount + 512) / 1024
-        return if (kb >= 1024) {
-            String.format(Locale.US, "%.1f MB", byteCount / (1024f * 1024f))
-        } else {
-            "${kb.coerceAtLeast(1)} KB"
+    fun formatSizeKb(byteCount: Int): String = formatSizeBytes(byteCount.toLong())
+
+    fun formatSizeBytes(byteCount: Long): String {
+        val safe = byteCount.coerceAtLeast(0L)
+        val kb = (safe + 512L) / 1024L
+        return when {
+            kb >= 1024L * 1024L -> String.format(Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+            kb >= 1024L -> String.format(Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+            else -> "${kb.coerceAtLeast(1L)} KB"
         }
     }
 

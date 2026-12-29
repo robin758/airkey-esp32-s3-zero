@@ -5,8 +5,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -64,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hidble.phonekeyboard.ClipboardImageCache
 import com.hidble.phonekeyboard.ClipboardImageHelper
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ReceivedClipboardItem
@@ -71,6 +79,10 @@ import com.hidble.phonekeyboard.clinical.ExternalAiApp
 import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.abs
 
 /** 手机 AI 接力识图内置快捷提示词预设（默认综合检验/检查一体提取，兼容混杂多页报告） */
 private enum class VisionPromptPreset(
@@ -95,20 +107,46 @@ private enum class VisionPromptPreset(
     )
 }
 
-/** 异步降采样图片缩略图组件（IO 线程解码，滚动零卡顿、防 OOM） */
+/**
+ * 异步降采样图片缩略图组件：
+ * - `maxEdgePx <= 480` 自动命中 L1 内存 LruCache（首帧零闪烁）+ L2 磁盘微缩略图（2 线程限流防 OOM）；
+ * - `maxEdgePx > 480`（如大图查看）先展示已缓存缩略图占位，再在 IO 线程解码高清图无缝替换。
+ */
 @Composable
 fun InboxImageThumbnail(
     item: ReceivedClipboardItem,
-    maxEdgePx: Int = 720,
+    maxEdgePx: Int = 360,
     contentScale: ContentScale = ContentScale.Crop,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val bitmap by produceState<Bitmap?>(initialValue = null, key1 = item.id, key2 = item.imageFileName) {
-        value = withContext(Dispatchers.IO) {
-            val file = ClipboardImageHelper.getImageFile(context, item) ?: return@withContext null
-            ClipboardImageHelper.decodeSampledBitmap(file, maxEdgePx)
+    val cachedThumb = remember(item.imageFileName) {
+        item.imageFileName?.let { ClipboardImageCache.getMemoryThumb(it) }
+    }
+    val bitmap by produceState<Bitmap?>(
+        initialValue = cachedThumb,
+        key1 = item.id,
+        key2 = item.imageFileName,
+        key3 = maxEdgePx
+    ) {
+        if (maxEdgePx <= 480) {
+            val fileName = item.imageFileName
+            if (fileName.isNullOrBlank()) {
+                value = null
+                return@produceState
+            }
+            val memHit = ClipboardImageCache.getMemoryThumb(fileName)
+            if (memHit != null) {
+                value = memHit
+                return@produceState
+            }
+            value = ClipboardImageCache.loadThumb(context, item)
+        } else {
+            value = withContext(Dispatchers.IO) {
+                val file = ClipboardImageHelper.getImageFile(context, item) ?: return@withContext null
+                ClipboardImageHelper.decodeSampledBitmap(file, maxEdgePx)
+            }
         }
     }
 
@@ -135,25 +173,64 @@ fun InboxImageThumbnail(
     }
 }
 
-/** 收件箱单图大图预览抽屉：支持双指缩放、拖动查看小字，以及一键 AI 识图 / 复制图片 / 存相册 / 系统分享 */
+/** 收件箱大图预览抽屉：支持左右滑动切换全部图片、双指缩放、双击复位，以及一键 AI 识图 / 复制 / 存相册 / 分享 / 删除 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun InboxImageDetailSheet(
     item: ReceivedClipboardItem,
-    onLaunchVisionAi: () -> Unit,
-    onCopyImage: () -> Unit,
-    onSaveToGallery: () -> Unit,
-    onShareImage: () -> Unit,
-    onDelete: () -> Unit,
+    allImages: List<ReceivedClipboardItem> = listOf(item),
+    onLaunchVisionAi: (ReceivedClipboardItem) -> Unit,
+    onCopyImage: (ReceivedClipboardItem) -> Unit,
+    onSaveToGallery: (ReceivedClipboardItem) -> Unit,
+    onShareImage: (ReceivedClipboardItem) -> Unit,
+    onDelete: (ReceivedClipboardItem) -> Unit,
     onDismiss: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var scale by remember(item.id) { mutableFloatStateOf(1f) }
-    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
-    val sizeText = remember(item.byteCount) { ClipboardImageHelper.formatSizeKb(item.byteCount) }
-    val dimText = if (item.imageWidth > 0 && item.imageHeight > 0) "${item.imageWidth}×${item.imageHeight} · $sizeText" else sizeText
+    val timeFormat = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
+
+    val pages = remember(allImages, item) {
+        if (allImages.isNotEmpty()) allImages else listOf(item)
+    }
+    val initialPage = remember {
+        pages.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = initialPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    ) { pages.size }
+
+    val activeIndex = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+    val activeItem = pages[activeIndex]
+    var activePageZoomed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState.currentPage, pages.size) {
+        activePageZoomed = false
+    }
+
+    val sizeText = remember(activeItem.byteCount) {
+        ClipboardImageHelper.formatSizeBytes(activeItem.byteCount.toLong())
+    }
+    val timeText = remember(activeItem.timestampMs) {
+        if (activeItem.timestampMs > 0L) timeFormat.format(Date(activeItem.timestampMs)) else "刚刚"
+    }
+    val dimText = if (activeItem.imageWidth > 0 && activeItem.imageHeight > 0) {
+        "${activeItem.imageWidth}×${activeItem.imageHeight} · $sizeText"
+    } else {
+        sizeText
+    }
+    val titleText = if (pages.size > 1) {
+        "电脑高清图片 · ${activeIndex + 1} / ${pages.size}"
+    } else {
+        "电脑高清图片"
+    }
+    val subtitleText = buildString {
+        append(timeText)
+        append(" · ")
+        append(dimText)
+        append(if (pages.size > 1) " · 左右滑切图 / 双指缩放" else " · 双指缩放 / 双击复位")
+    }
 
     val smoothNestedScroll = rememberSheetSmoothNestedScroll()
     ModalBottomSheet(
@@ -185,19 +262,23 @@ fun InboxImageDetailSheet(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "电脑高清图片",
+                        text = titleText,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = cs.onSurface
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$dimText · 双指缩放 / 双击复位",
+                        text = subtitleText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onDelete()
+                    onDelete(activeItem)
                 }) {
                     Icon(AirkeyIcons.DeleteOutline, contentDescription = "删除图片", tint = cs.error)
                 }
@@ -206,56 +287,29 @@ fun InboxImageDetailSheet(
                 }
             }
 
-            // 支持双指缩放与平移的大图视口
-            Box(
+            // 支持左右滑切图 + 双指缩放与放大后平移的大图视口（未放大时不拦截横向滑动）
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !activePageZoomed,
+                key = { idx -> pages.getOrNull(idx)?.id ?: idx },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(340.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(cs.surfaceContainerHighest)
-                    .pointerInput(item.id) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (scale > 1.05f) {
-                                    scale = 1f
-                                    offset = Offset.Zero
-                                } else {
-                                    scale = 2.4f
-                                }
-                            }
-                        )
-                    }
-                    .pointerInput(item.id) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = nextScale
-                            offset = if (nextScale <= 1.02f) {
-                                Offset.Zero
-                            } else {
-                                val maxX = (size.width * (nextScale - 1f)) / 2f
-                                val maxY = (size.height * (nextScale - 1f)) / 2f
-                                Offset(
-                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY)
-                                )
-                            }
+                    .height(360.dp)
+            ) { pageIndex ->
+                val pageItem = pages.getOrNull(pageIndex) ?: return@HorizontalPager
+                ZoomableImagePagerPage(
+                    item = pageItem,
+                    isCurrentPage = pagerState.currentPage == pageIndex,
+                    onZoomStateChanged = { zoomed ->
+                        if (pagerState.currentPage == pageIndex) {
+                            activePageZoomed = zoomed
                         }
                     },
-                contentAlignment = Alignment.Center
-            ) {
-                InboxImageThumbnail(
-                    item = item,
-                    maxEdgePx = 2048,
-                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = scale
-                            scaleY = scale
-                            translationX = offset.x
-                            translationY = offset.y
-                        }
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(cs.surfaceContainerHighest)
                 )
             }
 
@@ -268,7 +322,7 @@ fun InboxImageDetailSheet(
                 Button(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onLaunchVisionAi()
+                        onLaunchVisionAi(activeItem)
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -287,7 +341,7 @@ fun InboxImageDetailSheet(
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCopyImage()
+                            onCopyImage(activeItem)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -301,7 +355,7 @@ fun InboxImageDetailSheet(
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSaveToGallery()
+                            onSaveToGallery(activeItem)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -315,7 +369,7 @@ fun InboxImageDetailSheet(
                     FilledTonalButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onShareImage()
+                            onShareImage(activeItem)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -329,6 +383,104 @@ fun InboxImageDetailSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ZoomableImagePagerPage(
+    item: ReceivedClipboardItem,
+    isCurrentPage: Boolean,
+    onZoomStateChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var scale by remember(item.id) { mutableFloatStateOf(1f) }
+    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage && scale != 1f) {
+            scale = 1f
+            offset = Offset.Zero
+        }
+    }
+    LaunchedEffect(scale > 1.02f, isCurrentPage) {
+        if (isCurrentPage) {
+            onZoomStateChanged(scale > 1.02f)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .pointerInput(item.id) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (scale > 1.05f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            scale = 2.4f
+                            offset = Offset.Zero
+                        }
+                    }
+                )
+            }
+            .pointerInput(item.id) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var pastTouchSlop = false
+                    var panAccum = Offset.Zero
+                    val touchSlop = viewConfiguration.touchSlop
+                    do {
+                        val event = awaitPointerEvent()
+                        val canceled = event.changes.any { it.isConsumed }
+                        if (!canceled) {
+                            val pressedCount = event.changes.count { it.pressed }
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val isMultiTouchZoom = pressedCount >= 2 || abs(zoomChange - 1f) > 0.005f
+                            if (!pastTouchSlop && (isMultiTouchZoom || scale > 1.02f)) {
+                                panAccum += panChange
+                                if (isMultiTouchZoom || panAccum.getDistance() > touchSlop) {
+                                    pastTouchSlop = true
+                                }
+                            }
+                            if (pastTouchSlop && (isMultiTouchZoom || scale > 1.02f)) {
+                                val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                scale = nextScale
+                                offset = if (nextScale <= 1.02f) {
+                                    Offset.Zero
+                                } else {
+                                    val maxX = (size.width * (nextScale - 1f)) / 2f
+                                    val maxY = (size.height * (nextScale - 1f)) / 2f
+                                    Offset(
+                                        x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                        y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                    )
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) {
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        InboxImageThumbnail(
+            item = item,
+            maxEdgePx = 2048,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+        )
     }
 }
 
