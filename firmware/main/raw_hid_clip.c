@@ -56,8 +56,7 @@ static uint8_t s_clip_msg_id = 0;
 static uint8_t s_clip_bad_state_msg_id = 0xFFu;
 static uint8_t s_clip_flags = 0;
 static uint32_t s_clip_total_len = 0;
-static uint32_t s_clip_received_len = 0;
-static uint16_t s_clip_expected_seq = 0;
+static airkey_clip_rx_map_t s_clip_rx_map;
 static uint16_t s_clip_expected_crc = 0;
 static TickType_t s_clip_last_rx_tick = 0;
 /* USB->BLE 流式流水线共享进度（由 s_state_spinlock 保护发布，消除大锁争用） */
@@ -134,11 +133,12 @@ void clip_clear_rx_on_usb_reset(void)
     if (!s_clip_mtx) return;
     if (xSemaphoreTake(s_clip_mtx, pdMS_TO_TICKS(50)) != pdTRUE) return;
     if (s_clip_state == CLIP_STATE_RECEIVING) {
-        if (s_clip_buf && s_clip_received_len > 0) {
-            airkey_secure_zero(s_clip_buf, s_clip_received_len);
+        if (s_clip_buf && s_clip_total_len > 0 && s_clip_total_len <= s_clip_cap) {
+            airkey_secure_zero(s_clip_buf, s_clip_total_len);
         }
         s_clip_state = CLIP_STATE_IDLE;
-        s_clip_received_len = 0;
+        s_clip_total_len = 0;
+        memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
     } else if (s_clip_state == CLIP_STATE_STREAMING) {
         /* 流式发送期间不直接擦除缓冲区，通知 clip_tx_task 退出后统一安全清零并复位状态 */
         portENTER_CRITICAL(&s_state_spinlock);
@@ -156,21 +156,26 @@ void clip_check_rx_timeout(void)
     if (xSemaphoreTake(s_clip_mtx, 0) != pdTRUE) return;
     if (s_clip_state == CLIP_STATE_RECEIVING &&
         (int32_t)(xTaskGetTickCount() - s_clip_last_rx_tick) >= (int32_t)pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
-        if (s_clip_buf && s_clip_received_len > 0) {
-            airkey_secure_zero(s_clip_buf, s_clip_received_len);
+        uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+        if (s_clip_buf && zero_len > 0) {
+            airkey_secure_zero(s_clip_buf, zero_len);
         }
-        ESP_LOGW(TAG, "Clipboard RX timed out (%uB partial zeroed)", (unsigned)s_clip_received_len);
+        ESP_LOGW(TAG, "Clipboard RX timed out (%u/%u frames partial zeroed)",
+                 (unsigned)s_clip_rx_map.received_frames, (unsigned)s_clip_rx_map.total_frames);
         s_clip_state = CLIP_STATE_IDLE;
-        s_clip_received_len = 0;
+        s_clip_total_len = 0;
+        memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
     } else if (s_clip_state == CLIP_STATE_STREAMING &&
                !s_clip_stream_usb_done &&
                (int32_t)(xTaskGetTickCount() - s_clip_last_rx_tick) >= (int32_t)pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
-        ESP_LOGW(TAG, "Clipboard stream RX timed out (%u/%uB)",
-                 (unsigned)s_clip_received_len, (unsigned)s_clip_total_len);
+        uint32_t contig_got = s_clip_rx_map.contig_bytes;
+        ESP_LOGW(TAG, "Clipboard stream RX timed out (%u/%u frames, %u/%uB contig)",
+                 (unsigned)s_clip_rx_map.received_frames, (unsigned)s_clip_rx_map.total_frames,
+                 (unsigned)contig_got, (unsigned)s_clip_total_len);
         portENTER_CRITICAL(&s_state_spinlock);
         s_clip_stream_abort = true;
         s_clip_stream_abort_rsp = CLIP_RSP_ERR_SEQ;
-        s_clip_stream_abort_detail = (uint16_t)(s_clip_received_len & 0xFFFFu);
+        s_clip_stream_abort_detail = (uint16_t)(contig_got & 0xFFFFu);
         portEXIT_CRITICAL(&s_state_spinlock);
         if (s_clip_data_sem) xSemaphoreGive(s_clip_data_sem);
     }
@@ -229,6 +234,7 @@ static uint8_t clip_status_flags(void)
     if (pc_helper_is_online())                    flags |= 0x08u;
     flags |= 0x10u; /* bit4: 固件支持双向剪贴板 V2（32 位长度 + Deflate 透传） */
     if (s_phone_clip_v2)                          flags |= 0x20u; /* bit5: 手机 App 已确认支持 V2 */
+    flags |= 0x40u; /* bit6: 固件支持 3 车道并行纯 HID 乱序重组 (0xFF00/0xFF01/0xFF02) */
     return flags;
 }
 
@@ -385,11 +391,13 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
     if (cmd == CLIP_USB_CMD_CANCEL) {
         xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
         if (s_clip_state == CLIP_STATE_RECEIVING) {
-            if (s_clip_buf && s_clip_received_len > 0) {
-                airkey_secure_zero(s_clip_buf, s_clip_received_len);
+            uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+            if (s_clip_buf && zero_len > 0) {
+                airkey_secure_zero(s_clip_buf, zero_len);
             }
             s_clip_state = CLIP_STATE_IDLE;
-            s_clip_received_len = 0;
+            s_clip_total_len = 0;
+            memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
         } else if (s_clip_state == CLIP_STATE_STREAMING) {
             portENTER_CRITICAL(&s_state_spinlock);
             s_clip_stream_abort = true;
@@ -447,20 +455,24 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             return;
         }
         if (s_clip_state == CLIP_STATE_RECEIVING) {
-            if (s_clip_buf && s_clip_received_len > 0) {
-                memset(s_clip_buf, 0, s_clip_received_len);
+            uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+            if (s_clip_buf && zero_len > 0) {
+                airkey_secure_zero(s_clip_buf, zero_len);
             }
             if ((int32_t)(now - s_clip_last_rx_tick) < (int32_t)pdMS_TO_TICKS(CLIP_RX_TIMEOUT_MS)) {
                 ESP_LOGW(TAG, "Clipboard RX restarted by new START (old msg=%u -> new msg=%u)",
                          (unsigned)s_clip_msg_id, (unsigned)msg_id);
             }
         }
+        if (!airkey_clip_rx_map_init(&s_clip_rx_map, total_len)) {
+            xSemaphoreGive(s_clip_mtx);
+            clip_usb_send_rsp(CLIP_RSP_ERR_TOO_LARGE, msg_id, 0, "TOO_LARGE", 0);
+            return;
+        }
         s_clip_msg_id = msg_id;
         s_clip_bad_state_msg_id = 0xFFu;
         s_clip_flags = start_flags;
         s_clip_total_len = total_len;
-        s_clip_received_len = 0;
-        s_clip_expected_seq = 0;
         s_clip_expected_crc = enable_stream ? start_crc : 0u;
         s_clip_last_rx_tick = now;
         if (enable_stream) {
@@ -498,9 +510,33 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             }
             return;
         }
-        if (arg16 != s_clip_expected_seq || plen == 0u || plen > CLIP_USB_PAYLOAD_MAX ||
-            (size_t)(CLIP_USB_HEADER_SIZE + plen) > len ||
-            s_clip_received_len + (uint32_t)plen > s_clip_total_len) {
+        if (plen == 0u || plen > CLIP_USB_PAYLOAD_MAX ||
+            (size_t)(CLIP_USB_HEADER_SIZE + plen) > len) {
+            if (is_stream) {
+                portENTER_CRITICAL(&s_state_spinlock);
+                s_clip_stream_abort = true;
+                s_clip_stream_abort_rsp = 0;
+                portEXIT_CRITICAL(&s_state_spinlock);
+                s_clip_bad_state_msg_id = msg_id;
+                if (s_clip_data_sem) xSemaphoreGive(s_clip_data_sem);
+            } else {
+                uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+                if (s_clip_buf && zero_len > 0) {
+                    airkey_secure_zero(s_clip_buf, zero_len);
+                }
+                s_clip_state = CLIP_STATE_IDLE;
+                s_clip_total_len = 0;
+                memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
+                s_clip_bad_state_msg_id = msg_id;
+            }
+            xSemaphoreGive(s_clip_mtx);
+            mark_err_led(500);
+            clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, arg16, "BAD_SEQ", 0);
+            return;
+        }
+        airkey_clip_frame_rc_t frc = airkey_clip_rx_map_place(
+            &s_clip_rx_map, arg16, plen, raw + CLIP_USB_HEADER_SIZE, s_clip_buf, s_clip_cap);
+        if (frc == AIRKEY_CLIP_FRAME_ERR) {
             if (is_stream) {
                 portENTER_CRITICAL(&s_state_spinlock);
                 s_clip_stream_abort = true;
@@ -509,11 +545,13 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
                 s_clip_bad_state_msg_id = msg_id;
                 if (s_clip_data_sem) xSemaphoreGive(s_clip_data_sem);
             } else {
-                if (s_clip_buf && s_clip_received_len > 0) {
-                    airkey_secure_zero(s_clip_buf, s_clip_received_len);
+                uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+                if (s_clip_buf && zero_len > 0) {
+                    airkey_secure_zero(s_clip_buf, zero_len);
                 }
                 s_clip_state = CLIP_STATE_IDLE;
-                s_clip_received_len = 0;
+                s_clip_total_len = 0;
+                memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
                 s_clip_bad_state_msg_id = msg_id;
             }
             xSemaphoreGive(s_clip_mtx);
@@ -521,15 +559,10 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, arg16, "BAD_SEQ", 0);
             return;
         }
-        if (plen > 0) {
-            memcpy(s_clip_buf + s_clip_received_len, raw + CLIP_USB_HEADER_SIZE, plen);
-            s_clip_received_len += (uint32_t)plen;
-        }
-        s_clip_expected_seq++;
         s_clip_last_rx_tick = xTaskGetTickCount();
         bool wake_stream = false;
-        if (is_stream) {
-            uint32_t rx_now = s_clip_received_len;
+        if (is_stream && frc == AIRKEY_CLIP_FRAME_OK) {
+            uint32_t rx_now = s_clip_rx_map.contig_bytes;
             portENTER_CRITICAL(&s_state_spinlock);
             s_clip_stream_rx_len = rx_now;
             if (rx_now >= s_clip_stream_next_wake || rx_now >= s_clip_total_len) {
@@ -556,8 +589,8 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
             }
             return;
         }
-        if (s_clip_received_len != s_clip_total_len) {
-            uint32_t got = s_clip_received_len;
+        if (!airkey_clip_rx_map_complete(&s_clip_rx_map)) {
+            uint32_t got = s_clip_rx_map.contig_bytes;
             if (is_stream) {
                 portENTER_CRITICAL(&s_state_spinlock);
                 s_clip_stream_abort = true;
@@ -567,11 +600,13 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
                 xSemaphoreGive(s_clip_mtx);
                 if (s_clip_data_sem) xSemaphoreGive(s_clip_data_sem);
             } else {
-                if (s_clip_buf && got > 0) {
-                    memset(s_clip_buf, 0, got);
+                uint32_t zero_len = (s_clip_total_len <= s_clip_cap) ? s_clip_total_len : s_clip_cap;
+                if (s_clip_buf && zero_len > 0) {
+                    airkey_secure_zero(s_clip_buf, zero_len);
                 }
                 s_clip_state = CLIP_STATE_IDLE;
-                s_clip_received_len = 0;
+                s_clip_total_len = 0;
+                memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
                 xSemaphoreGive(s_clip_mtx);
                 mark_err_led(600);
                 clip_usb_send_rsp(CLIP_RSP_ERR_SEQ, msg_id, (uint16_t)(got & 0xFFFFu), "LEN_MISMATCH", 0);
@@ -580,7 +615,7 @@ void clip_handle_usb_frame(const uint8_t *raw, uint16_t len)
         }
         if (is_stream) {
             portENTER_CRITICAL(&s_state_spinlock);
-            s_clip_stream_rx_len = s_clip_received_len;
+            s_clip_stream_rx_len = s_clip_rx_map.contig_bytes;
             if (arg16 != s_clip_expected_crc) {
                 s_clip_stream_abort = true;
                 s_clip_stream_abort_rsp = CLIP_RSP_ERR_CRC;
@@ -1060,6 +1095,8 @@ static void clip_tx_task(void *arg)
                 airkey_secure_zero(s_clip_buf, total_len);
                 xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
                 s_clip_state = CLIP_STATE_IDLE;
+                s_clip_total_len = 0;
+                memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
                 xSemaphoreGive(s_clip_mtx);
                 mark_err_led(600);
                 clip_usb_send_rsp(CLIP_RSP_ERR_CRC, msg_id, crc, "CRC_FAIL", 500);
@@ -1085,6 +1122,8 @@ static void clip_tx_task(void *arg)
             airkey_secure_zero(s_clip_buf, total_len);
             xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
             s_clip_state = CLIP_STATE_IDLE;
+            s_clip_total_len = 0;
+            memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
             s_clip_bad_state_msg_id = msg_id;
             xSemaphoreGive(s_clip_mtx);
             mark_err_led(600);
@@ -1095,6 +1134,8 @@ static void clip_tx_task(void *arg)
             airkey_secure_zero(s_clip_buf, total_len);
             xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
             s_clip_state = CLIP_STATE_IDLE;
+            s_clip_total_len = 0;
+            memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
             s_clip_bad_state_msg_id = msg_id;
             xSemaphoreGive(s_clip_mtx);
             mark_err_led(600);
@@ -1202,7 +1243,8 @@ static void clip_tx_task(void *arg)
         airkey_secure_zero(pkt, sizeof(pkt));
         xSemaphoreTake(s_clip_mtx, portMAX_DELAY);
         s_clip_state = CLIP_STATE_IDLE;
-        s_clip_received_len = 0;
+        s_clip_total_len = 0;
+        memset(&s_clip_rx_map, 0, sizeof(s_clip_rx_map));
         if (!ok) {
             s_clip_bad_state_msg_id = msg_id;
         }

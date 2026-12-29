@@ -53,8 +53,8 @@
 #ifndef ENABLE_BIDIRECTIONAL_HID
 #define ENABLE_BIDIRECTIONAL_HID 0
 #endif
-#if ENABLE_BIDIRECTIONAL_HID && (!defined(CFG_TUD_HID) || (CFG_TUD_HID < 2))
-#error "ENABLE_BIDIRECTIONAL_HID=1 requires CONFIG_TINYUSB_HID_COUNT>=2 (overlay sdkconfig.bidirectional_hid.defaults)"
+#if ENABLE_BIDIRECTIONAL_HID && (!defined(CFG_TUD_HID) || (CFG_TUD_HID < 4))
+#error "ENABLE_BIDIRECTIONAL_HID=1 requires CONFIG_TINYUSB_HID_COUNT>=4 (overlay sdkconfig.bidirectional_hid.defaults)"
 #endif
 #if ENABLE_BIDIRECTIONAL_HID && defined(CFG_TUD_HID_EP_BUFSIZE)
 _Static_assert(CFG_TUD_HID_EP_BUFSIZE >= 64u, "TinyUSB HID EP buffer must hold 64B Raw HID frames");

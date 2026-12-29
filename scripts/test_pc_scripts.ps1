@@ -121,6 +121,14 @@ try {
     for ($bi = 0; $bi -lt $jpg.Length; $bi++) { if ($rebuiltImg[$bi] -ne $jpg[$bi]) { throw "AKC AKIMG byte mismatch at $bi" } }
   } finally { $bmp.Dispose() }
 
+  # Verify small/medium lab-report screenshot (<=1440px) keeps native resolution in 1 pass
+  $bmpSm = New-Object System.Drawing.Bitmap(1280, 720)
+  try {
+    [int]$sw = 0; [int]$sh = 0
+    $sjpg = [AKC.H]::EncImg($bmpSm, [AKC.H]::IMGP * [AKC.H]::IMGMX, [ref]$sw, [ref]$sh)
+    if ($sw -ne 1280 -or $sh -ne 720 -or $sjpg.Length -lt 100) { throw "AKC small EncImg failed (${sw}x${sh})" }
+  } finally { $bmpSm.Dispose() }
+
   # Verify Win+Shift+S style 32bpp BI_BITFIELDS CF_DIB decoding & PNG-only clipboard extraction
   $dibW = 16; $dibH = 8
   $dibBytes = New-Object byte[] (40 + 12 + ($dibW * $dibH * 4))

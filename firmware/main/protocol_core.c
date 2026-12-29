@@ -455,6 +455,62 @@ bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_m
     return (wire_len > (32u * 1024u)) || ((flags & deflate_mask) != 0u);
 }
 
+bool airkey_clip_rx_map_init(airkey_clip_rx_map_t *m, uint32_t total_len)
+{
+    if (!m || total_len == 0u) return false;
+    uint32_t frames = (total_len + (AIRKEY_CLIP_USB_PAYLOAD_MAX - 1u)) / AIRKEY_CLIP_USB_PAYLOAD_MAX;
+    if (frames == 0u || frames > AIRKEY_CLIP_MAX_FRAMES) return false;
+    size_t bbytes = (size_t)((frames + 7u) / 8u);
+    memset(m->bitmap, 0, bbytes);
+    m->total_len = total_len;
+    m->total_frames = (uint16_t)frames;
+    m->received_frames = 0u;
+    m->contig_frames = 0u;
+    m->contig_bytes = 0u;
+    return true;
+}
+
+airkey_clip_frame_rc_t airkey_clip_rx_map_place(airkey_clip_rx_map_t *m, uint16_t seq, uint8_t plen,
+                                                const uint8_t *payload, uint8_t *dst_buf, size_t dst_cap)
+{
+    if (!m || !payload || !dst_buf || m->total_frames == 0u || seq >= m->total_frames) {
+        return AIRKEY_CLIP_FRAME_ERR;
+    }
+    uint32_t offset = (uint32_t)seq * AIRKEY_CLIP_USB_PAYLOAD_MAX;
+    uint32_t rem = m->total_len - offset;
+    uint8_t expected_plen = (rem > AIRKEY_CLIP_USB_PAYLOAD_MAX) ? (uint8_t)AIRKEY_CLIP_USB_PAYLOAD_MAX : (uint8_t)rem;
+    if (plen != expected_plen || (size_t)offset + (size_t)plen > dst_cap) {
+        return AIRKEY_CLIP_FRAME_ERR;
+    }
+    uint8_t mask = (uint8_t)(1u << (seq & 7u));
+    if ((m->bitmap[seq >> 3] & mask) != 0u) {
+        return AIRKEY_CLIP_FRAME_DUP;
+    }
+    memcpy(dst_buf + offset, payload, plen);
+    m->bitmap[seq >> 3] |= mask;
+    m->received_frames++;
+    while (m->contig_frames < m->total_frames) {
+        uint16_t cf = m->contig_frames;
+        if ((m->bitmap[cf >> 3] & (uint8_t)(1u << (cf & 7u))) == 0u) {
+            break;
+        }
+        m->contig_frames++;
+    }
+    if (m->contig_frames == m->total_frames) {
+        m->contig_bytes = m->total_len;
+    } else {
+        m->contig_bytes = (uint32_t)m->contig_frames * AIRKEY_CLIP_USB_PAYLOAD_MAX;
+    }
+    return AIRKEY_CLIP_FRAME_OK;
+}
+
+bool airkey_clip_rx_map_complete(const airkey_clip_rx_map_t *m)
+{
+    return m && m->total_frames > 0u &&
+           m->received_frames == m->total_frames &&
+           m->contig_bytes == m->total_len;
+}
+
 size_t airkey_format_clip2_low_mtu(uint16_t cap_kb, char *out, size_t out_cap)
 {
     if (!out || out_cap == 0u) return 0u;

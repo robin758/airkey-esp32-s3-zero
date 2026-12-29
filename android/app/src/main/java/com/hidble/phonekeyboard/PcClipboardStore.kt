@@ -729,7 +729,9 @@ object PcClipboardStore {
                         chunks[seq] = packet.copyOfRange(4, packet.size)
                         receivedChunkCount++
                         receivedByteCount += payloadLen
-                        if (expectedTotalChunks > 2) {
+                        if (expectedTotalChunks > 2 &&
+                            (receivedChunkCount == 1 || (receivedChunkCount and 7) == 0 || receivedChunkCount == expectedTotalChunks)
+                        ) {
                             val pendingImg = imageAssembler.pendingPartProgress()
                             val chunk0 = chunks[0]
                             val looksLikeImg = pendingImg != null ||

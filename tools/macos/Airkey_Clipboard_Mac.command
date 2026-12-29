@@ -10,7 +10,7 @@ exec "$P" -c 'import os;p=os.environ["AKS"];s=open(p,encoding="utf-8").read().sp
 ###AKCM###
 import ctypes as ct,fcntl,os,plistlib,select,signal,struct,subprocess as sp,sys,tempfile,threading,time,zlib
 from collections import deque
-VER,PT="4.21.0","Clip-V2"
+VER,PT="4.22.0","Clip-V2"
 VID,PID,UP,V1M,MW,MP,IMGP,IMGMX=0x303A,0x4012,0xFF00,32768,131072,393216,122880,6
 IMGH=b"\xffAKIMG\x01"
 _ISEQ=0
@@ -103,7 +103,7 @@ def get_io():
  return _IO
 class Hid:
  _seq=0
- def __init__(s):s.io=get_io();s.mg=s.dv=None;s.rm=False;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in);s.rcb=CB_RM(s._rm)
+ def __init__(s):s.io=get_io();s.mg=s.dv=None;s.ex=[];s.mgs=[];s.rm=False;s.ib=(ct.c_uint8*64)();s.rq=deque();s.pq=deque();s.cb=CB(s._in);s.rcb=CB_RM(s._rm)
  def _rm(s,*a):s.rm=True
  def _in(s,_c,_r,_s,_t,_i,p,l):
   if l>=64 and p:
@@ -114,34 +114,53 @@ class Hid:
  def mid(k):k._seq=(k._seq+1)&255 or 1;return k._seq
  def __enter__(s):s.open();return s
  def __exit__(s,*a):s.close()
- def open(s):
-  c,i=s.io.c,s.io.i;s.mg=i.IOHIDManagerCreate(None,0)
-  if not s.mg:raise RuntimeError("HID mgr err")
+ def _open_up(s,up):
+  c,i=s.io.c,s.io.i;mg=i.IOHIDManagerCreate(None,0)
+  if not mg:return None,None
   d=c.CFDictionaryCreateMutable(None,0,ct.byref(s.io.kc),ct.byref(s.io.vc))
-  if not d:s.close();raise RuntimeError("Dict err")
-  for kb,vi in((b"VendorID",VID),(b"ProductID",PID),(b"PrimaryUsagePage",UP)):
+  if not d:c.CFRelease(mg);return None,None
+  for kb,vi in((b"VendorID",VID),(b"ProductID",PID),(b"PrimaryUsagePage",up)):
    k=c.CFStringCreateWithCString(None,kb,0x08000100);n=i32(vi);v=c.CFNumberCreate(None,3,ct.byref(n))
    c.CFDictionarySetValue(d,k,v);c.CFRelease(k);c.CFRelease(v)
-  try:i.IOHIDManagerSetDeviceMatching(s.mg,d)
+  try:i.IOHIDManagerSetDeviceMatching(mg,d)
   finally:c.CFRelease(d)
-  if i.IOHIDManagerOpen(s.mg,0)!=0:s.close();raise RuntimeError("HID open err")
-  ds=i.IOHIDManagerCopyDevices(s.mg)
-  if not ds:s.close();raise RuntimeError("No ESP32")
-  try:
-   cnt=c.CFSetGetCount(ds)
-   if cnt<=0:s.close();raise RuntimeError("No ESP32")
-   arr=(vp*cnt)();c.CFSetGetValues(ds,arr);s.dv=c.CFRetain(arr[0])
-  finally:c.CFRelease(ds)
+  if i.IOHIDManagerOpen(mg,0)!=0:c.CFRelease(mg);return None,None
+  ds=i.IOHIDManagerCopyDevices(mg);dv=None
+  if ds:
+   try:
+    if c.CFSetGetCount(ds)>0:arr=(vp*c.CFSetGetCount(ds))();c.CFSetGetValues(ds,arr);dv=c.CFRetain(arr[0])
+   finally:c.CFRelease(ds)
+  if not dv:
+   try:i.IOHIDManagerClose(mg,0)
+   except:pass
+   c.CFRelease(mg);return None,None
+  return mg,dv
+ def open(s):
+  c,i=s.io.c,s.io.i;s.mg,s.dv=s._open_up(UP)
+  if not s.dv:s.close();raise RuntimeError("No ESP32")
   s.rm=False
   i.IOHIDDeviceRegisterInputReportCallback(s.dv,s.ib,64,s.cb,None)
   i.IOHIDDeviceRegisterRemovalCallback(s.dv,s.rcb,None)
   i.IOHIDDeviceScheduleWithRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm)
+  for up in(UP+1,UP+2):
+   em,ed=s._open_up(up)
+   if ed:s.mgs.append(em);s.ex.append(ed)
  def close(s):
   c,i=s.io.c,s.io.i
   if s.dv:
    for fn in(lambda:i.IOHIDDeviceUnscheduleFromRunLoop(s.dv,c.CFRunLoopGetCurrent(),s.io.dm),lambda:i.IOHIDDeviceRegisterInputReportCallback(s.dv,None,0,CB(0),None),lambda:i.IOHIDDeviceRegisterRemovalCallback(s.dv,CB_RM(0),None)):
     try:fn()
     except:pass
+  for ed in s.ex:
+   try:c.CFRelease(ed)
+   except:pass
+  s.ex=[]
+  for em in s.mgs:
+   try:i.IOHIDManagerClose(em,0)
+   except:pass
+   try:c.CFRelease(em)
+   except:pass
+  s.mgs=[]
   if s.mg:
    try:i.IOHIDManagerClose(s.mg,0)
    except:pass
@@ -153,9 +172,10 @@ class Hid:
    try:c.CFRelease(s.mg)
    except:pass
    s.mg=None
- def wf(s,f):
-  if s.rm or not s.dv:raise RuntimeError("Unplugged")
-  if s.io.i.IOHIDDeviceSetReport(s.dv,1,0,(ct.c_uint8*64).from_buffer_copy(f),64)!=0:raise RuntimeError("TX err")
+ def _wfd(s,dv,f):
+  if s.rm or not dv:raise RuntimeError("Unplugged")
+  if s.io.i.IOHIDDeviceSetReport(dv,1,0,(ct.c_uint8*64).from_buffer_copy(f),64)!=0:raise RuntimeError("TX err")
+ def wf(s,f):s._wfd(s.dv,f)
  def rsp(s,mid,to=2.0):
   dl=time.monotonic()+to
   while time.monotonic()<dl:
@@ -179,35 +199,52 @@ class Hid:
  def ping(s):
   s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5)
   if not pr:return "No RSP"
-  fl=pr[3];return f"Phone:{'ON' if fl&1 else 'OFF'} Clip:{'ON' if fl&2 else 'OFF'} V2:{'YES' if (fl&48)==48 else 'NO'} Cap:{fcap(pr)//1024}KB"
- def _send_wire(s,w,sf):
+  fl=pr[3];ln=(1+len(s.ex)) if (fl&64) else 1
+  return f"Phone:{'ON' if fl&1 else 'OFF'} Clip:{'ON' if fl&2 else 'OFF'} V2:{'YES' if (fl&48)==48 else 'NO'} L:{ln} Cap:{fcap(pr)//1024}KB"
+ def _send_wire(s,w,sf,ml=False):
   for at in range(2):
    s.rq.clear();mid=s.mid();c=crc16(w);s.wf(mks(mid,len(w),sf,c));sr=s.rsp(mid,2.0)
    if not sr:return False,"No ACK"
    if sr[1]!=0:
-    if sr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+    if sr[1] in(4,5,6) and at==0:time.sleep(0.12);continue
     return False,EM.get(sr[1],f"Err {sr[1]}")
-   for sq,off in enumerate(range(0,len(w),58)):s.wf(mkf(2,mid,sq,w[off:off+58]))
+   devs=[s.dv]+(s.ex if (ml or bool(sr[3]&64)) and s.ex and len(w)>580 else [])
+   nl=len(devs)
+   if nl==1:
+    for sq,off in enumerate(range(0,len(w),58)):s.wf(mkf(2,mid,sq,w[off:off+58]))
+   else:
+    errs=[];ts=[]
+    def _run(li,dv):
+     try:
+      sq=li
+      while True:
+       off=sq*58
+       if off>=len(w) or errs:break
+       s._wfd(dv,mkf(2,mid,sq,w[off:off+58]));sq+=nl
+     except Exception as e:errs.append(str(e))
+    for li,dv in enumerate(devs):t=threading.Thread(target=_run,args=(li,dv),daemon=True);t.start();ts.append(t)
+    for t in ts:t.join()
+    if errs:return False,errs[0]
    s.wf(mkf(3,mid,c));fr=s.rsp(mid,min(90.0,max(12.0,12.0+len(w)/1000.0)))
    if not fr:return False,"Timeout"
    if fr[1]==1:return True,""
-   if fr[1] in(4,5,6) and at==0:time.sleep(0.22);continue
+   if fr[1] in(4,5,6) and at==0:time.sleep(0.12);continue
    return False,EM.get(fr[1],f"Err {fr[1]}")
   return False,"Fail"
  def _caps(s):
-  s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=False;cap=V1M
+  s.rq.clear();pid=s.mid();s.wf(mkf(0x10,pid));pr=s.rsp(pid,1.5);fv2=pv2=ml=False;cap=V1M
   if pr:
    fl=pr[3]
-   if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp"),False,False,V1M
-   fv2=bool(fl&16);pv2=bool(fl&32);cap=fcap(pr)
-  return True,bool(pr),fv2,pv2,cap
+   if (fl&3)!=3:return False,("NoPhone" if not(fl&1) else "OldApp"),False,False,False,V1M
+   fv2=bool(fl&16);pv2=bool(fl&32);ml=bool(fl&64);cap=fcap(pr)
+  return True,bool(pr),fv2,pv2,ml,cap
  def send(s,t,renew=False):
   if not t:return False,"Empty"
   u=t.encode("utf-8")
   if len(u)>MP:return False,"Too large (>384KiB)"
   ext=False
   try:
-   ok0,pr,fv2,pv2,cap=s._caps()
+   ok0,pr,fv2,pv2,ml,cap=s._caps()
    if not ok0:return False,pr
    v2=fv2 and pv2
    if not v2 and len(u)>V1M:return False,("Ping timeout" if not pr else ("Upgrade FW" if not fv2 else "Upgrade App"))
@@ -216,10 +253,10 @@ class Hid:
     d=dfz(u)
     if d and len(d)<len(u):w=d;sf=1
    if len(w)>cap:return False,"Too large"
-   if renew and len(w)>2048:
-    try:s.hello(90 if len(w)>V1M else 60);ext=True
+   if renew and len(w)>V1M:
+    try:s.hello(90);ext=True
     except:pass
-   ok,err=s._send_wire(w,sf)
+   ok,err=s._send_wire(w,sf,ml)
    return (True,f"OK {len(t)}") if ok else (False,err)
   finally:
    s.pq.clear()
@@ -230,23 +267,24 @@ class Hid:
   if not raw:return False,"Empty"
   ext=False
   try:
-   ok0,pr,fv2,pv2,cap=s._caps()
+   ok0,pr,fv2,pv2,ml,cap=s._caps()
    if not ok0:return False,pr
    pcap=min(IMGP,cap-64) if (fv2 and pv2 and pr) else (V1M-64)
    jpg,ow,oh=enc_img(raw,ext_name,pcap*IMGMX)
    if not jpg or len(jpg)>pcap*IMGMX:return False,"Image too large"
    parts=pack_img(jpg,ow,oh,pcap)
-   if renew:
+   nl=(1+len(s.ex)) if ml else 1
+   if renew and (len(parts)>1 or (nl==1 and len(jpg)>V1M)):
     try:s.hello(90 if len(parts)>1 else 60);ext=True
     except:pass
    for idx,pk in enumerate(parts):
     if idx>0 and renew:
      try:s.hello(60)
      except:pass
-    ok,err=s._send_wire(pk,0)
+    ok,err=s._send_wire(pk,0,ml)
     if not ok:return False,(f"P{idx+1}/{len(parts)}:{err}" if len(parts)>1 else err)
-   kb=(len(jpg)+512)//1024;pt=f" ({len(parts)}p)" if len(parts)>1 else ""
-   return True,f"IMG {ow}x{oh} {kb}KB{pt}"
+   kb=(len(jpg)+512)//1024;pt=f" ({len(parts)}p)" if len(parts)>1 else "";lt=f" [{nl}L]" if nl>1 else ""
+   return True,f"IMG {ow}x{oh} {kb}KB{pt}{lt}"
   finally:
    s.pq.clear()
    if ext and not s.rm:
@@ -298,17 +336,20 @@ def enc_img(raw,ext_name,max_bytes):
   open(src,"wb").write(raw);sw,sh=_sips_wh(src)
   if sw<=0 or sh<=0:return None,0,0
   best=fb=None;bw=fw=sw;bh=fh=sh;p1,p2,p3=min(max_bytes,120832),min(max_bytes,245760),min(max_bytes,368640)
-  for idx,(edge,q) in enumerate(((1600,76),(1600,70),(1440,72),(1440,66),(1280,60),(1024,54))):
+  steps=((1600,70),(1440,66),(1440,60),(1280,58),(1024,52)) if max(sw,sh)>1440 else ((1440,72),(1440,64),(1280,58),(1024,52))
+  for idx,(edge,q) in enumerate(steps):
    cmd=["/usr/bin/sips"]
    if max(sw,sh)>edge:cmd+=["-Z",str(edge)]
    cmd+=["-s","format","jpeg","-s","formatOptions",str(q),src,"-o",dst]
    sp.run(cmd,capture_output=True,check=True,timeout=15.0)
    jpg=open(dst,"rb").read();dw,dh=_sips_wh(dst);best,bw,bh=jpg,dw,dh
-   if idx<=2:
+   if idx==0:
     if len(jpg)<=p1:return jpg,dw,dh
-    if idx==1 and len(jpg)<=p2:fb,fw,fh=jpg,dw,dh
-    if idx==2 and fb is not None:return fb,fw,fh
-   elif len(jpg)<=(p3 if idx==3 else max_bytes):return jpg,dw,dh
+    if len(jpg)<=p2:fb,fw,fh=jpg,dw,dh
+   elif idx==1:
+    if len(jpg)<=p1:return jpg,dw,dh
+    if fb is not None:return fb,fw,fh
+   elif len(jpg)<=(p3 if idx==2 else max_bytes):return jpg,dw,dh
   return best,bw,bh
 def pack_img(jpg,w,h,part_cap):
  global _ISEQ

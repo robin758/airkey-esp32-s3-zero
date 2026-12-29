@@ -73,6 +73,31 @@ void airkey_clip_build_ble_start(uint8_t out[10], uint8_t msg_id, uint32_t total
                                  uint16_t crc16, uint16_t total_chunks, uint8_t flags);
 bool airkey_clip_requires_v2(uint32_t wire_len, uint8_t flags, uint8_t deflate_mask);
 
+/** 多车道并行 USB Raw HID 乱序重组位图与连续前沿追踪器（覆盖 128 KiB / 58B = 2,260 帧，零堆分配） */
+#define AIRKEY_CLIP_USB_PAYLOAD_MAX  58u
+#define AIRKEY_CLIP_MAX_FRAMES       2304u
+#define AIRKEY_CLIP_BITMAP_BYTES     (AIRKEY_CLIP_MAX_FRAMES / 8u)
+
+typedef struct {
+    uint8_t  bitmap[AIRKEY_CLIP_BITMAP_BYTES];
+    uint32_t total_len;
+    uint16_t total_frames;
+    uint16_t received_frames;
+    uint16_t contig_frames;
+    uint32_t contig_bytes;
+} airkey_clip_rx_map_t;
+
+typedef enum {
+    AIRKEY_CLIP_FRAME_OK  = 0,
+    AIRKEY_CLIP_FRAME_DUP = 1,
+    AIRKEY_CLIP_FRAME_ERR = 2,
+} airkey_clip_frame_rc_t;
+
+bool airkey_clip_rx_map_init(airkey_clip_rx_map_t *m, uint32_t total_len);
+airkey_clip_frame_rc_t airkey_clip_rx_map_place(airkey_clip_rx_map_t *m, uint16_t seq, uint8_t plen,
+                                                const uint8_t *payload, uint8_t *dst_buf, size_t dst_cap);
+bool airkey_clip_rx_map_complete(const airkey_clip_rx_map_t *m);
+
 /** 低 MTU=23（单包 <= 20B）安全的 CLIP2 能力短报文格式化（"STATUS:CLIP2=<kb>"） */
 size_t airkey_format_clip2_low_mtu(uint16_t cap_kb, char *out, size_t out_cap);
 /** 防编译器优化的敏感内存擦除（用于病历文本/剪贴板/Base64 临时缓冲） */

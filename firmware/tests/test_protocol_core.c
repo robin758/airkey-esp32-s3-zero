@@ -352,6 +352,74 @@ static void test_low_mtu_20b_messages_and_secure_zero(void)
     }
 }
 
+static void test_clip_rx_map_multilane_out_of_order(void)
+{
+    airkey_clip_rx_map_t m;
+    assert(!airkey_clip_rx_map_init(&m, 0u));
+    assert(!airkey_clip_rx_map_init(&m, AIRKEY_CLIP_MAX_FRAMES * AIRKEY_CLIP_USB_PAYLOAD_MAX + 1u));
+
+    /* 1. Simulate 3-lane striped out-of-order delivery across 128 KiB (2260 frames) */
+    const uint32_t total = 128u * 1024u;
+    static uint8_t src[128u * 1024u];
+    static uint8_t dst[128u * 1024u];
+    for (uint32_t i = 0; i < total; i++) {
+        src[i] = (uint8_t)((i * 73u + 19u) & 0xFFu);
+    }
+    memset(dst, 0, sizeof(dst));
+    assert(airkey_clip_rx_map_init(&m, total));
+    assert(m.total_frames == 2260u);
+    assert(!airkey_clip_rx_map_complete(&m));
+
+    /* Deliver lane 2 (seq % 3 == 2), then lane 1 (seq % 3 == 1), then lane 0 (seq % 3 == 0) */
+    for (int lane = 2; lane >= 0; lane--) {
+        for (uint16_t seq = (uint16_t)lane; seq < m.total_frames; seq = (uint16_t)(seq + 3u)) {
+            uint32_t off = (uint32_t)seq * AIRKEY_CLIP_USB_PAYLOAD_MAX;
+            uint8_t plen = (uint8_t)((total - off > AIRKEY_CLIP_USB_PAYLOAD_MAX)
+                                         ? AIRKEY_CLIP_USB_PAYLOAD_MAX
+                                         : (total - off));
+            assert(airkey_clip_rx_map_place(&m, seq, plen, src + off, dst, sizeof(dst)) == AIRKEY_CLIP_FRAME_OK);
+        }
+        if (lane == 2 || lane == 1) {
+            /* seq 0 still missing -> contiguous streaming prefix must stay 0! */
+            assert(m.contig_bytes == 0u);
+            assert(!airkey_clip_rx_map_complete(&m));
+        }
+    }
+    assert(airkey_clip_rx_map_complete(&m));
+    assert(m.contig_bytes == total);
+    assert(memcmp(src, dst, total) == 0);
+
+    /* 2. Step-by-step hole closing + duplicate handling + invalid length/seq rejection */
+    uint8_t small_src[150];
+    uint8_t small_dst[150];
+    for (size_t i = 0; i < sizeof(small_src); i++) small_src[i] = (uint8_t)(i ^ 0x5Au);
+    memset(small_dst, 0, sizeof(small_dst));
+    assert(airkey_clip_rx_map_init(&m, sizeof(small_src)));
+    assert(m.total_frames == 3u); /* 58 + 58 + 34 = 150 */
+
+    /* Frame 2 (last frame, 34B) arrives first -> contig still 0 */
+    assert(airkey_clip_rx_map_place(&m, 2u, 33u, small_src + 116u, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_ERR);
+    assert(airkey_clip_rx_map_place(&m, 2u, 35u, small_src + 116u, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_ERR);
+    assert(airkey_clip_rx_map_place(&m, 3u, 34u, small_src + 116u, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_ERR);
+    assert(airkey_clip_rx_map_place(&m, 2u, 34u, small_src + 116u, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_OK);
+    assert(m.contig_bytes == 0u && m.received_frames == 1u);
+
+    /* Frame 0 (58B) arrives -> contig jumps to 58B */
+    assert(airkey_clip_rx_map_place(&m, 0u, 57u, small_src, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_ERR);
+    assert(airkey_clip_rx_map_place(&m, 0u, 58u, small_src, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_OK);
+    assert(m.contig_bytes == 58u && m.received_frames == 2u);
+
+    /* Duplicate Frame 0 is idempotent */
+    assert(airkey_clip_rx_map_place(&m, 0u, 58u, small_src, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_DUP);
+    assert(m.contig_bytes == 58u && m.received_frames == 2u);
+
+    /* Frame 1 fills the hole -> contig jumps all the way to 150B and completes */
+    assert(airkey_clip_rx_map_place(&m, 1u, 58u, small_src + 58u, small_dst, sizeof(small_dst)) == AIRKEY_CLIP_FRAME_OK);
+    assert(airkey_clip_rx_map_complete(&m));
+    assert(m.contig_bytes == 150u);
+    assert(memcmp(small_src, small_dst, sizeof(small_src)) == 0);
+}
+
 int main(void)
 {
     test_crc16();
@@ -365,6 +433,7 @@ int main(void)
     test_clipboard_v2_framing();
     test_hook_v3_chord();
     test_low_mtu_20b_messages_and_secure_zero();
+    test_clip_rx_map_multilane_out_of_order();
     printf("[OK] firmware protocol_core host unit tests passed!\n");
     return 0;
 }

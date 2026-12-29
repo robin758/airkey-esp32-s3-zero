@@ -920,7 +920,47 @@ static const uint8_t raw_hid_report_descriptor[] = {
     TUD_HID_REPORT_DESC_GENERIC_INOUT(CLIP_USB_FRAME_SIZE)
 };
 
-/* 双向复合模式使用独立 USB PID，避免 Windows 缓存旧单接口描述符导致无法识别接口 1 */
+/* 并行纯 HID 数据车道 1/2（UsagePage 0xFF01 / 0xFF02：64B OUT + 8B 规范占位 IN，完全免驱且不影响旧脚本匹配 0xFF00） */
+static const uint8_t raw_hid_lane1_report_descriptor[] = {
+    0x06, 0x01, 0xFF, /* Usage Page (Vendor Defined 0xFF01) */
+    0x09, 0x01,       /* Usage (0x01) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x09, 0x02,       /*   Usage (0x02) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x00, /*   Logical Maximum (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x08,       /*   Report Count (8B dummy IN) */
+    0x81, 0x02,       /*   Input (Data, Var, Abs) */
+    0x09, 0x03,       /*   Usage (0x03) */
+    0x95, 0x40,       /*   Report Count (64B OUT) */
+    0x91, 0x02,       /*   Output (Data, Var, Abs) */
+    0xC0              /* End Collection */
+};
+
+static const uint8_t raw_hid_lane2_report_descriptor[] = {
+    0x06, 0x02, 0xFF, /* Usage Page (Vendor Defined 0xFF02) */
+    0x09, 0x01,       /* Usage (0x01) */
+    0xA1, 0x01,       /* Collection (Application) */
+    0x09, 0x02,       /*   Usage (0x02) */
+    0x15, 0x00,       /*   Logical Minimum (0) */
+    0x26, 0xFF, 0x00, /*   Logical Maximum (255) */
+    0x75, 0x08,       /*   Report Size (8) */
+    0x95, 0x08,       /*   Report Count (8B dummy IN) */
+    0x81, 0x02,       /*   Input (Data, Var, Abs) */
+    0x09, 0x03,       /*   Usage (0x03) */
+    0x95, 0x40,       /*   Report Count (64B OUT) */
+    0x91, 0x02,       /*   Output (Data, Var, Abs) */
+    0xC0              /* End Collection */
+};
+
+/* 并行数据车道接口描述符：64B Interrupt OUT (1ms 满速) + 8B 占位 Interrupt IN (32ms 零带宽负担且省 DWC2 TX FIFO) */
+#define AIRKEY_HID_BULK_LANE_DESC(_itfnum, _stridx, _report_desc_len, _epout, _epin) \
+    9, TUSB_DESC_INTERFACE, _itfnum, 0, 2, TUSB_CLASS_HID, 0, HID_ITF_PROTOCOL_NONE, _stridx, \
+    9, HID_DESC_TYPE_HID, U16_TO_U8S_LE(0x0111), 0, 1, HID_DESC_TYPE_REPORT, U16_TO_U8S_LE(_report_desc_len), \
+    7, TUSB_DESC_ENDPOINT, _epout, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(CLIP_USB_FRAME_SIZE), 1, \
+    7, TUSB_DESC_ENDPOINT, _epin,  TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(8), 32
+
+/* 双向复合模式使用独立 USB PID；升级至 4 接口（键盘 + 3 车道 Raw HID）后递增 bcdDevice=0x0200，触发 Windows PnP 干净刷新接口枚举 */
 static const tusb_desc_device_t s_bidir_device_descriptor = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -931,28 +971,32 @@ static const tusb_desc_device_t s_bidir_device_descriptor = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = BRIDGE_USB_VID,
     .idProduct = BRIDGE_USB_PID,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0200,
     .iManufacturer = 0x01,
     .iProduct = 0x02,
     .iSerialNumber = 0x03,
     .bNumConfigurations = 0x01,
 };
 
-#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN + TUD_HID_INOUT_DESC_LEN)
+#define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN + (3 * TUD_HID_INOUT_DESC_LEN))
 
-static const char *hid_string_descriptor[6] = {
+static const char *hid_string_descriptor[8] = {
     (char[]){0x09, 0x04},              /* 语言：en-US */
     BRIDGE_USB_MANUFACTURER,           /* 厂商（规整英文） */
     s_usb_product_name,                /* 产品名（规整英文） */
     s_serial_str,                      /* 唯一序列号（默认取 BLE MAC 后 4 位） */
     "HID Keyboard",                    /* 接口 0：标准 HID 键盘 */
-    "Airkey Raw HID",                  /* 接口 1：Vendor Raw HID 剪贴板回传 */
+    "Airkey Raw HID",                  /* 接口 1：主控/双向 Raw HID 车道 0 (0xFF00) */
+    "Airkey Raw HID L1",               /* 接口 2：并行高速数据车道 1 (0xFF01) */
+    "Airkey Raw HID L2",               /* 接口 3：并行高速数据车道 2 (0xFF02) */
 };
 
 static const uint8_t hid_configuration_descriptor[] = {
-    TUD_CONFIG_DESCRIPTOR(1, 2, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, 4, 0, TUSB_DESC_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(0, 4, HID_ITF_PROTOCOL_NONE, sizeof(hid_report_descriptor), 0x81, 16, 1),
     TUD_HID_INOUT_DESCRIPTOR(1, 5, HID_ITF_PROTOCOL_NONE, sizeof(raw_hid_report_descriptor), 0x02, 0x82, CLIP_USB_FRAME_SIZE, 1),
+    AIRKEY_HID_BULK_LANE_DESC(2, 6, sizeof(raw_hid_lane1_report_descriptor), 0x03, 0x83),
+    AIRKEY_HID_BULK_LANE_DESC(3, 7, sizeof(raw_hid_lane2_report_descriptor), 0x04, 0x84),
 };
 #else
 #define TUSB_DESC_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_DESC_LEN)
@@ -976,6 +1020,12 @@ uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 #if ENABLE_BIDIRECTIONAL_HID
     if (instance == 1) {
         return raw_hid_report_descriptor;
+    }
+    if (instance == 2) {
+        return raw_hid_lane1_report_descriptor;
+    }
+    if (instance == 3) {
+        return raw_hid_lane2_report_descriptor;
     }
 #endif
     return hid_report_descriptor;
@@ -1077,9 +1127,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
                            uint8_t const *buffer, uint16_t bufsize)
 {
 #if ENABLE_BIDIRECTIONAL_HID
-    if (instance == 1) {
+    if (instance >= 1u && instance <= 3u) {
         (void)report_id;
-        /* Interrupt OUT 端点回调传入 report_type=0 (INVALID)，Control SET_REPORT 传入 OUTPUT */
+        /* Interrupt OUT 端点回调传入 report_type=0 (INVALID)，Control SET_REPORT 传入 OUTPUT；3 车道并行汇入乱序重组器 */
         clip_handle_usb_frame(buffer, bufsize);
         return;
     }
