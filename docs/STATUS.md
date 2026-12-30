@@ -270,6 +270,7 @@
 
 - **已在本机、云端 CI 与部分真机验证**：
   - **已实机验证（2026-12-22 晚 ~ 12-30）**：
+    - `2026-12-30`：**第 3 块新板 `Airkey-A4CA` 实机刷入最新 `v4.29.0` 3 车道双向固件并通过全量回读与实机 3 车道握手验证**——`ESP32-S3 (QFN56) rev v0.2`（4MB XMC Flash + 2MB Quad PSRAM，基址 MAC `44:7b:30:da:a4:c8` / USB 序列号 `A4CA`）4.1s 写入 `Airkey-FW-v4.29.0-zero_4mb-bidirectional_hid-merged.bin`（831,344 B，`1630.8 kbit/s`）且 `-- verify OK (digest matched)`；拔插重启后 macOS 免驱枚举 `Airkey Dual HID (0x303A:0x4012, bcdDevice=0x0200, SN=A4CA)`，使用新版 `Airkey_Clipboard_Mac.command` 实机零权限开启全部 3 车道并握手通过（`Total HID lanes: 3`、`PING: Phone:ON Clip:ON V2:YES L:3 Cap:128KB`、`HELLO(12)/HELLO(0): OK`）；
     - `2026-12-30`：**本机 macOS 首次全栈执行 `bash scripts/prepush_check.sh --lint` 5 项全绿**——版本/资产/精灵图/自动部署、macOS 原生 `ctypes`/`sips`/后台 `CFRunLoop`/`NSPasteboard` 与 Heredoc CapsLock、固件 C99 ASan/UBSan、本地 Gradle 8.13 `testLiteUnitTest`（15 组 124 项）+ `lintLite`（`0 errors`）与隐私扫描全部一次通过；
     - `2026-12-29`：**双板均已刷入最新 `v4.27.0` 3 车道双向固件并通过回读校验**——**`Airkey-B156`**（基址 MAC `7c:4f:ad:0a:b1:54`，4.1s 写入，`1628.7 kbit/s`）与 **`Airkey-C07E`**（基址 MAC `d4:05:92:47:c0:7c`，4.0s 写入，`1650.9 kbit/s`）均已通过 `./scripts/flash_zero.sh` 完成 **`Airkey-FW-v4.27.0-zero_4mb-bidirectional_hid-merged.bin`**（831,344 B，SHA-256 `be77d4b0...ba3ecf6c`，含 `v4.22.0`+ 方案 A1 3 车道并行纯 HID 174 KB/s，`STATUS:FW=4.27.0`；与 `v4.28.0`–`v4.29.0` 固件功能 100% 一致无需重刷）实机烧录与 `verify_flash` 全量回读校验通过（`-- verify OK (digest matched)`）；
     - `2026-12-25 晚`：`Airkey-B156` 与 `Airkey-C07E` 均完成 `v4.18.0` 双向固件烧录与 `verify_flash` 校验；此前 `Airkey-B156` 完成 `v4.17.1` Windows 真机实测确认 `150 KB` 截图传至手机已由早期 20–30s 降至约 `2s`；
