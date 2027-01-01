@@ -1,0 +1,165 @@
+name: Build Airkey Liquid Android APK
+
+on:
+  push:
+    branches: [ 'feat/android-liquid-ui', 'feat/**' ]
+    paths:
+      - 'android-liquid/**'
+      - '.github/workflows/build-android-liquid.yml'
+  pull_request:
+    branches: [ main, 'feat/**' ]
+    paths:
+      - 'android-liquid/**'
+      - '.github/workflows/build-android-liquid.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-liquid-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 37.2 & Build-Tools 37.0.0
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Set up Gradle (via android-liquid Gradle 9.6.0 Wrapper)
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Run JVM unit tests & Android Lint
+        working-directory: android-liquid
+        run: |
+          set -euo pipefail
+          ./gradlew testDebugUnitTest lintLite --stacktrace
+
+      - name: Configure Release Keystore (strict partial-secret guard)
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          SET_COUNT=0
+          [[ -n "$KEYSTORE_B64" ]] && SET_COUNT=$((SET_COUNT + 1))
+          [[ -n "$KEYSTORE_PASS" ]] && SET_COUNT=$((SET_COUNT + 1))
+          [[ -n "$KEY_ALIAS" ]] && SET_COUNT=$((SET_COUNT + 1))
+          [[ -n "$KEY_PASS" ]] && SET_COUNT=$((SET_COUNT + 1))
+          if [[ "$SET_COUNT" -eq 4 ]]; then
+            KS_PATH="$RUNNER_TEMP/airkey-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            echo "keystore_path=$KS_PATH" >> "$GITHUB_OUTPUT"
+            echo "mode=Release Keystore (Fixed)" >> "$GITHUB_OUTPUT"
+          elif [[ "$SET_COUNT" -gt 0 ]]; then
+            echo "::error::Incomplete Release Keystore secrets ($SET_COUNT/4 set)." >&2
+            exit 1
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "mode=Debug Keystore (Temporary)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Assemble Airkey Liquid APK
+        working-directory: android-liquid
+        env:
+          AIRKEY_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          AIRKEY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AIRKEY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          AIRKEY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleLite --stacktrace
+
+      - name: Cleanup temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/airkey-release.jks"
+
+      - name: Package APK & Verify Bundled Assets
+        shell: bash
+        env:
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/dist-android-liquid"
+          mkdir -p "$OUT_DIR"
+
+          APK_SRC=$(find android-liquid/app/build/outputs/apk/lite -name "*.apk" | head -n 1)
+          if [[ -z "$APK_SRC" || ! -f "$APK_SRC" ]]; then
+            echo "ERROR: APK output not found" >&2
+            exit 1
+          fi
+
+          APK_LISTING=$(unzip -Z1 "$APK_SRC")
+          for required in \
+            airkey/ai_prompts.json \
+            airkey/clinical_templates.json \
+            airkey/devlog_digests.json \
+            airkey/offline_scripts.json \
+            airkey/pet_dialogues.json \
+            assets/pc_scripts/Deploy_Airkey_Win.bat \
+            assets/pc_scripts/Deploy_Airkey_Hook_Win.bat \
+            assets/pc_scripts/Deploy_Airkey_Mac.command \
+            assets/pc_scripts/Deploy_Airkey_Hook_Mac.command \
+            assets/pets/shinchan/sheet.png \
+            assets/pets/orange_cat/sheet.png; do
+            if ! grep -Fxq "$required" <<< "$APK_LISTING"; then
+              echo "ERROR: Missing bundled asset $required in $APK_SRC" >&2
+              exit 1
+            fi
+          done
+
+          APP_VERSION=$(sed -nE 's/^[[:space:]]*versionName[[:space:]]+"([^"]+)".*/\1/p' android-liquid/app/build.gradle | head -n 1)
+          APK_NAME="Airkey-Liquid-v${APP_VERSION}.apk"
+          cp "$APK_SRC" "$OUT_DIR/$APK_NAME"
+
+          (
+            cd "$OUT_DIR"
+            sha256sum "$APK_NAME" > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+
+          APK_SIZE=$(stat -c%s "$OUT_DIR/$APK_NAME")
+          APK_SHA=$(awk '{print $1}' "$OUT_DIR/SHA256SUMS.txt")
+          {
+            echo "## Airkey Liquid APK Build Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| APK File | \`$APK_NAME\` ($APK_SIZE bytes) |"
+            echo "| Version | \`$APP_VERSION\` |"
+            echo "| Package ID | \`com.airkey.app.liquid\` |"
+            echo "| Signing | $SIGNING_MODE |"
+            echo "| SHA-256 | \`$APK_SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Airkey Liquid APK artifact
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: airkey-liquid-apk
+          path: dist-android-liquid/
+          retention-days: 30

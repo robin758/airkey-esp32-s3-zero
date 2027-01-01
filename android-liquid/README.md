@@ -1,0 +1,34 @@
+# Airkey Liquid (`android-liquid/`)
+
+并行隔离版 Airkey Android 前端工程，借鉴 SimpMusic-UI 的 **Liquid Glass + Haze 2.2** 现代视觉体系重构，与原版 [`../android/`](../android/) 完全零冲突共存。
+
+## 隔离与一键回退设计
+
+- **0 字节原仓污染**：原 `android/`、`firmware/`、`tools/`、`scripts/` 全部只读挂载，不做任何修改。
+- **独立并装对比**：使用独立包名 `com.airkey.app.liquid`、应用名 `Airkey Liquid` 与独立外观偏好存储 `airkey_liquid_ui_prefs`，可与原版 `com.airkey.app` 同时安装在同一台手机上逐页 A/B 对比。
+- **源码自动覆写机制**：通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `../../android/app/src/main/java` 中的 39 个核心后端、协议、AI 与像素宠物类，凡是存在于 `android-liquid/app/src/main/java` 同路径下的前端文件自动覆写生效。
+- **一键回退**：删除 `android-liquid/`（及 `.github/workflows/build-android-liquid.yml`）或切回 `main` 分支即可 100% 恢复原貌。
+
+## 核心技术栈
+
+- **Gradle 9.6.0 · AGP 9.5.3 · Kotlin 2.5.0 · `compileSdk 37.2` · `targetSdk 35` · `minSdk 28`**
+- **Jetpack Compose BOM `2026.11.01` · Material3 `1.5.0`**
+- **`dev.chrisbanes.haze` `2.2.0`**（`haze` / `haze-blur` / `haze-blur-materials`，Android 12+ 硬件毛玻璃，Android 11- 自动安全降级不透明实色）
+- **`io.github.kyant0:backdrop:2.0.2`** + **`io.github.kyant0:shapes:1.2.1`**（三层常驻悬浮液态滑动胶囊、实时折射弹层、圆形液态玻璃按钮与状态芯片）
+- **`com.materialkolor:material-kolor:5.0.1`**
+
+## 主要视觉与交互特性
+
+1. **三层常驻悬浮液态滑动胶囊（`LiquidGlassCapsuleDock`）**：支持 3-Tab 极简模式与 4-Tab 临床模式、横向拖拽与速度挤压/拉伸、色散折射透镜、每 2.5 秒背景亮度采样自适应遮罩、按压液态膨胀，以及与底部像素陪伴宠物 `PixelPetDockOverlay` 的严密图层解耦与精确坐标同步。
+2. **动态氛围光晕 + Haze 2.2 吸顶毛玻璃**：所有主 Tab 与全屏二级页配备随连接/AI/错误状态呼吸变化的 360dp 斜向氛围光晕（绘制阶段跟随滚动，零重组），滚动后顶栏平滑淡入 ultraThin 实时毛玻璃。
+3. **全局悬浮玻璃弹层（`GlassModalSheet`）**：通过覆写 `OrionModalSheet` 统一升级全应用 12+ 底部抽屉，支持机身物理 R 角同心圆角、压暗背景折射、拉满高自动过渡实色与 `SheetTheme` 明暗自适配。
+4. **设置页实时搜索与液态玻璃实时预览**：设置首页集成搜索栏实时过滤分组与行项；外观二级页新增液态玻璃总开关、Clear ↔ Tinted 磁吸滑块与实时光学折射预览条、以及三档应用字号缩放。
+
+## 本地构建与校验
+
+```bash
+cd android-liquid
+bash check.sh
+```
+
+构建产物位置：`android-liquid/app/build/outputs/apk/lite/app-lite.apk`

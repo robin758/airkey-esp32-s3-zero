@@ -1,0 +1,24 @@
+// Top-level build file for Airkey Liquid (isolated parallel frontend project — AGP 9.5 + Kotlin 2.5 + Compose 1.13 + Haze 2.2 + Backdrop 2.0.2)
+buildscript {
+    ext.kotlin_version = '2.5.0'
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.5.3'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+        classpath "org.jetbrains.kotlin:compose-compiler-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

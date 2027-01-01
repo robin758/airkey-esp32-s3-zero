@@ -1,0 +1,183 @@
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+// Sync read-only backend & pet sources from ../../android/app/src/main/java into build/,
+// excluding any file overridden inside android-liquid/app/src/main/java.
+// Registered via AGP 9 Variant API (addGeneratedSourceDirectory) so KotlinCompile,
+// Android Lint, and R8 all see the unified codebase with zero pollution of ../../android/.
+abstract class SyncSharedBackendTask extends DefaultTask {
+    @Inject abstract org.gradle.api.file.FileSystemOperations getFs()
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getOriginalSrcDir()
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE) abstract DirectoryProperty getOverrideSrcDir()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void sync() {
+        def overrideRoot = overrideSrcDir.get().asFile
+        fs.sync { spec ->
+            spec.from(originalSrcDir) { copy ->
+                copy.include '**/*.kt', '**/*.java'
+                copy.exclude { details ->
+                    if (details.isDirectory()) return false
+                    return new File(overrideRoot, details.relativePath.pathString).exists()
+                }
+            }
+            spec.into(outputDir)
+        }
+    }
+}
+
+android {
+    namespace 'com.hidble.phonekeyboard'
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    defaultConfig {
+        applicationId "com.airkey.app.liquid"
+        minSdk 28
+        targetSdk 35
+        versionCode 40090
+        versionName "4.29.0-liquid"
+        resValue "bool", "lite_edition", "false"
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile '../../android/app/src/main/AndroidManifest.xml'
+            java.srcDirs = ['src/main/java']
+            res.srcDirs = ['../../android/app/src/main/res']
+            assets.srcDirs = ['../../android/app/src/main/assets']
+            resources.srcDirs = ['../../android/app/src/main/resources']
+        }
+        lite {
+            manifest.srcFile '../../android/app/src/lite/AndroidManifest.xml'
+            res.srcDirs = ['src/lite/res']
+        }
+        test {
+            java.srcDirs = ['../../android/app/src/test/java', 'src/test/java']
+            kotlin.srcDirs = ['../../android/app/src/test/java', 'src/test/java']
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksPath = System.getenv("AIRKEY_KEYSTORE_PATH")
+            def ksPass = System.getenv("AIRKEY_KEYSTORE_PASSWORD")
+            def kAlias = System.getenv("AIRKEY_KEY_ALIAS")
+            def kPass = System.getenv("AIRKEY_KEY_PASSWORD")
+            if (ksPath && ksPass && kAlias && kPass && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+        }
+    }
+
+    buildTypes {
+        def hasReleaseSigning = signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()
+        debug {
+            resValue "string", "app_name", "Airkey Liquid"
+            resValue "string", "share_back_to_airkey_label", "回填到 Airkey Liquid 病历"
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../../android/app/proguard-rules.pro', 'proguard-rules.pro'
+            resValue "string", "app_name", "Airkey Liquid"
+            resValue "string", "share_back_to_airkey_label", "回填到 Airkey Liquid 病历"
+        }
+        lite {
+            initWith release
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../../android/app/proguard-rules.pro', 'proguard-rules.pro'
+            resValue "bool", "lite_edition", "true"
+            resValue "string", "lite_app_name", "Airkey Liquid"
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose true
+        resValues true
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+        checkDependencies false
+        checkTestSources false
+        htmlReport true
+        xmlReport true
+        textReport true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def cap = variant.name.capitalize()
+        def syncTask = tasks.register("sync${cap}SharedBackendSources", SyncSharedBackendTask) {
+            originalSrcDir.set(file('../../android/app/src/main/java'))
+            overrideSrcDir.set(file('src/main/java'))
+        }
+        variant.sources.kotlin.addGeneratedSourceDirectory(syncTask) { it.outputDir }
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.15.0'
+    implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+    implementation 'androidx.activity:activity-ktx:1.10.1'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+
+    // Latest Jetpack Compose + Material 3 Expressive (aligned with SimpMusic-UI)
+    implementation platform('androidx.compose:compose-bom:2026.11.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.animation:animation'
+    implementation 'androidx.compose.material:material-ripple'
+    implementation 'androidx.compose.material3:material3:1.5.0'
+    implementation 'androidx.graphics:graphics-shapes:1.0.1'
+
+    // SimpMusic-UI core modern visual stack (Apache-2.0)
+    implementation 'dev.chrisbanes.haze:haze:2.2.0'
+    implementation 'dev.chrisbanes.haze:haze-blur:2.2.0'
+    implementation 'dev.chrisbanes.haze:haze-blur-materials:2.2.0'
+    implementation 'io.github.kyant0:backdrop:2.0.2'
+    implementation 'io.github.kyant0:shapes:1.2.1'
+    implementation 'com.materialkolor:material-kolor:5.0.1'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0'
+    testImplementation 'org.json:json:20240303'
+}
