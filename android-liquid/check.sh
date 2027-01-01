@@ -12,6 +12,15 @@ if [ -z "${ANDROID_HOME:-}" ] && [ -d "/opt/homebrew/share/android-commandlineto
     export ANDROID_SDK_ROOT="$ANDROID_HOME"
 fi
 
+cleanup_daemons() {
+    ./gradlew --stop >/dev/null 2>&1 || true
+    pkill -f "org\.jetbrains\.kotlin\.daemon\.KotlinCompileDaemon" >/dev/null 2>&1 || true
+}
+trap cleanup_daemons EXIT
+
+echo "==> [0/3] Running fast static preflight (prepush_liquid.sh)..."
+bash "$SCRIPT_DIR/prepush_liquid.sh"
+
 echo "==> [1/3] Running JVM unit tests (testDebugUnitTest)..."
 ./gradlew testDebugUnitTest --stacktrace
 

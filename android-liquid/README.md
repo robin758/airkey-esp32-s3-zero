@@ -24,11 +24,24 @@
 3. **全局悬浮玻璃弹层（`GlassModalSheet`）**：通过覆写 `OrionModalSheet` 统一升级全应用 12+ 底部抽屉，支持机身物理 R 角同心圆角、压暗背景折射、拉满高自动过渡实色与 `SheetTheme` 明暗自适配。
 4. **设置页实时搜索与液态玻璃实时预览**：设置首页集成搜索栏实时过滤分组与行项；外观二级页新增液态玻璃总开关、Clear ↔ Tinted 磁吸滑块与实时光学折射预览条、以及三档应用字号缩放。
 
-## 本地构建与校验
+## 推送前检测与云端构建
+
+### 1. 极速本地推送前检测（推荐，0 下载、0 Java 内存）
 
 ```bash
-cd android-liquid
-bash check.sh
+bash android-liquid/prepush_liquid.sh
 ```
 
-构建产物位置：`android-liquid/app/build/outputs/apk/lite/app-lite.apk`
+约 1 秒内完成原仓 0 污染检查、AGP 9 / SDK / 版本对齐校验、Manifest 与内嵌资源核验、全部 Kotlin 括号配平与 Liquid Glass 防崩溃静态分析、GitHub Actions YAML/Bash 语法检查以及隐私路径扫描，**不会下载 SDK 37 或启动任何 Java 守护进程**。
+
+### 2. 云端 GitHub Actions 自动出包
+
+推送 `feat/android-liquid-ui`（或任意 `feat/**` 分支）改动 `android-liquid/**` 后，[build-android-liquid.yml](../.github/workflows/build-android-liquid.yml) 会在云端自动完成单测、Lint 与 R8 打包并产出 `Airkey-Liquid-vX.Y.Z-liquid.apk`。
+
+### 3. 可选本地完整构建（需本地 SDK 37.2，结束时自动释放 Java 进程）
+
+```bash
+bash android-liquid/check.sh
+```
+
+本地构建产物位置：`android-liquid/app/build/outputs/apk/lite/app-lite.apk`
