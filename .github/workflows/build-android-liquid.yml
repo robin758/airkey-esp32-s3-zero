@@ -51,11 +51,8 @@ jobs:
       - name: Set up Gradle (via android-liquid Gradle 9.6.0 Wrapper)
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
+          cache-read-only: false
           gradle-home-cache-cleanup: true
-
-      - name: Run JVM unit tests (isolated from signing secrets)
-        working-directory: android-liquid
-        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Configure Release Keystore (strict partial-secret guard)
         id: signing
@@ -204,11 +201,12 @@ jobs:
       - name: Set up Gradle (via android-liquid Gradle 9.6.0 Wrapper)
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
+          cache-read-only: false
           gradle-home-cache-cleanup: true
 
-      - name: Run Android Lint (lite variant, parallel gate)
+      - name: Run JVM unit tests & Android Lint (parallel gate, no signing secrets)
         working-directory: android-liquid
-        run: ./gradlew lintLite --stacktrace
+        run: ./gradlew testDebugUnitTest lintLite --stacktrace
 
       - name: Upload Android Lint report on failure
         if: failure()
