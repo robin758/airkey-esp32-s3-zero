@@ -514,27 +514,27 @@ fun OrionActionButton(
     contentPadding: PaddingValues? = null
 ) {
     val haptic = LocalHapticFeedback.current
-    val h = ButtonDefaults.MediumContainerHeight
-    val resolvedPadding = contentPadding ?: ButtonDefaults.contentPaddingFor(h)
+    val h = 48.dp
+    val resolvedPadding = contentPadding ?: PaddingValues(horizontal = 20.dp, vertical = 11.dp)
     val content: @Composable RowScope.() -> Unit = {
         if (loading) {
             LoadingIndicator(
-                modifier = Modifier.size(ButtonDefaults.iconSizeFor(h) + 6.dp),
+                modifier = Modifier.size(22.dp),
                 color = LocalContentColor.current
             )
         } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                modifier = Modifier.size(ButtonDefaults.iconSizeFor(h))
+                modifier = Modifier.size(18.dp)
             )
         }
         if (loading || icon != null) {
-            Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(h)))
+            Spacer(Modifier.width(7.dp))
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
@@ -600,7 +600,7 @@ fun OrionAiSplitActionButton(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val h = ButtonDefaults.MediumContainerHeight
+    val h = 48.dp
     val isExternalRelay = !externalAiRelayTag.isNullOrBlank()
     val displayLabel = resolveSplitAiButtonLabel(
         primaryLabel = primaryLabel,
@@ -614,7 +614,7 @@ fun OrionAiSplitActionButton(
     val wingBg = if (pickerEnabled) cs.secondaryContainer else cs.onSurface.copy(alpha = 0.12f)
     val wingFg = if (pickerEnabled) cs.onSecondaryContainer else cs.onSurface.copy(alpha = 0.38f)
 
-    val outerRadius = 28.dp
+    val outerRadius = 24.dp
     val innerRadius = 6.dp
     val leftShape = if (onOpenPicker != null) {
         RoundedCornerShape(topStart = outerRadius, bottomStart = outerRadius, topEnd = innerRadius, bottomEnd = innerRadius)

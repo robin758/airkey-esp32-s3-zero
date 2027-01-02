@@ -887,7 +887,6 @@ fun InboxTabScreen(
                                 val selOrder = selectedOrderMap[img.id]
                                 InboxPhotoGridTile(
                                     item = img,
-                                    timeText = formatClipTime(img.timestampMs, timeOnlyFormat),
                                     batchBadge = null,
                                     multiSelectMode = multiSelectMode,
                                     orderNumber = selOrder,
@@ -961,18 +960,23 @@ fun InboxTabScreen(
                         )
                     }
 
-                    // 当天照片 3/4 列紧凑正方形平铺
+                    // 当天照片 3/4 列紧凑正方形平铺（去重角标：仅连续同一病例的第 1 张左上角轻标，零时间黑块）
                     if (section.images.isNotEmpty()) {
-                        items(
+                        itemsIndexed(
                             items = section.images,
-                            key = { "$IMG_KEY_PREFIX${it.id}" }
-                        ) { img ->
+                            key = { _, img -> "$IMG_KEY_PREFIX${img.id}" }
+                        ) { imgIdx, img ->
                             val selOrder = selectedOrderMap[img.id]
-                            val badge = img.batchLabel?.let { InboxGrouping.shortBatchBadge(it) }?.takeIf { it.isNotEmpty() }
+                            val curBadge = img.batchLabel?.let { InboxGrouping.shortBatchBadge(it) }?.takeIf { it.isNotEmpty() }
+                            val prevBadge = if (imgIdx > 0) {
+                                section.images[imgIdx - 1].batchLabel?.let { InboxGrouping.shortBatchBadge(it) }?.takeIf { it.isNotEmpty() }
+                            } else {
+                                null
+                            }
+                            val displayBadge = if (curBadge != null && curBadge != prevBadge) curBadge else null
                             InboxPhotoGridTile(
                                 item = img,
-                                timeText = formatClipTime(img.timestampMs, timeOnlyFormat),
-                                batchBadge = badge,
+                                batchBadge = displayBadge,
                                 multiSelectMode = multiSelectMode,
                                 orderNumber = selOrder,
                                 onClick = {
@@ -1592,7 +1596,6 @@ private fun InboxDateHeaderRow(
 @Composable
 private fun InboxPhotoGridTile(
     item: ReceivedClipboardItem,
-    timeText: String,
     batchBadge: String?,
     multiSelectMode: Boolean,
     orderNumber: Int?,
@@ -1622,40 +1625,22 @@ private fun InboxPhotoGridTile(
                 maxEdgePx = 320,
                 modifier = Modifier.fillMaxSize()
             )
-            // 左上角轻分组微标（仅按日期视图且非多选态显示，不遮画面主体）
+            // 左上角轻病例首张微标（仅按日期视图连续同组第 1 张显示；按分组视图与其余缩略图保持 0 遮挡）
             if (!multiSelectMode && !batchBadge.isNullOrEmpty()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.54f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .padding(5.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = batchBadge,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            // 右下角极简时间角标
-            if (!multiSelectMode) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.50f))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = timeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        maxLines = 1
                     )
                 }
             }

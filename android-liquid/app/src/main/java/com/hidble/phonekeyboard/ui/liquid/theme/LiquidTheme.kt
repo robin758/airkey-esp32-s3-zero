@@ -66,20 +66,34 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
+ * 对标 Apple HIG / Tailwind v4 / Linear / Radix 的 6 套现代明亮浅色主色（告别旧 M3 Tone-40 偏暗发闷色）：
+ * 返回 (浅色主色, 调色板选择器浅光渐变高光色)。
+ */
+internal fun modernLiquidPaletteVisual(paletteId: String): Pair<Color, Color>? = when (paletteId) {
+    "ocean" -> Color(0xFF0A84FF) to Color(0xFF64D2FF)   // 晴空海洋青（Apple HIG Blue）
+    "orion" -> Color(0xFF5E6AD2) to Color(0xFFA5B4FC)   // 星辰柔靛蓝（Linear Indigo）
+    "mint" -> Color(0xFF0D9488) to Color(0xFF5EEAD4)    // 清透薄荷青（Tailwind Teal）
+    "forest" -> Color(0xFF22A06B) to Color(0xFF6EE7B7)  // 轻盈翡翠绿（Atlassian Emerald）
+    "rose" -> Color(0xFFE5486D) to Color(0xFFFDA4AF)    // 明快晨玫瑰（Radix Coral Rose）
+    "sunset" -> Color(0xFFF06A28) to Color(0xFFFDBA74)  // 阳光暖日落（Tailwind Warm Orange）
+    else -> null
+}
+
+/**
  * GitHub Primer / Notion / Linear 风格反向柔白大底 + 轻雾卡浅色体系：
  * - 洁净柔白大底 #FAFBFC 搭配极淡轻雾卡片 #F2F4F8（彻底告别“灰墙贴死白砖”割裂感）；
  * - 纯白 #FFFFFF（surfaceBright）仅留给悬浮液态玻璃顶/底栏、大圆角弹出菜单与滑动胶囊，使玻璃成为全屏唯一浮起发光层；
- * - 温和降噪主色与柔和容器色阶，保留每套精选色板辨识度同时消除荧光紫蓝视觉压力。
+ * - 采用现代明亮通透主色与轻盈浅色容器，告别旧 M3 Tone-40 深暗沉重色块。
  */
-internal fun ColorScheme.withNeutralLightSurfaces(): ColorScheme {
+internal fun ColorScheme.withNeutralLightSurfaces(paletteId: String = ""): ColorScheme {
     val ink = Color(0xFF1F2328)
-    val refinedPrimary = lerp(primary, ink, 0.14f)
-    val softPrimaryContainer = lerp(refinedPrimary, Color(0xFFF6F8FA), 0.87f)
-    val deepOnPrimaryContainer = lerp(refinedPrimary, ink, 0.42f)
-    val softSecondaryContainer = lerp(secondary, Color(0xFFF6F8FA), 0.86f)
-    val deepOnSecondaryContainer = lerp(secondary, ink, 0.42f)
+    val modernPrimary = modernLiquidPaletteVisual(paletteId)?.first ?: primary
+    val softPrimaryContainer = lerp(modernPrimary, Color(0xFFF6F8FA), 0.87f)
+    val deepOnPrimaryContainer = lerp(modernPrimary, ink, 0.36f)
+    val softSecondaryContainer = lerp(modernPrimary, Color(0xFFF4F6F9), 0.90f)
+    val deepOnSecondaryContainer = lerp(modernPrimary, ink, 0.42f)
     return copy(
-        primary = refinedPrimary,
+        primary = modernPrimary,
         onPrimary = Color.White,
         primaryContainer = softPrimaryContainer,
         onPrimaryContainer = deepOnPrimaryContainer,
@@ -91,7 +105,7 @@ internal fun ColorScheme.withNeutralLightSurfaces(): ColorScheme {
         onSurface = ink,
         surfaceVariant = Color(0xFFEAEFF5),
         onSurfaceVariant = Color(0xFF59636E),
-        surfaceTint = refinedPrimary,
+        surfaceTint = modernPrimary,
         surfaceBright = Color(0xFFFFFFFF),
         surfaceDim = Color(0xFFE1E6EE),
         surfaceContainerLowest = Color(0xFFF2F4F8),
@@ -244,7 +258,7 @@ fun AirkeyLiquidTheme(
             paletteId = paletteId,
             dynamicColor = dynamicColor
         )
-        if (resolved.isLightSurface && !dynamicColor) resolved.withNeutralLightSurfaces() else resolved
+        if (resolved.isLightSurface && !dynamicColor) resolved.withNeutralLightSurfaces(paletteId) else resolved
     }
     val forcedDarkScheme = remember(paletteId, dynamicColor, colors) {
         if (!colors.isLightSurface) {

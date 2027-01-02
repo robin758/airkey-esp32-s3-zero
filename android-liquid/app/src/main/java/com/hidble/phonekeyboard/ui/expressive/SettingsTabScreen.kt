@@ -90,10 +90,11 @@ import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassLook
 import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.isOpticalGlassSupported
-import com.hidble.phonekeyboard.ui.liquid.foundation.isRenderEffectBlurSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.liquidGlass
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
+import com.hidble.phonekeyboard.ui.liquid.theme.LocalIsDarkTheme
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
+import com.hidble.phonekeyboard.ui.liquid.theme.modernLiquidPaletteVisual
 import com.hidble.phonekeyboard.ui.pet.PetMotionMode
 import com.hidble.phonekeyboard.ui.pet.PetSkins
 import com.hidble.phonekeyboard.ui.pet.PixelPetDialogues
@@ -1234,8 +1235,8 @@ private fun SettingsAppearanceSubPage(
             )
 
             OrionToggleRow(
-                title = "极速性能模式（零离屏捕获）",
-                subtitle = "彻底卸载全屏离屏缓冲、拉平波浪与高频形变，回到纯 M3 流畅省电基准",
+                title = "极速省电模式",
+                subtitle = "关闭实时毛玻璃与波浪动效，老机型或长时间使用更省电顺滑",
                 checked = performanceMode,
                 onCheckedChange = onTogglePerformanceMode,
                 icon = AirkeyIcons.Speed,
@@ -1248,14 +1249,13 @@ private fun SettingsAppearanceSubPage(
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
+                val isDark = LocalIsDarkTheme.current
                 val previewBackdrop = rememberAirkeyBackdrop(cs.background)
                 val opticalSupported = isOpticalGlassSupported()
-                var stageCanvas by rememberSaveable { mutableIntStateOf(0) }
                 var lensOffsetPx by remember { mutableFloatStateOf(0f) }
-                val stageLabels = remember { listOf("极光渐变", "浅底病历", "暗黑高对比") }
                 val tintLabel = when {
-                    liquidGlassTint < 0.2f -> "通透 Clear"
-                    liquidGlassTint > 0.8f -> "浓雾 Tinted"
+                    liquidGlassTint < 0.2f -> "清透"
+                    liquidGlassTint > 0.8f -> "浓雾"
                     abs(liquidGlassTint - LiquidGlassLook.DEFAULT) < 0.05f -> "平衡默认"
                     else -> "${(liquidGlassTint * 100).roundToInt()}%"
                 }
@@ -1269,12 +1269,12 @@ private fun SettingsAppearanceSubPage(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                text = "交互式液态玻璃实验室",
+                                text = "玻璃磨砂通透度",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = cs.onSurface
                             )
                             Text(
-                                text = "左右拖动透镜实测清晰度；滑块实时调参（0 重组）",
+                                text = "实时调节顶/底栏与弹窗雾感，可左右滑动下方胶囊试看清晰度",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -1289,44 +1289,46 @@ private fun SettingsAppearanceSubPage(
                         }
                     }
 
-                    LiquidSegmentedTrack(
-                        labels = stageLabels,
-                        selectedIndex = stageCanvas,
-                        onSelectIndex = { stageCanvas = it },
-                        compact = true
-                    )
-
-                    // 实时光学折射交互舞台（可水平拖拽液态玻璃透镜实测折射与可读性）
+                    // 跟随当前真实明暗主题的简洁实时预览条（可左右滑动透镜直观看清晰度）
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(112.dp)
-                            .clip(RoundedCornerShape(18.dp)),
+                            .height(92.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(
+                                width = 0.75.dp,
+                                color = cs.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.55f),
+                                shape = RoundedCornerShape(16.dp)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        val maxShiftPx = with(LocalDensity.current) { ((maxWidth - 180.dp).coerceAtLeast(24.dp) / 2f).toPx() }
-                        val stageBgModifier = when (stageCanvas) {
-                            1 -> Modifier.background(Color(0xFFFAFBFC))
-                            2 -> Modifier.background(Color(0xFF10131A))
-                            else -> Modifier.background(
+                        val maxShiftPx = with(LocalDensity.current) { ((maxWidth - 168.dp).coerceAtLeast(24.dp) / 2f).toPx() }
+                        val stageBrush = remember(isDark, cs.primary, cs.background) {
+                            if (isDark) {
                                 Brush.linearGradient(
                                     listOf(
-                                        cs.primary.copy(alpha = 0.85f),
-                                        cs.tertiary.copy(alpha = 0.76f),
-                                        cs.secondary.copy(alpha = 0.82f)
+                                        Color(0xFF141822),
+                                        cs.primary.copy(alpha = 0.28f),
+                                        Color(0xFF10131A)
                                     )
                                 )
-                            )
+                            } else {
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFFFAFBFC),
+                                        cs.primary.copy(alpha = 0.14f),
+                                        Color(0xFFF2F4F8)
+                                    )
+                                )
+                            }
                         }
-                        val stageTextPrimary = if (stageCanvas == 1) Color(0xFF16181D) else Color.White.copy(alpha = 0.94f)
-                        val stageTextSecondary = if (stageCanvas == 1) Color(0xFF4B505B) else Color.White.copy(alpha = 0.76f)
 
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(if (opticalSupported) Modifier.airkeyLayerBackdrop(previewBackdrop) else Modifier)
-                                .then(stageBgModifier)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .background(stageBrush)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
@@ -1337,27 +1339,20 @@ private fun SettingsAppearanceSubPage(
                                 Text(
                                     text = "主诉：反复胸闷 3 天",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = stageTextPrimary
+                                    color = cs.onSurface
                                 )
                                 Text(
                                     text = "BP 138/86",
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                    color = stageTextSecondary
+                                    color = cs.onSurfaceVariant
                                 )
                             }
-                            Text(
-                                text = "ESP32-S3-Zero · BLE 0x1237 · V2 384KB · 0.2s 瞬发",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                                color = stageTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Aa 128 字", style = MaterialTheme.typography.labelLarge, color = stageTextPrimary)
-                                Text("左右拖动透镜测试", style = MaterialTheme.typography.labelSmall, color = stageTextSecondary)
+                                Text("Aa 病历预览", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                Text("左右拖动试看磨砂", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                             }
                         }
 
@@ -1378,12 +1373,12 @@ private fun SettingsAppearanceSubPage(
                                     interactive = true,
                                     chromaticAberration = chromaticAberrationEnabled
                                 )
-                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "↔ 液态折射透镜",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                text = "↔ 滑动试看玻璃",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = cs.onSurface
                             )
                         }
@@ -1409,9 +1404,9 @@ private fun SettingsAppearanceSubPage(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("通透 Clear", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text("清透", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                         Text("默认 50%", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
-                        Text("浓雾 Tinted", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        Text("浓雾", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 }
             }
@@ -1422,47 +1417,14 @@ private fun SettingsAppearanceSubPage(
                 exit = fadeOut() + shrinkVertically()
             ) {
                 OrionToggleRow(
-                    title = "拖拽透镜棱镜色散",
-                    subtitle = "仅横向拖拽底栏滑块或实验透镜时开启色散，静止零额外着色器开销",
+                    title = "滑动边缘棱镜色散",
+                    subtitle = "仅横向拖动底栏滑块时呈现轻微彩虹折射，平时自动省电",
                     checked = chromaticAberrationEnabled,
                     onCheckedChange = onToggleChromaticAberration,
                     icon = AirkeyIcons.Palette,
-                    iconAccent = cs.tertiary,
+                    iconAccent = cs.primary,
                     iconShape = CircleShape
                 )
-            }
-
-            // 本机图形渲染能力与当前离屏预算自检条（对齐 SimpMusic-UI GlassLab 诊断面板）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .glassGroupRowDivider()
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                val blurTag = if (isRenderEffectBlurSupported()) "模糊✓" else "模糊×"
-                val agslTag = if (isOpticalGlassSupported()) "AGSL✓" else "AGSL×"
-                val fboTag = if (effectiveGlass && isRenderEffectBlurSupported()) "1 FBO" else "0 FBO"
-                Text(
-                    text = "API ${Build.VERSION.SDK_INT} · $blurTag · $agslTag",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = cs.onSurfaceVariant
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = if (fboTag == "0 FBO") ExpressiveAccents.Safe.copy(alpha = 0.14f) else cs.surfaceContainerHigh
-                ) {
-                    Text(
-                        text = fboTag,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = if (fboTag == "0 FBO") ExpressiveAccents.safeText(cs.isLightSurface) else cs.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
             }
 
             Column(
@@ -1569,10 +1531,12 @@ private fun SettingsAppearanceSubPage(
                 ) {
                     ExpressivePalettes.all.forEach { pal ->
                         val selected = !dynamicColor && paletteId == pal.id
+                        val (dotPrimary, dotHighlight) = modernLiquidPaletteVisual(pal.id)
+                            ?: (pal.previewSeed to pal.previewAccent)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onSelectPalette(pal.id)
@@ -1581,23 +1545,24 @@ private fun SettingsAppearanceSubPage(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(ExpressiveShapes.Cookie6Sided)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(pal.previewSeed, pal.previewAccent)
-                                        )
-                                    )
+                                    .size(50.dp)
                                     .then(
                                         if (selected) {
                                             Modifier.border(
-                                                width = 2.5.dp,
-                                                color = cs.onSurface,
-                                                shape = ExpressiveShapes.Cookie6Sided
+                                                width = 2.dp,
+                                                color = dotPrimary,
+                                                shape = CircleShape
                                             )
                                         } else {
                                             Modifier
                                         }
+                                    )
+                                    .padding(4.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(dotPrimary, dotHighlight)
+                                        )
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1606,7 +1571,7 @@ private fun SettingsAppearanceSubPage(
                                         imageVector = AirkeyIcons.Check,
                                         contentDescription = "已选",
                                         tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -1614,9 +1579,9 @@ private fun SettingsAppearanceSubPage(
                             Text(
                                 text = pal.name,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                 ),
-                                color = if (selected) cs.primary else cs.onSurfaceVariant
+                                color = if (selected) dotPrimary else cs.onSurfaceVariant
                             )
                         }
                     }
