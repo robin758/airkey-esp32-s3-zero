@@ -5,6 +5,22 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 3.1：GitHub Primer 柔白大底 + 轻雾卡浅色体系、柔和发送圆钮与收件箱分包横条原地自动滑出（Commit `4c2cd12` / `v4.29.0-liquid`）
+
+- **背景与真机反馈**：阶段 3 实机测试后用户反馈两点关键体验：① 在收件箱点击右上角「分包采集」后，顶部 `0102-病例01` 控制条被挤出视口上方，必须手动下拉列表才能看见；② 临床工作台浅色下“纯白卡片 `#FFFFFF` 贴在冷灰 `#EFEFF4` 背景上”仍有贴片违和感，叠加右侧连排高饱和蓝紫实心发送圆球导致画面对比偏硬。
+- **阶段 3.1 核心改动（全部隔离在 `android-liquid/` 内，原版 `android/` 零改动）**：
+  1. **修复收件箱「分包采集」横条隐藏 Bug（[InboxTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/InboxTabScreen.kt)）**：将 `ActiveBatchCollectionBar` 与 `CompactInboxStatusStrip` 合并进第 0 项固定稳定槽位 `key = "inbox_top_banners"` 并以 `AnimatedVisibility(expandVertically + fadeIn)` 原地展开，同时在 `LaunchedEffect(activeBatch?.batchId)` 与顶栏/菜单点击「分包采集」回调中自动调用 `gridState.animateScrollToItem(0)`，彻底根治 Compose `LazyVerticalGrid` 锚点将新增首项顶到视口外的问题。
+  2. **GitHub Primer / Notion / Linear 反向柔白浅色体系（[LiquidTheme.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/theme/LiquidTheme.kt) + [LiquidGlassSurface.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassSurface.kt) + [LiquidGlassCapsuleDock.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidGlassCapsuleDock.kt) + [LiquidPopupMenu.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidPopupMenu.kt) + [LiquidSegmentedTrack.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidSegmentedTrack.kt) + [GlassSettingGroup.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/GlassSettingGroup.kt) + [FloatingStatusMiniCapsule.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/FloatingStatusMiniCapsule.kt)）**：
+     - 浅色大底升级为洁净柔白 `#FAFBFC`、石墨炭墨主文字 `#1F2328`、蓝灰次文字 `#59636E`，正文卡片改为极淡轻雾 `#F2F4F8`（配 `0.75dp` 轻发丝边），空块退为 `#F7F8FB` 近乎隐入背景；
+     - 纯白 `#FFFFFF`（`surfaceBright`）专用于顶/底栏液态玻璃胶囊、大圆角悬浮菜单、分段滑动拇指与玻璃抽屉外壳，使悬浮液态玻璃成为浅色全屏唯一的纯白发光浮层；
+     - 轻度沉稳降噪主色与柔和容器色阶，并统一 `FloatingStatusMiniCapsule` 分包提示副标题为中性低噪文字色，同步更新设置页玻璃实验室浅色底图至 `#FAFBFC`。
+  3. **柔和工作台右侧连排发送钮（[BlockWorkspaceScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/BlockWorkspaceScreen.kt) + [PatientsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/PatientsTabScreen.kt) + [ExpressiveComponents.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/ExpressiveComponents.kt) + [KeyboardTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/KeyboardTabScreen.kt)）**：将病历分块与病程组头右侧的发送圆钮由高饱和实心圆球改为柔和浅底主色图标钮（`primary@12%` + `0.75dp` 细边 + `primary` 图标），仅保留底部整段发送按钮为实心主色；补齐患者卡、栏目胶囊与输入卡轻发丝边框，并将当前患者床号徽章同步柔化为主色浅容器。
+- **验证状态（云端 CI 一次全绿，待真机实测视觉与收件箱分包手感）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `4c2cd12`，Actions Run `53253186677`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **2m29s** + `lint-liquid` **3m12s**，**128 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,053,979 B**，SHA-256 `dcd5effb49d6811cd2ac65041107b1362ad9f498a5f69bee055255e41901952d`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 3 视觉体系统一与核心工作台重构：雾面浅灰底、乳白玉玻璃弹窗、全端大圆角悬浮菜单与临床进度卡（Commit `1f041ba` / `v4.29.0-liquid`）
 
 - **背景与真机截图诊断**：结合阶段 1+2 真机 6 张实拍截图，精准定位 5 类影响整体观感的根因：① 浅色底面 `#FAFAFA` 与纯白卡片 `#FFFFFF` 仅差 2% 明度，叠加浅色顶部淡紫 `AmbientThemeGlow` 产生“纯白贴白底 + 发灰发紫脏感”；② `GlassModalSheet` 浅色背景先叠 48% 黑色遮罩再折射导致玻璃壳体发灰泥、且与内部不透明死白卡片及半透灰卡形成 4 种材质打架；③ `GlassModalSheet` 关闭系统窗口边距后未加 `statusBarsPadding()` 与高度上限，致使 `DevlogDigestSheet`（开发摘要）直接顶入顶部状态栏撞上时间与电量；④ 临床分块工作台栏目条呈直角白横条、患者卡片与分块采用 `4dp` 近似直角分段 + 硬紫方框，且全应用 11 处 `⋮` 菜单与 11 处分段选择条沿用原生 Material3 `4dp` 方角/黑灰硬描边样式；⑤ 工作台 `首次病程 >` 浅绿描边与 `无阳性·免改 HIS` 刺眼青绿文字与主题色系割裂。
