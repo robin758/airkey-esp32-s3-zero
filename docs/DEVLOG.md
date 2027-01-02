@@ -5,6 +5,25 @@
 
 ---
 
+## 2027-01-02｜主干并入平行液态玻璃前端工程 `android-liquid/` 实现双前端独立开发（Commits `008a365`..`ff49bce` / `v4.29.0-liquid`）
+
+- **背景与目标**：在不污染原版 `android/` 前端（`com.airkey.app`）的前提下，将基于 **Liquid Glass + Haze 2.2 + Backdrop 2.0.2** 重构的新版安卓前端以独立子工程 `android-liquid/` 并入 `main`，实现双前端平行演进、共享底层蓝牙/AI/病例/像素宠物代码、同机并装对比且随时可整目录删除回退。
+- **核心架构与整合改动（保持 `v4.29.0` / `versionCode 40090` 基准不变）**：
+  1. **独立前端子工程（[android-liquid/](../android-liquid/)）**：采用 Gradle `9.6.0` / AGP `9.5.3` / Kotlin `2.5.0` / `compileSdk 37.2` / Compose BOM `2026.11.01` / Material3 `1.5.0`，使用独立包名 `com.airkey.app.liquid`、应用名 `Airkey Liquid` 与独立偏好 `airkey_liquid_ui_prefs`；通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `android/app/src/main/java` 中的共享后端、资源、离线脚本与 124 项 JVM 单测，前端页面同路径自动覆写。
+  2. **双前端零冲突协作配置（Commit `ff49bce`）**：
+     - [build-android-liquid.yml](../.github/workflows/build-android-liquid.yml)：监听 `main` / `feat/**` / `fix/**` 下的 `android-liquid/**` 变动，拆分为并行 `build-liquid-apk` + `lint-liquid` 双 Job 并启用分支 Gradle 缓存，修改 `android/` 时不触发液态版构建，反之亦然；
+     - [prepush_liquid.sh](../android-liquid/prepush_liquid.sh)：0.3 秒零下载、零 Java 守护进程的 6 项静态推送前门禁（工程骨架与 Git 卫生、AGP 9/SDK/版本对齐、后端/Manifest/资源核验、Kotlin 语法与 Liquid Glass 防崩溃静态规则、工作流 YAML/Bash 校验、隐私扫描），支持在 `main` 上直接运行；
+     - [bump_version.py](../scripts/bump_version.py)：新增 `sync_liquid_gradle()`，执行 `patch|minor|major` 或 `--check` 时自动联动同步 `android-liquid/app/build.gradle`（自动保留 `-liquid` 后缀）；若未来删除 `android-liquid/` 目录则静默跳过，保障一键回退。
+- **本地预检与云端四路 CI 验证（全部一次全绿）**：
+  - **本机预检**：`bash android-liquid/prepush_liquid.sh`（6/6 全过）与 `bash scripts/prepush_check.sh`（5/5 全过，含 `--macos-native`、固件 C99 ASan/UBSan 与原版 Gradle 8.13 单测），结束后自动停止 Gradle 守护进程（0 Java 残留）；
+  - **云端 CI（`main` Commit `ff49bce`）**：
+    - `Build Airkey Liquid Android APK`（Run `53232989809`）：**一次全绿**（`lint-liquid` **3m30s** + `build-liquid-apk` **5m11s**），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（5,077,044 B，SHA-256 `3357b5558d66b7eca90cda0274bf4d6929cdf2924dce275f2aa53e510cd8a055`，已拉回 `dist/airkey-liquid-apk/` 校验 `OK`）；
+    - `Build Airkey Android APK`（Run `53232989748`）：**一次全绿**（`build-lite-apk` **57s** + `lint-lite` **59s**）；
+    - `Build ESP32-S3-Zero Firmware`（Run `53232989772`）：**一次全绿**；
+    - `Verify PC Scripts`（Run `53232989803`）：**一次全绿**。
+
+---
+
 ## 2026-12-30｜macOS 截屏自动入队 24 张 FIFO 排队对齐 Windows + 官方 Gradle 8.13 Wrapper & 本机推前预检根治云端红灯（Commit `f928813` / `v4.29.0`）
 
 - **背景与根因排查**：
