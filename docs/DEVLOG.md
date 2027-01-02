@@ -5,6 +5,21 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 3.3：现代流动「A」键翼矢量图标、全站旧弹窗统一与收件箱 0 角标默认分组相册（Commit `a73f779` / `v4.29.0-liquid`）
+
+- **背景与真机反馈**：用户对比桌面现代旗舰图标文件夹（Gemini / DeepSeek / ChatGPT / Antigravity / Kimi）提出 3 项进一步收口：① 重设计 Airkey Liquid 桌面图标以融入现代纯白底极简视觉阵营；② 收件箱照片墙索性彻底取消病例号角标，改用「按分组」查看；③ 发现「收件箱空间管理」等遗留原生灰蓝底 `AlertDialog` 尚未与新磨砂白玉体系对齐。
+- **阶段 3.3 核心改动（全部隔离在 `android-liquid/` 内，原版 `android/` 零改动）**：
+  1. **纯白底流动渐变「A」键翼自适应矢量图标（[android-liquid/app/src/lite/res/drawable/](../android-liquid/app/src/lite/res/drawable/) + [android-liquid/app/build.gradle](../android-liquid/app/build.gradle)）**：经 3 套生图概念预览（流动渐变「A」键翼 / 半透悬浮双键光弧 / Kimi 极夜黑「A」）选定方案 1 后，1:1 手工精调为 5 路径无损 Android VectorDrawable（纯白 `#FFFFFF` 底 + 晴空蓝 `#0A84FF` → 柔靛 `#5B5CE2` → 薄荷青 `#14CFAF` 折叠丝带「A」+ 底部悬浮空格胶囊 + 顶部无线信号点 + Android 13+ 单色主题图层），利用 `lite` buildType 资源优先级覆写主工程图标，零冲突且不污染原版 `android/`。
+  2. **全站遗留 `AlertDialog` 统一收口与静态门禁（[InboxTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/InboxTabScreen.kt) + [ExpressiveSharedParts.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/ExpressiveSharedParts.kt) + [BlockWorkspaceScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/BlockWorkspaceScreen.kt) + [prepush_liquid.sh](../android-liquid/prepush_liquid.sh)）**：
+     - 将「收件箱空间管理」（`InboxCleanupDialog`）与「修改分组名称」（`RenameBatchDialog`）由原生灰蓝 `AlertDialog` 升级为统一同心磨砂玻璃 `OrionModalSheet`；
+     - 将全站通用确认框 `OrionConfirmDialog` 升级为纯白浮层（`surfaceBright`，`tonalElevation = 0.dp`，`26dp` 圆角），替换工作台原始清空采集 `AlertDialog`，并在 `prepush_liquid.sh` 补齐禁止在 `ui/expressive/` 中新增原始 `AlertDialog` 的静态红线。
+  3. **收件箱 0 角标纯净照片墙 + 默认按分组视图（[InboxTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/InboxTabScreen.kt)）**：彻底移除 `InboxPhotoGridTile` 上全部角标（按日期/按分组双视图均为 0 遮挡照片墙），并在检测到已有病例分组且用户未手动切视图时默认呈现「按分组」视图；页面底色按用户偏好保持当前 `#FAFBFC`。
+- **验证状态（云端 CI 一次全绿，APK 图标资源解包实证通过，待真机安装验收）**：
+  - 本地门禁：`xml.etree.ElementTree` 3 份图标 XML 校验 + `bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `a73f779`，Actions Run `53260282121`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **3m21s** + `lint-liquid` **4m20s**，**128 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,039,907 B**，SHA-256 `5e66c6c7a4b766de2d311b6a09a3c6d2c6af994954d0f898927ee0263e758db6`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2 dump xmltree` 实证内含新版 `#FFFFFF` 背景与 5 路径渐变「A」键翼前景矢量、以及 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 3.2：6 套 Apple/Tailwind/Linear 明亮主色、48dp 轻盈主按钮、外观页去噪与收件箱照片墙极简角标（Commit `0f619a2` / `v4.29.0-liquid`）
 
 - **背景与真机反馈**：阶段 3.1 真机验收中用户指出 5 处关键视觉与认知噪音：① 外观页中的 `API 37 · 模糊✓ · AGSL✓ · 1 FBO` 调试条含义不明；② 「极光渐变 / 浅底病历 / 暗黑高对比」试色底图切换条容易被误认为 App 全局样式开关且离页重置；③ 收件箱照片墙每张缩略图叠两枚黑块（左上病例号 + 右下分钟），12 张图冒出 24 枚黑标遮挡画面；④ 底部 56dp 深色实心长条主按钮在柔白轻雾页面上视觉过重；⑤ 原版 M3 Tone-40 精选调色板 6 套主色在浅色模式下整体偏暗老重（且带 2.5dp 粗黑波浪边）。
