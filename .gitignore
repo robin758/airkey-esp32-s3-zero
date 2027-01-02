@@ -11,6 +11,12 @@ android/build/
 android/app/build/
 android/local.properties
 android/captures/
+android-liquid/.gradle/
+android-liquid/.kotlin/
+android-liquid/build/
+android-liquid/app/build/
+android-liquid/local.properties
+android-liquid/captures/
 *.apk
 *.aab
 *.ap_

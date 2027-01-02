@@ -4,10 +4,11 @@
 
 ## 隔离与一键回退设计
 
-- **0 字节原仓污染**：原 `android/`、`firmware/`、`tools/`、`scripts/` 全部只读挂载，不做任何修改。
+- **双前端平行并存**：与原版 `android/` 共处于主干 `main`，日常开发互不干扰（各自独立触发 GitHub Actions 工作流）；原版底层后端、`firmware/`、`tools/`、`scripts/` 全部只读复用。
 - **独立并装对比**：使用独立包名 `com.airkey.app.liquid`、应用名 `Airkey Liquid` 与独立外观偏好存储 `airkey_liquid_ui_prefs`，可与原版 `com.airkey.app` 同时安装在同一台手机上逐页 A/B 对比。
+- **版本号自动联动**：执行 `python3 scripts/bump_version.py patch|minor|major` 时会自动同步更新 `android-liquid/app/build.gradle` 的 `versionCode` 与 `versionName`（自动保留 `-liquid` 后缀）；若删除 `android-liquid/`，版本脚本自动静默跳过。
 - **源码自动覆写机制**：通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `../../android/app/src/main/java` 中的 39 个核心后端、协议、AI 与像素宠物类，凡是存在于 `android-liquid/app/src/main/java` 同路径下的前端文件自动覆写生效。
-- **一键回退**：删除 `android-liquid/`（及 `.github/workflows/build-android-liquid.yml`）或切回 `main` 分支即可 100% 恢复原貌。
+- **一键回退**：删除 `android-liquid/` 及 `.github/workflows/build-android-liquid.yml` 即可 100% 恢复纯单前端仓库，原版构建零受影响。
 
 ## 核心技术栈
 
@@ -32,11 +33,11 @@
 bash android-liquid/prepush_liquid.sh
 ```
 
-约 1 秒内完成原仓 0 污染检查、AGP 9 / SDK / 版本对齐校验、Manifest 与内嵌资源核验、全部 Kotlin 括号配平与 Liquid Glass 防崩溃静态分析、GitHub Actions YAML/Bash 语法检查以及隐私路径扫描，**不会下载 SDK 37 或启动任何 Java 守护进程**。
+约 1 秒内完成工程骨架与 Git 卫生检查、AGP 9 / SDK / 版本对齐校验、Manifest 与内嵌资源核验、全部 Kotlin 括号配平与 Liquid Glass 防崩溃静态分析、GitHub Actions YAML/Bash 语法检查以及隐私路径扫描，**不会下载 SDK 37 或启动任何 Java 守护进程**。
 
 ### 2. 云端 GitHub Actions 自动出包
 
-推送 `feat/android-liquid-ui`（或任意 `feat/**` 分支）改动 `android-liquid/**` 后，[build-android-liquid.yml](../.github/workflows/build-android-liquid.yml) 会在云端自动完成单测、Lint 与 R8 打包并产出 `Airkey-Liquid-vX.Y.Z-liquid.apk`。
+在 `main`（或任意 `feat/**` / `fix/**` 分支）改动 `android-liquid/**` 并推送后，[build-android-liquid.yml](../.github/workflows/build-android-liquid.yml) 会在云端自动完成单测、Lint 与 R8 打包并产出 `Airkey-Liquid-vX.Y.Z-liquid.apk`；只改 `android/` 时不会触发本工作流，反之亦然。
 
 ### 3. 可选本地完整构建（需本地 SDK 37.2，结束时自动释放 Java 进程）
 

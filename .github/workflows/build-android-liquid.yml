@@ -2,12 +2,12 @@ name: Build Airkey Liquid Android APK
 
 on:
   push:
-    branches: [ 'feat/android-liquid-ui', 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'android-liquid/**'
       - '.github/workflows/build-android-liquid.yml'
   pull_request:
-    branches: [ main, 'feat/**' ]
+    branches: [ main, 'feat/**', 'fix/**' ]
     paths:
       - 'android-liquid/**'
       - '.github/workflows/build-android-liquid.yml'

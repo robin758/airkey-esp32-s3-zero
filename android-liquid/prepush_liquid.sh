@@ -4,7 +4,7 @@
 # =============================================================================
 # 在不下载额外 Android SDK 37 / Gradle 9.6 且不启动 Java 守护进程的前提下，
 # 1 秒内本地拦截绝大多数会导致 GitHub Actions 云端 CI 失败或运行时崩溃的问题：
-#   1. 分支隔离与原仓 0 污染检查（android/ firmware/ tools/ scripts/）
+#   1. 工程骨架与 Git 卫生检查（双前端并存、无误跟踪编译产物）
 #   2. Gradle 9 / AGP 9 / 包名并装安全 / 版本号与 CI SDK 配置对齐检查
 #   3. 只读后端挂载、Manifest 声明类、资源去重与 5 JSON / 4 脚本 / 2 精灵图校验
 #   4. Kotlin 静态语法（括号配平、包声明、核心跨模块符号契约）与 Liquid Glass 防崩红线
@@ -13,7 +13,7 @@
 #
 # 用法:
 #   bash android-liquid/prepush_liquid.sh            # 默认：极速纯静态检查（0 下载，0 Java 内存）
-#   bash android-liquid/prepush_liquid.sh --ci       # CI 内部调用（跳过 main 分支拦截）
+#   bash android-liquid/prepush_liquid.sh --ci       # CI 内部调用
 #   bash android-liquid/prepush_liquid.sh --full-local  # 额外执行本地完整编译/单测/Lint 并在结束时自动释放 Java 内存
 # =============================================================================
 set -euo pipefail
@@ -39,24 +39,18 @@ for arg in "$@"; do
     esac
 done
 
-echo "=== [1/6] Isolation & Git hygiene ==="
+echo "=== [1/6] Scaffold & Git hygiene ==="
 if [ -d .git ] && [ "$CI_MODE" -eq 0 ]; then
     CUR_BRANCH="$(git branch --show-current || true)"
-    if [ "$CUR_BRANCH" = "main" ]; then
-        echo "ERROR: Refusing to push android-liquid directly on 'main'; switch to a feature branch (e.g. feat/android-liquid-ui)." >&2
+    TRACKED_JUNK="$(git ls-files -- 'android-liquid/.gradle/*' 'android-liquid/.kotlin/*' 'android-liquid/build/*' 'android-liquid/app/build/*' 'android-liquid/local.properties' 'android-liquid/*.apk' 'android-liquid/**/*.apk' || true)"
+    if [ -n "$TRACKED_JUNK" ]; then
+        echo "ERROR: Build outputs or local.properties must not be tracked under android-liquid/:" >&2
+        echo "$TRACKED_JUNK" >&2
         exit 1
     fi
-    if git rev-parse --verify main >/dev/null 2>&1; then
-        DIFF_ORIG="$(git diff --name-only main -- android/ firmware/ tools/ scripts/ || true)"
-        if [ -n "$DIFF_ORIG" ]; then
-            echo "ERROR: Original repo paths modified relative to main (must stay 0-byte clean):" >&2
-            echo "$DIFF_ORIG" >&2
-            exit 1
-        fi
-    fi
-    echo "[OK] Branch '$CUR_BRANCH' clean; android/ firmware/ tools/ scripts/ have 0 diff vs main."
+    echo "[OK] Branch '${CUR_BRANCH:-detached}' hygiene clean; no tracked build artifacts under android-liquid/."
 else
-    echo "[OK] CI / non-git mode: skipped local branch check."
+    echo "[OK] CI / non-git mode: skipped local git hygiene check."
 fi
 
 for req_file in \

@@ -23,6 +23,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VERSION_FILE = ROOT / "version.json"
 GRADLE_FILE = ROOT / "android" / "app" / "build.gradle"
+LIQUID_GRADLE_FILE = ROOT / "android-liquid" / "app" / "build.gradle"
 FW_HEADER_FILE = ROOT / "firmware" / "main" / "airkey_version.h"
 
 PC_SCRIPTS = [
@@ -88,6 +89,35 @@ def sync_gradle(data: dict, check_only: bool) -> list[str]:
     updated = re.sub(r'^(\s*)versionName\s+"[^"]+"', rf"\g<1>{want_vn}", updated, count=1, flags=re.M)
     if updated != text:
         GRADLE_FILE.write_text(updated, encoding="utf-8")
+    return errs
+
+
+def sync_liquid_gradle(data: dict, check_only: bool) -> list[str]:
+    if not LIQUID_GRADLE_FILE.exists():
+        return []
+    errs: list[str] = []
+    text = LIQUID_GRADLE_FILE.read_text(encoding="utf-8")
+    want_ver = f'{data["version"]}-liquid'
+    want_vc = f'versionCode {int(data["androidVersionCode"])}'
+    want_vn = f'versionName "{want_ver}"'
+    m_vc = re.search(r"^\s*versionCode\s+(\d+)\b", text, flags=re.M)
+    m_vn = re.search(r'^\s*versionName\s+"([^"]+)"', text, flags=re.M)
+    if not m_vc or not m_vn:
+        return [f"{LIQUID_GRADLE_FILE.relative_to(ROOT)}: missing versionCode/versionName"]
+    if check_only:
+        if int(m_vc.group(1)) != int(data["androidVersionCode"]):
+            errs.append(
+                f"android-liquid build.gradle versionCode={m_vc.group(1)} != {data['androidVersionCode']}"
+            )
+        if m_vn.group(1) != want_ver:
+            errs.append(
+                f"android-liquid build.gradle versionName={m_vn.group(1)} != {want_ver}"
+            )
+        return errs
+    updated = re.sub(r"^(\s*)versionCode\s+\d+\b", rf"\g<1>{want_vc}", text, count=1, flags=re.M)
+    updated = re.sub(r'^(\s*)versionName\s+"[^"]+"', rf"\g<1>{want_vn}", updated, count=1, flags=re.M)
+    if updated != text:
+        LIQUID_GRADLE_FILE.write_text(updated, encoding="utf-8")
     return errs
 
 
@@ -206,6 +236,7 @@ def main() -> int:
     check_only = bool(args.check)
     errs = []
     errs.extend(sync_gradle(data, check_only))
+    errs.extend(sync_liquid_gradle(data, check_only))
     errs.extend(sync_fw_header(data, check_only))
     errs.extend(sync_pc_scripts(data, check_only))
     if errs:
