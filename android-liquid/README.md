@@ -5,7 +5,7 @@
 ## 隔离与一键回退设计
 
 - **双前端平行并存**：与原版 `android/` 共处于主干 `main`，日常开发互不干扰（各自独立触发 GitHub Actions 工作流）；原版底层后端、`firmware/`、`tools/`、`scripts/` 全部只读复用。
-- **独立并装对比**：使用独立包名 `com.airkey.app.liquid`、应用名 `Airkey Liquid` 与独立外观偏好存储 `airkey_liquid_ui_prefs`，可与原版 `com.airkey.app` 同时安装在同一台手机上逐页 A/B 对比。
+- **同包名无缝互盖**：与原版统一使用包名 `com.airkey.app`、应用名 `Airkey` 及同一套云端正式签名密钥，两版可直接免卸载互相覆盖安装并 100% 共享病例/收件箱/模板/AI 配置；液态玻璃专属偏好仍独立存于 `airkey_liquid_ui_prefs`，互切不冲突。
 - **版本号自动联动**：执行 `python3 scripts/bump_version.py patch|minor|major` 时会自动同步更新 `android-liquid/app/build.gradle` 的 `versionCode` 与 `versionName`（自动保留 `-liquid` 后缀）；若删除 `android-liquid/`，版本脚本自动静默跳过。
 - **源码自动覆写机制**：通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `../../android/app/src/main/java` 中的 39 个核心后端、协议、AI 与像素宠物类，凡是存在于 `android-liquid/app/src/main/java` 同路径下的前端文件自动覆写生效。
 - **一键回退**：删除 `android-liquid/` 及 `.github/workflows/build-android-liquid.yml` 即可 100% 恢复纯单前端仓库，原版构建零受影响。

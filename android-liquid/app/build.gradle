@@ -40,7 +40,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "com.airkey.app.liquid"
+        applicationId "com.airkey.app"
         minSdk 28
         targetSdk 35
         versionCode 40090
@@ -58,7 +58,7 @@ android {
         }
         lite {
             manifest.srcFile '../../android/app/src/lite/AndroidManifest.xml'
-            res.srcDirs = ['src/lite/res']
+            res.srcDirs = ['../../android/app/src/lite/res']
         }
         test {
             java.srcDirs = ['../../android/app/src/test/java', 'src/test/java']
@@ -83,10 +83,6 @@ android {
 
     buildTypes {
         def hasReleaseSigning = signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()
-        debug {
-            resValue "string", "app_name", "Airkey Liquid"
-            resValue "string", "share_back_to_airkey_label", "回填到 Airkey Liquid 病历"
-        }
         release {
             minifyEnabled true
             shrinkResources true
@@ -94,8 +90,6 @@ android {
                 signingConfig signingConfigs.release
             }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../../android/app/proguard-rules.pro', 'proguard-rules.pro'
-            resValue "string", "app_name", "Airkey Liquid"
-            resValue "string", "share_back_to_airkey_label", "回填到 Airkey Liquid 病历"
         }
         lite {
             initWith release
@@ -105,7 +99,6 @@ android {
             signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), '../../android/app/proguard-rules.pro', 'proguard-rules.pro'
             resValue "bool", "lite_edition", "true"
-            resValue "string", "lite_app_name", "Airkey Liquid"
         }
     }
 

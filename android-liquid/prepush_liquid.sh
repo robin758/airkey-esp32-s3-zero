@@ -5,7 +5,7 @@
 # 在不下载额外 Android SDK 37 / Gradle 9.6 且不启动 Java 守护进程的前提下，
 # 1 秒内本地拦截绝大多数会导致 GitHub Actions 云端 CI 失败或运行时崩溃的问题：
 #   1. 工程骨架与 Git 卫生检查（双前端并存、无误跟踪编译产物）
-#   2. Gradle 9 / AGP 9 / 包名并装安全 / 版本号与 CI SDK 配置对齐检查
+#   2. Gradle 9 / AGP 9 / 同包名覆盖对齐 / 版本号与 CI SDK 配置对齐检查
 #   3. 只读后端挂载、Manifest 声明类、资源去重与 5 JSON / 4 脚本 / 2 精灵图校验
 #   4. Kotlin 静态语法（括号配平、包声明、核心跨模块符号契约）与 Liquid Glass 防崩红线
 #   5. GitHub Actions Workflow YAML 结构与内嵌 bash 语法检查
@@ -73,7 +73,7 @@ if [ ! -x "android-liquid/gradlew" ]; then
 fi
 echo "[OK] Gradle wrapper & project scaffold files intact."
 
-echo "=== [2/6] AGP 9 / SDK / Version / Package side-by-side contract ==="
+echo "=== [2/6] AGP 9 / SDK / Version / Package alignment contract ==="
 python3 - "$REPO_ROOT" <<'PY'
 import json, pathlib, re, sys
 
@@ -88,8 +88,11 @@ workflow_yml = (root / ".github/workflows/build-android-liquid.yml").read_text(e
 
 errors = []
 
-if 'applicationId "com.airkey.app.liquid"' not in app_gradle:
-    errors.append('applicationId must stay "com.airkey.app.liquid" to coexist side-by-side with com.airkey.app')
+if 'applicationId "com.airkey.app"' not in app_gradle:
+    errors.append('applicationId must stay "com.airkey.app" to support in-place overwrite with original Airkey')
+
+if "../../android/app/src/lite/res" not in app_gradle:
+    errors.append("lite sourceSet must mount ../../android/app/src/lite/res so @string/lite_app_name resolves to Airkey")
 
 m_code = re.search(r'\bversionCode\s+(\d+)', app_gradle)
 if not m_code or int(m_code.group(1)) != expected_code:
@@ -129,7 +132,7 @@ if errors:
         print(f"ERROR: {e}", file=sys.stderr)
     sys.exit(1)
 
-print(f"[OK] AGP 9 config, package com.airkey.app.liquid, v{m_name.group(1)} (code={expected_code}) & CI SDK {sdk_tag} aligned.")
+print(f"[OK] AGP 9 config, package com.airkey.app, v{m_name.group(1)} (code={expected_code}) & CI SDK {sdk_tag} aligned.")
 PY
 
 echo "=== [3/6] Shared backend, Manifest classes & bundled assets ==="

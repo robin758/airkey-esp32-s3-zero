@@ -611,7 +611,7 @@ private fun SettingsHomeOverview(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "Airkey Liquid · ESP32-S3-Zero 双向键鼠桥接",
+                        text = "Airkey · ESP32-S3-Zero 双向键鼠桥接",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp)
