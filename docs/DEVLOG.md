@@ -5,6 +5,23 @@
 
 ---
 
+## 2027-01-02｜`v4.30.0` 全端版本统一递增、App 内「开发摘要」更新与四路 CI 正式发版（Commit `2765b64` / Tag `v4.30.0`）
+
+- **背景与目标**：`android-liquid/` 已连续完成并入主干与阶段 1–3.3 全量视觉/交互/图标重构，期间一直沿用 `v4.29.0`（`versionCode 40090`），App 内共享的「开发摘要」（`devlog_digests.json`）也仍停留在 `2026-12-30` 的 `v4.29.0`。本次按仓库版本规范正式递增次版本号至 **`v4.30.0`**（`versionCode 40091`），同步更新 App 内开发摘要并完成全端四路 CI 归档与项目文档收口。
+- **核心变更**：
+  1. **三端版本号自动递增与同步（`python3 scripts/bump_version.py minor`）**：[version.json](../version.json) 递增至 **`4.30.0`**（`androidVersionCode: 40091`），自动同步原版 [android/app/build.gradle](../android/app/build.gradle)（`4.30.0`）、液态版 [android-liquid/app/build.gradle](../android-liquid/app/build.gradle)（`4.30.0-liquid`）、固件 [firmware/main/airkey_version.h](../firmware/main/airkey_version.h)、4 份 `tools/` 单源 PC 脚本版本常量及 4 份 `android/app/src/main/assets/pc_scripts/Deploy_*` 离线部署资产。
+  2. **双前端共享 App 内「开发摘要」更新（[devlog_digests.json](../android/app/src/main/resources/airkey/devlog_digests.json)）**：新增 `2027-01-02` 条目《`v4.30.0` 平行液态玻璃前端上线、现代流动「A」矢量图标与全站视觉体系重构》，完整浓缩平行前端零污染并存与 1 FBO 性能底座、GitHub Primer 浅色三层明度景深与 6 套现代明亮主色/48dp 轻盈主按钮/统一磨砂弹窗与菜单分段原语、纯白底流动渐变「A」键翼矢量图标以及收件箱分包横条原地滑出与 0 角标默认分组相册；`android/` 与 `android-liquid/` 共享同一份资源，两版设置页「开发摘要」同步生效。
+  3. **项目文档同步与发布 Tag**：更新 [docs/STATUS.md](STATUS.md)、[docs/DEVLOG.md](DEVLOG.md) 与根目录 [README.md](../README.md)，回填四路 CI Run ID 与产物校验哈希，并打上版本 Tag **`v4.30.0`**。
+- **验证状态（本地双端门禁 + 云端四路 CI 一次性全部绿灯，产物校验通过，待真机安装抽检）**：
+  - **本机推前全量门禁**：`bash scripts/prepush_check.sh`（5/5 全绿，含版本/离线资产 `--check`、`--macos-native`、固件 C99 ASan/UBSan、Gradle 8.13 编译与 124+ 项 JVM 单测——验证 `AirkeyDevlogDigests` 严格倒序与非空断言通过，跑完即停 Gradle 守护进程释放内存）+ `bash android-liquid/prepush_liquid.sh`（6/6 全绿）；
+  - **云端 GitHub Actions 四路全绿（Commit `2765b64`）**：
+    - `Build Airkey Liquid Android APK`（Run `53261806597`）：`build-liquid-apk` **2m56s** + `lint-liquid` **1m34s**（**128 项** JVM 单测 + Lint `0 errors`），产出 `Airkey-Liquid-v4.30.0-liquid.apk`（**5,040,811 B**，SHA-256 `7ad797568add29bf44b2c16a1a906579aefae795d355f6a077d2616e3e3f45a6`，已落盘 `dist/airkey-liquid-apk/`）；
+    - `Build Airkey Android APK`（Run `53261806536`）：`build-lite-apk` **1m51s** + `lint-lite` **2m20s**（**124 项** JVM 单测 + Lint `0 errors`），产出 `Airkey-Bidirectional-v4.30.0.apk`（**7,790,245 B**，SHA-256 `cabf4fca9b37389f90b768719ab8cf45ee03a0ed1ee5aad974ca438c4a8f7ad9`，已落盘 `dist/v4.30.0/android/`）；两版 APK 均经 `shasum -a 256 -c`、`aapt2`（`com.airkey.app` / `versionCode 40091`）、内嵌 `airkey/devlog_digests.json` 解包与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验通过；
+    - `Build ESP32-S3-Zero Firmware`（Run `53261806603`）：`host-unit-tests` **9s** + `keyboard_only` **1m07s**（815,072 B，SHA-256 `aa990c0bcef10f801086b22544221228d17b7cd65af3b9918e7293a1c32ff885`）+ `bidirectional_hid` **1m06s**（831,344 B，SHA-256 `3c9a51b54ba14f01936093e2fe6d9abb420a690c0fe62978505c4af6f741bd8d`），已落盘 `dist/v4.30.0/fw-{bi,kbd}/`；固件功能协议零改动，**已刷 `v4.27.0`/`v4.29.0` 的 `Airkey-B156`/`C07E`/`A4CA` 均无需重刷**；
+    - `Verify PC Scripts`（Run `53261806525`）：Ubuntu 跨平台 **6s** + Windows PowerShell 5.1 **27s** 全过（`verify-macos-native` 按规则跳过并由本机门禁覆盖）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 3.3：现代流动「A」键翼矢量图标、全站旧弹窗统一与收件箱 0 角标默认分组相册（Commit `a73f779` / `v4.29.0-liquid`）
 
 - **背景与真机反馈**：用户对比桌面现代旗舰图标文件夹（Gemini / DeepSeek / ChatGPT / Antigravity / Kimi）提出 3 项进一步收口：① 重设计 Airkey Liquid 桌面图标以融入现代纯白底极简视觉阵营；② 收件箱照片墙索性彻底取消病例号角标，改用「按分组」查看；③ 发现「收件箱空间管理」等遗留原生灰蓝底 `AlertDialog` 尚未与新磨砂白玉体系对齐。
