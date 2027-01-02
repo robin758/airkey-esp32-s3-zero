@@ -86,7 +86,7 @@ internal fun DrawScope.drawGlassVeil(
     base: Float,
     color: Color = if (isDark) Color.Black else Color.White
 ) {
-    val clear = base * lerp(1f, 0.3f, LiquidGlassLook.clearing)
+    val clear = base * lerp(1f, 0.22f, LiquidGlassLook.clearing)
     val frost = LiquidGlassLook.frosting
     if (!isDark && color == Color.White) {
         drawRect(color.copy(alpha = lerp(clear, maxOf(base, TINTED_LIGHT_ALPHA), frost)))
@@ -165,8 +165,8 @@ fun Modifier.liquidGlass(
             .border(BorderStroke(0.75.dp, fallbackStroke), shape)
     }
     val interaction = if (interactive) rememberGlassInteraction() else null
-    val resolvedMinScrim = if (isDark) minScrim else maxOf(minScrim, 0.70f)
-    val resolvedMaxScrim = if (isDark) maxScrim else maxOf(maxScrim, 0.85f)
+    val resolvedMinScrim = if (isDark) minScrim else maxOf(minScrim, 0.46f)
+    val resolvedMaxScrim = if (isDark) maxScrim else maxOf(maxScrim, 0.62f)
     val lightRim = remember(isDark) {
         if (isDark) null else Brush.verticalGradient(
             listOf(Color.White.copy(alpha = 0.96f), Color(0xFFD0D7E2).copy(alpha = 0.60f))

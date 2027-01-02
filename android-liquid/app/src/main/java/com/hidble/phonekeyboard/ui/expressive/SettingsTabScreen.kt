@@ -1222,9 +1222,9 @@ private fun SettingsAppearanceSubPage(
             OrionToggleRow(
                 title = "液态玻璃材质 (Liquid Glass)",
                 subtitle = if (performanceMode) {
-                    "当前已开启性能模式，关闭性能模式后恢复光学折射"
+                    "当前已开启省电模式，关闭后恢复实时玻璃折射"
                 } else {
-                    "单次离屏捕获渲染顶栏、底栏与弹层；关闭后真·零离屏卸载"
+                    "为顶栏、底栏与弹窗开启毛玻璃折射质感，关闭后改用纯色"
                 },
                 checked = liquidGlassEnabled && !performanceMode,
                 enabled = !performanceMode,
@@ -1289,35 +1289,36 @@ private fun SettingsAppearanceSubPage(
                         }
                     }
 
-                    // 跟随当前真实明暗主题的简洁实时预览条（可左右滑动透镜直观看清晰度）
+                    // 跟随当前真实明暗主题的紧凑实时预览盒：3 行高对比文字 + 彩色徽章贯穿中轴，确保左右滑动与通透滑块效果立竿见影
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(92.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .height(116.dp)
+                            .clip(RoundedCornerShape(18.dp))
                             .border(
                                 width = 0.75.dp,
                                 color = cs.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.55f),
-                                shape = RoundedCornerShape(16.dp)
+                                shape = RoundedCornerShape(18.dp)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        val maxShiftPx = with(LocalDensity.current) { ((maxWidth - 168.dp).coerceAtLeast(24.dp) / 2f).toPx() }
+                        val lensWidth = 132.dp
+                        val maxShiftPx = with(LocalDensity.current) { ((maxWidth - lensWidth - 16.dp).coerceAtLeast(24.dp) / 2f).toPx() }
                         val stageBrush = remember(isDark, cs.primary, cs.background) {
                             if (isDark) {
-                                Brush.linearGradient(
+                                Brush.horizontalGradient(
                                     listOf(
-                                        Color(0xFF141822),
-                                        cs.primary.copy(alpha = 0.28f),
-                                        Color(0xFF10131A)
+                                        Color(0xFF10243E),
+                                        Color(0xFF112C2B),
+                                        Color(0xFF2D1924)
                                     )
                                 )
                             } else {
-                                Brush.linearGradient(
+                                Brush.horizontalGradient(
                                     listOf(
-                                        Color(0xFFFAFBFC),
-                                        cs.primary.copy(alpha = 0.14f),
-                                        Color(0xFFF2F4F8)
+                                        cs.primary.copy(alpha = 0.22f),
+                                        Color(0xFF0D9488).copy(alpha = 0.20f),
+                                        Color(0xFFF06A28).copy(alpha = 0.22f)
                                     )
                                 )
                             }
@@ -1327,38 +1328,104 @@ private fun SettingsAppearanceSubPage(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(if (opticalSupported) Modifier.airkeyLayerBackdrop(previewBackdrop) else Modifier)
+                                .background(if (isDark) Color(0xFF10131A) else Color(0xFFFAFBFC))
                                 .background(stageBrush)
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
+                            // 顶行：床号与高对比彩色状态胶囊
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(shape = CircleShape, color = cs.primary) {
+                                        Text(
+                                            text = "02床",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "住院病历 · 入院记录",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(shape = CircleShape, color = Color(0xFF0D9488)) {
+                                    Text(
+                                        text = "双向就绪",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            // 中轴核心行（正对玻璃透镜滑动轨道）：高对比粗体病历正文 + 鲜明色标贯穿左右
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "主诉：反复胸闷 3 天",
+                                    text = "主诉：反复胸闷气短 3 天",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.onSurface
+                                    color = cs.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = "BP 138/86",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                                    color = cs.onSurfaceVariant
-                                )
+                                Spacer(Modifier.width(8.dp))
+                                Surface(shape = CircleShape, color = Color(0xFFF06A28)) {
+                                    Text(
+                                        text = "BP 138/86",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+
+                            // 底行：连续正文 + 辅助彩色圆点，上下沿均可观察边缘折射
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Aa 病历预览", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                                Text("左右拖动试看磨砂", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                                Text(
+                                    text = "现病史：夜间阵发呼吸困难，双下肢轻度水肿",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurface.copy(alpha = 0.80f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(cs.primary))
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF0D9488)))
+                                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFE5486D)))
+                                }
                             }
                         }
 
+                        // 留出大面积清晰视窗的可拖动液态透镜，避免大段黑字遮住折射效果
                         Box(
                             modifier = Modifier
                                 .offset { IntOffset(lensOffsetPx.roundToInt(), 0) }
+                                .width(lensWidth)
+                                .height(58.dp)
                                 .pointerInput(maxShiftPx) {
                                     detectHorizontalDragGestures(
                                         onHorizontalDrag = { change, dragAmount ->
@@ -1373,13 +1440,13 @@ private fun SettingsAppearanceSubPage(
                                     interactive = true,
                                     chromaticAberration = chromaticAberrationEnabled
                                 )
-                                .padding(horizontal = 18.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.BottomCenter
                         ) {
                             Text(
-                                text = "↔ 滑动试看玻璃",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = cs.onSurface
+                                text = "↔ 拖动试看",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSurface.copy(alpha = 0.78f)
                             )
                         }
                     }
