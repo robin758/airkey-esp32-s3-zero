@@ -5,22 +5,20 @@
 
 ---
 
-## 2027-01-02｜主干并入平行液态玻璃前端工程 `android-liquid/` 实现双前端独立开发（Commits `008a365`..`ff49bce` / `v4.29.0-liquid`）
+## 2027-01-02｜主干并入平行液态玻璃前端工程 `android-liquid/` 并统一包名 `com.airkey.app` / 应用名 `Airkey`（Commits `008a365`..`a34d5da` / `v4.29.0-liquid`）
 
-- **背景与目标**：在不污染原版 `android/` 前端（`com.airkey.app`）的前提下，将基于 **Liquid Glass + Haze 2.2 + Backdrop 2.0.2** 重构的新版安卓前端以独立子工程 `android-liquid/` 并入 `main`，实现双前端平行演进、共享底层蓝牙/AI/病例/像素宠物代码、同机并装对比且随时可整目录删除回退。
+- **背景与目标**：在不污染原版 `android/` 前端的前提下，将基于 **Liquid Glass + Haze 2.2 + Backdrop 2.0.2** 重构的新版安卓前端以独立子工程 `android-liquid/` 并入 `main`，统一包名 `com.airkey.app`、应用名 `Airkey` 与同源正式签名，实现双前端独立开发、同版本号免卸载互相覆盖（病例/收件箱/模板/AI 配置 100% 互通）且随时可整目录删除回退。
 - **核心架构与整合改动（保持 `v4.29.0` / `versionCode 40090` 基准不变）**：
-  1. **独立前端子工程（[android-liquid/](../android-liquid/)）**：采用 Gradle `9.6.0` / AGP `9.5.3` / Kotlin `2.5.0` / `compileSdk 37.2` / Compose BOM `2026.11.01` / Material3 `1.5.0`，使用独立包名 `com.airkey.app.liquid`、应用名 `Airkey Liquid` 与独立偏好 `airkey_liquid_ui_prefs`；通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `android/app/src/main/java` 中的共享后端、资源、离线脚本与 124 项 JVM 单测，前端页面同路径自动覆写。
-  2. **双前端零冲突协作配置（Commit `ff49bce`）**：
+  1. **独立前端子工程与同包名统一（[android-liquid/](../android-liquid/)，Commit `a34d5da`）**：采用 Gradle `9.6.0` / AGP `9.5.3` / Kotlin `2.5.0` / `compileSdk 37.2` / Compose BOM `2026.11.01` / Material3 `1.5.0`，统一包名 `com.airkey.app` 并直接复用 `android/app/src/{main,lite}/res` 中的应用名 `Airkey` 与系统分享标签 `回填到 Airkey 病历`（设置页副标题同步统一为 `Airkey · ESP32-S3-Zero 双向键鼠桥接`，液态玻璃偏好仍独立保存在 `airkey_liquid_ui_prefs`）；通过 AGP 9 Variant API（`SyncSharedBackendTask` + `addGeneratedSourceDirectory`）自动同步 `android/app/src/main/java` 中的共享后端、资源、离线脚本与 124 项 JVM 单测，前端页面同路径自动覆写。
+  2. **双前端零冲突协作配置（Commits `ff49bce` + `a34d5da`）**：
      - [build-android-liquid.yml](../.github/workflows/build-android-liquid.yml)：监听 `main` / `feat/**` / `fix/**` 下的 `android-liquid/**` 变动，拆分为并行 `build-liquid-apk` + `lint-liquid` 双 Job 并启用分支 Gradle 缓存，修改 `android/` 时不触发液态版构建，反之亦然；
-     - [prepush_liquid.sh](../android-liquid/prepush_liquid.sh)：0.3 秒零下载、零 Java 守护进程的 6 项静态推送前门禁（工程骨架与 Git 卫生、AGP 9/SDK/版本对齐、后端/Manifest/资源核验、Kotlin 语法与 Liquid Glass 防崩溃静态规则、工作流 YAML/Bash 校验、隐私扫描），支持在 `main` 上直接运行；
+     - [prepush_liquid.sh](../android-liquid/prepush_liquid.sh)：0.3 秒零下载、零 Java 守护进程的 6 项静态推送前门禁（工程骨架与 Git 卫生、AGP 9/SDK/版本/同包名与 `lite/res` 对齐、后端/Manifest/资源核验、Kotlin 语法与 Liquid Glass 防崩溃静态规则、工作流 YAML/Bash 校验、隐私扫描），支持在 `main` 上直接运行；
      - [bump_version.py](../scripts/bump_version.py)：新增 `sync_liquid_gradle()`，执行 `patch|minor|major` 或 `--check` 时自动联动同步 `android-liquid/app/build.gradle`（自动保留 `-liquid` 后缀）；若未来删除 `android-liquid/` 目录则静默跳过，保障一键回退。
-- **本地预检与云端四路 CI 验证（全部一次全绿）**：
-  - **本机预检**：`bash android-liquid/prepush_liquid.sh`（6/6 全过）与 `bash scripts/prepush_check.sh`（5/5 全过，含 `--macos-native`、固件 C99 ASan/UBSan 与原版 Gradle 8.13 单测），结束后自动停止 Gradle 守护进程（0 Java 残留）；
-  - **云端 CI（`main` Commit `ff49bce`）**：
-    - `Build Airkey Liquid Android APK`（Run `53232989809`）：**一次全绿**（`lint-liquid` **3m30s** + `build-liquid-apk` **5m11s**），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（5,077,044 B，SHA-256 `3357b5558d66b7eca90cda0274bf4d6929cdf2924dce275f2aa53e510cd8a055`，已拉回 `dist/airkey-liquid-apk/` 校验 `OK`）；
-    - `Build Airkey Android APK`（Run `53232989748`）：**一次全绿**（`build-lite-apk` **57s** + `lint-lite` **59s**）；
-    - `Build ESP32-S3-Zero Firmware`（Run `53232989772`）：**一次全绿**；
-    - `Verify PC Scripts`（Run `53232989803`）：**一次全绿**。
+- **本地预检与云端 CI 验证（全部一次全绿）**：
+  - **本机预检**：`bash android-liquid/prepush_liquid.sh`（6/6 全过）与 `bash scripts/prepush_check.sh`（5/5 全过，含 `--macos-native`、固件 C99 ASan/UBSan 与原版 Gradle 8.13 单测），结束后自动停止 Gradle 守护进程；
+  - **云端 CI（最新同包名 Commit `a34d5da` + 四路整合 Commit `ff49bce`）**：
+    - `Build Airkey Liquid Android APK`（Commit `a34d5da`，Run `53234962770`）：**一次全绿**（命中 `main` 缓存：`lint-liquid` **3m5s** + `build-liquid-apk` **3m15s**，且仅单条工作流触发），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（5,077,028 B，SHA-256 `a06ac6f16a8f49e20eac8726f881c74537f784deba13614cc4680cbfb4c3dbce`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 核验 `com.airkey.app` / `Airkey` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）；
+    - 四路联动回归（Commit `ff49bce`）：`Build Airkey Android APK`（Run `53232989748`，`57s`/`59s`）、`Build ESP32-S3-Zero Firmware`（Run `53232989772`）、`Verify PC Scripts`（Run `53232989803`）与 `Build Airkey Liquid Android APK`（Run `53232989809`）全部一次全绿。
 
 ---
 
