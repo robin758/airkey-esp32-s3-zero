@@ -96,17 +96,15 @@ import com.hidble.phonekeyboard.InboxGrouping
 import com.hidble.phonekeyboard.InboxViewMode
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ReceivedClipboardItem
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
 import com.hidble.phonekeyboard.ui.liquid.components.LiquidWavyProgressBar
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.liquidGlass
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -470,16 +468,13 @@ fun InboxTabScreen(
 
     val baseBottom = bottomPadding.calculateBottomPadding()
     val gridBottomPad = if (multiSelectMode) baseBottom + 132.dp else baseBottom + 20.dp
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember {
         derivedStateOf {
             gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 8
         }
     }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
+    BindScrollInProgress(gridState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_inbox", extraGap = 4.dp, fallback = 78.dp)
     val inboxAmbientTint = when {
         lastError != null -> cs.error
         boardState.clipboardSubscribed -> ExpressiveAccents.Safe
@@ -504,8 +499,6 @@ fun InboxTabScreen(
             columns = GridCells.Fixed(gridCols),
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
-                .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                 .pointerInput(horizontalPadPx, edgeThresholdPx) {
                     var anchorIdx = -1
                     var dragAdding = true
@@ -588,7 +581,7 @@ fun InboxTabScreen(
             contentPadding = PaddingValues(
                 start = 12.dp,
                 end = 12.dp,
-                top = if (topBarHeightPx > 0) topSpacerDp + 4.dp else 78.dp,
+                top = topInsetDp,
                 bottom = gridBottomPad
             ),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1004,23 +997,14 @@ fun InboxTabScreen(
             }
         }
 
-        // 顶部悬浮 Haze 2.2 毛玻璃顶栏 + 圆形液态玻璃按钮（与 LazyVerticalGrid 严格互为兄弟节点）
-        GlassHazeTopBarContainer(
-            hazeState = hazeState,
-            atTop = atTop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height }
-        ) {
-            CompositionLocalProvider(
-                LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
+        // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+        RegisterSharedTopBar(key = "tab_inbox", atTop = atTop) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
                     if (multiSelectMode) {
                         val allVisibleSelected = visibleItemIds.isNotEmpty() &&
                             visibleItemIds.all { it in selectedOrderMap }
@@ -1251,10 +1235,9 @@ fun InboxTabScreen(
                         }
                     }
                 }
-            }
         }
 
-        // 5. 底部悬浮多选批量操作栏（严格与网格互为兄弟节点，支持液态玻璃胶囊折射）
+        // 5. 底部悬浮多选批量操作栏（轻量实色浮层，0 额外 FBO）
         AnimatedVisibility(
             visible = multiSelectMode,
             enter = fadeIn() + slideInVertically { it / 2 },
@@ -1267,10 +1250,7 @@ fun InboxTabScreen(
                     bottom = baseBottom + 8.dp
                 )
         ) {
-            CompositionLocalProvider(
-                LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-            ) {
-                InboxMultiSelectBottomBar(
+            InboxMultiSelectBottomBar(
                 totalSelected = selectedItemsOrdered.size,
                 imageCount = selectedImagesOrdered.size,
                 textCount = selectedTextsOrdered.size,
@@ -1347,8 +1327,7 @@ fun InboxTabScreen(
                         showBatchDeleteConfirm = true
                     }
                 }
-                )
-            }
+            )
         }
     }
 }

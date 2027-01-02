@@ -82,15 +82,11 @@ import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -149,17 +145,14 @@ fun PatientsTabScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
         }
     }
+    BindScrollInProgress(listState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_patients", extraGap = 4.dp, fallback = 74.dp)
     val timeFmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.US) }
     var query by remember { mutableStateOf("") }
     var searchExpanded by remember { mutableStateOf(false) }
@@ -258,7 +251,6 @@ fun PatientsTabScreen(
         else ClinicalContextAssembler.sortPatientsForWard(matched)
     }
 
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientThemeGlow(
             tint = cs.primary,
@@ -276,13 +268,11 @@ fun PatientsTabScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
-                .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                 .imePadding(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = if (topBarHeightPx > 0) topSpacerDp + 4.dp else 74.dp,
+                top = topInsetDp,
                 bottom = bottomPadding.calculateBottomPadding() + 24.dp
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -719,116 +709,106 @@ fun PatientsTabScreen(
         }
         }
 
-        // 悬浮 Haze 2.2 毛玻璃顶栏 + 局部圆形液态玻璃按钮
-        GlassHazeTopBarContainer(
-            hazeState = hazeState,
-            atTop = atTop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height }
-        ) {
-            CompositionLocalProvider(
-                LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
+        // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+        RegisterSharedTopBar(key = "tab_patients", atTop = atTop) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "患者档案",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = cs.onSurface
-                        )
-                        Text(
-                            text = "共 ${patients.size} 位",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = cs.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
-                    }
+                    Text(
+                        text = "患者档案",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = cs.onSurface
+                    )
+                    Text(
+                        text = "共 ${patients.size} 位",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 3.dp)
+                    )
+                }
 
-                    if (patients.isNotEmpty()) {
+                if (patients.isNotEmpty()) {
+                    LiquidGlassIconButton(
+                        icon = AirkeyIcons.Search,
+                        contentDescription = "搜索患者",
+                        modifier = Modifier.size(38.dp),
+                        iconSize = 19.dp,
+                        tint = if (showSearchBar) cs.primary else cs.onSurface,
+                        onClick = {
+                            if (searchExpanded && query.isNotEmpty()) {
+                                query = ""
+                            }
+                            searchExpanded = !searchExpanded
+                        }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box {
                         LiquidGlassIconButton(
-                            icon = AirkeyIcons.Search,
-                            contentDescription = "搜索患者",
+                            icon = AirkeyIcons.MoreVert,
+                            contentDescription = "更多档案操作",
                             modifier = Modifier.size(38.dp),
                             iconSize = 19.dp,
-                            tint = if (showSearchBar) cs.primary else cs.onSurface,
-                            onClick = {
-                                if (searchExpanded && query.isNotEmpty()) {
-                                    query = ""
-                                }
-                                searchExpanded = !searchExpanded
-                            }
+                            onClick = { headerMenuExpanded = true }
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Box {
-                            LiquidGlassIconButton(
-                                icon = AirkeyIcons.MoreVert,
-                                contentDescription = "更多档案操作",
-                                modifier = Modifier.size(38.dp),
-                                iconSize = 19.dp,
-                                onClick = { headerMenuExpanded = true }
-                            )
-                            DropdownMenu(
-                                expanded = headerMenuExpanded,
-                                onDismissRequest = { headerMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("导出全部 .md") },
-                                    leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        headerMenuExpanded = false
-                                        onExportAllMarkdown()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("清空全部患者", color = cs.error) },
-                                    leadingIcon = { Icon(AirkeyIcons.DeleteSweep, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
-                                    onClick = {
-                                        headerMenuExpanded = false
-                                        onClearAllPatients()
-                                    }
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                    }
-
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onCreatePatient()
-                        },
-                        shape = CircleShape,
-                        color = cs.primary,
-                        modifier = Modifier.heightIn(min = 38.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        DropdownMenu(
+                            expanded = headerMenuExpanded,
+                            onDismissRequest = { headerMenuExpanded = false }
                         ) {
-                            Icon(
-                                imageVector = AirkeyIcons.PersonAdd,
-                                contentDescription = "新建患者",
-                                tint = cs.onPrimary,
-                                modifier = Modifier.size(16.dp)
+                            DropdownMenuItem(
+                                text = { Text("导出全部 .md") },
+                                leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onExportAllMarkdown()
+                                }
                             )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "新建",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = cs.onPrimary
+                            DropdownMenuItem(
+                                text = { Text("清空全部患者", color = cs.error) },
+                                leadingIcon = { Icon(AirkeyIcons.DeleteSweep, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                                onClick = {
+                                    headerMenuExpanded = false
+                                    onClearAllPatients()
+                                }
                             )
                         }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
+
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCreatePatient()
+                    },
+                    shape = CircleShape,
+                    color = cs.primary,
+                    modifier = Modifier.heightIn(min = 38.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AirkeyIcons.PersonAdd,
+                            contentDescription = "新建患者",
+                            tint = cs.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "新建",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = cs.onPrimary
+                        )
                     }
                 }
             }
@@ -894,17 +874,14 @@ fun PatientDetailScreen(
 
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
         }
     }
+    BindScrollInProgress(listState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "overlay_patient_detail", fallback = 82.dp)
     val timeFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US) }
     val (deptName, disName) = remember(departments, patient.departmentId, patient.diseaseId) {
         resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
@@ -930,7 +907,6 @@ fun PatientDetailScreen(
     }
     val notePart = if (patient.note.isNotBlank()) "${patient.note} · " else ""
     val detailSubtitle = "$deptName · $disName · ${notePart}${patient.totalChars} 字 · ${timeFmt.format(Date(patient.updatedAtMs))}"
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -953,13 +929,11 @@ fun PatientDetailScreen(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .hazeSource(hazeState)
-                    .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                     .navigationBarsPadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
-                    top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 82.dp,
+                    top = topInsetDp,
                     bottom = 20.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -1332,18 +1306,11 @@ fun PatientDetailScreen(
             }
         }
 
-            CompositionLocalProvider(
-                LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-            ) {
+            RegisterSharedTopBar(key = "overlay_patient_detail", atTop = atTop) {
                 GlassDetailTopBar(
                     title = patient.displayTitle,
                     subtitle = detailSubtitle,
-                    hazeState = hazeState,
-                    atTop = atTop,
-                    onBack = onBack,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .onSizeChanged { topBarHeightPx = it.height }
+                    onBack = onBack
                 ) {
                     Spacer(Modifier.width(6.dp))
                     Box {

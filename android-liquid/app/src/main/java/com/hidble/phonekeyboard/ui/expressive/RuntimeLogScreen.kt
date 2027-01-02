@@ -49,15 +49,11 @@ import com.hidble.phonekeyboard.LogLevel
 import com.hidble.phonekeyboard.LogStore
 import com.hidble.phonekeyboard.RuntimeLogEntry
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,17 +81,14 @@ fun RuntimeLogScreen(
     val cs = MaterialTheme.colorScheme
     val isLight = cs.isLightSurface
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
         }
     }
+    BindScrollInProgress(listState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "overlay_log", fallback = 134.dp)
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }
     var filter by remember { mutableIntStateOf(FILTER_ALL) }
 
@@ -109,7 +102,6 @@ fun RuntimeLogScreen(
         }
         base.asReversed()
     }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
     val filterOptions = listOf(
         FILTER_ALL to "全部",
         FILTER_ERRORS to if (errCount > 0) "异常($errCount)" else "异常",
@@ -148,9 +140,7 @@ fun RuntimeLogScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(hazeState)
-                            .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
-                            .padding(top = if (topBarHeightPx > 0) topSpacerDp else 130.dp),
+                            .padding(top = topInsetDp),
                         contentAlignment = Alignment.Center
                     ) {
                         OrionEmptyState(
@@ -166,14 +156,11 @@ fun RuntimeLogScreen(
                 } else {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(hazeState)
-                            .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier),
+                        modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 134.dp,
+                            top = topInsetDp,
                             bottom = 12.dp
                         ),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -239,51 +226,41 @@ fun RuntimeLogScreen(
                 }
                 }
 
-                // 顶部悬浮 Haze 2.2 毛玻璃顶栏 + 分段筛选条
-                GlassHazeTopBarContainer(
-                    hazeState = hazeState,
-                    atTop = atTop,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .onSizeChanged { topBarHeightPx = it.height }
-                ) {
-                    CompositionLocalProvider(
-                        LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            GlassDetailTopBar(
-                                title = "运行日志",
-                                subtitle = "${entries.size} / ${LogStore.MAX_ENTRIES} 条 · 下次连接自动清空 · 不含病历正文",
-                                onBack = onBack
-                            ) {
-                                if (entries.isNotEmpty()) {
-                                    Spacer(Modifier.width(6.dp))
-                                    LiquidGlassIconButton(
-                                        icon = AirkeyIcons.DeleteSweep,
-                                        contentDescription = "清空日志",
-                                        onClick = onClearLog
-                                    )
-                                }
+                // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+                RegisterSharedTopBar(key = "overlay_log", atTop = atTop) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GlassDetailTopBar(
+                            title = "运行日志",
+                            subtitle = "${entries.size} / ${LogStore.MAX_ENTRIES} 条 · 下次连接自动清空 · 不含病历正文",
+                            onBack = onBack
+                        ) {
+                            if (entries.isNotEmpty()) {
+                                Spacer(Modifier.width(6.dp))
+                                LiquidGlassIconButton(
+                                    icon = AirkeyIcons.DeleteSweep,
+                                    contentDescription = "清空日志",
+                                    onClick = onClearLog
+                                )
                             }
-                            SingleChoiceSegmentedButtonRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                            ) {
-                                filterOptions.forEachIndexed { idx, (key, label) ->
-                                    SegmentedButton(
-                                        selected = filter == key,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            filter = key
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
-                                        icon = {},
-                                        label = {
-                                            Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    )
-                                }
+                        }
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        ) {
+                            filterOptions.forEachIndexed { idx, (key, label) ->
+                                SegmentedButton(
+                                    selected = filter == key,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        filter = key
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
+                                    icon = {},
+                                    label = {
+                                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                )
                             }
                         }
                     }

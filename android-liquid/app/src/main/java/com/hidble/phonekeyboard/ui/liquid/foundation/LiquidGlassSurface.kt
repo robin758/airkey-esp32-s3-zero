@@ -2,7 +2,9 @@ package com.hidble.phonekeyboard.ui.liquid.foundation
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -140,24 +142,37 @@ fun Modifier.liquidGlass(
     shape: Shape = CircleShape,
     interactive: Boolean = true,
     pressedScale: Float = 1.06f,
-    highlight: Highlight = Highlight.Default
+    highlight: Highlight = Highlight.Default,
+    luminance: State<Float>? = null,
+    recordLayer: GraphicsLayer? = null,
+    blurScale: Float = 1f,
+    minScrim: Float = 0.14f,
+    maxScrim: Float = 0.48f,
+    chromaticAberration: Boolean = false
 ): Modifier {
-    if (!LocalLiquidGlassEnabled.current || backdrop == null) {
+    val isDark = LocalIsDarkTheme.current
+    if (!LocalLiquidGlassEnabled.current || !isOpticalGlassSupported() || backdrop == null) {
+        val fallbackBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.90f else 0.94f)
+        val fallbackStroke = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.50f)
         return this
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.82f))
+            .background(fallbackBg)
+            .border(BorderStroke(0.75.dp, fallbackStroke), shape)
     }
-    val isDark = LocalIsDarkTheme.current
-    val interaction = rememberGlassInteraction()
+    val interaction = if (interactive) rememberGlassInteraction() else null
     return this.drawInteractiveGlass(
         isDark = isDark,
         backdrop = backdrop,
-        layer = null,
-        luminance = { 0.5f },
+        layer = recordLayer,
+        luminance = { luminance?.value ?: 0.5f },
         shape = shape,
-        interaction = if (interactive) interaction else null,
+        interaction = interaction,
         pressedScale = pressedScale,
-        highlight = highlight
+        highlight = highlight,
+        blurScale = blurScale,
+        minScrim = minScrim,
+        maxScrim = maxScrim,
+        chromaticAberration = chromaticAberration
     )
 }
 
@@ -172,27 +187,17 @@ fun Modifier.liquidGlass(
     blurScale: Float = 1f,
     minScrim: Float = 0.12f,
     maxScrim: Float = 0.5f
-): Modifier {
-    if (!LocalLiquidGlassEnabled.current) {
-        return this
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.86f))
-    }
-    val isDark = LocalIsDarkTheme.current
-    val interaction = rememberGlassInteraction()
-    return this.drawInteractiveGlass(
-        isDark = isDark,
-        backdrop = backdrop,
-        layer = layer,
-        luminance = { luminance.value },
-        shape = shape,
-        interaction = if (interactive) interaction else null,
-        pressedScale = pressedScale,
-        blurScale = blurScale,
-        minScrim = minScrim,
-        maxScrim = maxScrim
-    )
-}
+): Modifier = liquidGlass(
+    backdrop = backdrop,
+    shape = shape,
+    interactive = interactive,
+    pressedScale = pressedScale,
+    luminance = luminance,
+    recordLayer = layer,
+    blurScale = blurScale,
+    minScrim = minScrim,
+    maxScrim = maxScrim
+)
 
 fun Modifier.drawInteractiveGlass(
     isDark: Boolean,
@@ -208,7 +213,8 @@ fun Modifier.drawInteractiveGlass(
     maxScrim: Float = 0.5f,
     lensHeight: Dp? = null,
     lensAmount: Dp? = null,
-    innerShadow: InnerShadow? = null
+    innerShadow: InnerShadow? = null,
+    chromaticAberration: Boolean = false
 ): Modifier = this
     .drawBackdrop(
         backdrop = backdrop,
@@ -220,24 +226,24 @@ fun Modifier.drawInteractiveGlass(
             val press = interaction?.pressProgress ?: 0f
             vibrancy()
             colorControls(
-                brightness = 0.05f,
+                brightness = 0.04f,
                 contrast = 1f,
-                saturation = 1.5f
+                saturation = 1.45f
             )
             blur(
                 (
                     if (l > 0f) {
                         lerp(8f.dp.toPx(), 16f.dp.toPx(), l)
                     } else {
-                        lerp(8f.dp.toPx(), 2f.dp.toPx(), -l)
+                        lerp(8f.dp.toPx(), 3f.dp.toPx(), -l)
                     }
                 ) * blurScale * LiquidGlassLook.blurFactor + 2f.dp.toPx() * press
             )
-            lens(
-                lensHeight?.toPx() ?: (size.minDimension / 4f + 2f.dp.toPx() * press),
-                lensAmount?.toPx() ?: (size.minDimension / 2f),
-                false
-            )
+            // 安全上限防中轴黑缝：refractionHeight 严禁超过 minDimension * 0.42
+            val safeHeight = (lensHeight?.toPx() ?: (size.minDimension / 4f + 2f.dp.toPx() * press))
+                .coerceAtMost(size.minDimension * 0.42f)
+            val safeAmount = lensAmount?.toPx() ?: (size.minDimension / 2.1f)
+            lens(safeHeight, safeAmount, false, chromaticAberration)
         },
         onDrawBackdrop = { drawBackdrop ->
             drawBackdrop()
@@ -289,6 +295,10 @@ fun LiquidGlassContainer(
     interactive: Boolean = true,
     pressedScale: Float = 1.05f,
     highlight: Highlight = Highlight.Default,
+    luminance: State<Float>? = null,
+    recordLayer: GraphicsLayer? = null,
+    blurScale: Float = 1f,
+    chromaticAberration: Boolean = false,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -298,7 +308,11 @@ fun LiquidGlassContainer(
             shape = shape,
             interactive = interactive,
             pressedScale = pressedScale,
-            highlight = highlight
+            highlight = highlight,
+            luminance = luminance,
+            recordLayer = recordLayer,
+            blurScale = blurScale,
+            chromaticAberration = chromaticAberration
         ),
         contentAlignment = contentAlignment,
         content = content

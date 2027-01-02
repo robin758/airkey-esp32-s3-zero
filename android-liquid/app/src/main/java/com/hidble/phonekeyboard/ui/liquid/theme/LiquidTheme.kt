@@ -39,6 +39,9 @@ import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ui.expressive.ExpressivePalettes
 import com.hidble.phonekeyboard.ui.expressive.isLightSurface
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
+import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidRenderingPolicy
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalGlassChromaticAberration
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalRenderingPolicy
 
 val LocalIsDarkTheme = staticCompositionLocalOf { false }
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
@@ -189,6 +192,8 @@ fun AirkeyLiquidTheme(
     paletteId: String = PcClipboardStore.DEFAULT_PALETTE_ID,
     dynamicColor: Boolean = false,
     liquidGlassEnabled: Boolean = true,
+    renderingPolicy: LiquidRenderingPolicy = LiquidRenderingPolicy.Normal,
+    chromaticAberration: Boolean = true,
     textSize: AirkeyTextSize = AirkeyTextSize.DEFAULT,
     content: @Composable () -> Unit
 ) {
@@ -249,6 +254,8 @@ fun AirkeyLiquidTheme(
         }
     }
 
+    val effectiveGlass = liquidGlassEnabled && renderingPolicy.liveGlass
+
     CompositionLocalProvider(
         LocalOverscrollFactory provides null,
         LocalTextScale provides textSize.scale
@@ -262,7 +269,9 @@ fun AirkeyLiquidTheme(
                 LocalRippleConfiguration provides SoftRippleConfiguration,
                 LocalIsDarkTheme provides isDark,
                 LocalIsAmoled provides isAmoled,
-                LocalLiquidGlassEnabled provides liquidGlassEnabled,
+                LocalLiquidGlassEnabled provides effectiveGlass,
+                LocalRenderingPolicy provides renderingPolicy,
+                LocalGlassChromaticAberration provides chromaticAberration,
                 LocalForcedDarkColorScheme provides forcedDarkScheme,
                 LocalAppColorScheme provides colors,
                 LocalAppIsDark provides isDark,

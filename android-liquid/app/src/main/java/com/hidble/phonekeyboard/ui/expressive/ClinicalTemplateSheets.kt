@@ -76,15 +76,11 @@ import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.DocCategoryNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 /**
  * 全屏「三层可编辑临床模板库与管理页」：
@@ -147,16 +143,12 @@ fun TemplateLibraryScreen(
     val listScrollState = rememberScrollState()
     val blankScrollState = rememberScrollState()
     val categoryListState = rememberLazyListState()
-    val density = LocalDensity.current
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val activeScrollValue by remember {
         derivedStateOf { if (managementOnly || modeTab == 0) listScrollState.value else blankScrollState.value }
     }
     val atTop by remember { derivedStateOf { activeScrollValue <= 8 } }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
+    BindScrollInProgress(listScrollState.isScrollInProgress || blankScrollState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "overlay_templates", extraGap = 8.dp, fallback = 132.dp)
     val activeCatIndex = currentDisease?.categories?.indexOfFirst { it.id == currentCategory?.id } ?: -1
     LaunchedEffect(currentDisease?.id, activeCatIndex) {
         if (activeCatIndex >= 0) {
@@ -194,13 +186,11 @@ fun TemplateLibraryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(hazeState)
-                            .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                             .verticalScroll(listScrollState)
                             .padding(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = if (topBarHeightPx > 0) topSpacerDp + 8.dp else 132.dp,
+                                top = topInsetDp,
                                 bottom = 24.dp
                             ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -447,14 +437,12 @@ fun TemplateLibraryScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(hazeState)
-                            .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                             .imePadding()
                             .verticalScroll(blankScrollState)
                             .padding(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = if (topBarHeightPx > 0) topSpacerDp + 8.dp else 132.dp,
+                                top = topInsetDp,
                                 bottom = 16.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -523,83 +511,73 @@ fun TemplateLibraryScreen(
                 }
                 }
 
-                // 顶部悬浮 Haze 2.2 毛玻璃顶栏 + 圆形液态玻璃按钮
-                GlassHazeTopBarContainer(
-                    hazeState = hazeState,
-                    atTop = atTop,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .onSizeChanged { topBarHeightPx = it.height }
-                ) {
-                    CompositionLocalProvider(
-                        LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            GlassDetailTopBar(
-                                title = if (managementOnly) "临床模板库管理" else "模板库 / 加块",
-                                subtitle = if (managementOnly) {
-                                    "${departments.size} 个科室 · 支持编辑与 JSON 备份"
-                                } else {
-                                    patient?.displayTitle.orEmpty().ifBlank { "选择模板套用或新建空白块" }
-                                },
-                                onBack = onDismiss
-                            ) {
-                                if (showCrud) {
-                                    Spacer(Modifier.width(4.dp))
-                                    LiquidGlassIconButton(
-                                        icon = AirkeyIcons.FileUpload,
-                                        contentDescription = "导入 JSON",
-                                        modifier = Modifier.size(36.dp),
-                                        iconSize = 17.dp,
-                                        onClick = onImportTemplatesJson
+                // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+                RegisterSharedTopBar(key = "overlay_templates", atTop = atTop) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GlassDetailTopBar(
+                            title = if (managementOnly) "临床模板库管理" else "模板库 / 加块",
+                            subtitle = if (managementOnly) {
+                                "${departments.size} 个科室 · 支持编辑与 JSON 备份"
+                            } else {
+                                patient?.displayTitle.orEmpty().ifBlank { "选择模板套用或新建空白块" }
+                            },
+                            onBack = onDismiss
+                        ) {
+                            if (showCrud) {
+                                Spacer(Modifier.width(4.dp))
+                                LiquidGlassIconButton(
+                                    icon = AirkeyIcons.FileUpload,
+                                    contentDescription = "导入 JSON",
+                                    modifier = Modifier.size(36.dp),
+                                    iconSize = 17.dp,
+                                    onClick = onImportTemplatesJson
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                LiquidGlassIconButton(
+                                    icon = AirkeyIcons.FileDownload,
+                                    contentDescription = "导出 JSON",
+                                    modifier = Modifier.size(36.dp),
+                                    iconSize = 17.dp,
+                                    onClick = onExportTemplatesJson
+                                )
+                            }
+                            if (!managementOnly && modeTab == 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        manageControlsVisible = !manageControlsVisible
+                                    },
+                                    shape = CircleShape,
+                                    color = if (manageControlsVisible) cs.primaryContainer else cs.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = if (manageControlsVisible) "完成" else "管理",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = if (manageControlsVisible) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
-                                    LiquidGlassIconButton(
-                                        icon = AirkeyIcons.FileDownload,
-                                        contentDescription = "导出 JSON",
-                                        modifier = Modifier.size(36.dp),
-                                        iconSize = 17.dp,
-                                        onClick = onExportTemplatesJson
-                                    )
-                                }
-                                if (!managementOnly && modeTab == 0) {
-                                    Spacer(Modifier.width(6.dp))
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            manageControlsVisible = !manageControlsVisible
-                                        },
-                                        shape = CircleShape,
-                                        color = if (manageControlsVisible) cs.primaryContainer else cs.surfaceContainerHigh
-                                    ) {
-                                        Text(
-                                            text = if (manageControlsVisible) "完成" else "管理",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = if (manageControlsVisible) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
-                                        )
-                                    }
                                 }
                             }
-                            if (!managementOnly) {
-                                val tabOptions = listOf("临床模板库", "新建空白块")
-                                SingleChoiceSegmentedButtonRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                                ) {
-                                    tabOptions.forEachIndexed { idx, label ->
-                                        SegmentedButton(
-                                            selected = modeTab == idx,
-                                            onClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                modeTab = idx
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabOptions.size),
-                                            icon = {},
-                                            label = { Text(label, maxLines = 1) }
-                                        )
-                                    }
+                        }
+                        if (!managementOnly) {
+                            val tabOptions = listOf("临床模板库", "新建空白块")
+                            SingleChoiceSegmentedButtonRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            ) {
+                                tabOptions.forEachIndexed { idx, label ->
+                                    SegmentedButton(
+                                        selected = modeTab == idx,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            modeTab = idx
+                                        },
+                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabOptions.size),
+                                        icon = {},
+                                        label = { Text(label, maxLines = 1) }
+                                    )
                                 }
                             }
                         }

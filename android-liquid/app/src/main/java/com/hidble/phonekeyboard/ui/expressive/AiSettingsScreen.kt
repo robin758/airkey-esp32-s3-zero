@@ -71,13 +71,10 @@ import com.hidble.phonekeyboard.clinical.ExternalAiApp
 import com.hidble.phonekeyboard.clinical.ExternalAiRelayHelper
 import com.hidble.phonekeyboard.clinical.ThinkingEffort
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 
 /**
  * 全屏「AI 病历润色设置页」（支持 DeepSeek 官方 / OpenAI 兼容 API 直连 与 手机 AI 接力双模式）：
@@ -237,13 +234,9 @@ fun AiSettingsScreen(
 
     val showApiSection = executionMode == AiExecutionMode.API || showStandbyConfig
     val showRelaySection = executionMode == AiExecutionMode.EXTERNAL_APP || showStandbyConfig
-    val density = LocalDensity.current
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember { derivedStateOf { scrollState.value <= 8 } }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
+    BindScrollInProgress(scrollState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "overlay_ai", fallback = 82.dp)
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -270,13 +263,11 @@ fun AiSettingsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(hazeState)
-                        .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 82.dp,
+                            top = topInsetDp,
                             bottom = 12.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -773,18 +764,11 @@ fun AiSettingsScreen(
                 }
                 }
 
-                CompositionLocalProvider(
-                    LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-                ) {
+                RegisterSharedTopBar(key = "overlay_ai", atTop = atTop) {
                     GlassDetailTopBar(
                         title = "AI 配置",
                         subtitle = "运行模式、接口模型与 9 项场景规则",
-                        hazeState = hazeState,
-                        atTop = atTop,
-                        onBack = { requestBack() },
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .onSizeChanged { topBarHeightPx = it.height }
+                        onBack = { requestBack() }
                     )
                 }
             }

@@ -33,8 +33,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,8 +48,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -81,9 +85,12 @@ import com.hidble.phonekeyboard.ui.expressive.LiteTabs
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassLook
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalAppBackdrop
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalGlassChromaticAberration
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.drawGlassVeil
 import com.hidble.phonekeyboard.ui.liquid.foundation.drawInteractiveGlass
 import com.hidble.phonekeyboard.ui.liquid.foundation.inspectDragGestures
+import com.hidble.phonekeyboard.ui.liquid.foundation.isOpticalGlassSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberGlassInteraction
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberGlassLuminance
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalIsDarkTheme
@@ -113,11 +120,13 @@ private data class DockTabSpec(
 )
 
 /**
- * SimpMusic 同款常驻悬浮三层液态滑动胶囊底栏：
- * 1. 底层：5×5 GPU 亮度自适应光学折射玻璃胶囊（带整栏按压微放 + 径向触控光晕）；
- * 2. 中层：支持横向拖滑切 Tab、带速度挤压形变与按压膨胀（56→72dp）的磨砂高亮块（DampedDragAnimation）；
+ * 对齐 SimpMusic-UI 准则 2 & 3 的常驻悬浮三层液态滑动胶囊底栏：
+ * 1. 底层：5×5 GPU 滚动避让亮度自适应光学折射玻璃胶囊（稳态单次光学 Pass）；
+ * 2. 中层（静止态合并着色器 Rest-State Shader Merge）：
+ *    - 静止或轻点切换 Tab 时使用零 Shader 轻量化高光胶囊 + 0.75dp 渐变描边，稳态 GPU 成本减半且消除首次点击色散冷编译卡顿；
+ *    - 手指横向拖拽时动态切入完整 `drawBackdrop` 折射透镜、色散、内阴影与速度挤压形变；
  * 3. 顶层：清晰图标 + 短标签 + 收件箱未读红点；
- * 同时自动适配 3 Tab（极简）与 4 Tab（临床）并精确上报胶囊宽高坐标给像素宠物覆盖层。
+ * 支持与上方悬浮迷你状态胶囊共享同一份亮度采样器（[sharedLuminance] / [sharedRecordLayer]）。
  */
 @Composable
 fun LiquidGlassCapsuleDock(
@@ -127,6 +136,9 @@ fun LiquidGlassCapsuleDock(
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     backdrop: AirkeyBackdrop? = LocalAppBackdrop.current,
+    sharedLuminance: State<Float>? = null,
+    sharedRecordLayer: GraphicsLayer? = null,
+    applyNavigationBarsPadding: Boolean = true,
     onPillMetricsChanged: (pillWidthPx: Int, pillTopFromBottomPx: Int) -> Unit = { _, _ -> }
 ) {
     val tabs = remember(minimalMode) {
@@ -164,20 +176,25 @@ fun LiquidGlassCapsuleDock(
         }
     }
 
-    val glassEnabled = LocalLiquidGlassEnabled.current
+    val glassActive = LocalLiquidGlassEnabled.current && isOpticalGlassSupported() && backdrop != null
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = BarHorizontalMargin, vertical = BarBottomPadding),
+            .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
+            .padding(
+                start = BarHorizontalMargin,
+                end = BarHorizontalMargin,
+                top = 4.dp,
+                bottom = BarBottomPadding
+            ),
         contentAlignment = Alignment.Center
     ) {
         val tabsCount = tabs.size
         val tabWidth = ((maxWidth - BarInset * 2) / tabsCount).coerceAtMost(MaxTabWidth)
         val fullWidth = tabWidth * tabsCount + BarInset * 2
 
-        if (glassEnabled && backdrop != null) {
+        if (glassActive && backdrop != null) {
             LiquidSlidingGlassBar(
                 tabs = tabs,
                 selectedPosition = selectedPosition,
@@ -185,6 +202,8 @@ fun LiquidGlassCapsuleDock(
                 tabWidth = tabWidth,
                 fullWidth = fullWidth,
                 backdrop = backdrop,
+                sharedLuminance = sharedLuminance,
+                sharedRecordLayer = sharedRecordLayer,
                 onSelectTab = onSelectTab,
                 onMeasured = { w, h ->
                     measuredPillWidthPx = w
@@ -216,12 +235,16 @@ private fun LiquidSlidingGlassBar(
     tabWidth: Dp,
     fullWidth: Dp,
     backdrop: AirkeyBackdrop,
+    sharedLuminance: State<Float>?,
+    sharedRecordLayer: GraphicsLayer?,
     onSelectTab: (Int) -> Unit,
     onMeasured: (Int, Int) -> Unit
 ) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val isDark = LocalIsDarkTheme.current
+    val chromaticEnabled = LocalGlassChromaticAberration.current
+    val scrollBusy = LocalScrollInProgress.current
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val tabsCount = tabs.size
     val tabWidthPx = with(density) { tabWidth.toPx() }
@@ -230,13 +253,19 @@ private fun LiquidSlidingGlassBar(
     val latestOnSelect by rememberUpdatedState(onSelectTab)
     val animationScope = rememberCoroutineScope()
 
-    val sampleLayer = rememberGraphicsLayer()
-    val luminance = rememberGlassLuminance(sampleLayer, enabled = true)
+    val ownSampleLayer = rememberGraphicsLayer()
+    val recordTarget = sharedRecordLayer ?: ownSampleLayer
+    val luminance = sharedLuminance ?: rememberGlassLuminance(
+        source = ownSampleLayer,
+        enabled = true,
+        isScrollInProgress = { scrollBusy.value }
+    )
     val barInteraction = rememberGlassInteraction()
 
     var currentIndex by remember(tabsCount) {
         mutableIntStateOf(selectedPosition.coerceIn(0, (tabsCount - 1).coerceAtLeast(0)))
     }
+    var isDraggingHorizontally by remember(tabsCount) { mutableStateOf(false) }
     val draggedFlag = remember(tabsCount) { booleanArrayOf(false) }
 
     val dampedDrag = remember(animationScope, tabsCount) {
@@ -246,24 +275,37 @@ private fun LiquidSlidingGlassBar(
             valueRange = 0f..(tabsCount - 1).coerceAtLeast(0).toFloat(),
             visibilityThreshold = 0.001f,
             initialScale = 1f,
-            pressedScale = 72f / 56f,
-            onDragStarted = { draggedFlag[0] = false },
+            pressedScale = 68f / 56f,
+            onDragStarted = {
+                draggedFlag[0] = false
+                isDraggingHorizontally = false
+            },
             onDragStopped = {
-                if (draggedFlag[0]) {
+                val wasDragged = draggedFlag[0]
+                isDraggingHorizontally = false
+                if (wasDragged) {
                     val target = targetValue.roundToInt().coerceIn(0, tabsCount - 1)
                     if (target != currentIndex) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     currentIndex = target
-                    animateToValue(target.toFloat())
+                    animateToValue(target.toFloat(), bulge = false)
                 }
             },
             onDrag = { _, dragAmount ->
-                if (dragAmount.x != 0f) draggedFlag[0] = true
-                updateValue(
-                    (targetValue + dragAmount.x / currentTabWidthPx * if (isLtr) 1f else -1f)
-                        .coerceIn(0f, (tabsCount - 1).coerceAtLeast(0).toFloat())
-                )
+                if (abs(dragAmount.x) > 0.5f) {
+                    draggedFlag[0] = true
+                    if (!isDraggingHorizontally) {
+                        isDraggingHorizontally = true
+                        press()
+                    }
+                }
+                if (draggedFlag[0]) {
+                    updateValue(
+                        (targetValue + dragAmount.x / currentTabWidthPx * if (isLtr) 1f else -1f)
+                            .coerceIn(0f, (tabsCount - 1).coerceAtLeast(0).toFloat())
+                    )
+                }
             }
         )
     }
@@ -278,7 +320,7 @@ private fun LiquidSlidingGlassBar(
         snapshotFlow { currentIndex }
             .drop(1)
             .collectLatest { index ->
-                dampedDrag.animateToValue(index.toFloat())
+                dampedDrag.animateToValue(index.toFloat(), bulge = false)
                 if (draggedFlag[0]) {
                     latestTabs.getOrNull(index)?.let { latestOnSelect(it.tabId) }
                 }
@@ -293,35 +335,45 @@ private fun LiquidSlidingGlassBar(
             .pointerInput(barInteraction) { barInteraction.detectPress(this) },
         contentAlignment = Alignment.CenterStart
     ) {
-        // 1) 底层亮度自适应光学折射玻璃胶囊
+        // 1) 底层亮度自适应光学折射玻璃胶囊（稳态单次光学 Pass）
         Box(
             Modifier
                 .matchParentSize()
                 .drawInteractiveGlass(
                     isDark = isDark,
                     backdrop = backdrop,
-                    layer = sampleLayer,
+                    layer = recordTarget,
                     luminance = { luminance.value },
                     shape = CapsuleShape,
                     interaction = barInteraction,
-                    pressedScale = 1.04f
+                    pressedScale = 1.03f,
+                    minScrim = if (isDark) 0.24f else 0.14f,
+                    maxScrim = if (isDark) 0.54f else 0.34f
                 )
         )
 
-        // 2) 中层滑动磨砂高亮块（带按压膨胀、速度挤压形变与色散透镜）
-        Box(
-            Modifier
-                .graphicsLayer {
-                    translationX =
-                        (if (isLtr) dampedDrag.value else (tabsCount - 1) - dampedDrag.value) * tabWidthPx +
-                        BarInset.toPx()
-                }
-                .drawBackdrop(
+        // 2) 中层选中滑块（Rest-State Shader Merge：静止/点击零额外 Shader；横向拖拽切入完整光学透镜折射）
+        val blobTransformModifier = Modifier
+            .graphicsLayer {
+                translationX =
+                    (if (isLtr) dampedDrag.value else (tabsCount - 1) - dampedDrag.value) * tabWidthPx +
+                    BarInset.toPx()
+                scaleX = dampedDrag.scaleX
+                scaleY = dampedDrag.scaleY
+                val vel = dampedDrag.velocity / 10f
+                scaleX /= 1f - (vel * 0.75f).fastCoerceIn(-0.18f, 0.18f)
+                scaleY *= 1f - (vel * 0.25f).fastCoerceIn(-0.18f, 0.18f)
+            }
+            .width(tabWidth)
+            .height(BlobHeight)
+
+        if (isDraggingHorizontally) {
+            Box(
+                modifier = blobTransformModifier.drawBackdrop(
                     backdrop = backdrop,
                     shape = { CapsuleShape },
                     effects = {
                         val l = (luminance.value * 2f - 1f).let { sign(it) * it * it }
-                        val progress = dampedDrag.pressProgress
                         vibrancy()
                         colorControls(
                             brightness = 0.05f,
@@ -331,39 +383,53 @@ private fun LiquidSlidingGlassBar(
                         blur(
                             (
                                 (
-                                    if (l > 0f) lerp(8f.dp.toPx(), 16f.dp.toPx(), l)
-                                    else lerp(8f.dp.toPx(), 2f.dp.toPx(), -l)
-                                ) + 20f.dp.toPx()
+                                    if (l > 0f) lerp(10f.dp.toPx(), 18f.dp.toPx(), l)
+                                    else 10f.dp.toPx()
+                                ) + 14f.dp.toPx()
                             ) * LiquidGlassLook.blurFactor
                         )
                         lens(
-                            10f.dp.toPx() * progress,
-                            14f.dp.toPx() * progress,
-                            chromaticAberration = true
+                            9f.dp.toPx(),
+                            14f.dp.toPx(),
+                            false,
+                            chromaticEnabled
                         )
                     },
-                    highlight = { Highlight.Default.copy(alpha = 0.6f) },
-                    shadow = { Shadow(radius = 4.dp, alpha = 0.35f) },
-                    innerShadow = {
-                        val progress = dampedDrag.pressProgress
-                        InnerShadow(radius = 8.dp * progress, alpha = progress)
-                    },
-                    layerBlock = {
-                        scaleX = dampedDrag.scaleX
-                        scaleY = dampedDrag.scaleY
-                        val vel = dampedDrag.velocity / 10f
-                        scaleX /= 1f - (vel * 0.75f).fastCoerceIn(-0.2f, 0.2f)
-                        scaleY *= 1f - (vel * 0.25f).fastCoerceIn(-0.2f, 0.2f)
-                    },
+                    highlight = { Highlight.Default.copy(alpha = 0.65f) },
+                    shadow = { Shadow(radius = 4.dp, alpha = 0.32f) },
+                    innerShadow = { InnerShadow(radius = 6.dp, alpha = 0.5f) },
                     onDrawSurface = {
-                        val lumNorm = ((luminance.value - 0.3f) / 0.5f).coerceIn(0f, 1f)
-                        val darken = if (isDark) lerp(0.22f, 0.55f, lumNorm) else lerp(0.06f, 0.14f, lumNorm)
-                        drawGlassVeil(isDark, darken, Color.Black)
+                        val lumNorm = ((luminance.value - 0.25f) / 0.6f).coerceIn(0f, 1f)
+                        val darken = if (isDark) lerp(0.20f, 0.44f, lumNorm) else lerp(0.08f, 0.16f, lumNorm)
+                        drawGlassVeil(
+                            isDark = isDark,
+                            base = darken,
+                            color = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black
+                        )
                     }
                 )
-                .width(tabWidth)
-                .height(BlobHeight)
-        )
+            )
+        } else {
+            val restFill = if (isDark) {
+                Color.White.copy(alpha = 0.14f)
+            } else {
+                Color.White.copy(alpha = 0.56f)
+            }
+            val rimBrush = remember(isDark) {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (isDark) 0.30f else 0.78f),
+                        Color.White.copy(alpha = if (isDark) 0.06f else 0.20f)
+                    )
+                )
+            }
+            Box(
+                modifier = blobTransformModifier
+                    .clip(CapsuleShape)
+                    .background(restFill)
+                    .border(BorderStroke(0.75.dp, rimBrush), CapsuleShape)
+            )
+        }
 
         // 3) 顶层清晰图标 + 标签（承接水平拖动手势与即时点击）
         Row(
@@ -390,6 +456,7 @@ private fun LiquidSlidingGlassBar(
                             role = Role.Tab
                         ) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            draggedFlag[0] = false
                             currentIndex = pos
                             onSelectTab(tab.tabId)
                         },
@@ -429,7 +496,7 @@ private fun LiquidSlidingGlassBar(
     }
 }
 
-/** 关闭液态玻璃时的同几何平实胶囊降级实现（只换材质不换布局） */
+/** 关闭液态玻璃 / 性能模式 / Android 12 及以下时的同几何平实胶囊降级实现 */
 @Composable
 private fun FlatSlidingCapsuleBar(
     tabs: List<DockTabSpec>,
@@ -454,14 +521,14 @@ private fun FlatSlidingCapsuleBar(
             .width(fullWidth)
             .onSizeChanged { onMeasured(it.width, it.height) }
             .shadow(
-                elevation = 10.dp,
+                elevation = 8.dp,
                 shape = CapsuleShape,
-                ambientColor = cs.primary.copy(alpha = 0.14f),
-                spotColor = Color.Black.copy(alpha = 0.22f)
+                ambientColor = cs.primary.copy(alpha = 0.12f),
+                spotColor = Color.Black.copy(alpha = 0.20f)
             ),
         shape = CapsuleShape,
         color = cs.surfaceContainerHigh,
-        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.35f))
+        border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = 0.42f))
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),
@@ -542,15 +609,13 @@ private class DampedDragAnimation(
     val onDragStopped: DampedDragAnimation.() -> Unit,
     val onDrag: DampedDragAnimation.(size: IntSize, dragAmount: Offset) -> Unit
 ) {
-    private val valueAnimationSpec = spring(1f, 1000f, visibilityThreshold)
-    private val velocityAnimationSpec = spring(0.5f, 300f, visibilityThreshold * 10f)
-    private val pressProgressAnimationSpec = spring(1f, 1000f, 0.001f)
-    private val scaleXAnimationSpec = spring(0.6f, 250f, 0.001f)
-    private val scaleYAnimationSpec = spring(0.7f, 250f, 0.001f)
+    private val valueAnimationSpec = spring(0.76f, 480f, visibilityThreshold)
+    private val velocityAnimationSpec = spring(0.55f, 320f, visibilityThreshold * 10f)
+    private val scaleXAnimationSpec = spring(0.6f, 280f, 0.001f)
+    private val scaleYAnimationSpec = spring(0.7f, 280f, 0.001f)
 
     private val valueAnimation = Animatable(initialValue, visibilityThreshold)
     private val velocityAnimation = Animatable(0f, 5f)
-    private val pressProgressAnimation = Animatable(0f, 0.001f)
     private val scaleXAnimation = Animatable(initialScale, 0.001f)
     private val scaleYAnimation = Animatable(initialScale, 0.001f)
 
@@ -559,7 +624,6 @@ private class DampedDragAnimation(
 
     val value: Float get() = valueAnimation.value
     val targetValue: Float get() = valueAnimation.targetValue
-    val pressProgress: Float get() = pressProgressAnimation.value
     val scaleX: Float get() = scaleXAnimation.value
     val scaleY: Float get() = scaleYAnimation.value
     val velocity: Float get() = velocityAnimation.value
@@ -568,7 +632,6 @@ private class DampedDragAnimation(
         inspectDragGestures(
             onDragStart = { down ->
                 onDragStarted(down.position)
-                press()
             },
             onDragEnd = {
                 onDragStopped()
@@ -586,7 +649,6 @@ private class DampedDragAnimation(
     fun press() {
         velocityTracker.resetTracking()
         animationScope.launch {
-            launch { pressProgressAnimation.animateTo(1f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(pressedScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(pressedScale, scaleYAnimationSpec) }
         }
@@ -602,9 +664,11 @@ private class DampedDragAnimation(
                     .filter { abs(it - valueAnimation.targetValue) < threshold }
                     .first()
             }
-            launch { pressProgressAnimation.animateTo(0f, pressProgressAnimationSpec) }
             launch { scaleXAnimation.animateTo(initialScale, scaleXAnimationSpec) }
             launch { scaleYAnimation.animateTo(initialScale, scaleYAnimationSpec) }
+            if (velocity != 0f) {
+                launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
+            }
         }
     }
 
@@ -615,16 +679,16 @@ private class DampedDragAnimation(
         }
     }
 
-    fun animateToValue(value: Float) {
+    fun animateToValue(value: Float, bulge: Boolean = false) {
         animationScope.launch {
             mutatorMutex.mutate {
-                press()
+                if (bulge) press()
                 val target = value.coerceIn(valueRange.start, valueRange.endInclusive)
                 launch { valueAnimation.animateTo(target, valueAnimationSpec) }
                 if (velocity != 0f) {
                     launch { velocityAnimation.animateTo(0f, velocityAnimationSpec) }
                 }
-                release()
+                if (bulge) release()
             }
         }
     }

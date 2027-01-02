@@ -65,14 +65,10 @@ import com.hidble.phonekeyboard.BoardLinkSnapshot
 import com.hidble.phonekeyboard.KeyboardSnapshot
 import com.hidble.phonekeyboard.LiteConnectionMemory
 import com.hidble.phonekeyboard.ReceivedClipboardItem
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 
 data class OutputProgressState(
     val active: Boolean = false,
@@ -149,18 +145,15 @@ fun KeyboardTabScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val isMacShortcut = isMacHost
     val imeVisible = WindowInsets.isImeVisible
     val inputLocked = outputProgress.active || aiPolishing
     var toolsExpanded by remember { mutableStateOf(false) }
 
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
     val scrollState = rememberScrollState()
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember { derivedStateOf { scrollState.value <= 8 } }
+    BindScrollInProgress(scrollState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_input_min", fallback = 72.dp)
 
     val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
@@ -194,23 +187,20 @@ fun KeyboardTabScreen(
                 ),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // 中间自适应滚动区（同时作为 Haze 与局部 Backdrop 源，与顶部悬浮毛玻璃栏严格互为兄弟节点）
+            // 中间自适应滚动区（0 内部 FBO，顶栏由根级共享兄弟层单次捕获绘制）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                val topSpacerDp = with(density) { topBarHeightPx.toDp() }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(hazeState)
-                        .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                         .verticalScroll(scrollState)
                         .padding(
                             start = 16.dp,
                             end = 16.dp,
-                            top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 72.dp,
+                            top = topInsetDp,
                             bottom = 4.dp
                         ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -597,27 +587,19 @@ fun KeyboardTabScreen(
                     }
                 }
 
-                // 1. 顶部悬浮 Haze 2.2.0 毛玻璃栏 + 液态玻璃双状态胶囊（严格与滚动内容互为兄弟节点）
-                CompositionLocalProvider(LocalScreenBackdrop provides screenBackdrop) {
-                    GlassHazeTopBarContainer(
-                        hazeState = hazeState,
-                        atTop = atTop,
+                // 1. 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+                RegisterSharedTopBar(key = "tab_input_min", atTop = atTop) {
+                    TopDualLinkBar(
+                        dualLink = dualLink,
+                        unicodeMode = unicodeMode,
+                        speedLevel = speedLevel,
+                        pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
+                        onOpenConnection = onOpenConnection,
+                        onOpenQuickModeSheet = onOpenQuickModeSheet,
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .onSizeChanged { topBarHeightPx = it.height }
-                    ) {
-                        TopDualLinkBar(
-                            dualLink = dualLink,
-                            unicodeMode = unicodeMode,
-                            speedLevel = speedLevel,
-                            pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
-                            onOpenConnection = onOpenConnection,
-                            onOpenQuickModeSheet = onOpenQuickModeSheet,
-                            modifier = Modifier
-                                .statusBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                    }
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
             }
 

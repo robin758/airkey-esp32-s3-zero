@@ -16,17 +16,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -55,6 +61,7 @@ import com.hidble.phonekeyboard.clinical.ExternalAiRelayPersistence
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
+import com.hidble.phonekeyboard.ui.expressive.AirkeyDevlogDigests
 import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
 import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
 import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
@@ -73,14 +80,24 @@ import com.hidble.phonekeyboard.ui.expressive.SettingsTabScreen
 import com.hidble.phonekeyboard.ui.expressive.StatusBannerState
 import com.hidble.phonekeyboard.ui.expressive.StatusTone
 import com.hidble.phonekeyboard.ui.expressive.TemplateLibraryScreen
+import com.hidble.phonekeyboard.ui.liquid.components.FloatingStatusMiniCapsule
 import com.hidble.phonekeyboard.ui.liquid.components.LiquidGlassCapsuleDock
+import com.hidble.phonekeyboard.ui.liquid.components.LocalSharedTopBarHost
+import com.hidble.phonekeyboard.ui.liquid.components.SharedBackdropTopBarOverlay
+import com.hidble.phonekeyboard.ui.liquid.components.SharedTopBarHost
+import com.hidble.phonekeyboard.ui.liquid.components.shouldShowFloatingStatusMiniCapsule
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassLook
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidPrefs
+import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidRenderingPolicy
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalAppBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalAppWindowHeight
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
+import com.hidble.phonekeyboard.ui.liquid.foundation.isOpticalGlassSupported
+import com.hidble.phonekeyboard.ui.liquid.foundation.isRenderEffectBlurSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
+import com.hidble.phonekeyboard.ui.liquid.foundation.rememberGlassLuminance
 import com.hidble.phonekeyboard.ui.liquid.theme.AirkeyLiquidTheme
 import com.hidble.phonekeyboard.ui.pet.PetMotionMode
 import com.hidble.phonekeyboard.ui.pet.PetSignalSnapshot
@@ -141,6 +158,8 @@ class LiteKeyboardActivity : ComponentActivity() {
     private var dynamicColor by mutableStateOf(false)
     private var liquidGlassEnabled by mutableStateOf(true)
     private var liquidGlassTint by mutableFloatStateOf(LiquidGlassLook.DEFAULT)
+    private var performanceMode by mutableStateOf(false)
+    private var chromaticAberrationEnabled by mutableStateOf(true)
     private var textSize by mutableStateOf(AirkeyTextSize.DEFAULT)
     private var pixelPetEnabled by mutableStateOf(true)
     private var pixelPetMotionMode by mutableIntStateOf(PetMotionMode.ROAM.code)
@@ -421,19 +440,72 @@ class LiteKeyboardActivity : ComponentActivity() {
                 LiquidGlassLook.tint = liquidGlassTint
             }
 
+            // 后台静默预热离线开发摘要 JSON，彻底消除设置页首次点开「开发摘要」的主线程 I/O 卡顿
+            LaunchedEffect(Unit) {
+                delay(700L)
+                withContext(Dispatchers.IO) {
+                    AirkeyDevlogDigests.entries.size
+                }
+            }
+
+            val rxProgress by PcClipboardStore.receiveProgress.collectAsStateWithLifecycle()
+            val activeBatch by PcClipboardStore.activeBatch.collectAsStateWithLifecycle()
+            val renderingPolicy = if (performanceMode) {
+                LiquidRenderingPolicy.Performance
+            } else {
+                LiquidRenderingPolicy.Normal
+            }
+
             AirkeyLiquidTheme(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor,
                 liquidGlassEnabled = liquidGlassEnabled,
+                renderingPolicy = renderingPolicy,
+                chromaticAberration = chromaticAberrationEnabled,
                 textSize = textSize
             ) {
+                val effectiveGlass = liquidGlassEnabled && renderingPolicy.liveGlass
+                val needsBackdropCapture = effectiveGlass && isRenderEffectBlurSupported()
                 val appBackdrop = rememberAirkeyBackdrop(MaterialTheme.colorScheme.background)
                 val appWindowHeightPx = LocalWindowInfo.current.containerSize.height
+                val topBarHost = remember { SharedTopBarHost() }
+                val scrollInProgressState = remember { mutableStateOf(false) }
+
+                // 底部浮层（悬浮迷你状态胶囊 + 液态胶囊底栏）共享同一份 5×5 GPU 亮度采样，且滚动期间自动避让
+                val sharedBottomRecordLayer = rememberGraphicsLayer()
+                val sharedBottomLuminance = rememberGlassLuminance(
+                    source = sharedBottomRecordLayer,
+                    enabled = effectiveGlass && isOpticalGlassSupported(),
+                    isScrollInProgress = { scrollInProgressState.value }
+                )
+
+                val miniCapsuleVisible = !imeVisible && !hasFullscreenOverlay &&
+                    shouldShowFloatingStatusMiniCapsule(
+                        selectedTab = vm.selectedTab,
+                        outputProgress = outputProgress,
+                        rxProgress = rxProgress,
+                        activeBatch = activeBatch
+                    )
+
+                val activeTopBarKey = when {
+                    vm.showAiSettingsScreen -> "overlay_ai"
+                    vm.showRuntimeLogScreen -> "overlay_log"
+                    vm.showMinimalFullscreenEditor -> null
+                    vm.templatePickerMode != null -> "overlay_templates"
+                    expandedPair != null -> null
+                    inspectingPatient != null -> "overlay_patient_detail"
+                    vm.selectedTab == LiteTabs.INPUT -> if (minimalMode) "tab_input_min" else "tab_input_blocks"
+                    vm.selectedTab == LiteTabs.PATIENTS -> "tab_patients"
+                    vm.selectedTab == LiteTabs.INBOX -> "tab_inbox"
+                    else -> "tab_settings_${vm.settingsSubPage?.name ?: "home"}"
+                }
 
                 CompositionLocalProvider(
-                    LocalAppBackdrop provides appBackdrop,
-                    LocalAppWindowHeight provides appWindowHeightPx
+                    LocalAppBackdrop provides if (needsBackdropCapture) appBackdrop else null,
+                    LocalAppWindowHeight provides appWindowHeightPx,
+                    LocalSharedTopBarHost provides topBarHost,
+                    LocalScrollInProgress provides scrollInProgressState
                 ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -443,6 +515,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         val dockBottomPadding = PaddingValues(
                             bottom = when {
                                 imeVisible -> 12.dp
+                                miniCapsuleVisible -> 162.dp
                                 pixelPetEnabled -> 118.dp
                                 else -> 98.dp
                             }
@@ -450,12 +523,12 @@ class LiteKeyboardActivity : ComponentActivity() {
                         var pillWidthPx by remember { mutableIntStateOf(0) }
                         var pillTopFromBottomPx by remember { mutableIntStateOf(0) }
 
-                        // 第一层（Backdrop 录制源，严格与下方液态底栏和像素宠物互为兄弟节点，禁止嵌套）
+                        // 第一层（全屏唯一离屏 Backdrop 录制源；关闭玻璃或性能模式下彻底卸载 0 FBO）
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(
-                                    if (liquidGlassEnabled) {
+                                    if (needsBackdropCapture) {
                                         Modifier.airkeyLayerBackdrop(appBackdrop)
                                     } else {
                                         Modifier
@@ -464,7 +537,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         ) {
                         AnimatedContent(
                             targetState = vm.selectedTab,
-                            transitionSpec = { fadeIn() togetherWith fadeOut() },
+                            transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(90)) },
                             label = "main_tab_content"
                         ) { tab ->
                             when (tab) {
@@ -970,6 +1043,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         dynamicColor = dynamicColor,
                                         liquidGlassEnabled = liquidGlassEnabled,
                                         liquidGlassTint = liquidGlassTint,
+                                        performanceMode = performanceMode,
+                                        chromaticAberrationEnabled = chromaticAberrationEnabled,
                                         textSize = textSize,
                                         pixelPetEnabled = pixelPetEnabled,
                                         pixelPetMotionMode = pixelPetMotionMode,
@@ -1030,6 +1105,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                                         onSelectPalette = { applyPalette(it) },
                                         onToggleLiquidGlass = { applyLiquidGlassEnabled(it) },
                                         onChangeLiquidGlassTint = { applyLiquidGlassTint(it) },
+                                        onTogglePerformanceMode = { applyPerformanceMode(it) },
+                                        onToggleChromaticAberration = { applyChromaticAberration(it) },
                                         onSelectTextSize = { applyTextSize(it) },
                                         onTogglePixelPet = { applyPixelPetEnabled(it) },
                                         onSelectPixelPetMotionMode = { applyPixelPetMotionMode(it) },
@@ -1039,20 +1116,6 @@ class LiteKeyboardActivity : ComponentActivity() {
                                 }
                             }
                         }
-
-                        // 顶层悬浮：外部 AI App 接力等待条
-                        PendingExternalAiRelayBanner(
-                            relay = if (!vm.showAiSettingsScreen) vm.pendingExternalAiRelay else null,
-                            onReadClipboard = {
-                                val clip = readSystemClipboardText(toastIfEmpty = false)
-                                vm.openExternalAiReturnFromClipboard(clip)
-                            },
-                            onRelaunch = {
-                                vm.relaunchPendingExternalAiRelay(this@LiteKeyboardActivity)
-                            },
-                            onCancel = { vm.cancelPendingExternalAiRelay() },
-                            modifier = Modifier.align(Alignment.TopCenter)
-                        )
 
                         // 第二层：患者全屏病历详情与标准 Markdown 导出界面
                         if (inspectingPatient != null) {
@@ -1540,30 +1603,83 @@ class LiteKeyboardActivity : ComponentActivity() {
                             )
                         }
 
-                        // 结束第一层内容与全屏叠加容器（紧接其后放置严格兄弟节点：常驻液态滑动底栏与外部像素宠物）
+                        // 结束第一层内容与全屏叠加容器（紧接其后放置严格兄弟节点：共享毛玻璃顶栏、悬浮迷你胶囊+液态底栏、像素宠物）
                         }
 
-                        // 第二层（严格兄弟节点）：SimpMusic 风格三层常驻悬浮液态滑动胶囊底栏
+                        // 第二层 A（严格兄弟节点）：单次离屏捕获共享毛玻璃顶栏（复用 appBackdrop，0 额外 FBO）
+                        SharedBackdropTopBarOverlay(
+                            host = topBarHost,
+                            activeKey = activeTopBarKey,
+                            backdrop = if (needsBackdropCapture) appBackdrop else null,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+
+                        // 顶层悬浮：外部 AI App 接力等待条（位于共享顶栏上方，不被模糊遮挡）
+                        PendingExternalAiRelayBanner(
+                            relay = if (!vm.showAiSettingsScreen) vm.pendingExternalAiRelay else null,
+                            onReadClipboard = {
+                                val clip = readSystemClipboardText(toastIfEmpty = false)
+                                vm.openExternalAiReturnFromClipboard(clip)
+                            },
+                            onRelaunch = {
+                                vm.relaunchPendingExternalAiRelay(this@LiteKeyboardActivity)
+                            },
+                            onCancel = { vm.cancelPendingExternalAiRelay() },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+
+                        // 第二层 B（严格兄弟节点）：悬浮迷你状态胶囊 + 三层液态滑动胶囊底栏（共享同一份亮度采样）
                         AnimatedVisibility(
                             visible = !imeVisible && !hasFullscreenOverlay,
                             enter = slideInVertically { it } + fadeIn(),
                             exit = slideOutVertically { it } + fadeOut(),
-                            modifier = Modifier.align(Alignment.BottomCenter)
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
                         ) {
-                            LiquidGlassCapsuleDock(
-                                selectedTab = vm.selectedTab,
-                                minimalMode = minimalMode,
-                                hasUnreadInbox = hasUnreadInbox,
-                                backdrop = appBackdrop,
-                                onSelectTab = { switchToTab(it) },
-                                onPillMetricsChanged = { w, topFromBottom ->
-                                    pillWidthPx = w
-                                    pillTopFromBottomPx = topFromBottom
-                                }
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FloatingStatusMiniCapsule(
+                                    selectedTab = vm.selectedTab,
+                                    outputProgress = outputProgress,
+                                    rxProgress = rxProgress,
+                                    activeBatch = activeBatch,
+                                    backdrop = if (needsBackdropCapture) appBackdrop else null,
+                                    sharedLuminance = sharedBottomLuminance,
+                                    onJumpToInput = { switchToTab(LiteTabs.INPUT) },
+                                    onJumpToInbox = { switchToTab(LiteTabs.INBOX) },
+                                    onTogglePauseOutput = { vm.outputController.togglePauseOutput() },
+                                    onEmergencyStopOutput = { vm.outputController.stopOutput("已急停，所有按键已松开") },
+                                    onAdvanceBatch = {
+                                        val (next, advanced) = PcClipboardStore.advanceToNextBatch(this@LiteKeyboardActivity)
+                                        if (advanced) {
+                                            showToast("已切至下一位：${next.label}", false)
+                                        }
+                                    }
+                                )
+
+                                LiquidGlassCapsuleDock(
+                                    selectedTab = vm.selectedTab,
+                                    minimalMode = minimalMode,
+                                    hasUnreadInbox = hasUnreadInbox,
+                                    backdrop = if (needsBackdropCapture) appBackdrop else null,
+                                    sharedLuminance = sharedBottomLuminance,
+                                    sharedRecordLayer = sharedBottomRecordLayer,
+                                    applyNavigationBarsPadding = false,
+                                    onSelectTab = { switchToTab(it) },
+                                    onPillMetricsChanged = { w, topFromBottom ->
+                                        pillWidthPx = w
+                                        pillTopFromBottomPx = topFromBottom
+                                    }
+                                )
+                            }
                         }
 
-                        // 底部药丸上沿像素小橘猫（位于 appBackdrop 外部顶层，动画不触发底层玻璃重录）
+                        // 底部药丸上沿像素宠物（位于 appBackdrop 外部顶层；迷你状态胶囊展示时自动避让防遮挡急停键）
                         val petSignals = remember(
                             boardState.connected,
                             boardState.usbMounted,
@@ -1595,7 +1711,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         }
                         PixelPetDockOverlay(
                             enabled = pixelPetEnabled,
-                            visible = !imeVisible && !hasFullscreenOverlay,
+                            visible = !imeVisible && !hasFullscreenOverlay && !miniCapsuleVisible,
                             pausedByOverlay = vm.hasActiveModalOverlay,
                             motionMode = PetMotionMode.fromCode(pixelPetMotionMode),
                             skin = PetSkins.byId(pixelPetSkinId),
@@ -1893,6 +2009,8 @@ class LiteKeyboardActivity : ComponentActivity() {
         liquidGlassEnabled = LiquidPrefs.isLiquidGlassEnabled(this)
         liquidGlassTint = LiquidPrefs.getLiquidGlassTint(this)
         LiquidGlassLook.tint = liquidGlassTint
+        performanceMode = LiquidPrefs.isPerformanceMode(this)
+        chromaticAberrationEnabled = LiquidPrefs.isChromaticAberrationEnabled(this)
         textSize = LiquidPrefs.getTextSize(this)
         pixelPetEnabled = PcClipboardStore.isPixelPetEnabled(this)
         pixelPetMotionMode = PcClipboardStore.getPixelPetMotionMode(this)
@@ -2096,6 +2214,21 @@ class LiteKeyboardActivity : ComponentActivity() {
         liquidGlassTint = clamped
         LiquidGlassLook.tint = clamped
         LiquidPrefs.setLiquidGlassTint(this, clamped)
+    }
+
+    private fun applyPerformanceMode(enabled: Boolean) {
+        performanceMode = enabled
+        LiquidPrefs.setPerformanceMode(this, enabled)
+        showToast(
+            if (enabled) "已开启性能模式（零离屏捕获，回到纯 M3 Expressive 流畅基准）"
+            else "已切回标准液态玻璃模式",
+            false
+        )
+    }
+
+    private fun applyChromaticAberration(enabled: Boolean) {
+        chromaticAberrationEnabled = enabled
+        LiquidPrefs.setChromaticAberrationEnabled(this, enabled)
     }
 
     private fun applyTextSize(size: AirkeyTextSize) {

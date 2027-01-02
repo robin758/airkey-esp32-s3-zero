@@ -71,16 +71,18 @@ import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.TypingEngine
 import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
 import com.hidble.phonekeyboard.ui.liquid.components.GlassSearchBarField
 import com.hidble.phonekeyboard.ui.liquid.components.LocalSettingSearch
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupRowDivider
 import com.hidble.phonekeyboard.ui.liquid.components.normalizeSettingQuery
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassLook
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
+import com.hidble.phonekeyboard.ui.liquid.foundation.isOpticalGlassSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.liquidGlass
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
@@ -88,8 +90,6 @@ import com.hidble.phonekeyboard.ui.pet.PetMotionMode
 import com.hidble.phonekeyboard.ui.pet.PetSkins
 import com.hidble.phonekeyboard.ui.pet.PixelPetDialogues
 import com.hidble.phonekeyboard.ui.pet.PixelPetPreviewTile
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -125,6 +125,8 @@ fun SettingsTabScreen(
     dynamicColor: Boolean,
     liquidGlassEnabled: Boolean = true,
     liquidGlassTint: Float = LiquidGlassLook.DEFAULT,
+    performanceMode: Boolean = false,
+    chromaticAberrationEnabled: Boolean = true,
     textSize: AirkeyTextSize = AirkeyTextSize.DEFAULT,
     pixelPetEnabled: Boolean = true,
     pixelPetMotionMode: Int = PetMotionMode.ROAM.code,
@@ -162,6 +164,8 @@ fun SettingsTabScreen(
     onSelectPalette: (String) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit = {},
     onChangeLiquidGlassTint: (Float) -> Unit = {},
+    onTogglePerformanceMode: (Boolean) -> Unit = {},
+    onToggleChromaticAberration: (Boolean) -> Unit = {},
     onSelectTextSize: (AirkeyTextSize) -> Unit = {},
     onTogglePixelPet: (Boolean) -> Unit = {},
     onSelectPixelPetMotionMode: (Int) -> Unit = {},
@@ -188,6 +192,7 @@ fun SettingsTabScreen(
                 paletteId = paletteId,
                 dynamicColor = dynamicColor,
                 liquidGlassEnabled = liquidGlassEnabled,
+                performanceMode = performanceMode,
                 pixelPetEnabled = pixelPetEnabled,
                 pixelPetSkinId = pixelPetSkinId,
                 logErrorCount = logErrorCount,
@@ -257,6 +262,8 @@ fun SettingsTabScreen(
                 dynamicColor = dynamicColor,
                 liquidGlassEnabled = liquidGlassEnabled,
                 liquidGlassTint = liquidGlassTint,
+                performanceMode = performanceMode,
+                chromaticAberrationEnabled = chromaticAberrationEnabled,
                 textSize = textSize,
                 pixelPetEnabled = pixelPetEnabled,
                 pixelPetMotionMode = pixelPetMotionMode,
@@ -268,6 +275,8 @@ fun SettingsTabScreen(
                 onSelectPalette = onSelectPalette,
                 onToggleLiquidGlass = onToggleLiquidGlass,
                 onChangeLiquidGlassTint = onChangeLiquidGlassTint,
+                onTogglePerformanceMode = onTogglePerformanceMode,
+                onToggleChromaticAberration = onToggleChromaticAberration,
                 onSelectTextSize = onSelectTextSize,
                 onTogglePixelPet = onTogglePixelPet,
                 onSelectPixelPetMotionMode = onSelectPixelPetMotionMode,
@@ -293,6 +302,7 @@ private fun SettingsHomeOverview(
     paletteId: String,
     dynamicColor: Boolean,
     liquidGlassEnabled: Boolean = true,
+    performanceMode: Boolean = false,
     pixelPetEnabled: Boolean = true,
     pixelPetSkinId: String = PetSkins.DEFAULT_SKIN_ID,
     logErrorCount: Int,
@@ -310,12 +320,11 @@ private fun SettingsHomeOverview(
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
-    val density = LocalDensity.current
-    val hazeState = rememberHazeState()
     val scrollState = rememberScrollState()
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val atTop by remember { derivedStateOf { scrollState.value <= 8 } }
+    BindScrollInProgress(scrollState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_settings_home", fallback = 92.dp)
     val appVersionLabel = remember(context) {
         val raw = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -357,7 +366,7 @@ private fun SettingsHomeOverview(
         else -> "接收已开启 · 仅存至收件箱"
     }
 
-    val appearanceSummary = remember(themeMode, paletteId, dynamicColor, liquidGlassEnabled, pixelPetEnabled, pixelPetSkinId) {
+    val appearanceSummary = remember(themeMode, paletteId, dynamicColor, liquidGlassEnabled, performanceMode, pixelPetEnabled, pixelPetSkinId) {
         val modeName = when (themeMode) {
             PcClipboardStore.THEME_DUSK -> "暮灰"
             PcClipboardStore.THEME_DARK -> "深色"
@@ -365,7 +374,11 @@ private fun SettingsHomeOverview(
             PcClipboardStore.THEME_SYSTEM -> "跟随系统"
             else -> "浅色"
         }
-        val glassName = if (liquidGlassEnabled) "液态玻璃" else "纯平"
+        val glassName = when {
+            performanceMode -> "性能模式"
+            liquidGlassEnabled -> "液态玻璃"
+            else -> "纯平"
+        }
         val palName = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             "动态取色"
         } else {
@@ -395,7 +408,6 @@ private fun SettingsHomeOverview(
             "换新电脑时：Win 免脚本测 GBK，或推荐部署 Win/Mac 双向剪贴板助手"
     }
 
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientThemeGlow(
             tint = cs.primary,
@@ -407,12 +419,11 @@ private fun SettingsHomeOverview(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
                 .verticalScroll(scrollState)
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 92.dp,
+                    top = topInsetDp,
                     bottom = bottomPadding.calculateBottomPadding() + 24.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -589,14 +600,8 @@ private fun SettingsHomeOverview(
             }
         }
 
-        // 悬浮 Haze 2.2 毛玻璃顶栏
-        GlassHazeTopBarContainer(
-            hazeState = hazeState,
-            atTop = atTop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height }
-        ) {
+        // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+        RegisterSharedTopBar(key = "tab_settings_home", atTop = atTop) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -645,14 +650,11 @@ private fun SettingsSubPageScaffold(
     content: @Composable () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    val density = LocalDensity.current
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
     val scrollState = rememberScrollState()
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember { derivedStateOf { scrollState.value <= 8 } }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
+    val barKey = "tab_settings_${page.name}"
+    BindScrollInProgress(scrollState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = barKey, fallback = 80.dp)
 
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientThemeGlow(
@@ -665,13 +667,11 @@ private fun SettingsSubPageScaffold(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
-                .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                 .verticalScroll(scrollState)
                 .padding(
                     start = 16.dp,
                     end = 16.dp,
-                    top = if (topBarHeightPx > 0) topSpacerDp + 6.dp else 80.dp,
+                    top = topInsetDp,
                     bottom = bottomPadding.calculateBottomPadding() + 24.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -679,18 +679,11 @@ private fun SettingsSubPageScaffold(
             content()
         }
 
-        CompositionLocalProvider(
-            LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-        ) {
+        RegisterSharedTopBar(key = barKey, atTop = atTop) {
             GlassDetailTopBar(
                 title = page.title,
                 subtitle = page.subtitle,
-                hazeState = hazeState,
-                atTop = atTop,
-                onBack = onBack,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .onSizeChanged { topBarHeightPx = it.height }
+                onBack = onBack
             )
         }
     }
@@ -1153,6 +1146,8 @@ private fun SettingsAppearanceSubPage(
     dynamicColor: Boolean,
     liquidGlassEnabled: Boolean,
     liquidGlassTint: Float,
+    performanceMode: Boolean,
+    chromaticAberrationEnabled: Boolean,
     textSize: AirkeyTextSize,
     pixelPetEnabled: Boolean,
     pixelPetMotionMode: Int,
@@ -1164,6 +1159,8 @@ private fun SettingsAppearanceSubPage(
     onSelectPalette: (String) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit,
     onChangeLiquidGlassTint: (Float) -> Unit,
+    onTogglePerformanceMode: (Boolean) -> Unit,
+    onToggleChromaticAberration: (Boolean) -> Unit,
     onSelectTextSize: (AirkeyTextSize) -> Unit,
     onTogglePixelPet: (Boolean) -> Unit,
     onSelectPixelPetMotionMode: (Int) -> Unit,
@@ -1171,28 +1168,45 @@ private fun SettingsAppearanceSubPage(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
+    val effectiveGlass = LocalLiquidGlassEnabled.current
     SettingsSubPageScaffold(
         page = SettingsSubPage.APPEARANCE,
         bottomPadding = bottomPadding,
         onBack = onBack
     ) {
-        OrionSection(title = "液态玻璃与阅读") {
+        OrionSection(title = "液态玻璃与性能") {
             OrionToggleRow(
                 title = "液态玻璃材质 (Liquid Glass)",
-                subtitle = "开启底部悬浮胶囊、状态芯片与弹层实时光学折射；关闭切回轻量纯平风",
-                checked = liquidGlassEnabled,
+                subtitle = if (performanceMode) {
+                    "当前已开启性能模式，关闭性能模式后恢复光学折射"
+                } else {
+                    "单次离屏捕获渲染顶栏、底栏与弹层；关闭后真·零离屏卸载"
+                },
+                checked = liquidGlassEnabled && !performanceMode,
+                enabled = !performanceMode,
                 onCheckedChange = onToggleLiquidGlass,
                 icon = AirkeyIcons.AutoAwesome,
                 iconAccent = cs.primary,
                 iconShape = CircleShape
             )
 
+            OrionToggleRow(
+                title = "极速性能模式（零离屏捕获）",
+                subtitle = "彻底卸载全屏离屏缓冲、拉平波浪与高频形变，回到纯 M3 流畅省电基准",
+                checked = performanceMode,
+                onCheckedChange = onTogglePerformanceMode,
+                icon = AirkeyIcons.Speed,
+                iconAccent = if (performanceMode) ExpressiveAccents.Safe else cs.primary,
+                iconShape = CircleShape
+            )
+
             AnimatedVisibility(
-                visible = liquidGlassEnabled,
+                visible = effectiveGlass,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
                 val previewBackdrop = rememberAirkeyBackdrop(cs.background)
+                val opticalSupported = isOpticalGlassSupported()
                 val tintLabel = when {
                     liquidGlassTint < 0.2f -> "通透 Clear"
                     liquidGlassTint > 0.8f -> "浓雾 Tinted"
@@ -1240,7 +1254,7 @@ private fun SettingsAppearanceSubPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .airkeyLayerBackdrop(previewBackdrop)
+                                .then(if (opticalSupported) Modifier.airkeyLayerBackdrop(previewBackdrop) else Modifier)
                                 .background(
                                     Brush.linearGradient(
                                         listOf(
@@ -1268,9 +1282,10 @@ private fun SettingsAppearanceSubPage(
                         Box(
                             modifier = Modifier
                                 .liquidGlass(
-                                    backdrop = previewBackdrop,
+                                    backdrop = if (opticalSupported) previewBackdrop else null,
                                     shape = CircleShape,
-                                    interactive = true
+                                    interactive = true,
+                                    chromaticAberration = chromaticAberrationEnabled
                                 )
                                 .padding(horizontal = 22.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
@@ -1308,6 +1323,22 @@ private fun SettingsAppearanceSubPage(
                         Text("浓雾 Tinted", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = effectiveGlass && isOpticalGlassSupported(),
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
+                OrionToggleRow(
+                    title = "拖拽透镜棱镜色散",
+                    subtitle = "仅横向拖拽底栏滑块时开启边缘色散，静止零额外着色器开销",
+                    checked = chromaticAberrationEnabled,
+                    onCheckedChange = onToggleChromaticAberration,
+                    icon = AirkeyIcons.Palette,
+                    iconAccent = cs.tertiary,
+                    iconShape = CircleShape
+                )
             }
 
             Column(

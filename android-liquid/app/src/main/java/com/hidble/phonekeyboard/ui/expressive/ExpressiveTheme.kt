@@ -4,6 +4,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
+import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidRenderingPolicy
 import com.hidble.phonekeyboard.ui.liquid.theme.AirkeyLiquidTheme
 
 val ColorScheme.isLightSurface: Boolean
@@ -15,6 +16,8 @@ fun AirkeyExpressiveTheme(
     paletteId: String = PcClipboardStore.DEFAULT_PALETTE_ID,
     dynamicColor: Boolean = false,
     liquidGlassEnabled: Boolean = true,
+    renderingPolicy: LiquidRenderingPolicy = LiquidRenderingPolicy.Normal,
+    chromaticAberration: Boolean = true,
     textSize: AirkeyTextSize = AirkeyTextSize.DEFAULT,
     content: @Composable () -> Unit
 ) {
@@ -23,6 +26,8 @@ fun AirkeyExpressiveTheme(
         paletteId = paletteId,
         dynamicColor = dynamicColor,
         liquidGlassEnabled = liquidGlassEnabled,
+        renderingPolicy = renderingPolicy,
+        chromaticAberration = chromaticAberration,
         textSize = textSize,
         content = content
     )

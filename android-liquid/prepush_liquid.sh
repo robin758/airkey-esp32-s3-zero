@@ -323,6 +323,10 @@ for f in kt_files:
     if re.search(r'\b(RenderScript|forceRenderScript)\b', cleaned):
         errors.append(f"{rel}: RenderScript blur must never be forced (SIGSEGV risk on Android 11-)")
 
+    # 5. Single-Capture FBO rule (SimpMusic-UI Guideline #1): never stack hazeSource + airkeyLayerBackdrop
+    if ".hazeSource(" in cleaned and ".airkeyLayerBackdrop(" in cleaned:
+        errors.append(f"{rel}: stacked .hazeSource() + .airkeyLayerBackdrop() causes double full-screen FBO capture")
+
 # 5. Cross-module & unit-test exported symbol contract checks
 contract_checks = [
     ("com/hidble/phonekeyboard/ui/expressive/ExpressiveTheme.kt", ["fun AirkeyExpressiveTheme("]),
@@ -350,6 +354,19 @@ contract_checks = [
         "fun GlassHazeTopBarContainer(",
         "fun GlassDetailTopBar(",
         "fun LiquidWavyProgressBar(",
+        "fun SharedBackdropTopBarContainer(",
+        "fun RegisterSharedTopBar(",
+        "fun SharedBackdropTopBarOverlay(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/components/FloatingStatusMiniCapsule.kt", [
+        "fun shouldShowFloatingStatusMiniCapsule(",
+        "fun FloatingStatusMiniCapsule(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassConfig.kt", [
+        "enum class LiquidRenderingPolicy",
+        "fun isRenderEffectBlurSupported(",
+        "fun isOpticalGlassSupported(",
+        "fun BindScrollInProgress(",
     ]),
 ]
 for rel_path, symbols in contract_checks:

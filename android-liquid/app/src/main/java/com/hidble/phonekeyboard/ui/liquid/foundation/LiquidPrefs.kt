@@ -25,6 +25,8 @@ object LiquidPrefs {
     private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
     private const val KEY_LIQUID_GLASS_TINT = "liquid_glass_tint"
     private const val KEY_TEXT_SIZE = "text_size"
+    private const val KEY_PERFORMANCE_MODE = "performance_mode"
+    private const val KEY_CHROMATIC_ABERRATION = "chromatic_aberration"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -48,5 +50,24 @@ object LiquidPrefs {
 
     fun setTextSize(context: Context, size: AirkeyTextSize) {
         prefs(context).edit { putString(KEY_TEXT_SIZE, size.name) }
+    }
+
+    fun isPerformanceMode(context: Context): Boolean {
+        val sp = prefs(context)
+        if (!sp.contains(KEY_PERFORMANCE_MODE)) {
+            return resolveDefaultRenderingPolicy(context) == LiquidRenderingPolicy.Performance
+        }
+        return sp.getBoolean(KEY_PERFORMANCE_MODE, false)
+    }
+
+    fun setPerformanceMode(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_PERFORMANCE_MODE, enabled) }
+    }
+
+    fun isChromaticAberrationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CHROMATIC_ABERRATION, true)
+
+    fun setChromaticAberrationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit { putBoolean(KEY_CHROMATIC_ABERRATION, enabled) }
     }
 }

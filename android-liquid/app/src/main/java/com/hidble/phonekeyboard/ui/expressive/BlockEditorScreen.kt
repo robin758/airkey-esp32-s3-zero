@@ -77,10 +77,6 @@ import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
 
 private enum class EditorAuxPanel { TEMPLATE, QC }
 
@@ -599,22 +595,14 @@ private fun ImmersiveTextEditorCore(
         onTextValueChange(TextFieldValue(text = merged, selection = TextRange(cursor)))
     }
 
-    val editorBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = cs.background
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(editorBackdrop) else Modifier)
-            ) {
-                AmbientThemeGlow(
-                    tint = if (aiPolishing) cs.tertiary else cs.primary
-                )
-            }
+            AmbientThemeGlow(
+                tint = if (aiPolishing) cs.tertiary else cs.primary
+            )
 
             Column(
                 modifier = Modifier
@@ -625,14 +613,11 @@ private fun ImmersiveTextEditorCore(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 1. 顶部固定栏：液态玻璃返回 + 标题 + 键盘弹起时紧凑「发送」 + 液态玻璃 ⋮ 溢出菜单
-                CompositionLocalProvider(
-                    LocalScreenBackdrop provides if (glassEnabled) editorBackdrop else null
+                // 1. 顶部固定栏：柔和圆按钮返回 + 标题 + 键盘弹起时紧凑「发送」 + ⋮ 溢出菜单（0 内部 FBO，打字更跟手）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
                         LiquidGlassIconButton(
                             icon = AirkeyIcons.ArrowBack,
                             contentDescription = "返回",
@@ -752,7 +737,6 @@ private fun ImmersiveTextEditorCore(
                     }
                 }
             }
-                }
 
             // 2. 中部可滚动核心区（轻量辅助条 + 按需展开槽 + 宽敞单层正文框）
             Column(

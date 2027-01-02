@@ -88,16 +88,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
-import com.hidble.phonekeyboard.ui.liquid.components.GlassHazeTopBarContainer
 import com.hidble.phonekeyboard.ui.liquid.components.LiquidWavyProgressBar
+import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupBackground
+import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
-import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
-import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
+import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
 
 private val blockPaletteAccents = listOf(
     ExpressiveAccents.Ocean,
@@ -197,17 +193,14 @@ fun BlockWorkspaceScreen(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val hazeState = rememberHazeState()
-    val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
     val atTop by remember {
         derivedStateOf {
             listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
         }
     }
+    BindScrollInProgress(listState.isScrollInProgress)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_input_blocks", extraGap = 4.dp, fallback = 72.dp)
 
     val visibleBlocks = remember(patient?.blocks, selectedStage) {
         patient?.blocks.orEmpty().filter { it.stage == selectedStage }
@@ -247,8 +240,6 @@ fun BlockWorkspaceScreen(
         boardState.connected && boardState.pcPasteReady && instantPasteEnabled -> ExpressiveAccents.Safe
         else -> cs.primary
     }
-    val topSpacerDp = with(density) { topBarHeightPx.toDp() }
-
     Box(modifier = Modifier.fillMaxSize()) {
         AmbientThemeGlow(
             tint = ambientTint,
@@ -266,13 +257,11 @@ fun BlockWorkspaceScreen(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .hazeSource(hazeState)
-                .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                 .imePadding(),
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = if (topBarHeightPx > 0) topSpacerDp + 4.dp else 72.dp,
+                top = topInsetDp,
                 bottom = bottomPadding.calculateBottomPadding() + 20.dp
             ),
             verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -963,29 +952,19 @@ fun BlockWorkspaceScreen(
         }
         }
 
-        // 顶部悬浮 Haze 2.2 毛玻璃顶栏 + 局部液态玻璃双链路胶囊（与 LazyColumn 严格互为兄弟节点）
-        GlassHazeTopBarContainer(
-            hazeState = hazeState,
-            atTop = atTop,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .onSizeChanged { topBarHeightPx = it.height }
-        ) {
-            CompositionLocalProvider(
-                LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-            ) {
-                TopDualLinkBar(
-                    dualLink = dualLink,
-                    unicodeMode = unicodeMode,
-                    speedLevel = speedLevel,
-                    pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
-                    onOpenConnection = onOpenConnection,
-                    onOpenQuickModeSheet = onOpenQuickModeSheet,
-                    modifier = Modifier
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
+        // 注册到根级单次捕获共享顶栏（复用 appBackdrop，0 额外 FBO）
+        RegisterSharedTopBar(key = "tab_input_blocks", atTop = atTop) {
+            TopDualLinkBar(
+                dualLink = dualLink,
+                unicodeMode = unicodeMode,
+                speedLevel = speedLevel,
+                pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled,
+                onOpenConnection = onOpenConnection,
+                onOpenQuickModeSheet = onOpenQuickModeSheet,
+                modifier = Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
     }
 }

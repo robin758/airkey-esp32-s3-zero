@@ -23,17 +23,25 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
 private const val SAMPLE_EDGE_PX = 5
-private const val SAMPLE_INTERVAL_MS = 2_500L
+private const val SAMPLE_INTERVAL_MS = 2_200L
+private const val INITIAL_SAMPLE_DELAY_MS = 900L
+private const val SCROLL_DEFER_MS = 350L
 private const val LUMINANCE_THRESHOLD = 0.02f
 
 /**
- * 限频 GPU 亮度采样器（5×5 缩略图、2.5 秒周期、绑定 STARTED 生命周期）：
- * 在亮色页面上自动压深玻璃暗化层，避免液态玻璃发白发灰（“đục trắng”），且几乎零性能开销。
+ * 限频 + 滚动避让 GPU 亮度采样器（对齐 SimpMusic-UI 准则 3）：
+ * 1. 先在 GPU 缩放到 5×5 缩略层再读像素，避免全分辨率回读卡顿；
+ * 2. 绑定 STARTED 生命周期，退后台自动停采；
+ * 3. 冷启动延迟 900ms 且列表滚动期间（isScrollInProgress）自动暂缓 readPixels()，消除冷启与甩滑毛刺；
+ * 4. 2.2s 节流 + 0.02 死区，供底栏与悬浮迷你状态胶囊共享同一份亮度状态。
  */
 @Composable
 fun rememberGlassLuminance(
     source: GraphicsLayer,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    intervalMs: Long = SAMPLE_INTERVAL_MS,
+    initialDelayMs: Long = INITIAL_SAMPLE_DELAY_MS,
+    isScrollInProgress: () -> Boolean = { false }
 ): State<Float> {
     val sampleLayer = rememberGraphicsLayer()
     val luminance = remember { Animatable(0.45f) }
@@ -41,11 +49,18 @@ fun rememberGlassLuminance(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
 
-    LaunchedEffect(source, sampleLayer, enabled, lifecycle, density, layoutDirection) {
+    LaunchedEffect(source, sampleLayer, enabled, intervalMs, initialDelayMs, lifecycle, density, layoutDirection) {
         if (!enabled) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (initialDelayMs > 0L) {
+                delay(initialDelayMs)
+            }
             val pixels = IntArray(SAMPLE_EDGE_PX * SAMPLE_EDGE_PX)
             while (isActive) {
+                if (isScrollInProgress()) {
+                    delay(SCROLL_DEFER_MS)
+                    continue
+                }
                 val srcSize = source.size
                 if (srcSize.width > 0 && srcSize.height > 0) {
                     val target = try {
@@ -69,17 +84,17 @@ fun rememberGlassLuminance(
                             val b = (color and 0xFF) / 255.0
                             0.2126 * r + 0.7152 * g + 0.0722 * b
                         } / pixels.size
-                        avg.toFloat().coerceIn(0.3f, 0.8f)
+                        avg.toFloat().coerceIn(0.25f, 0.85f)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Throwable) {
                         return@repeatOnLifecycle
                     }
                     if (abs(target - luminance.targetValue) >= LUMINANCE_THRESHOLD) {
-                        luminance.animateTo(target, tween(500))
+                        luminance.animateTo(target, tween(450))
                     }
                 }
-                delay(SAMPLE_INTERVAL_MS)
+                delay(intervalMs)
             }
         }
     }

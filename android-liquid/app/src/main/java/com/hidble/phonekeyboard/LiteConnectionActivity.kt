@@ -84,15 +84,14 @@ import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassLook
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidPrefs
+import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidRenderingPolicy
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalAppBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalAppWindowHeight
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.airkeyLayerBackdrop
+import com.hidble.phonekeyboard.ui.liquid.foundation.isRenderEffectBlurSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberAirkeyBackdrop
 import com.hidble.phonekeyboard.ui.liquid.theme.AirkeyLiquidTheme
-import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 data class ConnectionScanDevice(
     val device: BluetoothDevice,
@@ -172,6 +171,7 @@ class LiteConnectionActivity : ComponentActivity() {
     private var dynamicColor by mutableStateOf(false)
     private var liquidGlassEnabled by mutableStateOf(true)
     private var liquidGlassTint by mutableFloatStateOf(LiquidGlassLook.DEFAULT)
+    private var performanceMode by mutableStateOf(false)
     private var textSize by mutableStateOf(AirkeyTextSize.DEFAULT)
 
     private val phoneStateListener: (KeyboardSnapshot) -> Unit = { snapshot ->
@@ -265,6 +265,7 @@ class LiteConnectionActivity : ComponentActivity() {
         liquidGlassEnabled = LiquidPrefs.isLiquidGlassEnabled(this)
         liquidGlassTint = LiquidPrefs.getLiquidGlassTint(this)
         LiquidGlassLook.tint = liquidGlassTint
+        performanceMode = LiquidPrefs.isPerformanceMode(this)
         textSize = LiquidPrefs.getTextSize(this)
         rememberedDevice = LiteConnectionMemory.load(this)
         phoneHidState = KeyboardRuntime.snapshot()
@@ -275,48 +276,78 @@ class LiteConnectionActivity : ComponentActivity() {
 
         setContent {
             val boardState by BoardLink.stateFlow(this@LiteConnectionActivity).collectAsStateWithLifecycle()
+            val renderingPolicy = if (performanceMode) {
+                LiquidRenderingPolicy.Performance
+            } else {
+                LiquidRenderingPolicy.Normal
+            }
             AirkeyLiquidTheme(
                 themeMode = themeMode,
                 paletteId = paletteId,
                 dynamicColor = dynamicColor,
                 liquidGlassEnabled = liquidGlassEnabled,
+                renderingPolicy = renderingPolicy,
                 textSize = textSize
             ) {
+                val effectiveGlass = liquidGlassEnabled && renderingPolicy.liveGlass
+                val needsBackdropCapture = effectiveGlass && isRenderEffectBlurSupported()
                 val appBackdrop = rememberAirkeyBackdrop(MaterialTheme.colorScheme.background)
+                var topBarAtTop by remember { mutableStateOf(true) }
+                var topBarHeightPx by remember { mutableIntStateOf(0) }
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     CompositionLocalProvider(
                         LocalAppWindowHeight provides constraints.maxHeight,
-                        LocalAppBackdrop provides if (liquidGlassEnabled) appBackdrop else null
+                        LocalAppBackdrop provides if (needsBackdropCapture) appBackdrop else null
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(if (liquidGlassEnabled) Modifier.airkeyLayerBackdrop(appBackdrop) else Modifier)
-                        ) {
-                            ConnectionExpressiveScreen(
-                                boardState = boardState,
-                                phoneHidState = phoneHidState,
-                                remembered = rememberedDevice,
-                                scanning = vm.scanning,
-                                showAllBluetooth = vm.showAllBluetooth,
-                                connectingHint = vm.connectingHint,
-                                errorMessage = vm.errorMessage,
-                                devices = vm.devicesList,
-                                totalDiscoveredCount = vm.totalDiscoveredCount,
-                                receiveEnabled = PcClipboardStore.isReceiveEnabled(this@LiteConnectionActivity),
-                                onBack = { finish() },
-                                onToggleScan = { if (vm.scanning) stopUnifiedScan() else startUnifiedScan() },
-                                onToggleShowAllBluetooth = {
-                                    vm.showAllBluetooth = !vm.showAllBluetooth
-                                    flushDeviceListNow()
-                                },
-                                onReconnectRemembered = { reconnectRemembered(auto = false) },
-                                onDisconnect = { disconnectActive() },
-                                onConnectDevice = { entry ->
-                                    stopUnifiedScan()
-                                    connectSelectedDevice(entry)
-                                }
-                            )
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            // 唯一离屏捕获源（单 FBO；关闭玻璃或性能模式 0 FBO）
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (needsBackdropCapture) Modifier.airkeyLayerBackdrop(appBackdrop) else Modifier)
+                            ) {
+                                ConnectionExpressiveScreen(
+                                    boardState = boardState,
+                                    phoneHidState = phoneHidState,
+                                    remembered = rememberedDevice,
+                                    scanning = vm.scanning,
+                                    showAllBluetooth = vm.showAllBluetooth,
+                                    connectingHint = vm.connectingHint,
+                                    errorMessage = vm.errorMessage,
+                                    devices = vm.devicesList,
+                                    totalDiscoveredCount = vm.totalDiscoveredCount,
+                                    receiveEnabled = PcClipboardStore.isReceiveEnabled(this@LiteConnectionActivity),
+                                    topBarHeightPx = topBarHeightPx,
+                                    onAtTopChanged = { topBarAtTop = it },
+                                    onToggleScan = { if (vm.scanning) stopUnifiedScan() else startUnifiedScan() },
+                                    onToggleShowAllBluetooth = {
+                                        vm.showAllBluetooth = !vm.showAllBluetooth
+                                        flushDeviceListNow()
+                                    },
+                                    onReconnectRemembered = { reconnectRemembered(auto = false) },
+                                    onDisconnect = { disconnectActive() },
+                                    onConnectDevice = { entry ->
+                                        stopUnifiedScan()
+                                        connectSelectedDevice(entry)
+                                    }
+                                )
+                            }
+
+                            // 严格兄弟节点共享毛玻璃顶栏（复用 appBackdrop，0 额外 FBO）
+                            CompositionLocalProvider(
+                                LocalScreenBackdrop provides if (needsBackdropCapture) appBackdrop else null
+                            ) {
+                                GlassDetailTopBar(
+                                    title = "连接设备",
+                                    subtitle = "ESP32-S3-Zero 桥接终端 · 蓝牙直连",
+                                    backdrop = if (needsBackdropCapture) appBackdrop else null,
+                                    atTop = topBarAtTop,
+                                    onBack = { finish() },
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .onSizeChanged { topBarHeightPx = it.height }
+                                )
+                            }
                         }
                     }
                 }
@@ -727,7 +758,8 @@ class LiteConnectionActivity : ComponentActivity() {
         devices: List<ConnectionScanDevice>,
         totalDiscoveredCount: Int,
         receiveEnabled: Boolean,
-        onBack: () -> Unit,
+        topBarHeightPx: Int,
+        onAtTopChanged: (Boolean) -> Unit,
         onToggleScan: () -> Unit,
         onToggleShowAllBluetooth: () -> Unit,
         onReconnectRemembered: () -> Unit,
@@ -741,14 +773,13 @@ class LiteConnectionActivity : ComponentActivity() {
         val haptic = LocalHapticFeedback.current
         val density = LocalDensity.current
         val listState = rememberLazyListState()
-        val hazeState = rememberHazeState()
-        val screenBackdrop = rememberAirkeyBackdrop(cs.background)
-        val glassEnabled = LocalLiquidGlassEnabled.current
-        var topBarHeightPx by remember { mutableIntStateOf(0) }
         val atTop by remember {
             derivedStateOf {
                 listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 8
             }
+        }
+        androidx.compose.runtime.LaunchedEffect(atTop) {
+            onAtTopChanged(atTop)
         }
         val isConnected = boardState.connected || phoneHidState.connected
 
@@ -802,8 +833,6 @@ class LiteConnectionActivity : ComponentActivity() {
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(hazeState)
-                        .then(if (glassEnabled) Modifier.airkeyLayerBackdrop(screenBackdrop) else Modifier)
                         .navigationBarsPadding(),
                     contentPadding = PaddingValues(
                         start = 16.dp,
@@ -1078,21 +1107,6 @@ class LiteConnectionActivity : ComponentActivity() {
                     }
                 }
             }
-
-                CompositionLocalProvider(
-                    LocalScreenBackdrop provides if (glassEnabled) screenBackdrop else null
-                ) {
-                    GlassDetailTopBar(
-                        title = "连接设备",
-                        subtitle = "ESP32-S3-Zero 桥接终端 · 蓝牙直连",
-                        hazeState = hazeState,
-                        atTop = atTop,
-                        onBack = onBack,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .onSizeChanged { topBarHeightPx = it.height }
-                    )
-                }
             }
         }
     }

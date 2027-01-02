@@ -96,6 +96,7 @@ import com.hidble.phonekeyboard.ui.liquid.components.LiquidGlassCapsuleDock
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupBackground
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupRowDivider
 import com.hidble.phonekeyboard.ui.liquid.components.settingMatchesSearch
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalRenderingPolicy
 import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.liquidGlass
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
@@ -196,7 +197,8 @@ fun OrionMorphHero(
         }
     }
 
-    val spinAngleState: State<Float>? = if (slowSpin) {
+    val expressiveMotion = LocalRenderingPolicy.current.expressiveMotion
+    val spinAngleState: State<Float>? = if (slowSpin && expressiveMotion) {
         val spinTransition = rememberInfiniteTransition(label = "hero_spin")
         spinTransition.animateFloat(
             initialValue = 0f,
