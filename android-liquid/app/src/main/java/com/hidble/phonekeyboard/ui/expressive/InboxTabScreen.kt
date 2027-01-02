@@ -39,7 +39,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -176,7 +175,13 @@ fun InboxTabScreen(
     val activeBatch by PcClipboardStore.activeBatch.collectAsState()
 
     var activeFilter by remember { mutableStateOf(InboxFilter.ALL) }
-    var viewMode by remember { mutableStateOf(InboxViewMode.BY_DATE) }
+    var viewMode by remember {
+        mutableStateOf(
+            if (InboxGrouping.listDistinctBatches(items).isNotEmpty()) InboxViewMode.BY_BATCH
+            else InboxViewMode.BY_DATE
+        )
+    }
+    var userPickedViewMode by remember { mutableStateOf(false) }
     var gridCols by remember { mutableIntStateOf(PcClipboardStore.getInboxGridColumns(context)) }
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -198,6 +203,11 @@ fun InboxTabScreen(
     val allBatchSections = remember(items) { InboxGrouping.groupByBatch(items, filter = InboxFilter.ALL) }
     val distinctBatches = remember(items) { InboxGrouping.listDistinctBatches(items) }
     val hasBatches = distinctBatches.isNotEmpty()
+    LaunchedEffect(hasBatches) {
+        if (hasBatches && !userPickedViewMode) {
+            viewMode = InboxViewMode.BY_BATCH
+        }
+    }
     val effectiveViewMode = if (hasBatches || activeBatch != null) viewMode else InboxViewMode.BY_DATE
 
     val dateSections = remember(items, activeFilter) {
@@ -711,6 +721,7 @@ fun InboxTabScreen(
                                             selected = effectiveViewMode == InboxViewMode.BY_DATE,
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                userPickedViewMode = true
                                                 viewMode = InboxViewMode.BY_DATE
                                             }
                                         )
@@ -719,6 +730,7 @@ fun InboxTabScreen(
                                             selected = effectiveViewMode == InboxViewMode.BY_BATCH,
                                             onClick = {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                userPickedViewMode = true
                                                 viewMode = InboxViewMode.BY_BATCH
                                             }
                                         )
@@ -887,7 +899,6 @@ fun InboxTabScreen(
                                 val selOrder = selectedOrderMap[img.id]
                                 InboxPhotoGridTile(
                                     item = img,
-                                    batchBadge = null,
                                     multiSelectMode = multiSelectMode,
                                     orderNumber = selOrder,
                                     onClick = {
@@ -960,23 +971,15 @@ fun InboxTabScreen(
                         )
                     }
 
-                    // 当天照片 3/4 列紧凑正方形平铺（去重角标：仅连续同一病例的第 1 张左上角轻标，零时间黑块）
+                    // 当天照片 3/4 列纯净正方形平铺（0 角标无遮挡，病例归类统一在「按分组」查看）
                     if (section.images.isNotEmpty()) {
-                        itemsIndexed(
+                        items(
                             items = section.images,
-                            key = { _, img -> "$IMG_KEY_PREFIX${img.id}" }
-                        ) { imgIdx, img ->
+                            key = { "$IMG_KEY_PREFIX${it.id}" }
+                        ) { img ->
                             val selOrder = selectedOrderMap[img.id]
-                            val curBadge = img.batchLabel?.let { InboxGrouping.shortBatchBadge(it) }?.takeIf { it.isNotEmpty() }
-                            val prevBadge = if (imgIdx > 0) {
-                                section.images[imgIdx - 1].batchLabel?.let { InboxGrouping.shortBatchBadge(it) }?.takeIf { it.isNotEmpty() }
-                            } else {
-                                null
-                            }
-                            val displayBadge = if (curBadge != null && curBadge != prevBadge) curBadge else null
                             InboxPhotoGridTile(
                                 item = img,
-                                batchBadge = displayBadge,
                                 multiSelectMode = multiSelectMode,
                                 orderNumber = selOrder,
                                 onClick = {
@@ -1596,7 +1599,6 @@ private fun InboxDateHeaderRow(
 @Composable
 private fun InboxPhotoGridTile(
     item: ReceivedClipboardItem,
-    batchBadge: String?,
     multiSelectMode: Boolean,
     orderNumber: Int?,
     onClick: () -> Unit
@@ -1625,25 +1627,6 @@ private fun InboxPhotoGridTile(
                 maxEdgePx = 320,
                 modifier = Modifier.fillMaxSize()
             )
-            // 左上角轻病例首张微标（仅按日期视图连续同组第 1 张显示；按分组视图与其余缩略图保持 0 遮挡）
-            if (!multiSelectMode && !batchBadge.isNullOrEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.48f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = batchBadge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
         }
 
         if (selected) {
@@ -2066,79 +2049,113 @@ private fun InboxCleanupDialog(
 ) {
     val cs = MaterialTheme.colorScheme
     val sizeText = ClipboardImageHelper.formatSizeBytes(stats.totalImageBytes)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("收件箱空间管理", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "当前收录 ${stats.totalCount} 条（${stats.imageCount} 张图，共占用 $sizeText；${stats.textCount} 条文字）。图片已解除自动淘汰上限，你可随时按需手动清理：",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant
-                )
-                if (stats.imageCount > 0) {
-                    Surface(
-                        onClick = onClean30Days,
-                        shape = RoundedCornerShape(14.dp),
-                        color = cs.secondaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(AirkeyIcons.DateRange, null, tint = cs.onSecondaryContainer, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "清理 30 天前的旧图片",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = cs.onSecondaryContainer
-                                )
-                                Text(
-                                    "保留近 30 天图片与全部文字记录",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = cs.onSecondaryContainer.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
-                    }
-                }
+    OrionModalSheet(
+        onDismiss = onDismiss,
+        spacedBy = 12.dp,
+        bottomPadding = 24.dp
+    ) {
+        OrionSheetHeader(
+            title = "收件箱空间管理",
+            subtitle = "共 ${stats.totalCount} 条 · ${stats.imageCount} 图 ($sizeText) · ${stats.textCount} 条文字",
+            icon = AirkeyIcons.DeleteSweep,
+            accent = cs.primary
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "图片已解除自动淘汰上限，你可随时按需手动清理：",
+                style = MaterialTheme.typography.bodySmall,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 2.dp)
+            )
+            if (stats.imageCount > 0) {
                 Surface(
-                    onClick = onClearAll,
-                    shape = RoundedCornerShape(14.dp),
-                    color = cs.errorContainer
+                    onClick = onClean30Days,
+                    shape = RoundedCornerShape(18.dp),
+                    color = cs.surfaceContainerLowest,
+                    border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = 0.55f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(AirkeyIcons.DeleteSweep, null, tint = cs.onErrorContainer, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
+                        OrionTonalIcon(
+                            icon = AirkeyIcons.DateRange,
+                            accent = cs.primary,
+                            shape = CircleShape,
+                            size = 38.dp,
+                            iconSize = 19.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
-                                "清空全部收件箱",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = cs.onErrorContainer
+                                text = "清理 30 天前的旧图片",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = cs.onSurface
                             )
                             Text(
-                                "删除全部图片与文字记录",
+                                text = "保留近 30 天图片与全部文字记录",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = cs.onErrorContainer.copy(alpha = 0.8f)
+                                color = cs.onSurfaceVariant
                             )
                         }
+                        Icon(
+                            imageVector = AirkeyIcons.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("关闭") }
+            Surface(
+                onClick = onClearAll,
+                shape = RoundedCornerShape(18.dp),
+                color = cs.errorContainer.copy(alpha = 0.52f),
+                border = BorderStroke(0.75.dp, cs.error.copy(alpha = 0.24f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OrionTonalIcon(
+                        icon = AirkeyIcons.DeleteSweep,
+                        accent = cs.error,
+                        shape = CircleShape,
+                        size = 38.dp,
+                        iconSize = 19.dp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "清空全部收件箱",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = cs.error
+                        )
+                        Text(
+                            text = "删除全部图片与文字记录",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onErrorContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Icon(
+                        imageVector = AirkeyIcons.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = cs.error.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
-    )
+    }
 }
 
 @Composable
@@ -2839,30 +2856,42 @@ private fun RenameBatchDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val cs = MaterialTheme.colorScheme
     var draft by remember(initialLabel) { mutableStateOf(initialLabel) }
     val trimmed = draft.trim()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("修改分组名称", fontWeight = FontWeight.Bold) },
-        text = {
+    OrionModalSheet(
+        onDismiss = onDismiss,
+        useImePadding = true,
+        spacedBy = 12.dp,
+        bottomPadding = 24.dp
+    ) {
+        OrionSheetHeader(
+            title = "修改分组名称",
+            subtitle = "建议使用床号或脱敏编号，请勿填写真实姓名",
+            icon = AirkeyIcons.Edit,
+            accent = cs.primary
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { if (it.length <= 32) draft = it },
                 singleLine = true,
                 label = { Text("脱敏编号或床号（如 12床）") },
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             )
-        },
-        confirmButton = {
-            TextButton(
+            OrionActionButton(
+                text = "保存修改",
+                icon = AirkeyIcons.Save,
                 enabled = trimmed.isNotEmpty(),
-                onClick = { onConfirm(trimmed) }
-            ) {
-                Text("保存", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+                onClick = { onConfirm(trimmed) },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-    )
+    }
 }

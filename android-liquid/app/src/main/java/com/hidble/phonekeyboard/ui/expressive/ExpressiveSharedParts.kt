@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.hidble.phonekeyboard.ui.liquid.components.GlassModalSheet
+import com.hidble.phonekeyboard.ui.liquid.theme.LocalIsDarkTheme
 
 private object SegmentedShapeCache {
     val single24 = RoundedCornerShape(24.dp)
@@ -241,29 +242,45 @@ fun OrionConfirmDialog(
     onSecondary: (() -> Unit)? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val isDark = LocalIsDarkTheme.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = cs.surfaceContainerHigh,
-        title = { Text(title, fontWeight = FontWeight.Bold) },
-        text = { Text(message) },
+        shape = RoundedCornerShape(26.dp),
+        containerColor = if (isDark) cs.surfaceContainerHigh else cs.surfaceBright,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = cs.onSurface
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = cs.onSurfaceVariant
+            )
+        },
         confirmButton = {
             TextButton(enabled = confirmEnabled, onClick = onConfirm) {
                 Text(
                     confirmLabel,
-                    color = if (dangerConfirm) cs.error else Color.Unspecified,
+                    color = if (dangerConfirm) cs.error else cs.primary,
                     fontWeight = FontWeight.Bold
                 )
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onDismiss) { Text(dismissLabel) }
+                TextButton(onClick = onDismiss) {
+                    Text(dismissLabel, color = cs.onSurfaceVariant)
+                }
                 if (secondaryLabel != null && onSecondary != null) {
                     TextButton(onClick = onSecondary) {
                         Text(
                             secondaryLabel,
-                            color = if (secondaryDanger) cs.error else Color.Unspecified,
+                            color = if (secondaryDanger) cs.error else cs.primary,
                             fontWeight = FontWeight.Bold
                         )
                     }

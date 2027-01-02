@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -44,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -1629,25 +1627,18 @@ private fun AdmissionUnifiedCaptureCard(
     }
 
     if (showClearCaptureConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearCaptureConfirm = false },
-            title = { Text("清空采集内容？") },
-            text = { Text("当前统一语音采集框已有 ${localCapture.length} 字，清空后无法恢复，确定清空吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearCaptureConfirm = false
-                    localCapture = ""
-                    lastCommittedCapture = ""
-                    onClear()
-                }) {
-                    Text("确认清空", color = cs.error, fontWeight = FontWeight.Bold)
-                }
+        OrionConfirmDialog(
+            title = "清空采集内容？",
+            message = "当前统一语音采集框已有 ${localCapture.length} 字，清空后无法恢复，确定清空吗？",
+            confirmLabel = "确认清空",
+            dangerConfirm = true,
+            onConfirm = {
+                showClearCaptureConfirm = false
+                localCapture = ""
+                lastCommittedCapture = ""
+                onClear()
             },
-            dismissButton = {
-                TextButton(onClick = { showClearCaptureConfirm = false }) {
-                    Text("取消")
-                }
-            }
+            onDismiss = { showClearCaptureConfirm = false }
         )
     }
 }

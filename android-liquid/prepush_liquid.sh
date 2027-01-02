@@ -327,12 +327,14 @@ for f in kt_files:
     if ".hazeSource(" in cleaned and ".airkeyLayerBackdrop(" in cleaned:
         errors.append(f"{rel}: stacked .hazeSource() + .airkeyLayerBackdrop() causes double full-screen FBO capture")
 
-    # 6. Unified Liquid UI surface guardrails: no legacy 4dp DropdownMenu or hard-outlined SingleChoiceSegmentedButtonRow in ui/expressive
+    # 6. Unified Liquid UI surface guardrails: no legacy 4dp DropdownMenu, hard-outlined SingleChoiceSegmentedButtonRow, or raw AlertDialog in ui/expressive
     if rel.as_posix().startswith("com/hidble/phonekeyboard/ui/expressive/"):
         if re.search(r'\bDropdownMenu\s*\(', cleaned):
             errors.append(f"{rel}: use unified LiquidPopupMenu instead of raw Material3 DropdownMenu")
         if re.search(r'\bSingleChoiceSegmentedButtonRow\s*\(', cleaned):
             errors.append(f"{rel}: use unified LiquidSegmentedTrack instead of hard-outlined SingleChoiceSegmentedButtonRow")
+        if f.name != "ExpressiveSharedParts.kt" and re.search(r'\bAlertDialog\s*\(', cleaned):
+            errors.append(f"{rel}: use OrionModalSheet or OrionConfirmDialog instead of raw Material3 AlertDialog")
 
 # 5. Cross-module & unit-test exported symbol contract checks
 contract_checks = [

@@ -58,7 +58,7 @@ android {
         }
         lite {
             manifest.srcFile '../../android/app/src/lite/AndroidManifest.xml'
-            res.srcDirs = ['../../android/app/src/lite/res']
+            res.srcDirs = ['../../android/app/src/lite/res', 'src/lite/res']
         }
         test {
             java.srcDirs = ['../../android/app/src/test/java', 'src/test/java']
