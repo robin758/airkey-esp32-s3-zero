@@ -1716,7 +1716,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         )
 
                         // 第二层 B（严格兄弟节点）：悬浮迷你状态胶囊 + 三层液态滑动胶囊底栏（共享同一份亮度采样）
-                        AnimatedVisibility(
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = !imeVisible && !hasFullscreenOverlay,
                             enter = slideInVertically { it } + fadeIn(),
                             exit = slideOutVertically { it } + fadeOut(),
