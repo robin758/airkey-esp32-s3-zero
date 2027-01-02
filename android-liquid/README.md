@@ -18,12 +18,21 @@
 - **`io.github.kyant0:backdrop:2.0.2`** + **`io.github.kyant0:shapes:1.2.1`**（三层常驻悬浮液态滑动胶囊、实时折射弹层、圆形液态玻璃按钮与状态芯片）
 - **`com.materialkolor:material-kolor:5.0.1`**
 
-## 主要视觉与交互特性
+## 主要视觉与交互特性（阶段 1–3 完整重构）
 
-1. **三层常驻悬浮液态滑动胶囊（`LiquidGlassCapsuleDock`）**：支持 3-Tab 极简模式与 4-Tab 临床模式、横向拖拽与速度挤压/拉伸、色散折射透镜、每 2.5 秒背景亮度采样自适应遮罩、按压液态膨胀，以及与底部像素陪伴宠物 `PixelPetDockOverlay` 的严密图层解耦与精确坐标同步。
-2. **动态氛围光晕 + Haze 2.2 吸顶毛玻璃**：所有主 Tab 与全屏二级页配备随连接/AI/错误状态呼吸变化的 360dp 斜向氛围光晕（绘制阶段跟随滚动，零重组），滚动后顶栏平滑淡入 ultraThin 实时毛玻璃。
-3. **全局悬浮玻璃弹层（`GlassModalSheet`）**：通过覆写 `OrionModalSheet` 统一升级全应用 12+ 底部抽屉，支持机身物理 R 角同心圆角、压暗背景折射、拉满高自动过渡实色与 `SheetTheme` 明暗自适配。
-4. **设置页实时搜索与液态玻璃实时预览**：设置首页集成搜索栏实时过滤分组与行项；外观二级页新增液态玻璃总开关、Clear ↔ Tinted 磁吸滑块与实时光学折射预览条、以及三档应用字号缩放。
+1. **单次离屏捕获渲染底座（3 FBO → 1 FBO，性能模式 0 FBO）**：
+   - 全应用 9 个主 Tab 与全屏二级页接入根级兄弟节点共享顶栏（`SharedTopBarHost` / `RegisterSharedTopBar` / `SharedBackdropTopBarOverlay`），彻底消除多层 `hazeSource` + `layerBackdrop` 嵌套捕获；
+   - `LiquidRenderingPolicy`（正常模式 / 极速性能模式，低内存或 Android 11- 自动默认性能模式）在设置外观页一键切换；
+   - 底栏常驻悬浮三层液态滑动胶囊（`LiquidGlassCapsuleDock`）启用静止态着色器合并（轻点零额外 Shader，仅横向拖拽切入完整折射透镜与可选棱镜色散），并与上方跨 Tab 悬浮迷你状态胶囊（`FloatingStatusMiniCapsule`）共享单份 900ms 延迟 + 滚动避让亮度采样器。
+2. **功能驱动交互与核心工作台重构**：
+   - **2×2 细线 Bento 硬件遥测看板（`BentoHardwareTiles`）**：接入蓝牙连接页与「设置 → 连接与硬件诊断」，直显无线链路波形、USB 挂载/OS 状态、双向瞬发/384KB 通道与打字速度弧形表盘/异常日志计数；
+   - **弹性挤压动作条（`ElasticPushActionRow`）**：接入发送进度卡（暂停/急停）与连接页主动作栏；
+   - **临床分块工作台与患者列表**：顶栏升级为 22dp 患者焦点卡（床号徽章 + 当前阶段完成度进度条），栏目条改为漂浮圆角胶囊，非空病历块与患者行全面升级为独立 20dp 纯白圆角卡（空块/免改 HIS 退居次级 16dp 柔灰卡，当前患者以左侧主色竖条凸显并附内联入院进度微条）；
+   - **极简输入页 & 收件箱 & 宽屏自适应**：输入页新增发送通道与耗时预估徽章（点击直达模式/调速）及底部高频 3 枚微键（回车/退格/撤销）单行直达；收件箱支持一键切换 `3列/4列` 密度；宽屏/折叠屏（`≥ 680dp`）自动切至左侧 `NavigationRail`。
+3. **统一现代视觉原语与防遮挡玻璃弹窗**：
+   - **浅色雾面层级与乳白玉玻璃弹窗（`GlassModalSheet` + `SheetTheme`）**：浅色模式采用雾面浅灰底 `#EFEFF4` + 纯白 `#FFFFFF` 悬浮卡片（深色/暮灰/OLED 保留低噪 25° 氛围光晕）；弹窗增加 `statusBarsPadding()` + 86% 最大高度上限彻底防顶撞状态栏，并协调内部卡片瓷面色阶；
+   - **全应用统一菜单与分段条**：新增 20dp 大圆角悬浮菜单 `LiquidPopupMenu`（替换全端 11 处原生 `DropdownMenu`）与无硬描边弹簧滑动分段条 `LiquidSegmentedTrack`（替换全端 11 处原生 `SingleChoiceSegmentedButtonRow`），并由 `prepush_liquid.sh` 静态门禁守卫；
+   - **设置页按需搜索 + 交互式液态玻璃实验室**：设置首页顶部改为按需展开的放大镜搜索；外观二级页提供 3 套底图可拖拽折射透镜实测与本机 API / RenderEffect / AGSL / FBO 自检条。
 
 ## 推送前检测与云端构建
 
