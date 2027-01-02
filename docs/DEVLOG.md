@@ -5,6 +5,18 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 外观页玻璃预览满铺高对比中轴与浅色通透区间校准（Commit `20e4f9f` / `v4.30.0-liquid`）
+
+- **背景与真机反馈**：真机实测外观设置「玻璃磨砂通透度」预览框时，发现可拖动的 `↔ 滑动试看玻璃` 胶囊正好悬在上下两行之间的纯空白走廊上，左右拖动时下方无文字/色块可看，同时浅色玻璃白罩下限高达 `0.70` 导致「清透」与「平衡默认」层次拉不开。
+- **改动（仅触及 `android-liquid/`，原版 `android/` 与固件/PC 零改动）**：
+  1. **预览盒中轴满铺高对比临床正文与鲜明色标（[SettingsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/SettingsTabScreen.kt)）**：预览盒扩至 `116dp` 并铺满 3 行高对比临床正文 + 鲜明彩色标签（主色 `02床`、薄荷青 `双向就绪`、暖橙 `BP 138/86` 与蓝/青/橙三段渐变底），确保透镜滑动轨道正下方贯穿清晰文字与色块；透镜改为 `132×58dp` 大视窗胶囊并将提示收敛到底部小字 `↔ 拖动试看`，顺手将上方开关副标题改为通俗大白话。
+  2. **拓宽浅色玻璃「清透 ↔ 默认 ↔ 浓雾」动态范围（[LiquidGlassSurface.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassSurface.kt)）**：浅色 `liquidGlass` 白雾下限由 `0.70–0.85` 回调至 `0.46–0.62`、`clearing` 系数由 `0.30` 降至 `0.22`，使「清透」档呈 ~12% 晶体级透明折射、「默认 50%」呈 ~52% 柔和磨砂浮层、「浓雾」档维持 ~85% 厚雾，兼顾浅色三层明度秩序与真实液态玻璃质感。
+- **验证状态（云端 Liquid 单线 CI 一次全绿，APK 校验通过，待真机覆盖验收）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `20e4f9f`，Actions Run `53267585600`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **3m28s** + `lint-liquid` **3m57s**，**128 项** JVM 单测 + Lint `0 errors`），产出 `Airkey-Liquid-v4.30.0-liquid.apk`（**5,056,751 B**，SHA-256 `c39f334f910bde125d16c9409d91ecb923da556aa82d6e3d22ea8ace04ee66d3`，已落盘 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 核验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 图标精修：去除流动「A」顶部圆点并居中微放大（Commit `71072a1` / `v4.30.0-liquid`）
 
 - **背景与真机反馈**：手机桌面实机安装 `v4.30.0-liquid` 后发现原「A」字顶部无线圆点在桌面缩略尺度下视觉类似小人头部 / 字母 `Å`，且略微压低了「A」字重心。
