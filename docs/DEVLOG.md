@@ -5,6 +5,29 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 3 视觉体系统一与核心工作台重构：雾面浅灰底、乳白玉玻璃弹窗、全端大圆角悬浮菜单与临床进度卡（Commit `1f041ba` / `v4.29.0-liquid`）
+
+- **背景与真机截图诊断**：结合阶段 1+2 真机 6 张实拍截图，精准定位 5 类影响整体观感的根因：① 浅色底面 `#FAFAFA` 与纯白卡片 `#FFFFFF` 仅差 2% 明度，叠加浅色顶部淡紫 `AmbientThemeGlow` 产生“纯白贴白底 + 发灰发紫脏感”；② `GlassModalSheet` 浅色背景先叠 48% 黑色遮罩再折射导致玻璃壳体发灰泥、且与内部不透明死白卡片及半透灰卡形成 4 种材质打架；③ `GlassModalSheet` 关闭系统窗口边距后未加 `statusBarsPadding()` 与高度上限，致使 `DevlogDigestSheet`（开发摘要）直接顶入顶部状态栏撞上时间与电量；④ 临床分块工作台栏目条呈直角白横条、患者卡片与分块采用 `4dp` 近似直角分段 + 硬紫方框，且全应用 11 处 `⋮` 菜单与 11 处分段选择条沿用原生 Material3 `4dp` 方角/黑灰硬描边样式；⑤ 工作台 `首次病程 >` 浅绿描边与 `无阳性·免改 HIS` 刺眼青绿文字与主题色系割裂。
+- **阶段 3 核心重构（全部隔离在 `android-liquid/` 内，原版 `android/` 零改动）**：
+  1. **浅色层级体系与玻璃壳体重塑（[LiquidTheme.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/theme/LiquidTheme.kt) + [HazeAndScrim.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/HazeAndScrim.kt) + [GlassModalSheet.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/GlassModalSheet.kt) + [LiquidGlassCapsuleDock.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidGlassCapsuleDock.kt) + [LiquidGlassSurface.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassSurface.kt) + [GlassSettingGroup.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/GlassSettingGroup.kt)）**：
+     - 浅色底面切换为 iOS 分组雾面浅灰 `#EFEFF4` + 纯白 `#FFFFFF` 无描边悬浮卡片（7% 清晰层级），浅色模式下禁用顶部偏紫光晕（深色/暮灰/OLED 模式保留低噪氛围光晕）；
+     - 彻底修复 `DevlogDigestSheet` 等长弹窗顶撞状态栏：在 `GlassSheetSurface` 强制叠加 `statusBarsPadding().padding(top = 12.dp)` 与 `86%` 屏幕高度上限；
+     - 浅色玻璃弹窗改为轻薄 5% 底层降亮 + 乳白玉磨砂遮罩（`0.84–0.90`）与 `0.75dp` 亮白高光边，并在 `SheetTheme(glassActive)` 内统一协调抽屉内部 `surfaceContainer*` 瓷面/曜石色阶与 `OrionSelectableCard`，免改原版 `android/` 共享弹窗即消除全应用 12+ 个弹窗材质割裂；
+     - 同步优化浅色底栏与顶栏液态胶囊的柔影、亮边与选中滑块淡主色高光，提升浅色背景下的浮层辨识度。
+  2. **全端统一现代交互原语（新增 [LiquidPopupMenu.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidPopupMenu.kt) + [LiquidSegmentedTrack.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidSegmentedTrack.kt)）**：
+     - 复用 Material3 `1.5.0` 原生锚点弹出能力打造 `20dp` 大圆角、柔光细边、带圆角图标徽章与危险操作分割线的 `LiquidPopupMenu`，一次性替换全应用 **11 处**原生 `4dp` 直角 `DropdownMenu`；
+     - 新增无黑灰硬描边、带弹簧同心纯白浮起滑块的 `LiquidSegmentedTrack`，一次性替换全应用 **11 处**原生 `SingleChoiceSegmentedButtonRow`；
+     - 在 [prepush_liquid.sh](../android-liquid/prepush_liquid.sh) 新增静态红线门禁，防止后续在 `ui/expressive/` 中回退使用原始 `DropdownMenu` 或 `SingleChoiceSegmentedButtonRow`。
+  3. **临床工作台与患者列表结构升级（[BlockWorkspaceScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/BlockWorkspaceScreen.kt) + [PatientsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/PatientsTabScreen.kt) + [ExpressiveComponents.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/ExpressiveComponents.kt)）**：
+     - `ClinicalStageTabRow` 升级为无直角、无底横线的漂浮圆角胶囊栏（选中态主色胶囊 + 未选中纯白胶囊）；
+     - 临床工作台顶部整合为 22dp 患者焦点卡（床号徽章 + 快速切患 + 当前阶段录入进度条与字数统计 + 圆形操作钮），非空病历块全面升级为独立 `20dp` 纯白大圆角卡片（`8dp` 呼吸间距 + 圆形序号徽章），空块/`免改 HIS` 视觉退居次级 `16dp` 柔灰卡并统一为中性低噪胶囊，同时去除 `首次病程 >` 与 `今日日常` 的刺眼青绿混色；
+     - 患者列表全面改用独立 `20dp` 纯白圆角卡片（`10dp` 间距，消灭 `4dp` 方角与硬紫矩形边框），当前患者以左侧 3.5dp 主色竖条 + 主色床号徽章凸显，并新增内联入院完成度微型进度条；同步统一 `InboxTabScreen`、`BlockEditorScreen`、`SettingsTabScreen`（含玻璃实验室浅色底图对齐 `#EFEFF4`）、`AiSettingsScreen`、`RuntimeLogScreen` 与 `ClinicalTemplateSheets`。
+- **验证状态（云端 CI 一次全绿，待真机实测视觉与手感）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**（33 个 Kotlin 文件含新增统一菜单/分段门禁）；
+  - 云端 CI（Commit `1f041ba`，Actions Run `53250398820`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **3m20s** + `lint-liquid` **3m18s**，**128 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,037,595 B**，SHA-256 `cf236dade56f976ae407bd6901b2d71708fd13d8a778b622893a6d866ea48c07`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 2 功能驱动 UI/交互重构：Bento 硬件遥测看板、弹性挤压动作条、交互式玻璃实验室与宽屏侧边栏（Commits `4434fc4`..`6b624ec` / `v4.29.0-liquid`）
 
 - **背景与目标**：在阶段 1 完成高性能渲染底座（3 FBO → 1 FBO）后，只读查阅 Airkey 底层能力（`BoardLinkSnapshot`、`TypingEngine`、`OutputSessionController`、`PcClipboardStore`）并参考 `SimpMusic-UI`（`GlassExpressive UI Kit`），严格从真实高频临床与硬件桥接功能出发，仅在 `android-liquid/` 内完成页面 UI、微交互与信息流精简（原版 `android/` 与固件/PC 脚本零改动）。
