@@ -5,6 +5,17 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 图标精修：去除流动「A」顶部圆点并居中微放大（Commit `71072a1` / `v4.30.0-liquid`）
+
+- **背景与真机反馈**：手机桌面实机安装 `v4.30.0-liquid` 后发现原「A」字顶部无线圆点在桌面缩略尺度下视觉类似小人头部 / 字母 `Å`，且略微压低了「A」字重心。
+- **改动（仅触及 `android-liquid/` 图标资源，原版 `android/` 与固件/PC 零改动）**：
+  - 从 [ic_launcher_foreground.xml](../android-liquid/app/src/lite/res/drawable/ic_launcher_foreground.xml) 与单色图层 [ic_launcher_monochrome.xml](../android-liquid/app/src/lite/res/drawable/ic_launcher_monochrome.xml) 中移除顶部圆点路径，保留蓝青靛流动渐变「A」丝带与内部悬浮空格胶囊横杠，并通过 `<group>` 整体向上平移 `-4.3` 并微放大至 `1.14×`（单色图层 `1.06×`，全图形保持在 `66dp` 自适应安全圆内，外接半径 `32.5 < 33.0`）。
+- **验证状态（云端 Liquid 单线 CI 一次全绿，APK 矢量解包实证通过，待真机覆盖验收）**：
+  - 本地门禁：XML 解析核验（前景 4 路径、单色 3 路径）+ `bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `71072a1`，Actions Run `53266232382`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **3m0s** + `lint-liquid` **2m0s**，**128 项** JVM 单测 + Lint `0 errors`），产出 `Airkey-Liquid-v4.30.0-liquid.apk`（**5,040,367 B**，SHA-256 `488c6b64afec0964ba8fb20b5ea8180fa05a2e87be3434ceba3a4db095e48c5f`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2 dump xmltree` 实证去顶圆点居中 4 路径与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 核验）。
+
+---
+
 ## 2027-01-02｜`v4.30.0` 全端版本统一递增、App 内「开发摘要」更新与四路 CI 正式发版（Commit `2765b64` / Tag `v4.30.0`）
 
 - **背景与目标**：`android-liquid/` 已连续完成并入主干与阶段 1–3.3 全量视觉/交互/图标重构，期间一直沿用 `v4.29.0`（`versionCode 40090`），App 内共享的「开发摘要」（`devlog_digests.json`）也仍停留在 `2026-12-30` 的 `v4.29.0`。本次按仓库版本规范正式递增次版本号至 **`v4.30.0`**（`versionCode 40091`），同步更新 App 内开发摘要并完成全端四路 CI 归档与项目文档收口。
