@@ -264,6 +264,9 @@
 - **本地与云端互补分工定位**：
   - **本地预检（10–30 秒极速排雷）**：`bash scripts/prepush_check.sh`（改 UI 加 `--lint`）在推送前拦截 Kotlin 编译、124+ 条 JVM 单测、Lint、macOS 原生 `ctypes`/`sips` 与固件 C99 单测问题；需要临时本地直出 APK 时亦可调用 `android/gradlew assembleLite`。
   - **云端 GitHub Actions（跨平台验真 + 正式签名归档）**：保留云端用于① 在真实 `windows-latest` 跑 PowerShell 5.1 + `.NET` 编译与空白 `cmd` 自动落盘验证；② 在官方容器 `espressif/idf:v5.2.2` 内构建双 Profile 固件，免在本机安装数 GB 的 ESP-IDF 交叉工具链；③ 在零残留隔离环境用 Secrets 正式签名并长期归档 APK、双固件、R8 `mapping.txt` 与 SHA-256，方便任意设备随时下载回溯。
+- **`android-liquid/` 后续视觉开发规范（已固化于 [android-liquid/README.md](../android-liquid/README.md)）**：
+  - 浅色模式严守 **三层明度景深阶梯**（顶层悬浮玻璃/菜单/确认框 `#FFFFFF` > 页面画布 `#FAFBFC` > 轻雾内容卡片 `#F2F4F8` + `0.75dp` 轻边 > 空块 `#F7F8FB`），**刻意保留画布 `#FAFBFC` 与纯白悬浮控件之间 1.5% 的呼吸差**以建立自然抬升景深并降低 OLED 长时间写病历的纯白眩光；
+  - 6 套浅色主色统一保持 Apple HIG / Tailwind v4 / Linear 明亮色阶、`48dp` 轻盈主按钮与列表柔和浅底发送钮；全端菜单、分段条与弹框统一收口至 `LiquidPopupMenu` / `LiquidSegmentedTrack` / `OrionModalSheet` / 纯白 `OrionConfirmDialog`（由 `android-liquid/prepush_liquid.sh` 静态门禁强制拦截），设置页严禁暴露开发术语，收件箱照片墙维持 0 角标与默认分组视图。
 
 ---
 
