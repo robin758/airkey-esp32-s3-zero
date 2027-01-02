@@ -37,10 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -562,24 +560,13 @@ fun TemplateLibraryScreen(
                         }
                         if (!managementOnly) {
                             val tabOptions = listOf("临床模板库", "新建空白块")
-                            SingleChoiceSegmentedButtonRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                            ) {
-                                tabOptions.forEachIndexed { idx, label ->
-                                    SegmentedButton(
-                                        selected = modeTab == idx,
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            modeTab = idx
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabOptions.size),
-                                        icon = {},
-                                        label = { Text(label, maxLines = 1) }
-                                    )
-                                }
-                            }
+                            LiquidSegmentedTrack(
+                                labels = tabOptions,
+                                selectedIndex = modeTab,
+                                onSelectIndex = { modeTab = it },
+                                compact = true,
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                            )
                         }
                     }
                 }

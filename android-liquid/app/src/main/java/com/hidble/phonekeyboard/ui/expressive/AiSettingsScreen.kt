@@ -32,10 +32,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -312,27 +310,18 @@ fun AiSettingsScreen(
                     }
                 }
 
-                // 顶部 M3 分段切换主模式（仅展开当前主模式，备用模式折叠为单行摘要卡）
-                val modes = AiExecutionMode.entries
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { idx, mode ->
-                        SegmentedButton(
-                            selected = executionMode == mode,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (executionMode != mode) {
-                                    executionMode = mode
-                                    showStandbyConfig = false
-                                }
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                            icon = {},
-                            label = {
-                                Text(text = mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        )
+                // 顶部无硬边分段切换主模式（仅展开当前主模式，备用模式折叠为单行摘要卡）
+                val modeItems = remember { AiExecutionMode.entries.map { it to it.label } }
+                LiquidSegmentedTrack(
+                    items = modeItems,
+                    selectedValue = executionMode,
+                    onSelect = { mode ->
+                        if (executionMode != mode) {
+                            executionMode = mode
+                            showStandbyConfig = false
+                        }
                     }
-                }
+                )
 
                 // 主模式区块 A：手机 AI 接力（当其为主模式时置顶展示）
                 if (executionMode == AiExecutionMode.EXTERNAL_APP) {
@@ -552,11 +541,10 @@ fun AiSettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // 思考强度：M3 一体分段按钮
+                        // 思考强度：无硬边液态滑动分段条
                         Text("思考强度", style = MaterialTheme.typography.titleSmall, color = cs.primary)
-                        val efforts = ThinkingEffort.entries
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            efforts.forEachIndexed { idx, eff ->
+                        val effortItems = remember {
+                            ThinkingEffort.entries.map { eff ->
                                 val shortLabel = when (eff) {
                                     ThinkingEffort.DEFAULT -> "默认"
                                     ThinkingEffort.NONE -> "关闭"
@@ -564,20 +552,15 @@ fun AiSettingsScreen(
                                     ThinkingEffort.MEDIUM -> "中"
                                     ThinkingEffort.HIGH -> "深"
                                 }
-                                SegmentedButton(
-                                    selected = thinkingEffort == eff,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        thinkingEffort = eff
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = efforts.size),
-                                    icon = {},
-                                    label = {
-                                        Text(text = shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                )
+                                eff to shortLabel
                             }
                         }
+                        LiquidSegmentedTrack(
+                            items = effortItems,
+                            selectedValue = thinkingEffort,
+                            onSelect = { thinkingEffort = it },
+                            compact = true
+                        )
                         Text(
                             text = "${thinkingEffort.label}：${thinkingEffort.desc}",
                             style = MaterialTheme.typography.labelSmall,

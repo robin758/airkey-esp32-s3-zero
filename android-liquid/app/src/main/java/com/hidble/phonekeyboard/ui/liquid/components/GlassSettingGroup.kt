@@ -51,14 +51,14 @@ fun settingMatchesSearch(vararg texts: String): Boolean {
     return texts.any { it.lowercase().contains(q) }
 }
 
-/** 通透浅浮分组卡片底色：让顶部 360dp 氛围光晕隐约透出，同时保持高可读对比度 */
+/** 分组卡片底色：浅色在 #EFEFF4 雾面浅灰底上用纯白浮层拉开清晰层级；深色保持半透低噪浮层 */
 @Composable
 fun glassGroupBackground(): Color {
     val cs = MaterialTheme.colorScheme
     return if (LocalIsDarkTheme.current) {
-        cs.surfaceContainer.copy(alpha = 0.58f)
+        cs.surfaceContainer.copy(alpha = 0.64f)
     } else {
-        cs.surfaceContainerLowest.copy(alpha = 0.84f)
+        cs.surfaceContainerLowest
     }
 }
 

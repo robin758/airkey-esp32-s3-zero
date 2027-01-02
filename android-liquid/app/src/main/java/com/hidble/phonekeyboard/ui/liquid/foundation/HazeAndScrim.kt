@@ -140,7 +140,8 @@ fun Color.rgbFactor(factor: Float): Color = Color(
 
 /**
  * 顶部 360dp 斜向氛围光晕 + 底部 180dp Smoothstep 柔化遮罩：
- * 按明暗主题自动调亮（浅色柔和粉彩）或压深（暗色低噪氛围），颜色变化 500ms 呼吸过渡。
+ * - 浅色模式保持纯净通透的 #EFEFF4 雾面浅灰底，彻底取消发灰发紫的顶部偏色晕染，让纯白卡片与乳白玻璃层次更锐利；
+ * - 深色 / 暮色 / OLED 模式保留柔和 25° 低噪主题呼吸光晕（500ms 过渡）。
  */
 @Composable
 fun AmbientThemeGlow(
@@ -149,12 +150,16 @@ fun AmbientThemeGlow(
 ) {
     val pageBackground = MaterialTheme.colorScheme.background
     val isLight = pageBackground.luminance() > 0.5f
+    if (isLight) {
+        Box(
+            modifier
+                .fillMaxWidth()
+                .height(1.dp)
+        )
+        return
+    }
     val glow by animateColorAsState(
-        targetValue = when {
-            tint == null -> pageBackground
-            isLight -> lerp(tint, Color.White, 0.84f)
-            else -> tint.rgbFactor(0.42f)
-        },
+        targetValue = if (tint == null) pageBackground else tint.rgbFactor(0.38f),
         animationSpec = tween(500),
         label = "airkey_ambient_glow"
     )

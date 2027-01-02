@@ -32,8 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -75,6 +73,9 @@ import com.hidble.phonekeyboard.clinical.AiSceneModes
 import com.hidble.phonekeyboard.clinical.ClinicalQualityGuard
 import com.hidble.phonekeyboard.clinical.ClinicalTemplateCatalog
 import com.hidble.phonekeyboard.clinical.SectionKeys
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupDivider
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenu
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenuItem
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
 import com.hidble.phonekeyboard.ui.liquid.foundation.LiquidGlassIconButton
 
@@ -687,54 +688,59 @@ private fun ImmersiveTextEditorCore(
                                 iconSize = 19.dp,
                                 onClick = { topMenuExpanded = true }
                             )
-                            DropdownMenu(
-                        expanded = topMenuExpanded,
-                        onDismissRequest = { topMenuExpanded = false }
-                    ) {
-                        if (onRenameTitle != null) {
-                            DropdownMenuItem(
-                                text = { Text("修改标题") },
-                                leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onRenameTitle()
+                            LiquidPopupMenu(
+                                expanded = topMenuExpanded,
+                                onDismissRequest = { topMenuExpanded = false }
+                            ) {
+                                if (onRenameTitle != null) {
+                                    LiquidPopupMenuItem(
+                                        text = "修改标题",
+                                        icon = AirkeyIcons.Edit,
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onRenameTitle()
+                                        }
+                                    )
                                 }
-                            )
-                        }
-                        if (textValue.text.isNotBlank() && !aiPolishing) {
-                            DropdownMenuItem(
-                                text = { Text("复制全文") },
-                                leadingIcon = { Icon(AirkeyIcons.ContentCopy, null, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onCopyText(textValue.text)
+                                if (textValue.text.isNotBlank() && !aiPolishing) {
+                                    LiquidPopupMenuItem(
+                                        text = "复制全文",
+                                        icon = AirkeyIcons.ContentCopy,
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onCopyText(textValue.text)
+                                        }
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("清空内容", color = cs.error) },
-                                leadingIcon = { Icon(AirkeyIcons.Clear, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    requestClearText()
+                                if (onAiPolish != null) {
+                                    val ruleText = buildString {
+                                        append("AI 规则：")
+                                        append(aiRuleLabel)
+                                        if (aiRuleCustomBound) append("·自定义")
+                                    }
+                                    LiquidPopupMenuItem(
+                                        text = ruleText,
+                                        icon = AirkeyIcons.AutoAwesome,
+                                        accent = cs.primary,
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onOpenAiSettings(aiRuleSceneId)
+                                        }
+                                    )
                                 }
-                            )
-                        }
-                        if (onAiPolish != null) {
-                            val ruleText = buildString {
-                                append("AI 规则：")
-                                append(aiRuleLabel)
-                                if (aiRuleCustomBound) append("·自定义")
+                                if (textValue.text.isNotBlank() && !aiPolishing) {
+                                    LiquidPopupDivider()
+                                    LiquidPopupMenuItem(
+                                        text = "清空内容",
+                                        icon = AirkeyIcons.Clear,
+                                        danger = true,
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            requestClearText()
+                                        }
+                                    )
+                                }
                             }
-                            DropdownMenuItem(
-                                text = { Text(ruleText, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = { Icon(AirkeyIcons.AutoAwesome, null, tint = cs.primary, modifier = Modifier.size(18.dp)) },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onOpenAiSettings(aiRuleSceneId)
-                                }
-                            )
-                        }
-                    }
                 }
             }
 

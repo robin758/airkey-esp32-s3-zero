@@ -436,7 +436,11 @@ fun OrionSelectableCard(
         label = "selectable_corner"
     )
     val bg by animateColorAsState(
-        targetValue = if (selected) cs.primaryContainer.copy(alpha = 0.85f) else cs.surfaceContainerHigh.copy(alpha = 0.65f),
+        targetValue = if (selected) {
+            cs.primaryContainer.copy(alpha = if (cs.isLightSurface) 0.82f else 0.72f)
+        } else {
+            cs.surfaceContainerLowest
+        },
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "selectable_bg"
     )
@@ -459,7 +463,11 @@ fun OrionSelectableCard(
             ),
         shape = cardShape,
         color = bg,
-        border = if (selected) BorderStroke(1.5.dp, cs.primary.copy(alpha = 0.6f)) else null
+        border = if (selected) {
+            BorderStroke(1.4.dp, cs.primary.copy(alpha = 0.62f))
+        } else {
+            BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = 0.36f))
+        }
     ) {
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1053,72 +1061,74 @@ fun ClinicalStageTabRow(
 ) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = cs.background.copy(alpha = 0.88f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(cs.background.copy(alpha = 0.94f))
+            .padding(vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                RecordStage.entries.forEach { st ->
-                    val selected = selectedStage == st
-                    val count = countForStage(st)
-                    Column(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
-                            .selectable(
-                                selected = selected,
-                                role = Role.Tab
-                            ) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectStage(st)
-                            }
-                            .padding(horizontal = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(top = 8.dp, bottom = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RecordStage.entries.forEach { st ->
+                val selected = selectedStage == st
+                val count = countForStage(st)
+                val pillBg by animateColorAsState(
+                    targetValue = if (selected) cs.primary else cs.surfaceContainerLowest,
+                    label = "stage_pill_bg_${st.id}"
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                    label = "stage_pill_fg_${st.id}"
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg,
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab
                         ) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelectStage(st)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = st.label,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = pillFg,
+                            maxLines = 1
+                        )
+                        if (count > 0) {
                             Text(
-                                text = st.label,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                text = "$count",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold
                                 ),
-                                color = if (selected) cs.primary else cs.onSurfaceVariant,
+                                color = if (selected) {
+                                    cs.onPrimary.copy(alpha = 0.86f)
+                                } else {
+                                    cs.onSurfaceVariant.copy(alpha = 0.68f)
+                                },
                                 maxLines = 1
                             )
-                            if (count > 0) {
-                                Text(
-                                    text = "$count",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (selected) cs.primary.copy(alpha = 0.85f) else cs.onSurfaceVariant.copy(alpha = 0.72f),
-                                    maxLines = 1
-                                )
-                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .width(if (selected) 26.dp else 0.dp)
-                                .height(2.5.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) cs.primary else Color.Transparent)
-                        )
                     }
                 }
             }
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = cs.outlineVariant.copy(alpha = 0.35f)
-            )
         }
     }
 }

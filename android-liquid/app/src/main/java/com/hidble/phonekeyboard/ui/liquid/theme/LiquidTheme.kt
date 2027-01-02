@@ -52,6 +52,7 @@ val LocalForcedDarkColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
 val LocalAppColorScheme = staticCompositionLocalOf<ColorScheme?> { null }
 val LocalAppIsDark = staticCompositionLocalOf { false }
 val LocalSheetOverDarkScreen = staticCompositionLocalOf { false }
+val LocalInsideGlassSheet = staticCompositionLocalOf { false }
 
 @Composable
 @ReadOnlyComposable
@@ -64,29 +65,48 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * SimpMusic 同款中性灰浅色表面层（#FAFAFA 底面 + 纯白卡片浮层，消除浅色主题偏黄/偏冷底脏感，
- * 同时完整保留每套色板鲜明的 primary/secondary/tertiary 语义强调色）。
+ * iOS 分组雾面浅灰表面层（#EFEFF4 浅灰底 + 纯白 #FFFFFF 悬浮卡片，提供 7% 清晰自然层级，
+ * 彻底告别浅色“纯白卡片贴纯白底”与紫灰脏感，同时保留各套色板鲜明的主色/语义强调色）。
  */
 internal fun ColorScheme.withNeutralLightSurfaces(): ColorScheme = copy(
-    background = Color(0xFFFAFAFA),
-    onBackground = Color(0xFF1B1B1B),
-    surface = Color(0xFFFAFAFA),
-    onSurface = Color(0xFF1B1B1B),
-    surfaceVariant = Color(0xFFE4E4E7),
-    onSurfaceVariant = Color(0xFF47474D),
+    background = Color(0xFFEFEFF4),
+    onBackground = Color(0xFF18191F),
+    surface = Color(0xFFEFEFF4),
+    onSurface = Color(0xFF18191F),
+    surfaceVariant = Color(0xFFE3E5EC),
+    onSurfaceVariant = Color(0xFF525560),
     surfaceTint = primary,
     surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFDADADE),
+    surfaceDim = Color(0xFFDADCE5),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF5F5F7),
-    surfaceContainer = Color(0xFFEEEEF1),
-    surfaceContainerHigh = Color(0xFFE8E8EC),
-    surfaceContainerHighest = Color(0xFFE1E1E6),
-    outline = Color(0xFF77777E),
-    outlineVariant = Color(0xFFC7C7CE),
-    inverseSurface = Color(0xFF2E2E32),
-    inverseOnSurface = Color(0xFFF2F2F5)
+    surfaceContainerLow = Color(0xFFF6F7FA),
+    surfaceContainer = Color(0xFFE8EAF1),
+    surfaceContainerHigh = Color(0xFFE0E2EB),
+    surfaceContainerHighest = Color(0xFFD7DAE4),
+    outline = Color(0xFF7B7F8C),
+    outlineVariant = Color(0xFFC8CBD6),
+    inverseSurface = Color(0xFF282A32),
+    inverseOnSurface = Color(0xFFF4F5F8)
 )
+
+/** 玻璃抽屉内表面色协调映射：让所有复用抽屉（速调/开发摘要/向导等）的卡片与乳白/深曜玻璃壳体融为一体 */
+internal fun ColorScheme.harmonizedForGlassSheet(isDark: Boolean): ColorScheme = if (isDark) {
+    copy(
+        surfaceContainerLowest = Color(0xFF1F222B).copy(alpha = 0.72f),
+        surfaceContainerLow = Color(0xFF262A35).copy(alpha = 0.68f),
+        surfaceContainer = Color(0xFF2C313E).copy(alpha = 0.68f),
+        surfaceContainerHigh = Color(0xFF333948).copy(alpha = 0.72f),
+        outlineVariant = Color.White.copy(alpha = 0.14f)
+    )
+} else {
+    copy(
+        surfaceContainerLowest = Color.White.copy(alpha = 0.84f),
+        surfaceContainerLow = Color(0xFFF3F4F9).copy(alpha = 0.82f),
+        surfaceContainer = Color(0xFFECEEF5).copy(alpha = 0.82f),
+        surfaceContainerHigh = Color(0xFFE4E7F1).copy(alpha = 0.80f),
+        outlineVariant = Color(0xFFCDD1DE)
+    )
+}
 
 /** 降低 40% 水波纹透明度，避免深色/OLED 界面点击出现突兀灰闪 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -302,28 +322,40 @@ fun ForceDarkContent(content: @Composable () -> Unit) {
     }
 }
 
-/** 让从沉浸深色页弹出的底部弹框自动恢复应用自身明暗主题，并标记 SheetOverDarkScreen 调整浅色玻璃压暗 */
+/**
+ * 底部抽屉主题协调器：
+ * 1. 从沉浸深色页弹出时自动恢复应用明暗主题，并标记 SheetOverDarkScreen；
+ * 2. 开启实时玻璃时，为抽屉内部统一注入协调的半透明瓷面/曜石卡片色阶，消除“灰玻璃套死白块”割裂感。
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SheetTheme(content: @Composable () -> Unit) {
-    val appScheme = LocalAppColorScheme.current
-    if (!LocalForceDarkText.current || appScheme == null) {
-        content()
-        return
+fun SheetTheme(
+    glassActive: Boolean = false,
+    content: @Composable () -> Unit
+) {
+    val forcedFromDark = LocalForceDarkText.current
+    val baseScheme = if (forcedFromDark) {
+        LocalAppColorScheme.current ?: MaterialTheme.colorScheme
+    } else {
+        MaterialTheme.colorScheme
     }
-    val appIsDark = LocalAppIsDark.current
+    val resolvedIsDark = if (forcedFromDark) LocalAppIsDark.current else LocalIsDarkTheme.current
+    val effectiveScheme = remember(baseScheme, glassActive, resolvedIsDark) {
+        if (glassActive) baseScheme.harmonizedForGlassSheet(resolvedIsDark) else baseScheme
+    }
     val textScale = LocalTextScale.current
     val typography = remember(textScale) { airkeyScaledTypography(textScale) }
     MaterialExpressiveTheme(
-        colorScheme = appScheme,
+        colorScheme = effectiveScheme,
         motionScheme = MotionScheme.expressive(),
         typography = typography
     ) {
         CompositionLocalProvider(
             LocalForceDarkText provides false,
-            LocalSheetOverDarkScreen provides true,
-            LocalIsDarkTheme provides appIsDark,
-            LocalContentColor provides appScheme.onSurfaceVariant,
+            LocalSheetOverDarkScreen provides forcedFromDark,
+            LocalInsideGlassSheet provides true,
+            LocalIsDarkTheme provides resolvedIsDark,
+            LocalContentColor provides effectiveScheme.onSurface,
             content = content
         )
     }

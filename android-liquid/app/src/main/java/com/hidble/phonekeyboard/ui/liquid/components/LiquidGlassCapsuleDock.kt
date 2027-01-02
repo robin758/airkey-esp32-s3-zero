@@ -335,10 +335,25 @@ private fun LiquidSlidingGlassBar(
             .pointerInput(barInteraction) { barInteraction.detectPress(this) },
         contentAlignment = Alignment.CenterStart
     ) {
-        // 1) 底层亮度自适应光学折射玻璃胶囊（稳态单次光学 Pass）
+        // 1) 底层亮度自适应光学折射玻璃胶囊（稳态单次光学 Pass + 浅色柔影亮边增强浮层辨识度）
+        val dockRimBrush = remember(isDark) {
+            Brush.verticalGradient(
+                colors = if (isDark) {
+                    listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
+                } else {
+                    listOf(Color.White.copy(alpha = 0.92f), Color(0xFFC4C8D6).copy(alpha = 0.45f))
+                }
+            )
+        }
         Box(
             Modifier
                 .matchParentSize()
+                .shadow(
+                    elevation = if (isDark) 8.dp else 12.dp,
+                    shape = CapsuleShape,
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.08f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f)
+                )
                 .drawInteractiveGlass(
                     isDark = isDark,
                     backdrop = backdrop,
@@ -347,9 +362,10 @@ private fun LiquidSlidingGlassBar(
                     shape = CapsuleShape,
                     interaction = barInteraction,
                     pressedScale = 1.03f,
-                    minScrim = if (isDark) 0.24f else 0.14f,
-                    maxScrim = if (isDark) 0.54f else 0.34f
+                    minScrim = if (isDark) 0.28f else 0.56f,
+                    maxScrim = if (isDark) 0.56f else 0.74f
                 )
+                .border(BorderStroke(0.75.dp, dockRimBrush), CapsuleShape)
         )
 
         // 2) 中层选中滑块（Rest-State Shader Merge：静止/点击零额外 Shader；横向拖拽切入完整光学透镜折射）
@@ -410,17 +426,19 @@ private fun LiquidSlidingGlassBar(
                 )
             )
         } else {
+            val cs = MaterialTheme.colorScheme
             val restFill = if (isDark) {
                 Color.White.copy(alpha = 0.14f)
             } else {
-                Color.White.copy(alpha = 0.56f)
+                cs.primary.copy(alpha = 0.11f)
             }
-            val rimBrush = remember(isDark) {
+            val rimBrush = remember(isDark, cs.primary) {
                 Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isDark) 0.30f else 0.78f),
-                        Color.White.copy(alpha = if (isDark) 0.06f else 0.20f)
-                    )
+                    colors = if (isDark) {
+                        listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.85f), cs.primary.copy(alpha = 0.18f))
+                    }
                 )
             }
             Box(

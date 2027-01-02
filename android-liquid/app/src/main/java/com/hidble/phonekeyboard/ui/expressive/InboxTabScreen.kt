@@ -38,8 +38,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -48,9 +46,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -96,6 +91,10 @@ import com.hidble.phonekeyboard.InboxGrouping
 import com.hidble.phonekeyboard.InboxViewMode
 import com.hidble.phonekeyboard.PcClipboardStore
 import com.hidble.phonekeyboard.ReceivedClipboardItem
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupDivider
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenu
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenuItem
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import com.hidble.phonekeyboard.ui.liquid.components.LiquidWavyProgressBar
 import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
@@ -671,24 +670,13 @@ fun InboxTabScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 2.dp, bottom = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            filterOptions.forEachIndexed { idx, (filter, label) ->
-                                SegmentedButton(
-                                    selected = activeFilter == filter,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeFilter = filter
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
-                                    icon = {},
-                                    label = {
-                                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                )
-                            }
-                        }
+                        LiquidSegmentedTrack(
+                            items = filterOptions,
+                            selectedValue = activeFilter,
+                            onSelect = { activeFilter = it }
+                        )
 
                         val showCompactSubBar = (hasBatches || activeBatch != null) ||
                             (stats.imageCount > 0 && !multiSelectMode)
@@ -1215,13 +1203,14 @@ fun InboxTabScreen(
                                     iconSize = 19.dp,
                                     onClick = { inboxMenuExpanded = true }
                                 )
-                                DropdownMenu(
+                                LiquidPopupMenu(
                                     expanded = inboxMenuExpanded,
                                     onDismissRequest = { inboxMenuExpanded = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (collecting) "结束分包采集" else "开启分包采集") },
-                                        leadingIcon = { Icon(AirkeyIcons.FolderShared, null, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupMenuItem(
+                                        text = if (collecting) "结束分包采集" else "开启分包采集",
+                                        icon = AirkeyIcons.FolderShared,
+                                        accent = if (collecting) null else cs.primary,
                                         onClick = {
                                             inboxMenuExpanded = false
                                             if (collecting) {
@@ -1235,9 +1224,9 @@ fun InboxTabScreen(
                                         }
                                     )
                                     if (hasBatches) {
-                                        DropdownMenuItem(
-                                            text = { Text("批量导出全部分组") },
-                                            leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                                        LiquidPopupMenuItem(
+                                            text = "批量导出全部分组",
+                                            icon = AirkeyIcons.FileDownload,
                                             onClick = {
                                                 inboxMenuExpanded = false
                                                 showBatchExportSheet = true
@@ -1245,9 +1234,9 @@ fun InboxTabScreen(
                                         )
                                     }
                                     if (items.isNotEmpty()) {
-                                        DropdownMenuItem(
-                                            text = { Text(if (gridCols == 3) "切换为 4 列密集视图" else "切换为 3 列大图视图") },
-                                            leadingIcon = { Icon(AirkeyIcons.Image, null, modifier = Modifier.size(18.dp)) },
+                                        LiquidPopupMenuItem(
+                                            text = if (gridCols == 3) "切换为 4 列密集视图" else "切换为 3 列大图视图",
+                                            icon = AirkeyIcons.Image,
                                             onClick = {
                                                 inboxMenuExpanded = false
                                                 val next = if (gridCols == 3) 4 else 3
@@ -1255,9 +1244,10 @@ fun InboxTabScreen(
                                                 PcClipboardStore.setInboxGridColumns(context, next)
                                             }
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text("空间清理") },
-                                            leadingIcon = { Icon(AirkeyIcons.DeleteSweep, null, modifier = Modifier.size(18.dp)) },
+                                        LiquidPopupDivider()
+                                        LiquidPopupMenuItem(
+                                            text = "空间清理",
+                                            icon = AirkeyIcons.DeleteSweep,
                                             onClick = {
                                                 inboxMenuExpanded = false
                                                 showCleanupMenu = true
@@ -1855,38 +1845,39 @@ private fun InboxMultiSelectBottomBar(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    DropdownMenu(
+                    LiquidPopupMenu(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("保存到系统相册") },
-                            leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "保存到系统相册",
+                            icon = AirkeyIcons.FileDownload,
                             onClick = {
                                 moreExpanded = false
                                 onExportGallery()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("打包导出 ZIP") },
-                            leadingIcon = { Icon(AirkeyIcons.FolderShared, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "打包导出 ZIP",
+                            icon = AirkeyIcons.FolderShared,
                             onClick = {
                                 moreExpanded = false
                                 onExportZip()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("系统分享图片") },
-                            leadingIcon = { Icon(AirkeyIcons.Share, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "系统分享图片",
+                            icon = AirkeyIcons.Share,
                             onClick = {
                                 moreExpanded = false
                                 onShareImages()
                             }
                         )
                         if (textCount > 0) {
-                            DropdownMenuItem(
-                                text = { Text("合并复制文字 ($textCount)") },
-                                leadingIcon = { Icon(AirkeyIcons.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                            LiquidPopupDivider()
+                            LiquidPopupMenuItem(
+                                text = "合并复制文字 ($textCount)",
+                                icon = AirkeyIcons.ContentCopy,
                                 onClick = {
                                     moreExpanded = false
                                     onMergeCopyText()
@@ -1951,13 +1942,13 @@ private fun InboxMultiSelectBottomBar(
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    DropdownMenu(
+                    LiquidPopupMenu(
                         expanded = moreExpanded,
                         onDismissRequest = { moreExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(if (minimalMode) "合并填入输入框" else "合并存为患者新块") },
-                            leadingIcon = { Icon(AirkeyIcons.EditNote, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = if (minimalMode) "合并填入输入框" else "合并存为患者新块",
+                            icon = AirkeyIcons.EditNote,
                             onClick = {
                                 moreExpanded = false
                                 onMergeFillText()
@@ -2465,46 +2456,48 @@ private fun InboxBatchHeaderRow(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    DropdownMenu(
+                    LiquidPopupMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("导出此组 ZIP") },
-                            leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "导出此组 ZIP",
+                            icon = AirkeyIcons.FileDownload,
                             enabled = !isExporting,
                             onClick = {
                                 menuExpanded = false
                                 onExportSingleZip()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("继续收进此组") },
-                            leadingIcon = { Icon(AirkeyIcons.FolderShared, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "继续收进此组",
+                            icon = AirkeyIcons.FolderShared,
                             onClick = {
                                 menuExpanded = false
                                 onResumeIntoBatch()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("重命名分组") },
-                            leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "重命名分组",
+                            icon = AirkeyIcons.Edit,
                             onClick = {
                                 menuExpanded = false
                                 onRenameBatch()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("解散分组（保留原图）") },
-                            leadingIcon = { Icon(AirkeyIcons.Close, null, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupMenuItem(
+                            text = "解散分组（保留原图）",
+                            icon = AirkeyIcons.Close,
                             onClick = {
                                 menuExpanded = false
                                 onDissolveBatch()
                             }
                         )
-                        DropdownMenuItem(
-                            text = { Text("删除整组及图片", color = cs.error) },
-                            leadingIcon = { Icon(AirkeyIcons.DeleteOutline, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                        LiquidPopupDivider()
+                        LiquidPopupMenuItem(
+                            text = "删除整组及图片",
+                            icon = AirkeyIcons.DeleteOutline,
+                            danger = true,
                             onClick = {
                                 menuExpanded = false
                                 onDeleteBatch()

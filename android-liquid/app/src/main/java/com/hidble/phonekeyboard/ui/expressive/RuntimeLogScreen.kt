@@ -19,9 +19,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,10 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +44,7 @@ import com.hidble.phonekeyboard.LogLevel
 import com.hidble.phonekeyboard.LogStore
 import com.hidble.phonekeyboard.RuntimeLogEntry
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
@@ -80,7 +76,6 @@ fun RuntimeLogScreen(
 
     val cs = MaterialTheme.colorScheme
     val isLight = cs.isLightSurface
-    val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val atTop by remember {
         derivedStateOf {
@@ -243,26 +238,13 @@ fun RuntimeLogScreen(
                                 )
                             }
                         }
-                        SingleChoiceSegmentedButtonRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-                        ) {
-                            filterOptions.forEachIndexed { idx, (key, label) ->
-                                SegmentedButton(
-                                    selected = filter == key,
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        filter = key
-                                    },
-                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
-                                    icon = {},
-                                    label = {
-                                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                )
-                            }
-                        }
+                        LiquidSegmentedTrack(
+                            items = filterOptions,
+                            selectedValue = filter,
+                            onSelect = { filter = it },
+                            compact = true,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        )
                     }
                 }
             }

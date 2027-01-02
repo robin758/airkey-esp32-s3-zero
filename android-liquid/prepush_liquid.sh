@@ -327,6 +327,13 @@ for f in kt_files:
     if ".hazeSource(" in cleaned and ".airkeyLayerBackdrop(" in cleaned:
         errors.append(f"{rel}: stacked .hazeSource() + .airkeyLayerBackdrop() causes double full-screen FBO capture")
 
+    # 6. Unified Liquid UI surface guardrails: no legacy 4dp DropdownMenu or hard-outlined SingleChoiceSegmentedButtonRow in ui/expressive
+    if rel.as_posix().startswith("com/hidble/phonekeyboard/ui/expressive/"):
+        if re.search(r'\bDropdownMenu\s*\(', cleaned):
+            errors.append(f"{rel}: use unified LiquidPopupMenu instead of raw Material3 DropdownMenu")
+        if re.search(r'\bSingleChoiceSegmentedButtonRow\s*\(', cleaned):
+            errors.append(f"{rel}: use unified LiquidSegmentedTrack instead of hard-outlined SingleChoiceSegmentedButtonRow")
+
 # 5. Cross-module & unit-test exported symbol contract checks
 contract_checks = [
     ("com/hidble/phonekeyboard/ui/expressive/ExpressiveTheme.kt", ["fun AirkeyExpressiveTheme("]),
@@ -368,6 +375,14 @@ contract_checks = [
     ]),
     ("com/hidble/phonekeyboard/ui/liquid/components/ElasticActionControls.kt", [
         "fun ElasticPushActionRow(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/components/LiquidPopupMenu.kt", [
+        "fun LiquidPopupMenu(",
+        "fun LiquidPopupMenuItem(",
+        "fun LiquidPopupDivider(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/components/LiquidSegmentedTrack.kt", [
+        "fun LiquidSegmentedTrack(",
     ]),
     ("com/hidble/phonekeyboard/ui/liquid/foundation/DeliveryEstimator.kt", [
         "object DeliveryEstimator",

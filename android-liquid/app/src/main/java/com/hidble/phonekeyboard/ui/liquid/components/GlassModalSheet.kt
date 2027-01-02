@@ -1,5 +1,6 @@
 package com.hidble.phonekeyboard.ui.liquid.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,9 +9,11 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.coerceAtLeast
@@ -43,15 +47,20 @@ import com.hidble.phonekeyboard.ui.liquid.foundation.drawInteractiveGlass
 import com.hidble.phonekeyboard.ui.liquid.foundation.isOpticalGlassSupported
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberDimmedAirkeyBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.rememberDisplayCornerRadius
+import com.hidble.phonekeyboard.ui.liquid.theme.LocalAppIsDark
+import com.hidble.phonekeyboard.ui.liquid.theme.LocalForceDarkText
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalIsDarkTheme
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalSheetOverDarkScreen
 import com.hidble.phonekeyboard.ui.liquid.theme.SheetTheme
 
 private val SheetInset = 10.dp
-private val SheetScrim = Color.Black.copy(alpha = 0.48f)
+private val SheetLightOverlayScrim = Color.Black.copy(alpha = 0.28f)
+private val SheetDarkOverlayScrim = Color.Black.copy(alpha = 0.52f)
+private val SheetLightGlassBackdropTint = Color.Black.copy(alpha = 0.05f)
+private val SheetDarkGlassBackdropTint = Color.Black.copy(alpha = 0.46f)
 private val SheetFallbackDisplayCorner = 38.dp
-private const val SheetLightOverDarkTint = 0.80f
+private const val SheetLightOverDarkTint = 0.86f
 
 /**
  * 对齐 SimpMusic-UI `ConcentricSheet` 的高性能同心圆角玻璃底部抽屉：
@@ -72,6 +81,8 @@ fun GlassModalSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val smoothNestedScroll = rememberSheetSmoothNestedScroll()
+    val effectiveDark = if (LocalForceDarkText.current) LocalAppIsDark.current else LocalIsDarkTheme.current
+    val overlayScrim = if (effectiveDark) SheetDarkOverlayScrim else SheetLightOverlayScrim
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -79,7 +90,7 @@ fun GlassModalSheet(
         containerColor = Color.Transparent,
         contentColor = Color.Transparent,
         dragHandle = null,
-        scrimColor = SheetScrim,
+        scrimColor = overlayScrim,
         contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
     ) {
         GlassSheetSurface(
@@ -125,66 +136,83 @@ fun GlassSheetSurface(
     modifier: Modifier = Modifier.fillMaxWidth().wrapContentHeight(),
     flatShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
     content: @Composable ColumnScope.() -> Unit
-) = SheetTheme {
-    val cs = MaterialTheme.colorScheme
-    val solidColor = cs.surfaceContainerLow
+) {
     val backdrop = LocalAppBackdrop.current
     val glassOn = LocalLiquidGlassEnabled.current && isOpticalGlassSupported() && backdrop != null
+    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp.coerceAtLeast(360.dp)
+    val safeBoundsModifier = Modifier
+        .statusBarsPadding()
+        .padding(top = 12.dp)
+        .heightIn(max = maxSheetHeight)
 
-    if (!glassOn) {
+    SheetTheme(glassActive = glassOn) {
+        val cs = MaterialTheme.colorScheme
+        if (!glassOn) {
+            Surface(
+                modifier = safeBoundsModifier.then(modifier),
+                shape = flatShape,
+                color = cs.background,
+                contentColor = cs.onSurface
+            ) {
+                Column(modifier = Modifier.fillMaxWidth(), content = content)
+            }
+            return@SheetTheme
+        }
+
+        val darkGlass = LocalIsDarkTheme.current
+        val lightOverDark = !darkGlass && LocalSheetOverDarkScreen.current
+        val backdropTint = when {
+            darkGlass || lightOverDark -> SheetDarkGlassBackdropTint
+            else -> SheetLightGlassBackdropTint
+        }
+        val dimmedBackdrop = rememberDimmedAirkeyBackdrop(backdrop!!, backdropTint)
+        val displayCorner = rememberDisplayCornerRadius()
+        val concentricRadius = ((displayCorner ?: SheetFallbackDisplayCorner) - SheetInset).coerceAtLeast(18.dp)
+        val floatingShape = remember(concentricRadius) { RoundedCornerShape(concentricRadius) }
+        val rimBorder = remember(darkGlass) {
+            BorderStroke(
+                width = 0.75.dp,
+                color = if (darkGlass) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.86f)
+            )
+        }
+
         Surface(
-            modifier = modifier,
-            shape = flatShape,
-            color = solidColor,
+            modifier = safeBoundsModifier
+                .padding(start = SheetInset, end = SheetInset, bottom = SheetInset)
+                .then(modifier)
+                .drawInteractiveGlass(
+                    isDark = darkGlass,
+                    backdrop = dimmedBackdrop,
+                    layer = null,
+                    luminance = { 0.5f },
+                    shape = floatingShape,
+                    interaction = null,
+                    highlight = Highlight(width = 1.dp),
+                    blurScale = if (darkGlass) 2.2f else 2.4f,
+                    minScrim = when {
+                        lightOverDark -> SheetLightOverDarkTint
+                        darkGlass -> 0.42f
+                        else -> 0.84f
+                    },
+                    maxScrim = when {
+                        lightOverDark -> SheetLightOverDarkTint
+                        darkGlass -> 0.58f
+                        else -> 0.90f
+                    },
+                    lensHeight = 8.dp,
+                    lensAmount = 16.dp,
+                    innerShadow = InnerShadow(
+                        radius = 10.dp,
+                        offset = DpOffset.Zero,
+                        color = Color.Black.copy(alpha = if (darkGlass) 0.30f else 0.05f)
+                    )
+                ),
+            shape = floatingShape,
+            color = Color.Transparent,
+            border = rimBorder,
             contentColor = cs.onSurface
         ) {
             Column(modifier = Modifier.fillMaxWidth(), content = content)
         }
-        return@SheetTheme
-    }
-
-    val darkGlass = LocalIsDarkTheme.current
-    val lightOverDark = !darkGlass && LocalSheetOverDarkScreen.current
-    val dimmedBackdrop = rememberDimmedAirkeyBackdrop(backdrop!!, SheetScrim)
-    val displayCorner = rememberDisplayCornerRadius()
-    val concentricRadius = ((displayCorner ?: SheetFallbackDisplayCorner) - SheetInset).coerceAtLeast(16.dp)
-    val floatingShape = remember(concentricRadius) { RoundedCornerShape(concentricRadius) }
-
-    Surface(
-        modifier = Modifier
-            .padding(start = SheetInset, end = SheetInset, bottom = SheetInset)
-            .then(modifier)
-            .drawInteractiveGlass(
-                isDark = darkGlass,
-                backdrop = dimmedBackdrop,
-                layer = null,
-                luminance = { 0.5f },
-                shape = floatingShape,
-                interaction = null,
-                highlight = Highlight(width = 1.dp),
-                blurScale = 2.2f,
-                minScrim = when {
-                    lightOverDark -> SheetLightOverDarkTint
-                    darkGlass -> 0.36f
-                    else -> 0.72f
-                },
-                maxScrim = when {
-                    lightOverDark -> SheetLightOverDarkTint
-                    darkGlass -> 0.54f
-                    else -> 0.84f
-                },
-                lensHeight = 10.dp,
-                lensAmount = 20.dp,
-                innerShadow = InnerShadow(
-                    radius = 12.dp,
-                    offset = DpOffset.Zero,
-                    color = Color.Black.copy(alpha = if (darkGlass) 0.32f else 0.10f)
-                )
-            ),
-        shape = floatingShape,
-        color = Color.Transparent,
-        contentColor = cs.onSurface
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
 }

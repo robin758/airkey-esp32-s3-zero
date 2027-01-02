@@ -34,8 +34,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -44,9 +42,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -82,6 +77,10 @@ import com.hidble.phonekeyboard.clinical.DepartmentNode
 import com.hidble.phonekeyboard.clinical.DiseaseNode
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupDivider
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenu
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidPopupMenuItem
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
@@ -330,7 +329,7 @@ fun PatientsTabScreen(
                 }
             }
 
-            // 2.5 M3 一体式分段栏：在院 / (有待补时增「待补」) / 已出院
+            // 2.5 无硬边液态滑动分段栏：在院 / (有待补时增「待补」) / 已出院
             item(key = "patients_ward_tabs") {
                 val segItems = remember(activeCount, dueActiveCount, archivedCount) {
                     buildList {
@@ -344,43 +343,27 @@ fun PatientsTabScreen(
                     dueOnlyFilter && dueActiveCount > 0 -> "due"
                     else -> "active"
                 }
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = if (showDeptFilter) 8.dp else 12.dp)
-                ) {
-                    segItems.forEachIndexed { idx, (key, label) ->
-                        SegmentedButton(
-                            selected = selectedSegKey == key,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                when (key) {
-                                    "active" -> {
-                                        showArchivedTab = false
-                                        dueOnlyFilter = false
-                                    }
-                                    "due" -> {
-                                        showArchivedTab = false
-                                        dueOnlyFilter = true
-                                    }
-                                    else -> {
-                                        showArchivedTab = true
-                                        dueOnlyFilter = false
-                                    }
-                                }
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = segItems.size),
-                            icon = {},
-                            label = {
-                                Text(
-                                    text = label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                LiquidSegmentedTrack(
+                    items = segItems,
+                    selectedValue = selectedSegKey,
+                    onSelect = { key ->
+                        when (key) {
+                            "active" -> {
+                                showArchivedTab = false
+                                dueOnlyFilter = false
                             }
-                        )
-                    }
-                }
+                            "due" -> {
+                                showArchivedTab = false
+                                dueOnlyFilter = true
+                            }
+                            else -> {
+                                showArchivedTab = true
+                                dueOnlyFilter = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = if (showDeptFilter) 10.dp else 14.dp)
+                )
             }
 
             // 3. 多科室按需筛选条（单科室自动彻底隐藏，消灭无意义的「全部 / 通用科室」）
@@ -471,14 +454,19 @@ fun PatientsTabScreen(
             itemsIndexed(filtered, key = { _, p -> p.id }) { index, patient ->
                 val isCurrent = patient.id == activePatientId
                 val (deptName, disName) = resolveDeptAndDisease(departments, patient.departmentId, patient.diseaseId)
-                val cardShape = segmentedCardShape(
-                    index = index,
-                    lastIndex = filtered.lastIndex,
-                    outerCorner = 22.dp,
-                    innerCorner = 4.dp
-                )
+                val cardShape = RoundedCornerShape(20.dp)
                 val dueInfo = dueStatusMap[patient.id]
                 var rowMenuExpanded by remember(patient.id) { mutableStateOf(false) }
+
+                val admissionBlocks = remember(patient.blocks) {
+                    patient.blocks.filter { it.stage == RecordStage.ADMISSION }
+                }
+                val admissionFilled = remember(admissionBlocks) {
+                    admissionBlocks.count { it.content.isNotBlank() }
+                }
+                val admissionRatio = if (admissionBlocks.isNotEmpty()) {
+                    (admissionFilled.toFloat() / admissionBlocks.size.toFloat()).coerceIn(0f, 1f)
+                } else 0f
 
                 val progressSummary = remember(patient.blocks) {
                     RecordStage.entries.mapNotNull { st ->
@@ -508,7 +496,7 @@ fun PatientsTabScreen(
 
                 Box(
                     modifier = Modifier.padding(
-                        bottom = if (index < filtered.lastIndex) 2.dp else 12.dp
+                        bottom = if (index < filtered.lastIndex) 10.dp else 14.dp
                     )
                 ) {
                     Surface(
@@ -520,28 +508,37 @@ fun PatientsTabScreen(
                                 onSelectAndOpenWorkspace(patient)
                             },
                         shape = cardShape,
-                        color = cs.surfaceContainerLowest,
-                        border = if (isCurrent) BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.40f)) else null
+                        color = cs.surfaceContainerLowest
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                .padding(start = 12.dp, end = 6.dp, top = 13.dp, bottom = 13.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isCurrent) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.5.dp)
+                                        .height(34.dp)
+                                        .clip(CircleShape)
+                                        .background(cs.primary)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                            }
                             val badgeText = patient.bedNumber.filter { it.isDigit() }.take(2)
                                 .ifEmpty { patient.code.trim().lastOrNull()?.toString() ?: "患" }
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isCurrent) cs.primaryContainer else cs.surfaceContainerHigh),
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(if (isCurrent) cs.primary else cs.surfaceContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = badgeText,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isCurrent) cs.onPrimaryContainer else cs.onSurfaceVariant
+                                    color = if (isCurrent) cs.onPrimary else cs.onSurfaceVariant
                                 )
                             }
 
@@ -549,27 +546,33 @@ fun PatientsTabScreen(
 
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                // 第 1 行：床号姓名 + 仅异常/当前状态轻量标注
+                                // 第 1 行：床号姓名 + 轻量状态标签
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
                                         text = patient.displayTitle,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = cs.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     if (isCurrent) {
-                                        Text(
-                                            text = "当前",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = cs.primary
-                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = cs.primary.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = "当前",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = cs.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                     if (!patient.archived && patient.careLevel != PatientCareLevel.NORMAL) {
                                         val alertColor = if (patient.careLevel == PatientCareLevel.CRITICAL) cs.error else ExpressiveAccents.Orange
@@ -586,7 +589,7 @@ fun PatientsTabScreen(
                                         val dueColor = if (dueInfo.isUrgent) cs.error else ExpressiveAccents.cautionText(cs.isLightSurface)
                                         Surface(
                                             shape = CircleShape,
-                                            color = dueColor.copy(alpha = 0.14f),
+                                            color = dueColor.copy(alpha = 0.12f),
                                             modifier = Modifier
                                                 .clip(CircleShape)
                                                 .clickable {
@@ -599,13 +602,13 @@ fun PatientsTabScreen(
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = dueColor,
                                                 maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                 }
 
-                                // 第 2 行：纯文本病历进度摘要（无灰色药丸堆砌）
+                                // 第 2 行：病历进度摘要 + 内联入院完成度微型进度条
                                 if (progressSummary.isNotBlank()) {
                                     Text(
                                         text = progressSummary,
@@ -614,6 +617,23 @@ fun PatientsTabScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                if (admissionBlocks.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.72f)
+                                            .height(3.5.dp)
+                                            .clip(CircleShape)
+                                            .background(cs.surfaceContainer)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(admissionRatio.coerceAtLeast(if (admissionFilled > 0) 0.08f else 0f))
+                                                .height(3.5.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isCurrent) cs.primary else cs.primary.copy(alpha = 0.55f))
+                                        )
+                                    }
                                 }
 
                                 // 第 3 行：静默元数据 + 可选备注
@@ -627,7 +647,7 @@ fun PatientsTabScreen(
                                 )
                             }
 
-                            // 右侧 ⋮ 菜单：收纳查看汇总 / 补日常 / 分级 / 导出 / 编辑 / 删除
+                            // 右侧 ⋮ 统一大圆角悬浮菜单
                             Box {
                                 Box(
                                     modifier = Modifier
@@ -646,55 +666,58 @@ fun PatientsTabScreen(
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
-                                DropdownMenu(
+                                LiquidPopupMenu(
                                     expanded = rowMenuExpanded,
                                     onDismissRequest = { rowMenuExpanded = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("查看汇总病历") },
-                                        leadingIcon = { Icon(AirkeyIcons.Description, null, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupMenuItem(
+                                        text = "查看汇总病历",
+                                        icon = AirkeyIcons.Description,
                                         onClick = {
                                             rowMenuExpanded = false
                                             onOpenPatientDetail(patient)
                                         }
                                     )
                                     if (!patient.archived) {
-                                        DropdownMenuItem(
-                                            text = { Text("新建今日日常") },
-                                            leadingIcon = { Icon(AirkeyIcons.Add, null, modifier = Modifier.size(18.dp)) },
+                                        LiquidPopupMenuItem(
+                                            text = "新建今日日常",
+                                            icon = AirkeyIcons.Add,
+                                            accent = cs.primary,
                                             onClick = {
                                                 rowMenuExpanded = false
                                                 onQuickAddDailyCourse(patient)
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text("病情分级与周期") },
-                                        leadingIcon = { Icon(AirkeyIcons.Tune, null, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupMenuItem(
+                                        text = "病情分级与周期",
+                                        icon = AirkeyIcons.Tune,
                                         onClick = {
                                             rowMenuExpanded = false
                                             onOpenCareLevelSheet(patient)
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("导出 .md") },
-                                        leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupMenuItem(
+                                        text = "导出 .md",
+                                        icon = AirkeyIcons.FileDownload,
                                         onClick = {
                                             rowMenuExpanded = false
                                             onExportSingleMarkdown(patient)
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("修改患者信息") },
-                                        leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupMenuItem(
+                                        text = "修改患者信息",
+                                        icon = AirkeyIcons.Edit,
                                         onClick = {
                                             rowMenuExpanded = false
                                             onEditPatientMeta(patient)
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text("删除患者", color = cs.error) },
-                                        leadingIcon = { Icon(AirkeyIcons.DeleteOutline, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                                    LiquidPopupDivider()
+                                    LiquidPopupMenuItem(
+                                        text = "删除患者",
+                                        icon = AirkeyIcons.DeleteOutline,
+                                        danger = true,
                                         onClick = {
                                             rowMenuExpanded = false
                                             onDeletePatient(patient)
@@ -759,21 +782,23 @@ fun PatientsTabScreen(
                             iconSize = 19.dp,
                             onClick = { headerMenuExpanded = true }
                         )
-                        DropdownMenu(
+                        LiquidPopupMenu(
                             expanded = headerMenuExpanded,
                             onDismissRequest = { headerMenuExpanded = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("导出全部 .md") },
-                                leadingIcon = { Icon(AirkeyIcons.FileDownload, null, modifier = Modifier.size(18.dp)) },
+                            LiquidPopupMenuItem(
+                                text = "导出全部 .md",
+                                icon = AirkeyIcons.FileDownload,
                                 onClick = {
                                     headerMenuExpanded = false
                                     onExportAllMarkdown()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text("清空全部患者", color = cs.error) },
-                                leadingIcon = { Icon(AirkeyIcons.DeleteSweep, null, tint = cs.error, modifier = Modifier.size(18.dp)) },
+                            LiquidPopupDivider()
+                            LiquidPopupMenuItem(
+                                text = "清空全部患者",
+                                icon = AirkeyIcons.DeleteSweep,
+                                danger = true,
                                 onClick = {
                                     headerMenuExpanded = false
                                     onClearAllPatients()
@@ -1319,21 +1344,21 @@ fun PatientDetailScreen(
                             contentDescription = "更多操作",
                             onClick = { headerMenuExpanded = true }
                         )
-                        DropdownMenu(
+                        LiquidPopupMenu(
                             expanded = headerMenuExpanded,
                             onDismissRequest = { headerMenuExpanded = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("编辑患者信息") },
-                                leadingIcon = { Icon(AirkeyIcons.Edit, null, modifier = Modifier.size(18.dp)) },
+                            LiquidPopupMenuItem(
+                                text = "编辑患者信息",
+                                icon = AirkeyIcons.Edit,
                                 onClick = {
                                     headerMenuExpanded = false
                                     onEditMeta()
                                 }
                             )
-                            DropdownMenuItem(
-                                text = { Text("复制 Markdown") },
-                                leadingIcon = { Icon(AirkeyIcons.ContentCopy, null, modifier = Modifier.size(18.dp)) },
+                            LiquidPopupMenuItem(
+                                text = "复制 Markdown",
+                                icon = AirkeyIcons.ContentCopy,
                                 onClick = {
                                     headerMenuExpanded = false
                                     onCopyMarkdown()
@@ -1573,30 +1598,20 @@ fun PatientMetaSheet(
                 }
             }
 
-            // 病情分级：M3 一体分段按钮
+            // 病情分级：无硬边液态滑动分段条
             Text("病情分级与病程周期", style = MaterialTheme.typography.labelMedium, color = cs.primary)
-            val careLevels = PatientCareLevel.entries
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                careLevels.forEachIndexed { idx, lvl ->
+            val careLevelItems = remember {
+                PatientCareLevel.entries.map { lvl ->
                     val dayText = if (lvl.defaultIntervalDays <= 1) "每日" else "${lvl.defaultIntervalDays}天"
-                    SegmentedButton(
-                        selected = careLevel == lvl,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            careLevel = lvl
-                        },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = careLevels.size),
-                        icon = {},
-                        label = {
-                            Text(
-                                text = "${lvl.label}·$dayText",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
+                    lvl to "${lvl.label}·$dayText"
                 }
             }
+            LiquidSegmentedTrack(
+                items = careLevelItems,
+                selectedValue = careLevel,
+                onSelect = { careLevel = it },
+                compact = true
+            )
 
             if (editingPatient != null) {
                 Surface(

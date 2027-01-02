@@ -38,9 +38,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -80,6 +77,7 @@ import com.hidble.phonekeyboard.clinical.AiPolishConfig
 import com.hidble.phonekeyboard.ui.liquid.components.AirkeyHardwareBentoGrid
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.GlassSearchBarField
+import com.hidble.phonekeyboard.ui.liquid.components.LiquidSegmentedTrack
 import com.hidble.phonekeyboard.ui.liquid.components.LocalSettingSearch
 import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupRowDivider
@@ -1291,20 +1289,12 @@ private fun SettingsAppearanceSubPage(
                         }
                     }
 
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        stageLabels.forEachIndexed { idx, label ->
-                            SegmentedButton(
-                                selected = stageCanvas == idx,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    stageCanvas = idx
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(idx, stageLabels.size),
-                                icon = {},
-                                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                        }
-                    }
+                    LiquidSegmentedTrack(
+                        labels = stageLabels,
+                        selectedIndex = stageCanvas,
+                        onSelectIndex = { stageCanvas = it },
+                        compact = true
+                    )
 
                     // 实时光学折射交互舞台（可水平拖拽液态玻璃透镜实测折射与可读性）
                     BoxWithConstraints(
@@ -1316,7 +1306,7 @@ private fun SettingsAppearanceSubPage(
                     ) {
                         val maxShiftPx = with(LocalDensity.current) { ((maxWidth - 180.dp).coerceAtLeast(24.dp) / 2f).toPx() }
                         val stageBgModifier = when (stageCanvas) {
-                            1 -> Modifier.background(Color(0xFFFAFAFA))
+                            1 -> Modifier.background(Color(0xFFEFEFF4))
                             2 -> Modifier.background(Color(0xFF10131A))
                             else -> Modifier.background(
                                 Brush.linearGradient(
@@ -1496,23 +1486,13 @@ private fun SettingsAppearanceSubPage(
                         Text("独立调节界面文字比例，方便高密度临床浏览", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                 }
-                val sizes = AirkeyTextSize.entries
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    sizes.forEachIndexed { idx, sz ->
-                        SegmentedButton(
-                            selected = textSize == sz,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectTextSize(sz)
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = sizes.size),
-                            icon = {},
-                            label = {
-                                Text(text = sz.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        )
-                    }
-                }
+                val sizeItems = remember { AirkeyTextSize.entries.map { it to it.label } }
+                LiquidSegmentedTrack(
+                    items = sizeItems,
+                    selectedValue = textSize,
+                    onSelect = onSelectTextSize,
+                    compact = true
+                )
             }
         }
 
@@ -1545,22 +1525,12 @@ private fun SettingsAppearanceSubPage(
                     PcClipboardStore.THEME_OLED to "纯黑",
                     PcClipboardStore.THEME_SYSTEM to "自动"
                 )
-                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                    modes.forEachIndexed { idx, (mode, label) ->
-                        SegmentedButton(
-                            selected = themeMode == mode,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectThemeMode(mode)
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
-                            icon = {},
-                            label = {
-                                Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        )
-                    }
-                }
+                LiquidSegmentedTrack(
+                    items = modes,
+                    selectedValue = themeMode,
+                    onSelect = onSelectThemeMode,
+                    compact = true
+                )
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1769,23 +1739,13 @@ private fun SettingsAppearanceSubPage(
                     )
 
                     val activeMotion = PetMotionMode.fromCode(pixelPetMotionMode)
-                    val motionModes = PetMotionMode.entries
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        motionModes.forEachIndexed { idx, mode ->
-                            SegmentedButton(
-                                selected = activeMotion == mode,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectPixelPetMotionMode(mode.code)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = motionModes.size),
-                                icon = {},
-                                label = {
-                                    Text(text = mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            )
-                        }
-                    }
+                    val motionItems = remember { PetMotionMode.entries.map { it to it.label } }
+                    LiquidSegmentedTrack(
+                        items = motionItems,
+                        selectedValue = activeMotion,
+                        onSelect = { onSelectPixelPetMotionMode(it.code) },
+                        compact = true
+                    )
 
                     Text(
                         text = activeMotion.description,

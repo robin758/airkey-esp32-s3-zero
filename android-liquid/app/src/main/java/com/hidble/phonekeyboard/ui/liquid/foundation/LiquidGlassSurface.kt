@@ -151,29 +151,45 @@ fun Modifier.liquidGlass(
     chromaticAberration: Boolean = false
 ): Modifier {
     val isDark = LocalIsDarkTheme.current
+    val cs = MaterialTheme.colorScheme
     if (!LocalLiquidGlassEnabled.current || !isOpticalGlassSupported() || backdrop == null) {
-        val fallbackBg = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.90f else 0.94f)
-        val fallbackStroke = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.50f)
+        val fallbackBg = if (isDark) {
+            cs.surfaceContainerHigh.copy(alpha = 0.92f)
+        } else {
+            cs.surfaceContainerLowest
+        }
+        val fallbackStroke = cs.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.42f)
         return this
             .clip(shape)
             .background(fallbackBg)
             .border(BorderStroke(0.75.dp, fallbackStroke), shape)
     }
     val interaction = if (interactive) rememberGlassInteraction() else null
-    return this.drawInteractiveGlass(
-        isDark = isDark,
-        backdrop = backdrop,
-        layer = recordLayer,
-        luminance = { luminance?.value ?: 0.5f },
-        shape = shape,
-        interaction = interaction,
-        pressedScale = pressedScale,
-        highlight = highlight,
-        blurScale = blurScale,
-        minScrim = minScrim,
-        maxScrim = maxScrim,
-        chromaticAberration = chromaticAberration
-    )
+    val resolvedMinScrim = if (isDark) minScrim else maxOf(minScrim, 0.56f)
+    val resolvedMaxScrim = if (isDark) maxScrim else maxOf(maxScrim, 0.76f)
+    val lightRim = remember(isDark) {
+        if (isDark) null else Brush.verticalGradient(
+            listOf(Color.White.copy(alpha = 0.90f), Color(0xFFC8CCD8).copy(alpha = 0.38f))
+        )
+    }
+    return this
+        .drawInteractiveGlass(
+            isDark = isDark,
+            backdrop = backdrop,
+            layer = recordLayer,
+            luminance = { luminance?.value ?: 0.5f },
+            shape = shape,
+            interaction = interaction,
+            pressedScale = pressedScale,
+            highlight = highlight,
+            blurScale = blurScale,
+            minScrim = resolvedMinScrim,
+            maxScrim = resolvedMaxScrim,
+            chromaticAberration = chromaticAberration
+        )
+        .let { mod ->
+            if (lightRim != null) mod.border(BorderStroke(0.75.dp, lightRim), shape) else mod
+        }
 }
 
 @Composable
