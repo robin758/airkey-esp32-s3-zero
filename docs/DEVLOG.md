@@ -5,6 +5,20 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 1 深度重构：对标 GlassExpressive 6 条性能红线 + 跨 Tab 悬浮迷你状态胶囊（Commit `d29f3d9` / `v4.29.0-liquid`）
+
+- **背景与根因**：对照最新 `SimpMusic-UI`（`GlassExpressive UI Kit`）与真机首次卡顿反馈排查发现，初版 `android-liquid/` 存在四处关键性能瓶颈：① 主壳层 `appBackdrop` 与各 Tab/二级页内的 `hazeSource` + `screenBackdrop` 叠加形成**三重全屏离屏 FBO 捕获**；② 底部悬浮胶囊选中滑块静止态持续运行第二层 `drawBackdrop` 并在首次点击冷编译色散着色器；③ `GlassLuminance` 未避让列表快速甩滑，且 `GlassModalSheet` 逐帧读取 `sheetState.requireOffset()` 触发全树重排重组（叠加首次主线程读取 `devlog_digests.json`）；④ 缺少低端机/老系统自动性能模式与跨 Tab 悬浮任务状态条。
+- **阶段 1 核心改造（仅修改 `android-liquid/`，原版 `android/` 零改动）**：
+  1. **单次离屏捕获共享顶栏架构（3 FBO → 1 FBO，关闭/性能模式 0 FBO）**：在 [GlassChrome.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/GlassChrome.kt) 新增 `SharedTopBarHost` / `RegisterSharedTopBar` / `SharedBackdropTopBarOverlay` / `SharedBackdropTopBarContainer`（复用根 `appBackdrop` 的 `drawPlainBackdrop` 并分离背景渐隐层避免前景双重重组），在 [LiteKeyboardActivity.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/LiteKeyboardActivity.kt) 与 [LiteConnectionActivity.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/LiteConnectionActivity.kt) 彻底移除全部 9 个主 Tab/二级页内的 `.hazeSource()` 与 `.airkeyLayerBackdrop(screenBackdrop)` 重复捕获，并在 [prepush_liquid.sh](../android-liquid/prepush_liquid.sh) 新增静态门禁禁止再叠双 FBO。
+  2. **底栏静止着色器合并 + 共享滚动避让亮度采样**：升级 [LiquidGlassCapsuleDock.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/LiquidGlassCapsuleDock.kt) 在静止与轻点切 Tab 时退化为零 Shader 轻量化高光胶囊 + 0.75dp 渐变描边（稳态 GPU 省 50% 并消除首次点按色散冷编译卡顿），仅横向拖拽时动态切入完整折射透镜与色散；[GlassLuminance.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/GlassLuminance.kt) 增加 900ms 启动宽限与 `LocalScrollInProgress` 滚动避让，各滚动列表统一绑定 `BindScrollInProgress(...)`。
+  3. **无重排同心圆角弹窗 + 开发日志异步预热 + 性能模式**：重构 [GlassModalSheet.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/GlassModalSheet.kt) 移除逐帧 `requireOffset()` 布局重排并收敛 `blurScale` 至 `2.2f`；启动后在 `Dispatchers.IO` 静默预热 `AirkeyDevlogDigests.entries`；新增 [LiquidGlassConfig.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassConfig.kt)（`LiquidRenderingPolicy.Normal/Performance`、`isRenderEffectBlurSupported()`、`isOpticalGlassSupported()`），在「设置 → 外观、液态玻璃与主题」开放「极速性能模式（零离屏捕获）」与「拖拽透镜棱镜色散」开关（低内存 / Android 11- 自动默认开启性能模式）。
+  4. **跨 Tab 全局悬浮液态迷你状态胶囊**：新增 [FloatingStatusMiniCapsule.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/FloatingStatusMiniCapsule.kt) 位于 `appBackdrop` 外部与底栏共享同一份亮度采样，在离开输入页或收件箱时持续显示正在向电脑输出的波浪进度/暂停/急停、电脑大图接收进度或分包采集进度（出现时像素宠物自动避让防遮挡）；同步将主 Tab 切换动画提速至 `120ms/90ms`；新增 [LiquidRenderingPolicyTest.kt](../android-liquid/app/src/test/java/com/hidble/phonekeyboard/ui/liquid/LiquidRenderingPolicyTest.kt) 覆盖性能策略与迷你胶囊优先级规则。
+- **验证状态（云端 CI 一次全绿，待真机实测体验对比）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**（含新增的防双 FBO 静态规则）；
+  - 云端 CI（Commit `d29f3d9`，Actions Run `53237460978`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`build-liquid-apk` **3m17s** + `lint-liquid` **3m52s**，全部 **126 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,004,827 B**，较上一版再瘦身 72 KB，SHA-256 `b6b936cea1c439c62e3734b7a9b01aefd556ae745508e61046c84221d39a044f`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 校验）。
+
+---
+
 ## 2027-01-02｜主干并入平行液态玻璃前端工程 `android-liquid/` 并统一包名 `com.airkey.app` / 应用名 `Airkey`（Commits `008a365`..`a34d5da` / `v4.29.0-liquid`）
 
 - **背景与目标**：在不污染原版 `android/` 前端的前提下，将基于 **Liquid Glass + Haze 2.2 + Backdrop 2.0.2** 重构的新版安卓前端以独立子工程 `android-liquid/` 并入 `main`，统一包名 `com.airkey.app`、应用名 `Airkey` 与同源正式签名，实现双前端独立开发、同版本号免卸载互相覆盖（病例/收件箱/模板/AI 配置 100% 互通）且随时可整目录删除回退。
