@@ -5,6 +5,22 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 2 功能驱动 UI/交互重构：Bento 硬件遥测看板、弹性挤压动作条、交互式玻璃实验室与宽屏侧边栏（Commits `4434fc4`..`6b624ec` / `v4.29.0-liquid`）
+
+- **背景与目标**：在阶段 1 完成高性能渲染底座（3 FBO → 1 FBO）后，只读查阅 Airkey 底层能力（`BoardLinkSnapshot`、`TypingEngine`、`OutputSessionController`、`PcClipboardStore`）并参考 `SimpMusic-UI`（`GlassExpressive UI Kit`），严格从真实高频临床与硬件桥接功能出发，仅在 `android-liquid/` 内完成页面 UI、微交互与信息流精简（原版 `android/` 与固件/PC 脚本零改动）。
+- **阶段 2 核心重构（全部隔离在 `android-liquid/` 内）**：
+  1. **2×2 细线 Bento 硬件遥测看板（[BentoHardwareTiles.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/BentoHardwareTiles.kt)）**：接入 [LiteConnectionActivity.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/LiteConnectionActivity.kt) 与「设置 → 连接与硬件诊断」，将原先挤在单行副标题里的硬件状态拆为 4 枚 1px 细线低噪单层卡片（无线链路 + 实时波形条、电脑 USB 挂载/宿主机 OS 及未插 USB 琥珀预警、双向通道 + 0.2s 瞬发 / V2 384KB 状态、打字速度弧形表盘或运行诊断异常计数），点按对应卡片直达连接/诊断/向导/日志。
+  2. **M3 Expressive 弹簧挤压动作条（[ElasticActionControls.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/components/ElasticActionControls.kt)）**：接入发送中进度卡 `ActiveSendingProgressCard`（`暂停/继续` + `急停`）与连接页主操作栏（`断开/重连上次` + `扫描设备`），按下时主按钮物理膨胀并压回邻近按钮与圆角形变，性能模式下自动静帧零开销。
+  3. **极简输入页效率升级（[KeyboardTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/KeyboardTabScreen.kt) + [DeliveryEstimator.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/foundation/DeliveryEstimator.kt)）**：输入卡头部新增实时发送通道与预计耗时徽章（`瞬发 ~0.2s` / `GBK ~Xs` / `钩子 ~Xs`，点击直达模式与调速抽屉），主发送按钮随瞬发在线态动态切换为「瞬发到电脑」；将最高频的 3 枚微键（`回车` / `退格` / `撤销`）提至输入卡底部单行直达，免去先展开折叠区的二次点击，`Tab`/`全选`/自定义常用语保留一键展开。
+  4. **设置页减噪 + 交互式液态玻璃实验室（[SettingsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/SettingsTabScreen.kt)）**：取消设置首页常驻占屏搜索栏，改为顶栏右上角液态玻璃放大镜按需展开；外观二级页升级为「交互式液态玻璃实验室」，支持切换 3 套实景底图（`极光渐变` / `浅底病历` / `暗黑高对比`）、左右拖拽真实光学折射透镜实测可读性，并附带本机 API / RenderEffect / AGSL / 实时 FBO 计数自检条。
+  5. **收件箱头部瘦身 + 宽屏/折叠屏侧边栏自适应**：[InboxTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/InboxTabScreen.kt) 将筛选分段栏、视图切换、批量导出与 1-tap `3列/4列` 密度切换收紧为更紧凑头部，释放首屏图片网格空间；[LiteKeyboardActivity.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/LiteKeyboardActivity.kt) 通过 `BoxWithConstraints` 在宽度 `≥ 680dp` 时自动切换左侧 M3 `NavigationRail`（保留未读红点与底部悬浮迷你状态胶囊），窄屏手机仍保持常驻液态滑动胶囊与像素宠物。
+  6. **回归与排障**：首次推送 `4434fc4`（Run `53238904915`）因宽屏 `Row → Box` 内未限定顶层 `AnimatedVisibility` 触发 `RowScope` 重载冲突，于 `6b624ec` 显式限定 `androidx.compose.animation.AnimatedVisibility` 后一次全绿；新增 [DeliveryEstimatorTest.kt](../android-liquid/app/src/test/java/com/hidble/phonekeyboard/ui/liquid/DeliveryEstimatorTest.kt) 扩充至 **128 项** JVM 单测，并将阶段 2 核心导出契约纳入 [prepush_liquid.sh](../android-liquid/prepush_liquid.sh)。
+- **验证状态（云端 CI 全绿，待真机实测体验）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `6b624ec`，Actions Run `53239143343`）：仅触发 `Build Airkey Liquid Android APK` 并**全绿**（`build-liquid-apk` **3m19s** + `lint-liquid` **4m7s**，**128 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,053,979 B**，SHA-256 `785e08bb347748ee8eecd31329d8201d6a52bba5d1864690a40560f01da6b648`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 1 深度重构：对标 GlassExpressive 6 条性能红线 + 跨 Tab 悬浮迷你状态胶囊（Commit `d29f3d9` / `v4.29.0-liquid`）
 
 - **背景与根因**：对照最新 `SimpMusic-UI`（`GlassExpressive UI Kit`）与真机首次卡顿反馈排查发现，初版 `android-liquid/` 存在四处关键性能瓶颈：① 主壳层 `appBackdrop` 与各 Tab/二级页内的 `hazeSource` + `screenBackdrop` 叠加形成**三重全屏离屏 FBO 捕获**；② 底部悬浮胶囊选中滑块静止态持续运行第二层 `drawBackdrop` 并在首次点击冷编译色散着色器；③ `GlassLuminance` 未避让列表快速甩滑，且 `GlassModalSheet` 逐帧读取 `sheetState.requireOffset()` 触发全树重排重组（叠加首次主线程读取 `devlog_digests.json`）；④ 缺少低端机/老系统自动性能模式与跨 Tab 悬浮任务状态条。
