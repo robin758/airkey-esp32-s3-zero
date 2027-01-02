@@ -5,6 +5,20 @@
 
 ---
 
+## 2027-01-02｜`android-liquid/` 阶段 3.2：6 套 Apple/Tailwind/Linear 明亮主色、48dp 轻盈主按钮、外观页去噪与收件箱照片墙极简角标（Commit `0f619a2` / `v4.29.0-liquid`）
+
+- **背景与真机反馈**：阶段 3.1 真机验收中用户指出 5 处关键视觉与认知噪音：① 外观页中的 `API 37 · 模糊✓ · AGSL✓ · 1 FBO` 调试条含义不明；② 「极光渐变 / 浅底病历 / 暗黑高对比」试色底图切换条容易被误认为 App 全局样式开关且离页重置；③ 收件箱照片墙每张缩略图叠两枚黑块（左上病例号 + 右下分钟），12 张图冒出 24 枚黑标遮挡画面；④ 底部 56dp 深色实心长条主按钮在柔白轻雾页面上视觉过重；⑤ 原版 M3 Tone-40 精选调色板 6 套主色在浅色模式下整体偏暗老重（且带 2.5dp 粗黑波浪边）。
+- **阶段 3.2 核心改动（全部隔离在 `android-liquid/` 内，原版 `android/` 零改动）**：
+  1. **6 套现代明亮浅色主色与圆点色板选择器（[LiquidTheme.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/liquid/theme/LiquidTheme.kt) + [SettingsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/SettingsTabScreen.kt)）**：新增 `modernLiquidPaletteVisual(paletteId)`，在不改动原版 `android/` 色板文件的前提下，将浅色模式 6 套主色重标定为现代通透色阶（海洋青 `#0A84FF`、星辰靛 `#5E6AD2`、薄荷青 `#0D9488`、森林绿 `#22A06B`、晨玫瑰 `#E5486D`、暖日落 `#F06A28`）；将精选色板展示由粗黑边波浪饼干升级为圆润渐变压纹圆点 + 2dp 同色外环。
+  2. **外观设置去开发术语与误导项（[SettingsTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/SettingsTabScreen.kt)）**：彻底移除 `API/AGSL/FBO` 开发者诊断条与 3 选 1 预览底图切换条，保留紧跟当前真实明暗主题的紧凑实时试看玻璃条 + 「清透 ↔ 浓雾」滑块，并将「极速性能模式（零离屏捕获）」「0 重组」「零额外着色器开销」等黑话全面改写为大白话。
+  3. **主操作按钮轻量化至 48dp（[ExpressiveComponents.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/ExpressiveComponents.kt)）**：将 `OrionActionButton` 与并排的 `OrionAiSplitActionButton` 统一由 56dp 瘦身至现代标准的 `48dp` 胶囊高度（并同步对齐 `24dp` 外圆角与 `18dp` 图标），配合提亮主色彻底消除大色块压迫感。
+  4. **收件箱照片墙极简去重角标（[InboxTabScreen.kt](../android-liquid/app/src/main/java/com/hidble/phonekeyboard/ui/expressive/InboxTabScreen.kt)）**：移除所有缩略图右下角的 `HH:mm` 黑底时间角标；「按分组」视图缩略图实现 0 遮挡；「按日期」视图改为仅在连续同一病例的第 1 张图左上角显示 1 枚轻盈圆胶囊微标（后续同组图不再重复叠标）。
+- **验证状态（云端 CI 一次全绿，待真机目视验收）**：
+  - 本地门禁：`bash android-liquid/prepush_liquid.sh` **6/6 全绿**；
+  - 云端 CI（Commit `0f619a2`，Actions Run `53258068321`）：仅触发 `Build Airkey Liquid Android APK` 并**一次全绿**（`lint-liquid` **3m1s** + `build-liquid-apk` **3m11s**，**128 项** JVM 单测与 Android Lint `0 errors` 通过），产出 `Airkey-Liquid-v4.29.0-liquid.apk`（**5,053,979 B**，SHA-256 `ec7f5981aa61a9294b384d80136a842029a3b13071d400fd3f8cccd10c2947e1`，已拉回 `dist/airkey-liquid-apk/` 完成 `shasum -a 256 -c`、`aapt2` 与 `apksigner` 证书指纹 `0A:E9:A0:B0:...` 一致性校验）。
+
+---
+
 ## 2027-01-02｜`android-liquid/` 阶段 3.1：GitHub Primer 柔白大底 + 轻雾卡浅色体系、柔和发送圆钮与收件箱分包横条原地自动滑出（Commit `4c2cd12` / `v4.29.0-liquid`）
 
 - **背景与真机反馈**：阶段 3 实机测试后用户反馈两点关键体验：① 在收件箱点击右上角「分包采集」后，顶部 `0102-病例01` 控制条被挤出视口上方，必须手动下拉列表才能看见；② 临床工作台浅色下“纯白卡片 `#FFFFFF` 贴在冷灰 `#EFEFF4` 背景上”仍有贴片违和感，叠加右侧连排高饱和蓝紫实心发送圆球导致画面对比偏硬。
