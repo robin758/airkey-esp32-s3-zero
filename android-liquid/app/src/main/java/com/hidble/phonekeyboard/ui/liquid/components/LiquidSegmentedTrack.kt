@@ -62,7 +62,7 @@ fun LiquidSegmentedTrack(
     } else {
         cs.surfaceContainer
     }
-    val thumbBg = if (isDark) cs.primaryContainer else cs.surfaceContainerLowest
+    val thumbBg = if (isDark) cs.primaryContainer else cs.surfaceBright
 
     BoxWithConstraints(
         modifier = modifier

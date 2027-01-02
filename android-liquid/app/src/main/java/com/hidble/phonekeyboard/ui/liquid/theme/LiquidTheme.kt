@@ -27,6 +27,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -65,31 +66,47 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * iOS 分组雾面浅灰表面层（#EFEFF4 浅灰底 + 纯白 #FFFFFF 悬浮卡片，提供 7% 清晰自然层级，
- * 彻底告别浅色“纯白卡片贴纯白底”与紫灰脏感，同时保留各套色板鲜明的主色/语义强调色）。
+ * GitHub Primer / Notion / Linear 风格反向柔白大底 + 轻雾卡浅色体系：
+ * - 洁净柔白大底 #FAFBFC 搭配极淡轻雾卡片 #F2F4F8（彻底告别“灰墙贴死白砖”割裂感）；
+ * - 纯白 #FFFFFF（surfaceBright）仅留给悬浮液态玻璃顶/底栏、大圆角弹出菜单与滑动胶囊，使玻璃成为全屏唯一浮起发光层；
+ * - 温和降噪主色与柔和容器色阶，保留每套精选色板辨识度同时消除荧光紫蓝视觉压力。
  */
-internal fun ColorScheme.withNeutralLightSurfaces(): ColorScheme = copy(
-    background = Color(0xFFEFEFF4),
-    onBackground = Color(0xFF18191F),
-    surface = Color(0xFFEFEFF4),
-    onSurface = Color(0xFF18191F),
-    surfaceVariant = Color(0xFFE3E5EC),
-    onSurfaceVariant = Color(0xFF525560),
-    surfaceTint = primary,
-    surfaceBright = Color(0xFFFFFFFF),
-    surfaceDim = Color(0xFFDADCE5),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF6F7FA),
-    surfaceContainer = Color(0xFFE8EAF1),
-    surfaceContainerHigh = Color(0xFFE0E2EB),
-    surfaceContainerHighest = Color(0xFFD7DAE4),
-    outline = Color(0xFF7B7F8C),
-    outlineVariant = Color(0xFFC8CBD6),
-    inverseSurface = Color(0xFF282A32),
-    inverseOnSurface = Color(0xFFF4F5F8)
-)
+internal fun ColorScheme.withNeutralLightSurfaces(): ColorScheme {
+    val ink = Color(0xFF1F2328)
+    val refinedPrimary = lerp(primary, ink, 0.14f)
+    val softPrimaryContainer = lerp(refinedPrimary, Color(0xFFF6F8FA), 0.87f)
+    val deepOnPrimaryContainer = lerp(refinedPrimary, ink, 0.42f)
+    val softSecondaryContainer = lerp(secondary, Color(0xFFF6F8FA), 0.86f)
+    val deepOnSecondaryContainer = lerp(secondary, ink, 0.42f)
+    return copy(
+        primary = refinedPrimary,
+        onPrimary = Color.White,
+        primaryContainer = softPrimaryContainer,
+        onPrimaryContainer = deepOnPrimaryContainer,
+        secondaryContainer = softSecondaryContainer,
+        onSecondaryContainer = deepOnSecondaryContainer,
+        background = Color(0xFFFAFBFC),
+        onBackground = ink,
+        surface = Color(0xFFFAFBFC),
+        onSurface = ink,
+        surfaceVariant = Color(0xFFEAEFF5),
+        onSurfaceVariant = Color(0xFF59636E),
+        surfaceTint = refinedPrimary,
+        surfaceBright = Color(0xFFFFFFFF),
+        surfaceDim = Color(0xFFE1E6EE),
+        surfaceContainerLowest = Color(0xFFF2F4F8),
+        surfaceContainerLow = Color(0xFFF7F8FB),
+        surfaceContainer = Color(0xFFEBEEF4),
+        surfaceContainerHigh = Color(0xFFE3E7F0),
+        surfaceContainerHighest = Color(0xFFD9DFE9),
+        outline = Color(0xFF7D8794),
+        outlineVariant = Color(0xFFD8DEE8),
+        inverseSurface = Color(0xFF24292F),
+        inverseOnSurface = Color(0xFFF6F8FA)
+    )
+}
 
-/** 玻璃抽屉内表面色协调映射：让所有复用抽屉（速调/开发摘要/向导等）的卡片与乳白/深曜玻璃壳体融为一体 */
+/** 玻璃抽屉内表面色协调映射：浅色乳白玉壳体内嵌轻雾瓷面卡片，深色曜石壳体内嵌半透暗雾卡片 */
 internal fun ColorScheme.harmonizedForGlassSheet(isDark: Boolean): ColorScheme = if (isDark) {
     copy(
         surfaceContainerLowest = Color(0xFF1F222B).copy(alpha = 0.72f),
@@ -100,11 +117,11 @@ internal fun ColorScheme.harmonizedForGlassSheet(isDark: Boolean): ColorScheme =
     )
 } else {
     copy(
-        surfaceContainerLowest = Color.White.copy(alpha = 0.84f),
-        surfaceContainerLow = Color(0xFFF3F4F9).copy(alpha = 0.82f),
-        surfaceContainer = Color(0xFFECEEF5).copy(alpha = 0.82f),
-        surfaceContainerHigh = Color(0xFFE4E7F1).copy(alpha = 0.80f),
-        outlineVariant = Color(0xFFCDD1DE)
+        surfaceContainerLowest = Color(0xFFF1F4F8).copy(alpha = 0.88f),
+        surfaceContainerLow = Color(0xFFF6F8FB).copy(alpha = 0.86f),
+        surfaceContainer = Color(0xFFEBEEF4).copy(alpha = 0.86f),
+        surfaceContainerHigh = Color(0xFFE4E8F0).copy(alpha = 0.86f),
+        outlineVariant = Color(0xFFD5DCE6)
     )
 }
 

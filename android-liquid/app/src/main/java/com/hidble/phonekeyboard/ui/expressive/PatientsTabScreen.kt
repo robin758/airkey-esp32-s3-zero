@@ -508,7 +508,12 @@ fun PatientsTabScreen(
                                 onSelectAndOpenWorkspace(patient)
                             },
                         shape = cardShape,
-                        color = cs.surfaceContainerLowest
+                        color = cs.surfaceContainerLowest,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (isCurrent) cs.primary.copy(alpha = 0.34f)
+                            else cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.26f)
+                        )
                     ) {
                         Row(
                             modifier = Modifier
@@ -532,13 +537,13 @@ fun PatientsTabScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(13.dp))
-                                    .background(if (isCurrent) cs.primary else cs.surfaceContainer),
+                                    .background(if (isCurrent) cs.primaryContainer else cs.surfaceContainer),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = badgeText,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isCurrent) cs.onPrimary else cs.onSurfaceVariant
+                                    color = if (isCurrent) cs.onPrimaryContainer else cs.onSurfaceVariant
                                 )
                             }
 

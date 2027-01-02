@@ -3,8 +3,10 @@ package com.hidble.phonekeyboard.ui.expressive
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -61,6 +63,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +108,7 @@ import com.hidble.phonekeyboard.ui.liquid.foundation.LocalScreenBackdrop
 import com.hidble.phonekeyboard.ui.liquid.foundation.liquidGlass
 import com.hidble.phonekeyboard.ui.liquid.theme.LocalLiquidGlassEnabled
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -449,6 +453,12 @@ fun InboxTabScreen(
     }
 
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(activeBatch?.batchId) {
+        if (activeBatch != null) {
+            gridState.animateScrollToItem(0)
+        }
+    }
     var autoScrollDelta by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(autoScrollDelta) {
         if (autoScrollDelta != 0f) {
@@ -586,38 +596,42 @@ fun InboxTabScreen(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // 1.5 分包采集控制条（仅主动开启时滑出，平时零占屏；支持切页/熄屏持续归集）
-            val isReceivingNow = rxProgress != null && (rxProgress?.totalWireBytes ?: 0) > 0
-            activeBatch?.let { curBatch ->
-                item(key = "active_batch_bar", span = { GridItemSpan(maxLineSpan) }) {
-                    ActiveBatchCollectionBar(
-                        batch = curBatch,
-                        isReceiving = isReceivingNow,
-                        onRename = { renamingBatch = curBatch.batchId to curBatch.label },
-                        onNextPatient = {
-                            val (next, advanced) = PcClipboardStore.advanceToNextBatch(context)
-                            if (advanced) {
-                                onShowMessage("已切至下一位：${next.label}")
-                            }
-                        },
-                        onStop = {
-                            PcClipboardStore.stopBatchCollection()
-                            onShowMessage("已结束分包采集")
+            // 1.5 + 2. 固定顶部横条槽位（合入单一稳定 key，点击分包采集原地平滑展开，绝不被 LazyGrid 锚点挤到视口外）
+            item(key = "inbox_top_banners", span = { GridItemSpan(maxLineSpan) }) {
+                val isReceivingNow = rxProgress != null && (rxProgress?.totalWireBytes ?: 0) > 0
+                val isHealthyInbox = boardState.clipboardSubscribed && lastError == null
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    AnimatedVisibility(
+                        visible = activeBatch != null,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        activeBatch?.let { curBatch ->
+                            ActiveBatchCollectionBar(
+                                batch = curBatch,
+                                isReceiving = isReceivingNow,
+                                onRename = { renamingBatch = curBatch.batchId to curBatch.label },
+                                onNextPatient = {
+                                    val (next, advanced) = PcClipboardStore.advanceToNextBatch(context)
+                                    if (advanced) {
+                                        onShowMessage("已切至下一位：${next.label}")
+                                    }
+                                },
+                                onStop = {
+                                    PcClipboardStore.stopBatchCollection()
+                                    onShowMessage("已结束分包采集")
+                                }
+                            )
                         }
-                    )
-                }
-            }
-
-            // 2. 仅非就绪/异常态显示轻提示条（正常双向就绪态已静默并入顶栏绿点，零占屏）
-            val isHealthyInbox = boardState.clipboardSubscribed && lastError == null
-            if (!isHealthyInbox) {
-                item(key = "status_strip", span = { GridItemSpan(maxLineSpan) }) {
-                    CompactInboxStatusStrip(
-                        boardState = boardState,
-                        receiveEnabled = receiveEnabled,
-                        lastError = lastError,
-                        onOpenSettings = onOpenSettings
-                    )
+                    }
+                    if (!isHealthyInbox) {
+                        CompactInboxStatusStrip(
+                            boardState = boardState,
+                            receiveEnabled = receiveEnabled,
+                            lastError = lastError,
+                            onOpenSettings = onOpenSettings
+                        )
+                    }
                 }
             }
 
@@ -1173,10 +1187,12 @@ fun InboxTabScreen(
                                 onClick = {
                                     if (collecting) {
                                         viewMode = InboxViewMode.BY_BATCH
+                                        scope.launch { gridState.animateScrollToItem(0) }
                                         onShowMessage("正在分包采集：${activeBatch?.label.orEmpty()}")
                                     } else {
                                         val started = PcClipboardStore.startBatchCollection(context)
                                         viewMode = InboxViewMode.BY_BATCH
+                                        scope.launch { gridState.animateScrollToItem(0) }
                                         onShowMessage("已开启分包采集：${started.label}")
                                     }
                                 }
@@ -1219,6 +1235,7 @@ fun InboxTabScreen(
                                             } else {
                                                 val started = PcClipboardStore.startBatchCollection(context)
                                                 viewMode = InboxViewMode.BY_BATCH
+                                                scope.launch { gridState.animateScrollToItem(0) }
                                                 onShowMessage("已开启分包采集：${started.label}")
                                             }
                                         }
@@ -1419,7 +1436,10 @@ private fun CompactInboxStatusStrip(
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
-        color = if (lastError != null) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLowest
+        color = if (lastError != null) cs.errorContainer.copy(alpha = 0.45f) else cs.surfaceContainerLowest,
+        border = if (lastError == null) {
+            BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.26f))
+        } else null
     ) {
         Row(
             modifier = Modifier

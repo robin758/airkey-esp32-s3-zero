@@ -335,13 +335,13 @@ private fun LiquidSlidingGlassBar(
             .pointerInput(barInteraction) { barInteraction.detectPress(this) },
         contentAlignment = Alignment.CenterStart
     ) {
-        // 1) 底层亮度自适应光学折射玻璃胶囊（稳态单次光学 Pass + 浅色柔影亮边增强浮层辨识度）
+        // 1) 底层亮度自适应光学折射玻璃胶囊（浅色纯白浮起玻璃，成为柔白大底+轻雾卡上唯一纯白发光层）
         val dockRimBrush = remember(isDark) {
             Brush.verticalGradient(
                 colors = if (isDark) {
                     listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
                 } else {
-                    listOf(Color.White.copy(alpha = 0.92f), Color(0xFFC4C8D6).copy(alpha = 0.45f))
+                    listOf(Color.White.copy(alpha = 0.96f), Color(0xFFCED5E1).copy(alpha = 0.58f))
                 }
             )
         }
@@ -349,10 +349,10 @@ private fun LiquidSlidingGlassBar(
             Modifier
                 .matchParentSize()
                 .shadow(
-                    elevation = if (isDark) 8.dp else 12.dp,
+                    elevation = if (isDark) 8.dp else 14.dp,
                     shape = CapsuleShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.08f),
-                    spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.14f)
+                    ambientColor = Color.Black.copy(alpha = if (isDark) 0.30f else 0.06f),
+                    spotColor = Color.Black.copy(alpha = if (isDark) 0.36f else 0.12f)
                 )
                 .drawInteractiveGlass(
                     isDark = isDark,
@@ -362,8 +362,8 @@ private fun LiquidSlidingGlassBar(
                     shape = CapsuleShape,
                     interaction = barInteraction,
                     pressedScale = 1.03f,
-                    minScrim = if (isDark) 0.28f else 0.56f,
-                    maxScrim = if (isDark) 0.56f else 0.74f
+                    minScrim = if (isDark) 0.28f else 0.72f,
+                    maxScrim = if (isDark) 0.56f else 0.86f
                 )
                 .border(BorderStroke(0.75.dp, dockRimBrush), CapsuleShape)
         )
@@ -533,20 +533,21 @@ private fun FlatSlidingCapsuleBar(
         label = "flat_dock_slide"
     )
 
+    val isDark = LocalIsDarkTheme.current
     Surface(
         modifier = Modifier
             .height(BarHeight)
             .width(fullWidth)
             .onSizeChanged { onMeasured(it.width, it.height) }
             .shadow(
-                elevation = 8.dp,
+                elevation = if (isDark) 8.dp else 10.dp,
                 shape = CapsuleShape,
-                ambientColor = cs.primary.copy(alpha = 0.12f),
-                spotColor = Color.Black.copy(alpha = 0.20f)
+                ambientColor = cs.primary.copy(alpha = 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isDark) 0.26f else 0.14f)
             ),
         shape = CapsuleShape,
-        color = cs.surfaceContainerHigh,
-        border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = 0.42f))
+        color = if (isDark) cs.surfaceContainerHigh else cs.surfaceBright,
+        border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.65f))
     ) {
         Box(
             modifier = Modifier.fillMaxWidth(),

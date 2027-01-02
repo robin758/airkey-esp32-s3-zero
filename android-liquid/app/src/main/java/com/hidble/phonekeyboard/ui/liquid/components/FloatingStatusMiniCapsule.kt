@@ -303,7 +303,6 @@ fun FloatingStatusMiniCapsule(
             }
 
             activeBatch != null && selectedTab != LiteTabs.INBOX -> {
-                val safeFg = ExpressiveAccents.safeText(cs.isLightSurface)
                 LiquidGlassContainer(
                     backdrop = backdrop,
                     shape = MiniCapsuleShape,
@@ -344,7 +343,7 @@ fun FloatingStatusMiniCapsule(
                             Text(
                                 text = "已收 ${activeBatch.itemCount} 项（${activeBatch.imageCount} 图）· 点此查看收件箱",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = safeFg,
+                                color = cs.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )

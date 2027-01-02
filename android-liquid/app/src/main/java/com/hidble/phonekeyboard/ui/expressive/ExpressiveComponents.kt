@@ -1088,6 +1088,10 @@ fun ClinicalStageTabRow(
                 Surface(
                     shape = CircleShape,
                     color = pillBg,
+                    border = if (selected) null else BorderStroke(
+                        0.75.dp,
+                        cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.28f)
+                    ),
                     modifier = Modifier
                         .heightIn(min = 34.dp)
                         .clip(CircleShape)

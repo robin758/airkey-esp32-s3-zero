@@ -156,20 +156,20 @@ fun Modifier.liquidGlass(
         val fallbackBg = if (isDark) {
             cs.surfaceContainerHigh.copy(alpha = 0.92f)
         } else {
-            cs.surfaceContainerLowest
+            cs.surfaceBright
         }
-        val fallbackStroke = cs.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.42f)
+        val fallbackStroke = cs.outlineVariant.copy(alpha = if (isDark) 0.35f else 0.70f)
         return this
             .clip(shape)
             .background(fallbackBg)
             .border(BorderStroke(0.75.dp, fallbackStroke), shape)
     }
     val interaction = if (interactive) rememberGlassInteraction() else null
-    val resolvedMinScrim = if (isDark) minScrim else maxOf(minScrim, 0.56f)
-    val resolvedMaxScrim = if (isDark) maxScrim else maxOf(maxScrim, 0.76f)
+    val resolvedMinScrim = if (isDark) minScrim else maxOf(minScrim, 0.70f)
+    val resolvedMaxScrim = if (isDark) maxScrim else maxOf(maxScrim, 0.85f)
     val lightRim = remember(isDark) {
         if (isDark) null else Brush.verticalGradient(
-            listOf(Color.White.copy(alpha = 0.90f), Color(0xFFC8CCD8).copy(alpha = 0.38f))
+            listOf(Color.White.copy(alpha = 0.96f), Color(0xFFD0D7E2).copy(alpha = 0.60f))
         )
     }
     return this

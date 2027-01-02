@@ -53,11 +53,11 @@ fun LiquidPopupMenu(
 ) {
     val cs = MaterialTheme.colorScheme
     val isDark = LocalIsDarkTheme.current
-    val containerColor = if (isDark) cs.surfaceContainerHigh else cs.surfaceContainerLowest
+    val containerColor = if (isDark) cs.surfaceContainerHigh else cs.surfaceBright
     val borderColor = if (isDark) {
         Color.White.copy(alpha = 0.14f)
     } else {
-        cs.outlineVariant.copy(alpha = 0.45f)
+        cs.outlineVariant.copy(alpha = 0.65f)
     }
 
     DropdownMenu(

@@ -1,6 +1,8 @@
 package com.hidble.phonekeyboard.ui.liquid.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,7 +53,7 @@ fun settingMatchesSearch(vararg texts: String): Boolean {
     return texts.any { it.lowercase().contains(q) }
 }
 
-/** 分组卡片底色：浅色在 #EFEFF4 雾面浅灰底上用纯白浮层拉开清晰层级；深色保持半透低噪浮层 */
+/** 分组卡片底色：浅色在 #FAFBFC 柔白大底上用 #F2F4F8 轻雾卡安静平铺；深色保持半透低噪浮层 */
 @Composable
 fun glassGroupBackground(): Color {
     val cs = MaterialTheme.colorScheme
@@ -129,11 +131,17 @@ fun GlassSettingGroup(
                     }
                 },
                 {
+                    val isDark = LocalIsDarkTheme.current
+                    val borderStroke = BorderStroke(
+                        0.75.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.28f else 0.55f)
+                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(SettingGroupShape)
                             .background(bg)
+                            .border(borderStroke, SettingGroupShape)
                             .drawWithContent {
                                 clipRect(top = SettingDividerThickness.toPx()) {
                                     this@drawWithContent.drawContent()

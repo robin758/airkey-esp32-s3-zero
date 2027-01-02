@@ -387,7 +387,8 @@ fun BlockWorkspaceScreen(
                         .fillMaxWidth()
                         .padding(top = 2.dp, bottom = 8.dp),
                     shape = RoundedCornerShape(22.dp),
-                    color = cs.surfaceContainerLowest
+                    color = cs.surfaceContainerLowest,
+                    border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.28f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -1296,7 +1297,8 @@ private fun AdmissionUnifiedCaptureCard(
                     .weight(1f)
                     .heightIn(min = 42.dp),
                 shape = RoundedCornerShape(16.dp),
-                color = cs.surfaceContainerLowest
+                color = cs.surfaceContainerLowest,
+                border = BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.28f))
             ) {
                 Row(
                     modifier = Modifier
@@ -1773,7 +1775,14 @@ private fun CourseNoteGroupCard(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(CircleShape)
-                            .background(if (allFilledSent) cs.surfaceContainerHigh else cs.primary)
+                            .background(if (allFilledSent) cs.surfaceContainer else cs.primary.copy(alpha = 0.12f))
+                            .border(
+                                BorderStroke(
+                                    0.75.dp,
+                                    if (allFilledSent) cs.outlineVariant.copy(alpha = 0.40f) else cs.primary.copy(alpha = 0.26f)
+                                ),
+                                CircleShape
+                            )
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSendWholeCourse()
@@ -1783,7 +1792,7 @@ private fun CourseNoteGroupCard(
                         Icon(
                             imageVector = AirkeyIcons.Send,
                             contentDescription = "发送整次${noun}到电脑",
-                            tint = if (allFilledSent) cs.onSurfaceVariant else cs.onPrimary,
+                            tint = if (allFilledSent) cs.onSurfaceVariant.copy(alpha = 0.72f) else cs.primary,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -2298,9 +2307,11 @@ private fun PatientBlockCard(
             },
         shape = shape,
         color = containerColor,
-        border = if (isModified) {
-            BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.50f))
-        } else null
+        border = when {
+            isModified -> BorderStroke(1.dp, ExpressiveAccents.Caution.copy(alpha = 0.50f))
+            isEmptyBlock -> BorderStroke(0.5.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.42f else 0.20f))
+            else -> BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.26f))
+        }
     ) {
         if (isEmptyBlock) {
             // 空块 / 无阳性免改 HIS：视觉退居次级柔和灰卡，统一中性色标签（彻底告别刺眼青绿）
@@ -2418,6 +2429,7 @@ private fun PatientBlockCard(
                     }
 
                     Spacer(Modifier.width(6.dp))
+                    // 柔和浅底主色发送钮：降低右侧连排压迫感（底部整段发送保留实心主色）
                     Box(
                         modifier = Modifier
                             .size(32.dp)
@@ -2426,8 +2438,19 @@ private fun PatientBlockCard(
                                 when {
                                     sendingBusy -> cs.surfaceContainerHighest
                                     isSentClean -> cs.surfaceContainer
-                                    else -> cs.primary
+                                    else -> cs.primary.copy(alpha = 0.12f)
                                 }
+                            )
+                            .border(
+                                BorderStroke(
+                                    0.75.dp,
+                                    when {
+                                        sendingBusy -> Color.Transparent
+                                        isSentClean -> cs.outlineVariant.copy(alpha = 0.40f)
+                                        else -> cs.primary.copy(alpha = 0.26f)
+                                    }
+                                ),
+                                CircleShape
                             )
                             .clickable(enabled = !sendingBusy) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -2440,8 +2463,8 @@ private fun PatientBlockCard(
                             contentDescription = if (isSentClean) "重新发送此块到电脑" else "发送此块到电脑",
                             tint = when {
                                 sendingBusy -> cs.onSurfaceVariant.copy(alpha = 0.4f)
-                                isSentClean -> cs.onSurfaceVariant
-                                else -> cs.onPrimary
+                                isSentClean -> cs.onSurfaceVariant.copy(alpha = 0.72f)
+                                else -> cs.primary
                             },
                             modifier = Modifier.size(14.dp)
                         )

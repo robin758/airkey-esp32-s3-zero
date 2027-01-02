@@ -227,7 +227,11 @@ fun KeyboardTabScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
                 color = cs.surfaceContainerLowest,
-                border = if (imeVisible) BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.42f)) else null
+                border = if (imeVisible) {
+                    BorderStroke(1.2.dp, cs.primary.copy(alpha = 0.42f))
+                } else {
+                    BorderStroke(0.75.dp, cs.outlineVariant.copy(alpha = if (cs.isLightSurface) 0.55f else 0.26f))
+                }
             ) {
                 Column(
                     modifier = Modifier

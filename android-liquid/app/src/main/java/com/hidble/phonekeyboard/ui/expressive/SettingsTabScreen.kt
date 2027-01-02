@@ -1306,7 +1306,7 @@ private fun SettingsAppearanceSubPage(
                     ) {
                         val maxShiftPx = with(LocalDensity.current) { ((maxWidth - 180.dp).coerceAtLeast(24.dp) / 2f).toPx() }
                         val stageBgModifier = when (stageCanvas) {
-                            1 -> Modifier.background(Color(0xFFEFEFF4))
+                            1 -> Modifier.background(Color(0xFFFAFBFC))
                             2 -> Modifier.background(Color(0xFF10131A))
                             else -> Modifier.background(
                                 Brush.linearGradient(
