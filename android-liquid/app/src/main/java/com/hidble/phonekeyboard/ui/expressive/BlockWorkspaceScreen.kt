@@ -40,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -88,12 +89,15 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hidble.phonekeyboard.clinical.RecordStage
 import com.hidble.phonekeyboard.clinical.SectionKeys
+import com.hidble.phonekeyboard.ui.liquid.components.ElasticActionSpec
+import com.hidble.phonekeyboard.ui.liquid.components.ElasticPushActionRow
 import com.hidble.phonekeyboard.ui.liquid.components.LiquidWavyProgressBar
 import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.glassGroupBackground
 import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
 import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
+import com.hidble.phonekeyboard.ui.liquid.foundation.LocalRenderingPolicy
 
 private val blockPaletteAccents = listOf(
     ExpressiveAccents.Ocean,
@@ -2515,12 +2519,21 @@ fun ActiveSendingProgressCard(
                 )
             }
 
+            val expressiveMotion = LocalRenderingPolicy.current.expressiveMotion
             if (outputProgress.countdownSec > 0) {
-                LinearWavyProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = cs.primary,
-                    trackColor = cs.surfaceContainerHighest
-                )
+                if (expressiveMotion) {
+                    LinearWavyProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest
+                    )
+                }
             } else {
                 val fraction = if (outputProgress.total > 0) {
                     (outputProgress.sent.toFloat() / outputProgress.total.toFloat()).coerceIn(0f, 1f)
@@ -2533,31 +2546,28 @@ fun ActiveSendingProgressCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OrionActionButton(
-                    text = if (outputProgress.paused) "继续" else "暂停",
-                    icon = if (outputProgress.paused) AirkeyIcons.PlayArrow else AirkeyIcons.Pause,
-                    tonal = true,
-                    onClick = onTogglePause,
-                    modifier = Modifier.weight(1f)
-                )
-                OrionActionButton(
-                    text = "急停",
-                    icon = AirkeyIcons.Stop,
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onEmergencyStop()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = cs.error,
-                        contentColor = cs.onError
+            ElasticPushActionRow(
+                items = listOf(
+                    ElasticActionSpec(
+                        label = if (outputProgress.paused) "继续" else "暂停",
+                        icon = if (outputProgress.paused) AirkeyIcons.PlayArrow else AirkeyIcons.Pause,
+                        containerColor = cs.secondaryContainer,
+                        contentColor = cs.onSecondaryContainer,
+                        baseWeight = 1f,
+                        onClick = onTogglePause
                     ),
-                    modifier = Modifier.weight(1f)
-                )
-            }
+                    ElasticActionSpec(
+                        label = "急停",
+                        icon = AirkeyIcons.Stop,
+                        containerColor = cs.error,
+                        contentColor = cs.onError,
+                        baseWeight = 1f,
+                        heavyHaptic = true,
+                        onClick = onEmergencyStop
+                    )
+                ),
+                height = 48.dp
+            )
         }
     }
 }

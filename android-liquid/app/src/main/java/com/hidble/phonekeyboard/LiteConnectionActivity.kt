@@ -79,6 +79,9 @@ import com.hidble.phonekeyboard.ui.expressive.OrionTonalIcon
 import com.hidble.phonekeyboard.ui.expressive.isLightSurface
 import com.hidble.phonekeyboard.ui.expressive.segmentedCardShape
 import com.hidble.phonekeyboard.ui.expressive.shortenBoardLabel
+import com.hidble.phonekeyboard.ui.liquid.components.AirkeyHardwareBentoGrid
+import com.hidble.phonekeyboard.ui.liquid.components.ElasticActionSpec
+import com.hidble.phonekeyboard.ui.liquid.components.ElasticPushActionRow
 import com.hidble.phonekeyboard.ui.liquid.components.GlassDetailTopBar
 import com.hidble.phonekeyboard.ui.liquid.foundation.AirkeyTextSize
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
@@ -173,6 +176,8 @@ class LiteConnectionActivity : ComponentActivity() {
     private var liquidGlassTint by mutableFloatStateOf(LiquidGlassLook.DEFAULT)
     private var performanceMode by mutableStateOf(false)
     private var textSize by mutableStateOf(AirkeyTextSize.DEFAULT)
+    private var speedLevel by mutableIntStateOf(TypingEngine.DEFAULT_SPEED_LEVEL)
+    private var unicodeMode by mutableIntStateOf(TypingEngine.MODE_GBK)
 
     private val phoneStateListener: (KeyboardSnapshot) -> Unit = { snapshot ->
         runOnUiThread {
@@ -267,6 +272,9 @@ class LiteConnectionActivity : ComponentActivity() {
         LiquidGlassLook.tint = liquidGlassTint
         performanceMode = LiquidPrefs.isPerformanceMode(this)
         textSize = LiquidPrefs.getTextSize(this)
+        val hidPrefs = getSharedPreferences("hidble_prefs", Context.MODE_PRIVATE)
+        speedLevel = hidPrefs.getInt("speed_level", TypingEngine.DEFAULT_SPEED_LEVEL).coerceIn(1, 10)
+        unicodeMode = TypingEngine.sanitizeMode(hidPrefs.getInt("unicode_mode", TypingEngine.MODE_GBK))
         rememberedDevice = LiteConnectionMemory.load(this)
         phoneHidState = KeyboardRuntime.snapshot()
 
@@ -317,6 +325,8 @@ class LiteConnectionActivity : ComponentActivity() {
                                     devices = vm.devicesList,
                                     totalDiscoveredCount = vm.totalDiscoveredCount,
                                     receiveEnabled = PcClipboardStore.isReceiveEnabled(this@LiteConnectionActivity),
+                                    speedLevel = speedLevel,
+                                    unicodeMode = unicodeMode,
                                     topBarHeightPx = topBarHeightPx,
                                     onAtTopChanged = { topBarAtTop = it },
                                     onToggleScan = { if (vm.scanning) stopUnifiedScan() else startUnifiedScan() },
@@ -758,6 +768,8 @@ class LiteConnectionActivity : ComponentActivity() {
         devices: List<ConnectionScanDevice>,
         totalDiscoveredCount: Int,
         receiveEnabled: Boolean,
+        speedLevel: Int,
+        unicodeMode: Int,
         topBarHeightPx: Int,
         onAtTopChanged: (Boolean) -> Unit,
         onToggleScan: () -> Unit,
@@ -932,41 +944,62 @@ class LiteConnectionActivity : ComponentActivity() {
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                            val primaryActions = buildList {
                                 if (isConnected || connectingHint != null) {
-                                    OrionActionButton(
-                                        text = if (isConnected) "断开连接" else "取消",
-                                        icon = AirkeyIcons.LinkOff,
-                                        tonal = true,
-                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                    add(
+                                        ElasticActionSpec(
+                                            label = if (isConnected) "断开连接" else "取消",
+                                            icon = AirkeyIcons.LinkOff,
                                             containerColor = cs.errorContainer,
-                                            contentColor = cs.onErrorContainer
-                                        ),
-                                        onClick = onDisconnect,
-                                        modifier = Modifier.weight(0.95f)
+                                            contentColor = cs.onErrorContainer,
+                                            baseWeight = 0.95f,
+                                            heavyHaptic = isConnected,
+                                            onClick = onDisconnect
+                                        )
                                     )
                                 } else if (remembered != null) {
-                                    OrionActionButton(
-                                        text = "重连上次",
-                                        icon = AirkeyIcons.BluetoothConnected,
-                                        tonal = true,
-                                        onClick = onReconnectRemembered,
-                                        modifier = Modifier.weight(0.95f)
+                                    add(
+                                        ElasticActionSpec(
+                                            label = "重连上次",
+                                            icon = AirkeyIcons.BluetoothConnected,
+                                            containerColor = cs.secondaryContainer,
+                                            contentColor = cs.onSecondaryContainer,
+                                            baseWeight = 0.95f,
+                                            onClick = onReconnectRemembered
+                                        )
                                     )
                                 }
-                                OrionActionButton(
-                                    text = if (scanning) "停止扫描" else "扫描设备",
-                                    icon = if (scanning) null else AirkeyIcons.BluetoothSearching,
-                                    loading = scanning,
-                                    onClick = onToggleScan,
-                                    modifier = Modifier.weight(1.2f)
+                                add(
+                                    ElasticActionSpec(
+                                        label = if (scanning) "停止扫描" else "扫描设备",
+                                        icon = if (scanning) null else AirkeyIcons.BluetoothSearching,
+                                        containerColor = cs.primary,
+                                        contentColor = cs.onPrimary,
+                                        baseWeight = 1.2f,
+                                        loading = scanning,
+                                        onClick = onToggleScan
+                                    )
                                 )
                             }
+                            ElasticPushActionRow(items = primaryActions)
                         }
                     }
+                }
+
+                // 2×2 硬件链路 Bento 仪表盘（1px 细线低噪卡片：蓝牙波形 / USB 挂载 / 0.2s 瞬发 / 速度弧表）
+                item(key = "conn_bento") {
+                    AirkeyHardwareBentoGrid(
+                        boardState = boardState,
+                        phoneHidState = phoneHidState,
+                        receiveEnabled = receiveEnabled,
+                        scanning = scanning,
+                        speedLevel = speedLevel,
+                        unicodeMode = unicodeMode,
+                        onClickLinkTile = {
+                            if (!isConnected && remembered != null) onReconnectRemembered() else onToggleScan()
+                        },
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
                 }
 
                 // 附近设备分组标题 + 过滤开关

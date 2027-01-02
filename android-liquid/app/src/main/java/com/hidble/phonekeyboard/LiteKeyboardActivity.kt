@@ -22,18 +22,33 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextRange
@@ -63,8 +79,10 @@ import com.hidble.phonekeyboard.clinical.SectionKeys
 import com.hidble.phonekeyboard.ui.expressive.AiSettingsScreen
 import com.hidble.phonekeyboard.ui.expressive.AirkeyDevlogDigests
 import com.hidble.phonekeyboard.ui.expressive.AirkeyExpressiveTheme
+import com.hidble.phonekeyboard.ui.expressive.AirkeyIcons
 import com.hidble.phonekeyboard.ui.expressive.BlockWorkspaceScreen
 import com.hidble.phonekeyboard.ui.expressive.ExpandedBlockEditorScreen
+import com.hidble.phonekeyboard.ui.expressive.ExpressiveAccents
 import com.hidble.phonekeyboard.ui.expressive.InboxTabScreen
 import com.hidble.phonekeyboard.ui.expressive.KeyboardTabScreen
 import com.hidble.phonekeyboard.ui.expressive.LiteTabs
@@ -511,10 +529,14 @@ class LiteKeyboardActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    Box(Modifier.fillMaxSize()) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val isWideScreen = maxWidth >= 680.dp
+                        val showWideRail = isWideScreen && !hasFullscreenOverlay
                         val dockBottomPadding = PaddingValues(
                             bottom = when {
                                 imeVisible -> 12.dp
+                                showWideRail && miniCapsuleVisible -> 86.dp
+                                showWideRail -> 20.dp
                                 miniCapsuleVisible -> 162.dp
                                 pixelPetEnabled -> 118.dp
                                 else -> 98.dp
@@ -523,6 +545,71 @@ class LiteKeyboardActivity : ComponentActivity() {
                         var pillWidthPx by remember { mutableIntStateOf(0) }
                         var pillTopFromBottomPx by remember { mutableIntStateOf(0) }
 
+                        Row(Modifier.fillMaxSize()) {
+                            if (showWideRail) {
+                                val railTabs = remember(minimalMode) {
+                                    if (minimalMode) {
+                                        listOf(
+                                            Triple(LiteTabs.INPUT, "输入", AirkeyIcons.Keyboard),
+                                            Triple(LiteTabs.INBOX, "收件箱", AirkeyIcons.Inbox),
+                                            Triple(LiteTabs.SETTINGS, "设置", AirkeyIcons.Settings)
+                                        )
+                                    } else {
+                                        listOf(
+                                            Triple(LiteTabs.INPUT, "输入", AirkeyIcons.Keyboard),
+                                            Triple(LiteTabs.PATIENTS, "患者", AirkeyIcons.FolderShared),
+                                            Triple(LiteTabs.INBOX, "收件箱", AirkeyIcons.Inbox),
+                                            Triple(LiteTabs.SETTINGS, "设置", AirkeyIcons.Settings)
+                                        )
+                                    }
+                                }
+                                NavigationRail(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .statusBarsPadding()
+                                        .navigationBarsPadding(),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                ) {
+                                    Spacer(Modifier.height(14.dp))
+                                    railTabs.forEach { (tabId, label, icon) ->
+                                        val isSelected = vm.selectedTab == tabId
+                                        NavigationRailItem(
+                                            selected = isSelected,
+                                            onClick = { switchToTab(tabId) },
+                                            icon = {
+                                                Box {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = label,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                    if (tabId == LiteTabs.INBOX && hasUnreadInbox && !isSelected) {
+                                                        Box(
+                                                            Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(ExpressiveAccents.Danger)
+                                                                .border(
+                                                                    1.5.dp,
+                                                                    MaterialTheme.colorScheme.surfaceContainerLow,
+                                                                    CircleShape
+                                                                )
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
                         // 第一层（全屏唯一离屏 Backdrop 录制源；关闭玻璃或性能模式下彻底卸载 0 FBO）
                         Box(
                             modifier = Modifier
@@ -1662,24 +1749,28 @@ class LiteKeyboardActivity : ComponentActivity() {
                                     }
                                 )
 
-                                LiquidGlassCapsuleDock(
-                                    selectedTab = vm.selectedTab,
-                                    minimalMode = minimalMode,
-                                    hasUnreadInbox = hasUnreadInbox,
-                                    backdrop = if (needsBackdropCapture) appBackdrop else null,
-                                    sharedLuminance = sharedBottomLuminance,
-                                    sharedRecordLayer = sharedBottomRecordLayer,
-                                    applyNavigationBarsPadding = false,
-                                    onSelectTab = { switchToTab(it) },
-                                    onPillMetricsChanged = { w, topFromBottom ->
-                                        pillWidthPx = w
-                                        pillTopFromBottomPx = topFromBottom
-                                    }
-                                )
+                                if (!showWideRail) {
+                                    LiquidGlassCapsuleDock(
+                                        selectedTab = vm.selectedTab,
+                                        minimalMode = minimalMode,
+                                        hasUnreadInbox = hasUnreadInbox,
+                                        backdrop = if (needsBackdropCapture) appBackdrop else null,
+                                        sharedLuminance = sharedBottomLuminance,
+                                        sharedRecordLayer = sharedBottomRecordLayer,
+                                        applyNavigationBarsPadding = false,
+                                        onSelectTab = { switchToTab(it) },
+                                        onPillMetricsChanged = { w, topFromBottom ->
+                                            pillWidthPx = w
+                                            pillTopFromBottomPx = topFromBottom
+                                        }
+                                    )
+                                } else if (miniCapsuleVisible) {
+                                    Spacer(Modifier.height(10.dp))
+                                }
                             }
                         }
 
-                        // 底部药丸上沿像素宠物（位于 appBackdrop 外部顶层；迷你状态胶囊展示时自动避让防遮挡急停键）
+                        // 底部药丸上沿像素宠物（位于 appBackdrop 外部顶层；宽屏侧边栏或迷你胶囊展示时自动避让）
                         val petSignals = remember(
                             boardState.connected,
                             boardState.usbMounted,
@@ -1711,7 +1802,7 @@ class LiteKeyboardActivity : ComponentActivity() {
                         }
                         PixelPetDockOverlay(
                             enabled = pixelPetEnabled,
-                            visible = !imeVisible && !hasFullscreenOverlay && !miniCapsuleVisible,
+                            visible = !imeVisible && !hasFullscreenOverlay && !miniCapsuleVisible && !showWideRail,
                             pausedByOverlay = vm.hasActiveModalOverlay,
                             motionMode = PetMotionMode.fromCode(pixelPetMotionMode),
                             skin = PetSkins.byId(pixelPetSkinId),
@@ -1719,6 +1810,8 @@ class LiteKeyboardActivity : ComponentActivity() {
                             pillWidthPx = pillWidthPx,
                             pillTopFromBottomPx = pillTopFromBottomPx
                         )
+                            }
+                        }
                     }
 
                     // ==================== 底部抽屉与确认对话框 ====================

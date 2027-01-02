@@ -69,6 +69,7 @@ import com.hidble.phonekeyboard.ui.liquid.components.RegisterSharedTopBar
 import com.hidble.phonekeyboard.ui.liquid.components.sharedTopBarInsetDp
 import com.hidble.phonekeyboard.ui.liquid.foundation.AmbientThemeGlow
 import com.hidble.phonekeyboard.ui.liquid.foundation.BindScrollInProgress
+import com.hidble.phonekeyboard.ui.liquid.foundation.DeliveryEstimator
 
 data class OutputProgressState(
     val active: Boolean = false,
@@ -155,6 +156,15 @@ fun KeyboardTabScreen(
     BindScrollInProgress(scrollState.isScrollInProgress)
     val topInsetDp = sharedTopBarInsetDp(key = "tab_input_min", fallback = 72.dp)
 
+    val pcPasteActive = boardState.connected && boardState.pcPasteReady && instantPasteEnabled
+    val deliveryEstimate = remember(textValue.text.length, pcPasteActive, unicodeMode, speedLevel) {
+        DeliveryEstimator.estimate(
+            charCount = textValue.text.length,
+            pcPasteActive = pcPasteActive,
+            unicodeMode = unicodeMode,
+            speedLevel = speedLevel
+        )
+    }
     val dualLink = resolveDualLinkDisplay(
         boardState = boardState,
         phoneHidState = phoneHidState,
@@ -225,7 +235,7 @@ fun KeyboardTabScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 卡片头：字数 + 轻量规则链接 + 静默粘贴 + 无底色放大/清空图标
+                    // 卡片头：字数 + 发送通道耗时预估（点按直达模式/调速） + 轻量规则链接 + 粘贴 + 放大/清空
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -235,7 +245,47 @@ fun KeyboardTabScreen(
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = cs.onSurface
                         )
-                        Spacer(Modifier.width(6.dp))
+                        if (deliveryEstimate.badgeText.isNotEmpty()) {
+                            Spacer(Modifier.width(6.dp))
+                            val estFg = if (deliveryEstimate.isInstantPaste) {
+                                ExpressiveAccents.safeText(cs.isLightSurface)
+                            } else {
+                                cs.onSurfaceVariant
+                            }
+                            val estBg = if (deliveryEstimate.isInstantPaste) {
+                                ExpressiveAccents.Safe.copy(alpha = 0.14f)
+                            } else {
+                                cs.surfaceContainerHigh
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(estBg)
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onOpenQuickModeSheet()
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (deliveryEstimate.isInstantPaste) {
+                                    Icon(
+                                        imageVector = AirkeyIcons.Bolt,
+                                        contentDescription = null,
+                                        tint = estFg,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                }
+                                Text(
+                                    text = deliveryEstimate.badgeText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = estFg,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = "规则① ›",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -416,36 +466,44 @@ fun KeyboardTabScreen(
                         )
                     }
 
-                    // 微键 & 常用语默认折叠开关（点按原地展开，平时让出最大高度给输入区）
+                    // 高频 3 枚电脑微键（回车 / 退格 / 撤销）单行直达 + 展开更多微键与常用语
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        QuickKeyChip("回车", AirkeyIcons.KeyboardReturn, !inputLocked) {
+                            onSendQuickKey("ENTER", "回车")
+                        }
+                        QuickKeyChip("退格", AirkeyIcons.Backspace, !inputLocked) {
+                            onSendQuickKey("BACKSPACE", "退格")
+                        }
+                        QuickKeyChip(if (isMacShortcut) "⌘Z" else "撤销", AirkeyIcons.Undo, !inputLocked) {
+                            onSendQuickMod(
+                                if (isMacShortcut) "GUI+z" else "CTRL+z",
+                                if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销"
+                            )
+                        }
                         Surface(
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 toolsExpanded = !toolsExpanded
                             },
                             shape = CircleShape,
-                            color = if (toolsExpanded) cs.primaryContainer.copy(alpha = 0.7f) else cs.surfaceContainerHigh
+                            color = if (toolsExpanded) cs.primaryContainer.copy(alpha = 0.78f) else cs.surfaceContainerHigh
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = AirkeyIcons.Keyboard,
-                                    contentDescription = null,
-                                    tint = if (toolsExpanded) cs.onPrimaryContainer else cs.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = if (toolsExpanded) "收起微键/常用语" else "微键 / 常用语",
+                                    text = if (toolsExpanded) "收起" else "常用语${if (phrases.isNotEmpty()) "(${phrases.size})" else ""}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (toolsExpanded) cs.onPrimaryContainer else cs.onSurface
                                 )
-                                Spacer(Modifier.width(3.dp))
+                                Spacer(Modifier.width(2.dp))
                                 Icon(
                                     imageVector = if (toolsExpanded) AirkeyIcons.ExpandLess else AirkeyIcons.ExpandMore,
                                     contentDescription = null,
@@ -454,59 +512,28 @@ fun KeyboardTabScreen(
                                 )
                             }
                         }
-                        if (statusBanner.tone != StatusTone.NORMAL) {
-                            Spacer(Modifier.width(8.dp))
-                            val toneColor = when (statusBanner.tone) {
-                                StatusTone.SUCCESS -> ExpressiveAccents.safeText(cs.isLightSurface)
-                                StatusTone.WARN -> ExpressiveAccents.cautionText(cs.isLightSurface)
-                                StatusTone.DANGER -> cs.error
-                                StatusTone.ACCENT -> cs.primary
-                                StatusTone.NORMAL -> cs.onSurfaceVariant
-                            }
-                            Text(
-                                text = statusBanner.message,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = toneColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                    }
+
+                    if (statusBanner.tone != StatusTone.NORMAL && statusBanner.message.isNotBlank()) {
+                        val toneColor = when (statusBanner.tone) {
+                            StatusTone.SUCCESS -> ExpressiveAccents.safeText(cs.isLightSurface)
+                            StatusTone.WARN -> ExpressiveAccents.cautionText(cs.isLightSurface)
+                            StatusTone.DANGER -> cs.error
+                            StatusTone.ACCENT -> cs.primary
+                            StatusTone.NORMAL -> cs.onSurfaceVariant
                         }
+                        Text(
+                            text = statusBanner.message,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = toneColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     AnimatedVisibility(visible = toolsExpanded) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // 快捷编辑微键条（回车 / 退格 / Tab / 撤销 / 全选）
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                QuickKeyChip("回车", AirkeyIcons.KeyboardReturn, !inputLocked) {
-                                    onSendQuickKey("ENTER", "回车")
-                                }
-                                QuickKeyChip("退格", AirkeyIcons.Backspace, !inputLocked) {
-                                    onSendQuickKey("BACKSPACE", "退格")
-                                }
-                                QuickKeyChip("Tab", AirkeyIcons.KeyboardTab, !inputLocked) {
-                                    onSendQuickKey("TAB", "Tab")
-                                }
-                                QuickKeyChip(if (isMacShortcut) "⌘Z 撤销" else "撤销", AirkeyIcons.Undo, !inputLocked) {
-                                    onSendQuickMod(
-                                        if (isMacShortcut) "GUI+z" else "CTRL+z",
-                                        if (isMacShortcut) "⌘Z 撤销" else "Ctrl+Z 撤销"
-                                    )
-                                }
-                                QuickKeyChip(if (isMacShortcut) "⌘A 全选" else "全选", AirkeyIcons.SelectAll, !inputLocked) {
-                                    onSendQuickMod(
-                                        if (isMacShortcut) "GUI+a" else "CTRL+a",
-                                        if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选"
-                                    )
-                                }
-                            }
-
-                            // 内联常用语胶囊条
+                            // 进阶微键 + 内联常用语胶囊条
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -514,6 +541,15 @@ fun KeyboardTabScreen(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                QuickKeyChip("Tab", AirkeyIcons.KeyboardTab, !inputLocked) {
+                                    onSendQuickKey("TAB", "Tab")
+                                }
+                                QuickKeyChip(if (isMacShortcut) "⌘A 全选" else "全选", AirkeyIcons.SelectAll, !inputLocked) {
+                                    onSendQuickMod(
+                                        if (isMacShortcut) "GUI+a" else "CTRL+a",
+                                        if (isMacShortcut) "⌘A 全选" else "Ctrl+A 全选"
+                                    )
+                                }
                                 phrases.forEachIndexed { idx, phrase ->
                                     val preview = if (phrase.length > 10) phrase.take(10) + "…" else phrase
                                     Box(
@@ -630,8 +666,8 @@ fun KeyboardTabScreen(
                                 modifier = Modifier.weight(0.96f)
                             )
                             OrionActionButton(
-                                text = "发送到电脑",
-                                icon = AirkeyIcons.Send,
+                                text = deliveryEstimate.primaryButtonLabel,
+                                icon = if (deliveryEstimate.isInstantPaste) AirkeyIcons.Bolt else AirkeyIcons.Send,
                                 enabled = !aiPolishing,
                                 onClick = onSendPrimary,
                                 contentPadding = PaddingValues(horizontal = 16.dp),

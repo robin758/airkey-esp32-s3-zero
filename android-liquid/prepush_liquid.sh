@@ -362,6 +362,16 @@ contract_checks = [
         "fun shouldShowFloatingStatusMiniCapsule(",
         "fun FloatingStatusMiniCapsule(",
     ]),
+    ("com/hidble/phonekeyboard/ui/liquid/components/BentoHardwareTiles.kt", [
+        "fun AirkeyBentoTile(",
+        "fun AirkeyHardwareBentoGrid(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/components/ElasticActionControls.kt", [
+        "fun ElasticPushActionRow(",
+    ]),
+    ("com/hidble/phonekeyboard/ui/liquid/foundation/DeliveryEstimator.kt", [
+        "object DeliveryEstimator",
+    ]),
     ("com/hidble/phonekeyboard/ui/liquid/foundation/LiquidGlassConfig.kt", [
         "enum class LiquidRenderingPolicy",
         "fun isRenderEffectBlurSupported(",

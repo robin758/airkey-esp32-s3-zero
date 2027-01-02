@@ -474,7 +474,7 @@ fun InboxTabScreen(
         }
     }
     BindScrollInProgress(gridState.isScrollInProgress)
-    val topInsetDp = sharedTopBarInsetDp(key = "tab_inbox", extraGap = 4.dp, fallback = 78.dp)
+    val topInsetDp = sharedTopBarInsetDp(key = "tab_inbox", extraGap = 2.dp, fallback = 74.dp)
     val inboxAmbientTint = when {
         lastError != null -> cs.error
         boardState.clipboardSubscribed -> ExpressiveAccents.Safe
@@ -659,7 +659,7 @@ fun InboxTabScreen(
                 }
             }
 
-            // 3. M3 一体分段筛选栏（全部 / 图片 / 文字，对齐患者档案页规范）
+            // 3. M3 一体分段筛选栏（全部 / 图片 / 文字）+ 紧贴单行视图/列数/批量导出轻条（把首屏高度还给图片网格）
             if (items.isNotEmpty()) {
                 item(key = "filter_bar", span = { GridItemSpan(maxLineSpan) }) {
                     val filterOptions = listOf(
@@ -667,84 +667,118 @@ fun InboxTabScreen(
                         InboxFilter.IMAGES to "图片 (${stats.imageCount})",
                         InboxFilter.TEXT to "文字 (${stats.textCount})"
                     )
-                    SingleChoiceSegmentedButtonRow(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 4.dp, bottom = 4.dp)
+                            .padding(top = 2.dp, bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        filterOptions.forEachIndexed { idx, (filter, label) ->
-                            SegmentedButton(
-                                selected = activeFilter == filter,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    activeFilter = filter
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
-                                icon = {},
-                                label = {
-                                    Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            filterOptions.forEachIndexed { idx, (filter, label) ->
+                                SegmentedButton(
+                                    selected = activeFilter == filter,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activeFilter = filter
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = filterOptions.size),
+                                    icon = {},
+                                    label = {
+                                        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                )
+                            }
                         }
-                    }
-                }
-            }
 
-            // 3.5 渐进式视图切换行（仅存在分组或采集中时展示，无厚重双分段叠放）
-            if (items.isNotEmpty() && (hasBatches || activeBatch != null)) {
-                item(key = "view_mode_row", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LightViewToggleTab(
-                                label = "按日期",
-                                selected = effectiveViewMode == InboxViewMode.BY_DATE,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewMode = InboxViewMode.BY_DATE
-                                }
-                            )
-                            LightViewToggleTab(
-                                label = if (hasBatches) "按分组 (${distinctBatches.size})" else "按分组",
-                                selected = effectiveViewMode == InboxViewMode.BY_BATCH,
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewMode = InboxViewMode.BY_BATCH
-                                }
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        if (hasBatches && !multiSelectMode) {
+                        val showCompactSubBar = (hasBatches || activeBatch != null) ||
+                            (stats.imageCount > 0 && !multiSelectMode)
+                        if (showCompactSubBar) {
                             Row(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable(enabled = batchExportProgress == null) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        showBatchExportSheet = true
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = AirkeyIcons.FileDownload,
-                                    contentDescription = null,
-                                    tint = cs.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "批量导出",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = cs.primary,
-                                    maxLines = 1
-                                )
+                                if (hasBatches || activeBatch != null) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        LightViewToggleTab(
+                                            label = "按日期",
+                                            selected = effectiveViewMode == InboxViewMode.BY_DATE,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewMode = InboxViewMode.BY_DATE
+                                            }
+                                        )
+                                        LightViewToggleTab(
+                                            label = if (hasBatches) "按分组 (${distinctBatches.size})" else "按分组",
+                                            selected = effectiveViewMode == InboxViewMode.BY_BATCH,
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewMode = InboxViewMode.BY_BATCH
+                                            }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                if (stats.imageCount > 0 && !multiSelectMode) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(cs.surfaceContainerHigh)
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                val next = if (gridCols == 3) 4 else 3
+                                                gridCols = next
+                                                PcClipboardStore.setInboxGridColumns(context, next)
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = AirkeyIcons.Image,
+                                            contentDescription = "切换图片列数",
+                                            tint = cs.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "${gridCols}列",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (hasBatches && !multiSelectMode) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = batchExportProgress == null) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                showBatchExportSheet = true
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = AirkeyIcons.FileDownload,
+                                            contentDescription = null,
+                                            tint = cs.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            text = "批量导出",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = cs.primary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
